@@ -401,6 +401,26 @@ export const MEW_TOOLS: NeutralTool[] = [
     },
   },
   {
+    name: 'propose_day',
+    description:
+      "Shape one day against its calendar: the owner's standing shapes (anchors with a length, flex pieces, floats) around the day's meetings, then the meals and breathers, each piece where the day has room, with the day's fit and what a day over its maximums shortens. With apply true the day is set at once, one undo step, and the other ways to shape it wait as chips: use it when the owner asks you to plan, shape or set up the day in this message. With apply false (the default) the proposal posts as chips with previews and the week stays as it is until the owner taps one: use it to offer a day the owner has yet to ask for. Every piece lands in free air, around fixed-time blocks, calendar events and protected time.",
+    parameters: {
+      type: 'object',
+      properties: {
+        dayOffset: {
+          type: 'integer',
+          description: 'The day to shape, 0 to 6 days from today (default 0)',
+        },
+        apply: {
+          type: 'boolean',
+          description: 'true when the owner asked for the day in this message: set it now',
+        },
+      },
+      required: [],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'analyze_day',
     description:
       "X-ray one day's shape before optimizing it: dead gaps, unbroken stretches past the ~90-minute focus ceiling, big meetings missing a post-buffer, and load vs the user's realistic best. Read-only — it changes nothing. Call it when asked to optimize, tidy, or review a day, then fix the findings with the other tools.",
@@ -957,6 +977,12 @@ export async function runTool(name: string, input: unknown, exec: ToolExecutor):
     }
     case 'analyze_day':
       return exec.analyze(clampInt(o.dayOffset, 0, 13, 0))
+    case 'propose_day':
+      /* PLANNER slice 6: only an explicit true sets the day */
+      return exec.proposeDay({
+        dayOffset: clampInt(o.dayOffset, 0, 6, 0),
+        apply: o.apply === true,
+      })
     case 'get_planning_context':
       /* PLANNER slice 3: read-only, so out-of-range values clamp to the
          nearest day the read can answer for */
