@@ -407,6 +407,9 @@ describe('restore safety (M4) — a file that holds no MEW backup changes nothin
   it.each(Object.entries(FOREIGN))(
     'restoring a foreign json keeps the week, the keys and the calendars: %s',
     async (_, json) => {
+      /* the start's own overnight pass (task 125) marks its day first */
+      await run(1_000)
+      expect(useMew.getState().settings.lastFoldDay).toBe('2026-06-10')
       const before = {
         blocks: useMew.getState().blocks,
         memory: useMew.getState().memory,

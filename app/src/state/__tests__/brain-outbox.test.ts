@@ -68,6 +68,8 @@ const h = vi.hoisted(() => ({
   freshBrain: false,
   /* the ledger's next N folds are cut off before they commit (task 125) */
   ledgerFoldFails: 0,
+  /* a restore's import waits here until the test lets it land (task 125) */
+  importGate: null as Promise<void> | null,
 }))
 
 /* a backup holds memory, never the outbox's ledger or the device id (the
@@ -84,6 +86,7 @@ vi.mock('../../adapters/storage', () => {
           memory: [...fakeDb.memory.values()],
         }),
       importJson: async (json: string) => {
+        await h.importGate
         fakeDb.memory.clear()
         for (const e of (JSON.parse(json) as { memory: MemoryEvent[] }).memory)
           fakeDb.memory.set(e.id, e)
@@ -268,6 +271,7 @@ beforeEach(() => {
   h.release = null
   h.freshBrain = false
   h.ledgerFoldFails = 0
+  h.importGate = null
   setSidecarBrain(null)
   setBrainRecords(true)
 })
@@ -895,6 +899,35 @@ describe('task 125: the overnight fold at the next start, with the records on', 
     await restart()
     await run(30 * 60_000)
     expect(outcome()).toEqual(open)
+    expect(fakeDb.settings?.lastFoldDay).toBe('2026-06-10')
+  })
+
+  it('a restore tapped while the pass drains goes first: the fold stands aside, then folds the restored rows', async () => {
+    const open = await openEveryMidnight()
+    await startAt(TODAY)
+    const backup = JSON.stringify({ blocks: [], memory: history() })
+    await run(1_000) // idle: the start's pass is draining the outbox
+    let land!: () => void
+    h.importGate = new Promise<void>((r) => (land = r))
+    let answer: string | null = null
+    void useMew
+      .getState()
+      .importData(backup)
+      .then((r) => (answer = r))
+    /* the drain ends while the restore is under way: the fold stands aside,
+       and the day waits */
+    await run(30 * 60_000)
+    expect(memory().filter((e) => e.kind === 'weekly_summary')).toEqual([])
+    expect(fakeDb.settings?.lastFoldDay).toBe(MARK)
+    land()
+    /* the restore sends the restored pages as new (MEMORY S3), its timers
+       set as each send lands: ten-second steps let each one run */
+    for (let i = 0; i < 30 && !answer; i++) await run(10_000)
+    expect(answer).toBe('restored')
+    /* the next tick asks again, and the fold runs over the restored rows */
+    useMew.getState().tick()
+    await run(30 * 60_000)
+    expect(outcome().memory).toEqual(open.memory)
     expect(fakeDb.settings?.lastFoldDay).toBe('2026-06-10')
   })
 })

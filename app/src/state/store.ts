@@ -77,6 +77,7 @@ import { liveNow } from '../domain/liveNow'
 import {
   aggregates,
   consolidate,
+  foldDue,
   interruptionsLastHour,
   isDayEvent,
   isoWeekKey,
@@ -3136,9 +3137,11 @@ export const useMew = create<MewState>((set, get) => {
      a try a minute later or the next start, and never imported again. */
   let puttingBack: Promise<void> | null = null
   /* task 125: a restore from its snapshot to its line, and an overnight
-     fold from its consolidate to its write; neither runs over the other */
+     fold from its consolidate to its write; neither runs over the other.
+     `overnightRun` is the whole pass, its drain included */
   let restoring = 0
   let folding: Promise<void> | null = null
+  let overnightRun: Promise<void> | null = null
 
   /** `aside`: where the copy of what changed since is kept (a path on the
       desktop, `memory` until MEW closes, `tab` while this tab stays open),
@@ -4152,12 +4155,21 @@ export const useMew = create<MewState>((set, get) => {
      at the first start after a night it was closed. Settings.lastFoldDay is
      the day of the last pass. */
   let overnightDay: string | null = null // the day this session's pass ran
-  const overnightBusy = () => !!(importsLanding || restoring || puttingBack || folding)
+  /* a restore, a put-back or an import's landing goes first; so does the
+     start's backup offer, whose answer decides which memory is the
+     profile's */
+  const overnightHeld = () =>
+    !!(importsLanding || restoring || puttingBack) || get().settings.backupHold === 'offer'
+  const overnightBusy = () => overnightHeld() || !!overnightRun
+  const HELD = 'held'
   /** The pass at `nowMs`: the verdict on `restDay`'s rest (the day MEW last
       ran, once: a pass run again says none twice), then the fold of history
       past its horizon, the one fold either way. The day is marked once the
-      fold has landed, so a fold cut off runs again at the next start. */
-  function overnight(restDay: string | null, nowMs: number) {
+      fold has landed, so a fold cut off runs again at the next start. An
+      owed pass (a start's, or one asked again after a hold) with no history
+      past the horizon marks the day and sends nothing: the outbox keeps its
+      own pace. */
+  function overnight(restDay: string | null, nowMs: number, owed = false) {
     const today = dayKey(new Date(nowMs))
     overnightDay = today
     const s = get()
@@ -4180,7 +4192,10 @@ export const useMew = create<MewState>((set, get) => {
     }
     /* overnight consolidation (PRD §8): compact old raw events per ISO week */
     if (!s.settings.overnightConsolidation) return marked()
-    const fold = (): Promise<void> | undefined => {
+    if (owed && !foldDue(s.memory, new Date(nowMs))) return marked()
+    const fold = (): Promise<void> | typeof HELD | undefined => {
+      /* one that began during the drain goes first; a later tick asks again */
+      if (overnightHeld()) return HELD
       const result = consolidate(
         get().memory,
         new Date(nowMs),
@@ -4191,6 +4206,12 @@ export const useMew = create<MewState>((set, get) => {
       if (!result.removedIds.length) return
       set({ memory: result.kept })
       queueBackup()
+      folding = write(result).finally(() => {
+        folding = null
+      })
+      return folding
+    }
+    const write = (result: ReturnType<typeof consolidate>): Promise<void> => {
       if (brainRecordsOn()) return records.fold(result.summaries, result.removedIds)
       if (storage.foldMemory) return storage.foldMemory(result.summaries, result.removedIds)
       /* a vehicle with no fold of its own (none ships one today) saves first,
@@ -4205,17 +4226,24 @@ export const useMew = create<MewState>((set, get) => {
     }
     /* A fold starts from the production merged read, including a weekly
        summary another adopter landed since this install's last sync. */
-    folding = (brainRecordsOn() ? records.drain(true).then(fold) : Promise.resolve(fold()))
-      .then(marked, (err: unknown) =>
-        log.warn('memory/consolidate', { note: 'the fold will retry on the next launch' }, err)
+    const pass = async () => {
+      if (brainRecordsOn()) await records.drain(true)
+      return fold() // with the records off, at once
+    }
+    overnightRun = pass()
+      .then(
+        (done) => (done === HELD ? void (overnightDay = null) : marked()),
+        (err: unknown) =>
+          log.warn('memory/consolidate', { note: 'the fold will retry on the next launch' }, err)
       )
       .finally(() => {
-        folding = null
+        overnightRun = null
       })
   }
   /** A pass owed: none has run today in this session, and the mark is before
       today (a night MEW was closed, or no mark yet). It runs at idle; when a
-      restore, a put-back or a fold is under way then, a later tick asks again. */
+      restore, a put-back, an import, the start's backup offer or another pass
+      is under way then, a later tick asks again. */
   function overnightOwed() {
     const today = dayKey(new Date(nowFn()))
     const due = () => {
@@ -4226,7 +4254,7 @@ export const useMew = create<MewState>((set, get) => {
     overnightDay = today
     whenIdle(() => {
       if (!due() || overnightBusy()) overnightDay = null
-      else overnight(get().settings.lastFoldDay ?? null, nowFn())
+      else overnight(get().settings.lastFoldDay ?? null, nowFn(), true)
     })
   }
 

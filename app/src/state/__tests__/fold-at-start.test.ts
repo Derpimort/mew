@@ -272,6 +272,30 @@ describe('task 125: the overnight fold runs at the next start', () => {
     expect(h.writes.filter((w) => w === 'fold')).toEqual(['fold'])
     expect(folded(disk())).toEqual(open.disk)
   })
+
+  it("the start's backup offer holds the fold; once the owner has answered, the next tick folds", async () => {
+    const open = await openEveryMidnight()
+    vi.setSystemTime(TODAY)
+    await freshStore(useMew, {
+      at: TODAY,
+      memory: history(),
+      settings: { sustenance: 'off', lastFoldDay: MARK, backupHold: 'offer' } as never,
+      pristine,
+    })
+    h.writes = []
+    await idle()
+    useMew.getState().tick()
+    await idle()
+    expect(h.writes.filter((w) => w === 'fold')).toEqual([])
+    expect(useMew.getState().settings.lastFoldDay).toBe(MARK)
+    /* the owner answers: the hold lets go */
+    useMew.getState().updateSettings({ backupHold: undefined })
+    useMew.getState().tick()
+    await idle()
+    expect(h.writes.filter((w) => w === 'fold')).toEqual(['fold'])
+    expect(folded(disk())).toEqual(open.disk)
+    expect(useMew.getState().settings.lastFoldDay).toBe(TODAY_KEY)
+  })
 })
 
 describe('task 125: the rest verdict for the night MEW was closed', () => {
