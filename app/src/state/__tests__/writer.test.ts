@@ -120,6 +120,30 @@ describe('the writer seat without Web Locks (BroadcastChannel and the seat row)'
     await until(a.seat, 'follower')
   })
 
+  it('a claim storage does not answer leaves the tab following, and the tap takes the seat once it does (n2)', async () => {
+    name = `seat-test-${n++}`
+    const store = seats()
+    let down = true
+    const claim = store.claim.bind(store)
+    store.claim = async (expected, tab) => {
+      if (down) throw new Error('the disk did not answer')
+      return claim(expected, tab)
+    }
+    const heard: string[] = []
+    const seat = await claimSeat(
+      name,
+      { writer: () => heard.push('writer'), follower: () => {}, stale: () => {} },
+      { channel: (c) => new BroadcastChannel(c), store, listenMs: LISTEN, settleMs: SETTLE }
+    )
+    open.push(seat)
+    expect(seat.seat).toBe('follower')
+    expect(store.held, 'its writes stay refused').toBeNull()
+    down = false
+    await seat.takeOver()
+    expect(seat.seat).toBe('writer')
+    expect(heard).toEqual(['writer'])
+  })
+
   it('a writer that closes hands the profile to the follower', async () => {
     name = `seat-test-${n++}`
     const a = await tab()
@@ -230,5 +254,71 @@ describe('the writer seat on Web Locks', () => {
     expect(b.seat).toBe('writer')
     expect(a.seat).toBe('follower')
     expect(heard.sort()).toEqual(['a follower', 'b writer'])
+  })
+
+  it('a claim storage does not answer gives the lock back, and the tab writes once storage answers (n2)', async () => {
+    /* a lock manager that queues waits and grants the next one when the
+       holder lets go */
+    let holder: object | null = null
+    const queue: (() => void)[] = []
+    const grant = (cb: (l: Lock | null) => unknown, resolve: (v: unknown) => void) => {
+      const me = {}
+      holder = me
+      void Promise.resolve(cb({} as Lock)).then((v) => {
+        if (holder === me) {
+          holder = null
+          queue.shift()?.()
+        }
+        resolve(v)
+      })
+    }
+    let grants = 0
+    const locks = {
+      request(_n: string, opts: LockOptions, cb: (l: Lock | null) => unknown) {
+        return new Promise((resolve, reject) => {
+          if (!holder) return grant(cb, resolve)
+          if (opts.ifAvailable) return void Promise.resolve(cb(null)).then(resolve)
+          const next = () => {
+            grants++
+            grant(cb, resolve)
+          }
+          queue.push(next)
+          opts.signal?.addEventListener('abort', () => {
+            const i = queue.indexOf(next)
+            if (i >= 0) queue.splice(i, 1)
+            reject(new DOMException('aborted', 'AbortError'))
+          })
+        })
+      },
+      query: async () => ({}),
+    } as unknown as LockManager
+    const store = seats()
+    let down = true
+    const claim = store.claim.bind(store)
+    store.claim = async (expected, tab) => {
+      if (down) throw new Error('the disk did not answer')
+      return claim(expected, tab)
+    }
+    const heard: string[] = []
+    const seat = await claimSeat(
+      'lock-test-n2',
+      {
+        writer: () => heard.push('writer'),
+        follower: () => heard.push('follower'),
+        stale: () => {},
+      },
+      { locks, store, listenMs: LISTEN }
+    )
+    open.push(seat)
+    expect(seat.seat).toBe('follower')
+    expect(store.held, 'its writes stay refused').toBeNull()
+    await sleep(LISTEN * 3)
+    expect(seat.seat).toBe('follower')
+    expect(holder, 'the lock is not kept by a tab that follows').toBeNull()
+    expect(grants, 'it queues again after a pause').toBeGreaterThan(0)
+    down = false
+    await until(seat, 'writer')
+    expect(heard).toEqual(['writer'])
+    expect(store.held).toEqual(row)
   })
 })

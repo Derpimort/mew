@@ -120,7 +120,13 @@ export async function claimSeat(
   }
   /** the compare-and-swap; without a store, the claim is this tab's */
   const claim = async (expected: SeatRow | null | 'any'): Promise<boolean> => {
-    held = store ? await store.claim(expected, id) : { n: 0, tab: id }
+    try {
+      held = store ? await store.claim(expected, id) : { n: 0, tab: id }
+    } catch {
+      /* storage did not answer: no seat is taken here, so the tab follows
+         (review n2), and every write it makes stays refused */
+      held = null
+    }
     return held !== null
   }
   /* undecided until the claim settles: it decides without telling */
@@ -218,8 +224,14 @@ export async function claimSeat(
       locks
         .request(name, { signal: ctl.signal }, async () => {
           if (waiting === ctl) waiting = null
-          if (await claim('any')) become('writer')
-          return hold()
+          if (await claim('any')) {
+            become('writer')
+            return hold()
+          }
+          /* storage did not answer: the lock goes back, and the tab queues
+             again after a pause */
+          setTimeout(() => closed || waiting || writing() || wait(), env.listenMs ?? LISTEN_MS)
+          return undefined
         })
         /* a wait this tab called off (it took the lock) is no loss */
         .catch(() => ctl.signal.aborted || lost())
@@ -255,6 +267,11 @@ export async function claimSeat(
           .catch(lost)
       })
       if (await claim('any')) become('writer')
+      else {
+        /* storage did not answer: the lock goes back to the tab that writes */
+        giveBack()
+        if (!waiting) wait()
+      }
     }
     /* storage says another tab holds the seat, though this tab may not have
        heard (a frozen page whose lock was taken, or a seat row cleared under
