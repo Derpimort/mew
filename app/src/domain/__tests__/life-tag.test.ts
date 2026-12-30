@@ -197,6 +197,10 @@ describe("task 145: the root's activity words stay the owner's unless the title 
     'Leadership training',
     'Product training session',
     'training plan review',
+    'Training a new hire',
+    'Exercise the Q3 release checklist',
+    'Training our model',
+    'Training the model',
   ]
   /* what owners type (reviewer-gate's run on #331, and more): each reads as
      it did on #299's head, or as the activity it is */
@@ -245,6 +249,24 @@ describe("task 145: the root's activity words stay the owner's unless the title 
     'Fitness tracker',
     'Marathon training plan',
     'Exercise plan for the week',
+    /* the verb reading needs a work word after the article (reviewer-gate's
+       round 2 on #331): an article alone is the owner's own activity */
+    'Exercise the dog',
+    'Exercise our dog',
+    'Training the dog',
+    'Training the new puppy',
+    'Exercise a bit',
+    'Exercise an hour',
+    'Training a 10k',
+    'Training an hour',
+    'Exercise for an hour',
+    'Training for a marathon',
+    'Training with the team',
+    'Exercise class with the kids',
+    'Training ride',
+    'Training the dog to sit',
+    'Exercise the dog before dinner',
+    'Training a new puppy',
   ]
   const PRIVATE = [
     'Gaming',
