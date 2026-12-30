@@ -122,15 +122,38 @@ describe('#291 J7 — the backup chunk, cold', () => {
       choices: [{ id: 'put-back-r1', label: 'put it back', reply: 'put it back' }],
     }
     const elsewhere = { web: true, restore: null, putBack: null }
+    /* m3: cold, a row keeps its own words less what they say of a copy in
+       this tab and of its tap: each kind of way back */
+    const cold = 'Restored your backup from Tuesday.'
     expect(wayBackHere(row, elsewhere), 'cold: its own words, no chip').toEqual({
       id: 'restored',
       role: 'mew',
-      body: row.body,
+      body: cold,
       ts: 1,
     })
+    const putBackRow = {
+      ...row,
+      body: 'Put back: your data is as it was before the restore. What changed since is kept while this tab stays open, and one tap brings it back.',
+      choices: [{ id: 'bring-back-p1', label: 'bring it back', reply: 'bring it back' }],
+    }
+    expect(wayBackHere(putBackRow, elsewhere).body).toBe(
+      'Put back: your data is as it was before the restore.'
+    )
+    const askRow = {
+      ...row,
+      body: 'Putting it back sets aside what changed here since the restore. I keep a copy of that first, for as long as this tab stays open, and one tap brings it back.',
+      choices: [{ id: 'set-aside-r1', label: 'put it back', reply: 'put it back' }],
+    }
+    expect(wayBackHere(askRow, elsewhere).body).toBe(
+      'Putting it back sets aside what changed here since the restore. I keep a copy of that first.'
+    )
+    for (const r of [row, putBackRow, askRow])
+      expect(wayBackHere(r, elsewhere).body, 'cold, no word of this tab').not.toMatch(
+        /this tab|one tap/i
+      )
     chunk.failNext = true
     expect(await wayBackWords()).toBe(false)
-    expect(wayBackHere(row, elsewhere).body).toBe(row.body)
+    expect(wayBackHere(row, elsewhere).body).toBe(cold)
     expect(st().chat.filter((m) => m.body === NOT_LOADED.backupLines)).toHaveLength(1)
     expect(await wayBackWords(), 'the loader retries').toBe(true)
     expect(wayBackHere(row, elsewhere).body).toBe(

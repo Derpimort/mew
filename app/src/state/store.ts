@@ -1064,7 +1064,8 @@ export function wayBackHere(
   msg: ChatMessage,
   held: WayBackHeld,
   /* the words ride the backup chunk (backupCare.wayBackBody, beside its
-     lines); until it is in, the row keeps its own words (wayBackWords) */
+     lines); until it is in, the row keeps its own words, less what they
+     say of this tab (wayBackWords) */
   words = backupCare.ready()?.wayBackBody
 ): ChatMessage {
   if (!held.web || !msg.choices?.length) return msg
@@ -1079,13 +1080,20 @@ export function wayBackHere(
   const gone = msg.choices.filter((c) => !servedHere(c.id))
   if (!gone.length) return msg
   const has = (p: string) => gone.some((c) => c.id.startsWith(p))
-  const body = words
-    ? words(
-        msg.body,
-        { bring: has(BRING_BACK), ask: has(SET_ASIDE), restore: has(PUT_BACK) },
-        { tab: TAB_KEPT, ask: ASK_KEPT }
-      )
-    : msg.body
+  let body = msg.body
+  if (words)
+    body = words(
+      body,
+      { bring: has(BRING_BACK), ask: has(SET_ASIDE), restore: has(PUT_BACK) },
+      { tab: TAB_KEPT, ask: ASK_KEPT }
+    )
+  else {
+    /* while they are out, the row drops what it says of a copy in this tab
+       and of its tap (m3): the words, once in, say where the copy is */
+    if (has(BRING_BACK)) body = body.replace(TAB_KEPT, '')
+    if (has(SET_ASIDE)) body = body.replace(ASK_KEPT, '.')
+    if (has(PUT_BACK)) body = body.split(' One tap puts it back')[0]
+  }
   const left = msg.choices.filter((c) => servedHere(c.id))
   const { choices: _all, ...rest } = msg
   return { ...rest, body, ...(left.length ? { choices: left } : {}) }

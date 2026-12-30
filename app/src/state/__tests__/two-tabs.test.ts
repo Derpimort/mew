@@ -54,7 +54,7 @@ const slow = vi.hoisted(() => ({
   saids: [] as number[],
   /** after tab `tab`'s next `key` write that `when` picks has landed, and
       before the write answers the store: `run` (F3, the seat moves between
-      a claim and its send) */
+      a write landing and its answer) */
   afterWrite: null as {
     tab: number
     key: string
@@ -2066,7 +2066,7 @@ describe('two-tabs: a restore and its way back are the writer’s', () => {
    the two sends it once more: never zero. */
 
 describe('two-tabs: what the brain is sent goes from the seat: an event once, a debrief never zero', () => {
-  it('the seat moves between a claim and its send, then A takes it back: the debrief goes once, and the mark is not past the last event sent', async () => {
+  it("the seat moves after A's first brain write lands, before it answers A, then A takes it back: the debrief and the event go once each, and the mark is not past the last event sent", async () => {
     const brainUrl = BRAIN_ON.brainUrl!
     const key = effectiveBrainKey({ brainEnabled: true, brainUrl })
     /* an evening debrief owed from the day before, and a done event under
@@ -2094,7 +2094,8 @@ describe('two-tabs: what the brain is sent goes from the seat: an event once, a 
       [done]
     )
     br.healthy = true
-    /* A's first claim lands, and then, before the claim answers A, another
+    /* A's first brain write lands (the event's claim, or the debrief
+       leaving the owed list), and then, before it answers A, another
        page takes the seat in storage; A's own seat reads wait for that
        (a disk slow to answer), so the move is between the claim and the send
        whatever the send asks first */
