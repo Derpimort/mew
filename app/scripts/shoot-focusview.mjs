@@ -1511,6 +1511,121 @@ await legacy.waitForFunction(
 await legacyCsp.assertNone('the insertRule fallback')
 await legacy.close()
 
+/* PERF 5: the first paint with Motion's animation features held back. They
+   load as their own chunk (assets/motionFeatures-*.js) after the first paint,
+   so a slow fetch must not show: what mounts before they land renders its
+   final state, and stays where it is when they arrive. Hold the chunk, shoot
+   and measure, let it go, measure again (within 1 px). A headline that mounts
+   after they land still plays its entrance. */
+const held = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+const heldCsp = await watchCsp(held, base)
+const featuresChunk = /\/assets\/motionFeatures-[^/]+\.js$/
+const featureFetches = []
+let letFeaturesGo
+const featuresHeld = new Promise((resolve) => (letFeaturesGo = resolve))
+await held.route(featuresChunk, async (route) => {
+  featureFetches.push(route.request().url())
+  await featuresHeld
+  await route.continue()
+})
+await held.goto(clockUrl(base, '9:40'))
+await held.waitForSelector('.nx-stage')
+await configure(held, { hasSeenOnboarding: true })
+await held.waitForSelector('.ob-scrim', { state: 'detached', timeout: 5000 }).catch(() => {})
+await useTheDay(held)
+await held.waitForSelector('.focus-now-title')
+await held.waitForTimeout(600)
+assert(
+  featureFetches.length > 0,
+  "Motion's animation features load as their own chunk (motionFeatures-*.js) after the first paint"
+)
+
+/** What Motion draws at the first paint: the dial headline's words, with the
+    Focus panel's name and the chat's newest rows around them. */
+const motionBoxes = (target) =>
+  target.evaluate(() => {
+    const read = (selector, element) => {
+      const rect = element.getBoundingClientRect()
+      const style = getComputedStyle(element)
+      return {
+        what: `${selector} "${(element.textContent ?? '').trim().slice(0, 32)}"`,
+        box: [rect.x, rect.y, rect.width, rect.height],
+        opacity: style.opacity,
+        transform: style.transform,
+        filter: style.filter,
+      }
+    }
+    const all = (selector) =>
+      [...document.querySelectorAll(selector)].map((element) => read(selector, element))
+    return [
+      ...all('.clk-center .nx-task .staggered-text > span'),
+      ...all('.focus-now-title'),
+      ...all('[data-msg]').slice(-6),
+    ]
+  })
+const heldBoxes = await motionBoxes(held)
+const heldWords = heldBoxes.filter((entry) => entry.what.includes('.staggered-text'))
+assert(heldWords.length > 0, 'the dial headline renders its words with the features held')
+for (const word of heldWords)
+  assert(
+    word.opacity === '1' &&
+      ['none', 'matrix(1, 0, 0, 1, 0, 0)'].includes(word.transform) &&
+      ['none', 'blur(0px)'].includes(word.filter),
+    `with the features held, ${word.what} renders its final state ` +
+      `(opacity ${word.opacity}, transform ${word.transform}, filter ${word.filter})`
+  )
+await held.screenshot({ path: path.join(outDir, 'focusview-motion-held.png') })
+
+const featuresLanded = held.waitForResponse(featuresChunk)
+letFeaturesGo()
+await featuresLanded
+await held.waitForTimeout(1200)
+const loadedBoxes = await motionBoxes(held)
+assert(
+  loadedBoxes.length === heldBoxes.length,
+  `the same ${heldBoxes.length} elements once the features land (now ${loadedBoxes.length})`
+)
+heldBoxes.forEach((before, index) => {
+  const after = loadedBoxes[index]
+  const moved = before.box.map((value, axis) => Math.abs(value - after.box[axis]))
+  assert(
+    after.what === before.what && Math.max(...moved) <= 1 && after.opacity === before.opacity,
+    `${before.what} stays put when the features land: ` +
+      `[${before.box.map((v) => v.toFixed(1))}] opacity ${before.opacity} → ` +
+      `${after.what} [${after.box.map((v) => v.toFixed(1))}] opacity ${after.opacity}`
+  )
+})
+await held.screenshot({ path: path.join(outDir, 'focusview-motion-loaded.png') })
+
+await held.evaluate(() => {
+  window.__firstWordOpacity = null
+  new MutationObserver((records, observer) => {
+    for (const record of records)
+      for (const node of record.addedNodes) {
+        if (node.nodeType !== 1) continue
+        const text = node.matches('.staggered-text') ? node : node.querySelector('.staggered-text')
+        const word = text?.querySelector(':scope > span')
+        if (!word) continue
+        window.__firstWordOpacity = getComputedStyle(word).opacity
+        observer.disconnect()
+        return
+      }
+  }).observe(document.body, { childList: true, subtree: true })
+})
+await held.locator('.nx-day-step.prev').click()
+await held.waitForFunction(() => window.__firstWordOpacity !== null)
+const firstWordOpacity = await held.evaluate(() => window.__firstWordOpacity)
+assert(
+  Number(firstWordOpacity) < 1,
+  `a headline that mounts after the features land plays its entrance (first opacity ${firstWordOpacity})`
+)
+await heldCsp.assertNone('the first paint with the features held, and their landing')
+await held.close()
+console.log(
+  `motion features held: ${heldBoxes.length} elements in their final state, ` +
+    `the same within 1 px once the chunk lands; a later headline starts at opacity ${firstWordOpacity}`
+)
+
 /* VIEW 5 (task 70): hover or focus an option and see the day it would make.
    The morning proposal's "use this day" chip carries the day's meals and
    breather as its preview, and its tap applies exactly that preview: the
@@ -1622,7 +1737,22 @@ const ghostCount = (selector) => ghostPage.locator(selector).count()
    moved under the still pointer: the learn offer posts on whichever 5 s tick
    first finds one, quiet hours do not hold it, and the chip slid out from
    under the pointer, which took the picture away as a real pointer's leave
-   does ('a ghost carries text'; 1.01:1). */
+   does ('a ghost carries text'; 1.01:1). The ghosts must be whole after the
+   read as well as before it, or a re-render during the shot is kept. And a
+   picture gone while the chip held still under the pointer and the chat did
+   not move is the app's: that fails at once, with no read again. */
+const isWhole = ([drawn, said]) => {
+  const shown = [...document.querySelectorAll(drawn)]
+  const text = said ? [...document.querySelectorAll(said)] : shown
+  return (
+    shown.length > 0 &&
+    text.length > 0 &&
+    (!said || text.every((element) => element.textContent.trim() !== '')) &&
+    shown.every((ghost) =>
+      ghost.getAnimations({ subtree: true }).every((a) => a.playState !== 'running')
+    )
+  )
+}
 const OFF = 'not under the pointer'
 const chipAt = (chip) =>
   chip.evaluate(
@@ -1636,39 +1766,27 @@ const chipAt = (chip) =>
 const readWhole = async (chip, ghosts, words, read) => {
   for (let tries = 1; ; tries += 1) {
     await chip.hover()
-    const whole = await ghostPage
-      .waitForFunction(
-        ([drawn, said]) => {
-          const shown = [...document.querySelectorAll(drawn)]
-          const text = said ? [...document.querySelectorAll(said)] : shown
-          return (
-            shown.length > 0 &&
-            text.length > 0 &&
-            (!said || text.every((element) => element.textContent.trim() !== '')) &&
-            shown.every((ghost) =>
-              ghost.getAnimations({ subtree: true }).every((a) => a.playState !== 'running')
-            )
-          )
-        },
-        [ghosts, words],
-        { timeout: 3000 }
-      )
-      .then(
-        () => true,
-        () => false
-      )
+    const whole = await ghostPage.waitForFunction(isWhole, [ghosts, words], { timeout: 3000 }).then(
+      () => true,
+      () => false
+    )
     const before = await chipAt(chip)
     /* a chip still under the pointer whose ghosts never come whole is the app's */
     assert(whole || before === OFF, `the hovered chip's ghosts are whole within 3 s (${ghosts})`)
     let after = before
+    let wholeAfter = false
     if (whole) {
       const result = await read()
       after = await chipAt(chip)
-      if (before === after && after !== OFF && (await ghostCount(ghosts)) > 0) return result
+      wholeAfter = await ghostPage.evaluate(isWhole, [ghosts, words])
+      const held = before === after && after !== OFF
+      if (wholeAfter && held) return result
+      assert(!held || (await ghostCount(ghosts)) > 0, `a held hover lost its picture (${ghosts})`)
     }
     assert(tries < 3, `the chat moved under the pointer on ${tries} reads (${before}; ${after})`)
     console.log(
-      `ghost read ${tries} did not hold, read again: ${before}; then ${after} (${ghosts})`
+      `ghost read ${tries} did not hold, read again: ${before}; then ${after}` +
+        `${wholeAfter ? '' : ', not whole'} (${ghosts})`
     )
     await away()
   }
@@ -1696,6 +1814,57 @@ assert(
 )
 await useDay.evaluate((chip) => chip.blur())
 await noGhosts()
+
+/* The read's own control. A picture that goes while the chip holds still
+   under the pointer and the chat gains no line is the app's, and the read
+   fails on it at once, with no read again. Here a leave sent to the chip
+   alone takes the picture (React's onPointerLeave rides pointerout) while
+   the real pointer stays on the chip, as an app fault would. The read must
+   stop with that failure; a read that passes, or fails on anything else,
+   fails the proof. */
+const lostAt = await readWhole(useDay, '.focus-dial-ghosts [data-ghost="add"]', null, async () => {
+  await useDay.evaluate((chip) =>
+    chip.dispatchEvent(
+      new PointerEvent('pointerout', {
+        bubbles: true,
+        pointerType: 'mouse',
+        relatedTarget: document.body,
+      })
+    )
+  )
+  await noGhosts()
+}).then(
+  () => 'the read passed',
+  (error) => error.message
+)
+assert(
+  lostAt.includes('a held hover lost its picture'),
+  `the read's control: a picture lost under a held hover fails the read at once (${lostAt})`
+)
+console.log(`the read's control failed the read as it should: ${lostAt}`)
+await away()
+
+/* Its second control, for the other half of "whole": a held read that is not
+   whole after its shot, with its ghosts still drawn, is read again. A 2 s
+   animation started on the ghosts inside the first read stands for a
+   re-render during the shot (it changes nothing drawn: opacity 1 to 1). The
+   read must go again once and then pass: two reads. */
+const dialGhosts = '.focus-dial-ghosts [data-ghost="add"]'
+let controlReads = 0
+await readWhole(useDay, dialGhosts, null, async () => {
+  controlReads += 1
+  if (controlReads === 1)
+    await ghostPage.evaluate((selector) => {
+      for (const ghost of document.querySelectorAll(selector))
+        ghost.animate([{ opacity: 1 }, { opacity: 1 }], { duration: 2000 })
+    }, dialGhosts)
+})
+assert(
+  controlReads === 2,
+  `the read's second control: a read not whole after its shot is read again once, then passes (${controlReads} reads)`
+)
+console.log(`the read's second control read again once, then passed: ${controlReads} reads`)
+await away()
 
 /* carbon and white, with the text a ghost carries read from pixels */
 const contrast = {}
