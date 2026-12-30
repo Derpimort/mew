@@ -186,6 +186,26 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
     }
   })
 
+  /* task 101 round 3 (reviewer-mem's M3): the bend's words live in main */
+  it("with the planner out, a time past the day's end still says its bend", async () => {
+    vi.doMock('../../domain/dayProposal', () => {
+      throw new Error('chunk load failed')
+    })
+    try {
+      const { useMew } = await coldStore(TUE(8, 31), true)
+      const end = useMew.getState().settings.plannableHours?.endMin ?? 22 * 60
+      const h = (m: number) => `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`
+      await useMew.getState().speak(`block 2h for paperwork today at ${h(end - 30)}`)
+      const receipt = useMew
+        .getState()
+        .chat.filter((m) => m.role === 'mew')
+        .find((m) => /paperwork/.test(m.body))
+      expect(receipt?.body).toContain(`runs 1h 30m past your usual ${h(end)}`)
+    } finally {
+      vi.doUnmock('../../domain/dayProposal')
+    }
+  })
+
   it("a drag's one message rides the planner chunk: with it out, the drag still says its move and offers the way back", async () => {
     vi.doMock('../../domain/dayProposal', () => {
       throw new Error('chunk load failed')

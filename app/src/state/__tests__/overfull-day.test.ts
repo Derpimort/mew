@@ -6,7 +6,7 @@
    pieces, a skippable one). Keyless; storeHarness fakes the adapters. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Block, ChatChoice, MemoryEvent, PrefPayload } from '../../domain/types'
+import type { Block, ChatChoice, ChatMessage, MemoryEvent, PrefPayload } from '../../domain/types'
 import { at, block, HOURS, rule } from '../../domain/__tests__/referenceDay'
 import {
   aiAdapterMock,
@@ -276,7 +276,9 @@ describe('task 101 — a lower-ranked or skippable piece yields, named, with one
     expect(review).toMatchObject({ dayKey: FRI, startMin: at(14, 45), endMin: at(16, 45) })
     expect(blocks().some((b) => b.id === walkId)).toBe(false)
     const line = mew().find((m) => m.body.includes('is held for budget review'))!.body
-    expect(line).toContain('walk rests Friday and gives it 14:45–15:15, as a skippable piece')
+    expect(line).toContain(
+      'walk gives it 14:45–15:15 and waits in your inbox, as a skippable piece'
+    )
     /* one tap: the walk is back where it was, and budget review moves to its
        other option, the nearest day with room */
     const ask = chat().find((m) => m.body.startsWith('budget review is held'))!
@@ -318,6 +320,170 @@ describe('task 101 — a lower-ranked or skippable piece yields, named, with one
     expect(one('budget review', added(before))).toMatchObject({ dayKey: FRI, startMin: at(12, 45) })
     expect(blocks().some((b) => b.title === 'journaling' && b.dayKey === FRI)).toBe(false)
     expect(blocks().some((b) => b.title === 'reading' && b.dayKey === FRI)).toBe(true)
+  })
+})
+
+/* round 3 (reviewer-mem, 8223168199; the manager's ruling): a piece that
+   yields is never deleted. A one-off waits in the inbox, a series day is
+   skipped, the line says which, and the reply carries its own lasting way back */
+describe('task 101 — a piece that yields is never deleted', () => {
+  const ranked = (journaling: number, reading: number) => [
+    ...RULES,
+    rule('priority', 'journaling', { t: 'priority', rank: journaling }),
+    rule('priority', 'reading', { t: 'priority', rank: reading }),
+  ]
+  const friday = (extra: [string, number, number, Partial<Block>?][]) => [
+    ...WEEK.filter((b) => b.dayKey !== FRI),
+    ...dayOf(FRI, [
+      ['team sync', at(9), at(11), cal],
+      ['Lunch', at(12), at(12, 45), { tag: 'private' }],
+      ['Gaming', at(16, 45), at(17, 30), { tag: 'private' }],
+      ...extra,
+    ]),
+  ]
+  const PIECES: [string, number, number, Partial<Block>?][] = [
+    ['journaling', at(13), at(13, 30), { tag: 'private' }],
+    ['reading', at(15), at(15, 30), { tag: 'private' }],
+  ]
+  const inbox = () => useMew.getState().captures.filter((c) => c.status === 'open')
+  /* every day held by calendar events, but for Friday's hour of reading:
+     nothing else is real, so the reply has no other option */
+  const FULL = (): Block[] =>
+    Array.from({ length: 21 }, (_, i) => {
+      const d = new Date(2026, 5, 8 + i)
+      const k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+      return k === FRI
+        ? [
+            block('Workshop', 0, at(15), { dayKey: k, ...cal }),
+            block('reading', at(15), at(16), { dayKey: k, tag: 'private' }),
+            block('Workshop', at(16), 24 * 60, { dayKey: k, ...cal }),
+          ]
+        : [block('Workshop', 0, 24 * 60, { dayKey: k, ...cal })]
+    }).flat()
+  const wayBack = () =>
+    chat().find((m) => m.choices?.some((c) => c.lasting && /^put .* back$/.test(c.label)))
+
+  it('a ranked one-off that yields waits in the inbox, and the line says so: every block the week held is in the week or the inbox', async () => {
+    await boot(friday(PIECES), ranked(4, 5))
+    const before = blocks()
+    await say('plan friday: budget review 2h')
+    const line = mew().find((m) => m.body.includes('is held for budget review'))!.body
+    expect(line).toContain(
+      'reading gives it 15:00–15:30 and waits in your inbox, as lower in your priorities'
+    )
+    for (const b of before)
+      expect(
+        blocks().some((x) => x.id === b.id) || inbox().some((c) => c.title === b.title),
+        b.title
+      ).toBe(true)
+    expect(inbox()).toEqual([
+      expect.objectContaining({ title: 'reading', tag: 'private', durationMin: 30 }),
+    ])
+  })
+
+  it('a series day that yields is skipped for that day, and the line says so; the series keeps its other days', async () => {
+    const series = {
+      recurringBlockId: 'walk-s',
+      rrule: { freq: 'WEEKLY' as const, interval: 1, byday: ['FR' as const] },
+    }
+    const walk = rule('flex', 'walk', {
+      t: 'flex',
+      minMin: 30,
+      maxMin: 30,
+      earliestStartMin: at(14),
+      latestStartMin: at(15, 30),
+      skippable: true,
+    })
+    const NEXT_FRI = '2026-06-19'
+    await boot(
+      [
+        ...friday([['walk', at(14, 45), at(15, 15), { tag: 'health', ...series }]]),
+        block('walk', at(14, 45), at(15, 15), { dayKey: NEXT_FRI, tag: 'health', ...series }),
+      ],
+      [...RULES, walk]
+    )
+    await say('plan friday: report 2h, budget review 2h')
+    const line = mew().find((m) => m.body.includes('is held for budget review'))!.body
+    expect(line).toContain('walk skips Friday and gives it 14:45–15:15, as a skippable piece')
+    expect(blocks().some((b) => b.title === 'walk' && b.dayKey === NEXT_FRI)).toBe(true)
+    expect(inbox()).toEqual([])
+  })
+
+  it('the way back is its own lasting chip: with no other option, and after a later typed line, it puts the piece back', async () => {
+    await boot(FULL(), [...RULES, rule('priority', 'reading', { t: 'priority', rank: 5 })])
+    const reading = one('reading', blocks())
+    await say('plan friday: budget review 1h')
+    const review = one('budget review', blocks())
+    expect(review).toMatchObject({ dayKey: FRI, startMin: at(15), endMin: at(16) })
+    /* no other option is real here */
+    expect(chat().some((m) => m.choices?.some((c) => c.id === 'alt'))).toBe(false)
+    const msg = wayBack()!
+    expect(msg.body).toBe(
+      'Putting reading back returns it to Friday 15:00–16:00 and takes it out of your inbox; it then shares 15:00–16:00 with budget review.'
+    )
+    const chip = msg.choices!.find((c) => c.lasting)!
+    expect(chip.label).toBe('put reading back')
+    /* a later typed line leaves the way back live */
+    await say('how are my budgets?')
+    await useMew.getState().pickChoice(msg.id, chip.id)
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    expect(blocks().find((b) => b.id === reading.id)).toMatchObject({
+      dayKey: FRI,
+      startMin: at(15),
+      endMin: at(16),
+    })
+    expect(inbox()).toEqual([])
+    expect(mew().at(-1)!.body).toBe(
+      'Back as it was — reading 15:00–16:00. reading shares 15:00–16:00 with budget review.'
+    )
+  })
+
+  it('the other option names the way back, and its tap gives the piece back also when its landing clears blocks', async () => {
+    await boot(friday(PIECES), ranked(4, 5))
+    const before = blocks()
+    await say('plan friday: budget review 2h')
+    const reading = one('reading', before)
+    const review = one('budget review', added(before))
+    const ask = chat().find((m) => m.body.startsWith('budget review is held'))!
+    expect(ask.body).toMatch(
+      /is the other option \(the nearest day with room; reading back at 15:00–15:30\)\.$/
+    )
+    /* the other option's landing also clears an own flexible piece (#300's
+       ghosts): the breather the review lands on goes with the review's mover */
+    const alt = ask.choices!.find((c) => c.id === 'alt')!
+    const move = alt.preview!.ghosts.find((g) => g.kind === 'move')!
+    const breather = blocks().find((b) => b.title === 'Breather' && b.dayKey === move.dayKey)!
+    const clears = {
+      kind: 'move' as const,
+      blockId: breather.id,
+      title: breather.title,
+      tag: breather.tag,
+      dayKey: breather.dayKey,
+      startMin: move.endMin,
+      endMin: move.endMin + 15,
+      from: { dayKey: breather.dayKey, startMin: breather.startMin, endMin: breather.endMin },
+      clears: review.id,
+    }
+    const withClear: ChatMessage = {
+      ...ask,
+      choices: ask.choices!.map((c) =>
+        c.id === 'alt'
+          ? { ...c, preview: { ...c.preview!, ghosts: [...c.preview!.ghosts, clears] } }
+          : c
+      ),
+    }
+    useMew.setState({ chat: chat().map((m) => (m.id === ask.id ? withClear : m)) })
+    await useMew.getState().pickChoice(ask.id, 'alt')
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    expect(blocks().find((b) => b.id === review.id)).toMatchObject({
+      dayKey: move.dayKey,
+      startMin: move.startMin,
+    })
+    expect(blocks().find((b) => b.id === reading.id)).toMatchObject({
+      dayKey: FRI,
+      startMin: at(15),
+    })
+    expect(inbox()).toEqual([])
   })
 })
 
