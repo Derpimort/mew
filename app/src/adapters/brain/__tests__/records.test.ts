@@ -13,6 +13,7 @@ import type { MemoryEvent, MemoryKind, PrefKind, PrefPayload } from '../../../do
 import {
   META_SLUG,
   eventsOf,
+  mergedEvents,
   parseRecord,
   prefFromBody,
   prefSlug,
@@ -66,8 +67,9 @@ const BY = 'dev-a'
 const DAY = '2026-12-29'
 const TS = Date.UTC(2026, 11, 29, 7, 0)
 
-/** PrefPayload as the planner lane extends it: `spec` and `source` are plain
-    JSON the codec carries as-is, so they ride a cast until types.ts has them. */
+/** PrefPayload with any JSON in `spec`: the codec carries it as-is, so the
+    older kinds' cases try shapes PrefSpec does not name (a null, a nested
+    object) through a cast. The planner's kinds below are typed. */
 const pref = (p: Record<string, unknown>): PrefPayload => p as unknown as PrefPayload
 
 /** One case per PrefKind, each with a spec. A Record, so a new PrefKind also
@@ -127,6 +129,61 @@ const PREF_CASES: Record<PrefKind, PrefPayload> = {
       nested: { a: [1, 2.5, -3], b: '' },
     },
   }),
+  /* the planner's kinds (PLANNER slice 2), typed: each spec in its own shape */
+  priority: {
+    kind: 'priority',
+    match: 'paperwork',
+    value: 'priority 2',
+    stated: 'priorities: fitness, paperwork, work',
+    spec: { t: 'priority', rank: 2 },
+    source: 'stated',
+  },
+  budget: {
+    kind: 'budget',
+    match: 'personal time',
+    value: 'at least 21h a week, aiming for 25h, at least 1h each weekday',
+    stated: 'at least 21h of personal time a week',
+    spec: { t: 'budget', unit: 'min', floor: 1260, target: 1500, dailyFloorMin: 60 },
+    source: 'stated',
+  },
+  anchor: {
+    kind: 'anchor',
+    match: 'dinner',
+    value: 'around 18:45',
+    stated: 'dinner is at 18:45',
+    spec: { t: 'anchor', atMin: 1125, durationMin: 45, toleranceMin: 15, weekendToleranceMin: 30 },
+    source: 'stated',
+  },
+  flex: {
+    kind: 'flex',
+    match: 'lunch',
+    value: '45–60 min, starting between 11:00 and 13:30',
+    stated: 'lunch between 11:00 and 13:30 for 45-60 min',
+    spec: { t: 'flex', minMin: 45, maxMin: 60, earliestStartMin: 660, latestStartMin: 810 },
+    source: 'stated',
+  },
+  float: {
+    kind: 'float',
+    match: 'evening float',
+    value: '20:30–21:15 for paperwork, gaming or partner time',
+    stated: 'the evening float',
+    spec: {
+      t: 'float',
+      startMin: 1230,
+      endMin: 1275,
+      uses: ['paperwork', 'gaming', 'partner time'],
+      useByDay: { tue: 'paperwork', thu: 'paperwork' },
+    },
+    source: 'observed',
+  },
+  'if-then': {
+    kind: 'if-then',
+    match: 'open midday',
+    value: 'when a full 12:00–13:30, lunch at 11:00',
+    stated: 'a full midday means lunch at 11:00',
+    spec: { t: 'if-then', when: 'a full 12:00–13:30', then: 'lunch at 11:00' },
+    source: 'stated',
+  },
 }
 
 const ev = (id: string, kind: MemoryKind, extra: Partial<MemoryEvent> = {}): MemoryEvent => ({
@@ -293,6 +350,41 @@ describe('records: round trips', () => {
     expect(page.body).toContain('- 12:30 rolled — Order lunch')
     expect(page.body).toContain('- nudge guard: passed on')
     expect(page.body).not.toMatch(/missed|overdue|failed/)
+  })
+
+  it('a day page round-trips every event field exactly', () => {
+    const row: MemoryEvent = {
+      id: 'e-all-fields',
+      ts: TS - 1,
+      kind: 'completed',
+      dayKey: DAY,
+      by: 'dev-a',
+      tag: 'work',
+      plannedMin: 75,
+      deep: true,
+      title: 'Deep review',
+      startMin: 540,
+      endMin: 615,
+      attention: 'background',
+    }
+    const rec: MemRecord = { rec: 'events', period: DAY, by: BY, events: [row] }
+    const { back, warns } = roundTrip(rec)
+    expect(warns).toEqual([])
+    expect(eventsOf(back!)).toStrictEqual([row])
+  })
+
+  it("two devices' pages union without double count", () => {
+    const shared = { ...EVENT_CASES.completed, by: 'dev-a' }
+    const mine = { ...EVENT_CASES.drift, id: 'e-mine', by: 'dev-a' }
+    const theirs = { ...EVENT_CASES.interruption, id: 'e-theirs', by: 'dev-b', ts: TS + 1 }
+    const pages: MemRecord[] = [
+      { rec: 'events', period: DAY, by: 'dev-a', events: [shared, mine] },
+      { rec: 'events', period: DAY, by: 'dev-b', events: [shared, theirs] },
+      { rec: 'events', period: DAY, by: 'dev-a', events: [shared, mine] },
+    ]
+    const parsed = pages.map((page) => parseRecord(renderRecord(page).body))
+    expect(mergedEvents(parsed)).toStrictEqual([shared, mine, theirs])
+    expect(mergedEvents([...parsed].reverse())).toStrictEqual([shared, mine, theirs])
   })
 
   it('each device writes its own day and week pages', () => {

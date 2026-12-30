@@ -76,6 +76,10 @@ export interface GhostBlock extends GhostSpan {
   range?: { earliestStartMin: number; latestStartMin: number; minMin: number; maxMin: number }
   /** a float: time held for one of several uses (drawn dashed) */
   float?: { uses: string[] }
+  /** "put it back" on a calendar event the owner moved: the pick returns the
+      block as that event again, linked to its calendar and following its
+      changes (PLANNER slice 1b) */
+  relinks?: { calId: string; eventId: string }
 }
 
 /** A block the option changes in a way a ghost cannot draw: a rename, a retag,

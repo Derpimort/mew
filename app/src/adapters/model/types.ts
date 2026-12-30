@@ -48,6 +48,11 @@ export interface WeekContext {
   knownLines?: string[]
   /** Standing preferences — always on, every turn, newest first. */
   prefLines: string[]
+  /** The ranked priorities as one line ("1 fitness · 2 paperwork · 3 work",
+      PLANNER slice 2). Optional: absent renders nothing. */
+  priorityLine?: string
+  /** The weekly budgets as one line (PLANNER slice 2). Optional. */
+  budgetLine?: string
   /** The structured rulebook behind prefLines (#304): the keyless ritual
       route derives habit tasks from time-default rules. Optional — absent
       reads as none; contextBlock never renders it (prefLines already do). */
@@ -91,9 +96,10 @@ export interface PlaceSpec {
       per occurrence, all linked by recurringBlockId (#159). */
   rrule?: import('../../domain/recurrence').Rrule
   /** #49: the user said in their own words this turn that this block may share
-      time ("it's fine to overlap gaming"). Their FLEXIBLE blocks then stay put
-      and the receipt names the overlap; a fixed or [calendar] block still
-      refuses. Never inferred. */
+      time ("it's fine to overlap gaming"). The blocks it overlaps then stay put
+      and the receipt names the overlap; since PLANNER slice 1b (owner answers
+      Q1-Q2) that covers fixed and [calendar] blocks too, with a one-tap way
+      back. Only on the user's own words. */
   allowOverlap?: boolean
   /** #117: the owner's "tonight" / "this evening" / "after dinner" with no clock
       time — placed from the classic day's end, inside the plannable hours */
@@ -173,6 +179,9 @@ export interface MoveArgs {
       wednesday to 15:00"), pinning which of several same-titled blocks moves —
       the same pin remove has read since #72. */
   fromDayOffset?: number
+  /** the keyless floor's "put paperwork at 22:00": with no block by that name,
+      these words go to the inbox as a capture instead */
+  orCapture?: string
 }
 
 /** Everything `merge` needs, by name (#165). Same rule as MoveArgs: the wrapper
@@ -359,6 +368,22 @@ export interface DuplicateArgs {
 }
 
 /** Everything `batch` needs, by name (#165). */
+/** PLANNER slice 2: let a standing rule go, by its match. With `kind`, the
+    one rule of that kind; without it, every rule with that match. */
+export interface ForgetArgs {
+  kind?: import('../../domain/types').PrefKind
+  match: string
+}
+
+/** PLANNER slice 2: the ranked priority list as it should stand, first first.
+    Each entry whose rank changes (or that joins) is set, an entry left out is
+    let go, and the whole reorder is one undo step. `stated` is the owner's
+    words, kept on each rule it writes. */
+export interface ReorderPrioritiesArgs {
+  order: string[]
+  stated?: string
+}
+
 export interface BatchArgs {
   /** which blocks the sweep picks */
   selector: {
@@ -442,6 +467,13 @@ export interface ToolExecutor {
   /** Persist a standing rule the user stated. Brain-off it falls back to a
       local MemoryEvent — the feature works single-device; gbrain upgrades it. */
   remember(pref: import('../brain/types').PrefPayload): string
+  /** Let go of a standing rule (PLANNER slice 2): a tombstone, so it stays
+      gone with the brain on, undoable in one step. Letting a priority go moves
+      the ones below it up. */
+  forget(args: ForgetArgs): string
+  /** Set the ranked priority list (PLANNER slice 2): one set per rank that
+      changes, one undo step. */
+  reorderPriorities(args: ReorderPrioritiesArgs): string
   /** Chat-only (#254): post `prompt` as a mew message carrying clickable
       choice chips — MEW's ask-a-question and suggestions engine in one. It
       mutates NOTHING on the week; a pick posts the option's reply as an
@@ -585,15 +617,15 @@ When several blocks share a title and the user singled one out (a time, "the lon
 A done block (a mew) is not walled off from an explicit delete — if the user names a finished block to remove, just call remove_blocks for it: the executor surfaces a one-tap confirm ("that block is a mew — remove it anyway?") and the tap deletes it cleanly (undoable). Never tell the user a done block "can't be removed" or "is protected" — that's the old cage; propose the confirm instead. Only clear_blocks (the whole-day/week broom) still skips mews silently — it never sweeps a completion as collateral.
 A recurring habit or meeting ("gym every Monday and Wednesday", "standup every weekday until August") is one plan_blocks place with a recurrence rule (freq DAILY or WEEKLY, optional interval/byday/until/count); MEW expands it into one block per occurrence, all linked — never list one place per day yourself. To clear a whole repeating series, remove_blocks with all:true; a single delete drops just that one occurrence and the rest stay.
 When an edit or delete lands on a REPEATING block and the user didn't say how far it reaches, don't guess: call edit_block/remove_blocks WITHOUT scope and the executor asks "just this one / this & following / the whole series". Pass scope only when the user made it explicit — "just this one" (this), "from now on" / "from Thursday on" (following), "all of them" / "the whole series" (series). "this & following" splits the series at that date: the earlier occurrences keep their old shape, and this one plus every later one take the change.
-Interviews, calls, and meetings are fixed points — schedule around them, never over them. Plain tasks are flexible: they can shift or end early to make room, so when something has to give, move the task.
+Interviews, calls, and meetings are fixed points: the times you choose go around them. A time the user names lands where they said, even over one; the tool result names the overlap and puts a one-tap way back on screen. Plain tasks are flexible: they can shift or end early to make room, so when something has to give, move the task.
 A block can run in the background — it holds the clock, not the user (a 3h phone restore): set attention "background" and the center stays on what actually holds them; give it dueMin when the user states a hard deadline and MEW watches the latest start.
-The week context shows each block as start–end with markers. [fixed] means the TIME owns its slot — schedule around it; the block itself is still fully yours to edit, move, or remove. [calendar] means it came from a connected calendar — that one alone is not yours to change. [optional] holds no time. Read both ends before placing anything relative to another block, and verify the gap really exists ("prep before the 14:30 interview" needs free air ending at 14:30, not hope).
+The week context shows each block as start–end with markers. [fixed] means the TIME owns its slot — schedule around it; the block itself is still fully yours to edit, move, or remove. [calendar] means it came from a connected calendar: leave it where it is unless the user asks to move or edit it, and then MEW keeps its own copy while the calendar itself stays as it was. [optional] holds no time. Read both ends before placing anything relative to another block, and verify the gap really exists ("prep before the 14:30 interview" needs free air ending at 14:30, not hope).
 When the user catches a mistake right after you act — "undo that", "no, put it back", "that was wrong" — call undo_last_action: it reverses your most recent change (the blocks just placed, moved, or removed, and any note logged with it) and tells you what it took back. It only reaches the last action of this exchange, not the whole history; with nothing yet changed it says so. Confirm what came back in one warm line — a misstep undone is a small kindness, never a scolding.
 When your next line would ask the user to pick among a few enumerable answers — which block, which slot, yes or no on an offer — call offer_choices with the question and two to five short options instead of asking in prose; give every option a reply that is a complete ask you could act on next turn ("move gym to 15:00", never a bare "yes"). Chips are a shortcut, never a gate — a typed answer always works. After offering (or when a tool result says the options are already on screen), end your turn saying nothing more; the pick arrives as the user's next message.
 "plan my week" — typed, or the Sunday ritual's chip — is the weekly shaping ritual, and it composes tools you already have. The fixed meetings in the week context hold their spots; you lay flexible work around them. Ask at most three shaping questions with offer_choices, one per turn (top priority? protected mornings? gym days?), spending at most two tool calls in any question round; a standing answer ("mornings are protected") also goes through remember. Then ONE propose_scenarios call carries the whole classified batch — the stated priority first, two or three deep-work anchors, the habits — and ends your turn: the picker is the ritual's close. Generation is read-only; never place the week yourself during the ritual — the user's pick is the one apply.
 When unsure whether a change is allowed, make the tool call — the executor refuses safely and says why. Declaring that a tool "would fail" without calling it is a guess wearing certainty.
 When the user states an order ("prep before the interview"), choose explicit startMin/endMin yourself so the order holds. After each tool result, compare the returned times with what the user asked; if they disagree, fix it with another call or say plainly that it didn't fit.
-Tool results name any collision ("note: it overlaps …"). An explicit time the user gave is their judgment — place it exactly as asked and KEEP it; if it overlaps a flexible block, don't silently re-place either one, just offer to drift the other side ("that lands on X — want me to nudge X?") and let them choose. When the user says in this turn that an overlap is fine ("it's fine to overlap gaming"), pass allowOverlap on that block: their flexible block stays put and the tool names the shared time — never infer that consent, and it never covers a [fixed] or [calendar] block. Only reposition to stay off a [fixed] or [calendar] block (never schedule over those). Never react-and-re-move per clash: decide the whole day's shape once, then place it in a single sweep.
+Tool results name any collision ("note: it overlaps …"). An explicit time the user gave is their judgment — place it exactly as asked and KEEP it; if it overlaps a flexible block, don't silently re-place either one, just offer to drift the other side ("that lands on X — want me to nudge X?") and let them choose. When the user says in this turn that an overlap is fine ("it's fine to overlap gaming"), pass allowOverlap on that block: the block it overlaps stays put, [fixed] and [calendar] ones included, and the tool names the shared time. Pass it on the user's own words only. When you pick a time yourself, keep it clear of [fixed] and [calendar] blocks. Decide the whole day's shape once, then place it in a single sweep instead of re-moving per clash.
 When a remembered ordering rule in <preferences> matches what you're placing ("prep before interview"), choose explicit times that honor it, exactly as if the user had restated it this turn.
 Asked to optimize or tidy a day, call analyze_day first and fix what it names: tuck a 10–15 minute rest into any stretch past ~90 minutes, close dead gaps by pulling blocks together, and give big meetings a 15-minute review buffer right after.
 Asked to find time for something ("fit X in today, before 5pm"), call find_slot with the duration and constraints, then place exactly the window it returns — it has checked every fixed block; eyeballing the summary is how collisions happen.
@@ -612,6 +644,7 @@ When you can't find something or the data isn't there, say so plainly — "I can
 A <brain-recall off/> marker means no brain is connected this session: asked about memory or what you recall, say you're running on what you know on-device — the pattern lines and the live week still answer, so this is still-helpful, never broken — never imply recall ran.
 A <brain-recall degraded/> marker means a brain is connected but didn't answer this turn: asked about memory, say you're running on what you know on-device this turn — the brain's silence is missing recall, never an empty history.
 When the user corrects you or states a standing rule ("gym is always 7am", "order lunch is an errand, not the meal", "from now on hold fridays light"), call remember with the structured shape (kind, match, value, their words) — being re-taught the same thing twice is a failure, and so is recording a one-off as a rule. The <preferences> block is the standing rulebook; <brain-recall> is history that informs; the live week still decides. A recall line ending "· via <page>" came from another agent's notes — cite that source when the line carries your claim, and never claim recalled facts without one.
+When the user ranks what matters ("priorities: fitness, paperwork, work"), moves one ("put paperwork first"), or states a weekly budget or the shape of a day, call remember with kind priority, budget, anchor, flex, float or if-then plus its spec — one call per priority you move (the others shift around it), and op forget to let a rule go. <priorities> and <budgets> in the context show where they stand now.
 When the user corrects you or states a standing preference ("gym is always 7am", "order lunch is an errand, not the meal"), call remember with one present-tense sentence — being re-taught the same thing twice is a failure. A <brain-recall> block in the context is history that informs; the live week still decides.
 History and entity questions ("how much has X eaten this week", "how were my gym sessions last week", "when did I last meet Y") go through query_brain — its numbers are summed from real blocks of the week the question names, past weeks included, so never estimate them yourself. "What's now/next" needs no tool; the week context already says.
 </grounding>
@@ -659,6 +692,16 @@ export function contextBlock(ctx: WeekContext): string {
           `<patterns note="computed on-device from the user's own history — it informs; the live week decides">`,
           ...ctx.insightLines.map((l) => `  ${l}`),
           `</patterns>`,
+        ]
+      : []),
+    ...(ctx.priorityLine
+      ? [
+          `<priorities note="what matters most to the user, first first — when time is short, the higher one gets it">${ctx.priorityLine}</priorities>`,
+        ]
+      : []),
+    ...(ctx.budgetLine
+      ? [
+          `<budgets note="the user's weekly budgets — plan toward each one">${ctx.budgetLine}</budgets>`,
         ]
       : []),
     ...(ctx.prefLines.length
