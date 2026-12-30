@@ -970,13 +970,18 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
           if (!('deletedAt' in got.remote) || !local?.event) break
           const before = local.event
           const rows = rowsOf(ref)
-          kept.push({ ref: refId(ref), slug, at: step.at, rows })
-          const id = datedId(before.id, step.at)
-          const day = dayKey(new Date(step.at))
+          /* dated when the brain let it go, and after the copy it let go: the
+             page held this device's copy when it was deleted, so a brain
+             clock behind this one never leaves the rule live under a line
+             that says it went */
+          const at = Math.max(step.at, before.ts + 1)
+          kept.push({ ref: refId(ref), slug, at, rows })
+          const id = datedId(before.id, at)
+          const day = dayKey(new Date(at))
           if (ref.rec === 'preference' && before.pref) {
             put.push({
               id,
-              ts: step.at,
+              ts: at,
               kind: 'forgotten_pref',
               dayKey: day,
               by: device,
@@ -986,7 +991,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
             for (const e of rows) if (e.kind === 'learned_rule') del.add(e.id)
             put.push({
               id,
-              ts: step.at,
+              ts: at,
               kind: 'dismissed_rule',
               dayKey: day,
               by: device,
@@ -995,7 +1000,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
           }
           retiredSet[refId(ref)] = null
           items.push(`let go of ${ruleName(ref, before)}, whose page was deleted there`)
-          taken.push({ ref, slug, kind: 'forget', at: step.at, deletedAt: got.remote.deletedAt })
+          taken.push({ ref, slug, kind: 'forget', at, deletedAt: got.remote.deletedAt })
           break
         }
         case 'hold':

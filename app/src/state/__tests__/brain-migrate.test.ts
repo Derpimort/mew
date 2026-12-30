@@ -17,7 +17,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BrainPage, BrainRecordPage } from '../../adapters/brain/types'
 import { META_SLUG, RECORD_V, parseRecord } from '../../adapters/brain/records'
-import { slugOfRef, stateKey, stateSlug } from '../../adapters/brain/recordRender'
+import { renderRecord, slugOfRef, stateKey, stateSlug } from '../../adapters/brain/recordRender'
 import { learnedRulePage, prefPage } from '../../adapters/brain/senses'
 import type { DirtyRow } from '../../adapters/brain/syncStore'
 import { RECONCILE_EVERY_MS } from '../../domain/memorySync'
@@ -641,13 +641,41 @@ describe('MEMORY S6 — the move into a brain with no mew/meta', () => {
     expect(h.asked).toBe(0)
 
     await useMew.getState().pickChoice(ask()[0].id, 'brain-records-yes')
+    /* the answer at once … */
+    expect(mewSaid(/^Done: your brain keeps my memory/)).toHaveLength(1)
     await run(5_000)
     expect(useMew.getState().settings.brainRecords).toBe(true)
     expect(onBrain(META_SLUG)).toMatchObject({ rec: 'meta' })
+    /* … and the move's receipt takes its place: one line after the ask */
     expect(mewSaid(RECEIPT)).toHaveLength(1)
+    expect(mewSaid(/^Done: your brain keeps my memory/)).toEqual([])
+    const chat = useMew.getState().chat
+    expect(chat[chat.indexOf(ask()[0]) + 1].body).toMatch(RECEIPT)
+    expect(chat.filter((m) => m.role === 'mew' && /saved here first/.test(m.body))).toHaveLength(2)
 
     /* asked once: a relaunch asks no more */
     await relaunch()
     expect(ask()).toHaveLength(1)
+    expect(mewSaid(RECEIPT)).toHaveLength(1)
+  })
+
+  it('your own gbrain, already moved into elsewhere: the answer is the one line', async () => {
+    h.tauri = false
+    h.pages.set(META_SLUG, {
+      body: renderRecord({ rec: 'meta', format: RECORD_V, brainId: 'elsewhere', migratedAt: T0 })
+        .body,
+      tags: ['mew', 'mew-record'],
+      updatedAt: T0,
+      deletedAt: null,
+    })
+    await boot(legacy(), { brainRecords: undefined })
+    const ask = useMew
+      .getState()
+      .chat.find((m) => m.choices?.some((c) => c.id === 'brain-records-yes'))!
+    await useMew.getState().pickChoice(ask.id, 'brain-records-yes')
+    await run(5_000)
+    expect(brainRecordsStatus()).toMatchObject({ phase: 'kept' })
+    expect(mewSaid(RECEIPT)).toEqual([])
+    expect(mewSaid(/^Done: your brain keeps my memory/)).toHaveLength(1)
   })
 })

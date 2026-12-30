@@ -5,10 +5,16 @@
    kind empty state. Voice is pinned positive. The skin is fed a hand-built
    MemoryConsoleData so this test never depends on the presenter's math. */
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryConsole } from '../MemoryConsole'
-import { KEPT_FOR_MS, keptRules, recordsView } from '../memoryRecords'
+import {
+  KEPT_FOR_MS,
+  focusAfterBringBack,
+  keptRules,
+  ownDismissals,
+  recordsView,
+} from '../memoryRecords'
 import { MEMORY_CONSOLE_TITLE, type MemoryConsoleData } from '../../../domain/console'
 import type { MemoryEvent, PrefPayload } from '../../../domain/types'
 
@@ -194,11 +200,13 @@ describe('MemoryConsole — where memory is kept (MEMORY S6)', () => {
     expect(html).not.toContain('Nothing is sent anywhere')
   })
 
-  it('off: the switch is off and the card says it stays on this device', () => {
+  it('off with a brain connected: kept on this device, and the brain still gets its readable copy', () => {
     const html = render({ ...recordsView(false, true, null), onToggle: noop })
     expect(html).toContain('data-records="off"')
     expect(html).toMatch(/role="switch" aria-checked="false"/)
-    expect(html).toContain('It stays on this device.')
+    expect(html).toContain('Kept on this device.')
+    expect(html).toContain('Your brain still receives a readable copy of your rules and week.')
+    expect(html).not.toContain('It stays on this device.')
   })
 
   it('with no brain to keep it in, there is no switch', () => {
@@ -298,6 +306,69 @@ describe('MemoryConsole — rules let go, kept for 30 days (MEMORY S6)', () => {
     expect(section.replace(/<[^>]+>/g, ' ')).not.toMatch(
       /\b(not|no|never|cannot|can't|won't|fail|lost|error|deleted)\b/i
     )
+  })
+
+  it('a rule a delete in the brain let go is listed once: under "let go", never as the owner\'s call', () => {
+    const ledger = [{ ...kept[4], ref: 'learned_rule:deep work' }]
+    /* the brain's dismissal is dated when it let the rule go */
+    expect(ownDismissals(['deep work'], ledger, memory)).toEqual([])
+    /* the owner's own "not a rule", before or after, is theirs */
+    const own = [
+      ...memory,
+      row('deep-no', 3 * DAY, 'dismissed_rule', { rule: { match: 'deep work' } }),
+    ]
+    expect(ownDismissals(['deep work'], ledger, own)).toEqual(['deep work'])
+    /* with no ledger entry (a dismissal from another device) it is the owner's */
+    expect(ownDismissals(['deep work'], [], memory)).toEqual(['deep work'])
+    expect(ownDismissals(['deep work'], [kept[0]], memory)).toEqual(['deep work'])
+  })
+
+  it('each rule row and the heading can take focus, so a bring-back never drops it on the page', () => {
+    const html = renderToStaticMarkup(
+      <MemoryConsole
+        data={DATA}
+        kept={keptRules(kept, memory, NOW)}
+        onBringBack={noop}
+        onConfirm={noop}
+        onForget={noop}
+        onReEnable={noop}
+        onSavePref={noop}
+        onForgetPref={noop}
+      />
+    )
+    expect(html).toContain('<h2 tabindex="-1">')
+    expect(html).toMatch(/data-match="the deck" tabindex="-1"/)
+    for (const r of DATA.standingRules)
+      expect(html).toContain(`data-match="${r.match}" tabindex="-1"`)
+  })
+
+  it('after a bring-back, focus goes to the next "bring it back", or after the last to the rule itself', () => {
+    const el = (match?: string) => ({ dataset: { match }, focus: vi.fn() })
+    const card = (buttons: ReturnType<typeof el>[], rows: ReturnType<typeof el>[]) => {
+      const heading = el()
+      return {
+        heading,
+        querySelectorAll: (q: string) => (q.includes('kept') ? buttons : rows),
+        querySelector: () => heading,
+      } as unknown as Parameters<typeof focusAfterBringBack>[0] & { heading: ReturnType<typeof el> }
+    }
+    /* two left after the middle one goes: the one now at its place */
+    const next = [el(), el()]
+    focusAfterBringBack(card(next, []), 'swim', 1)
+    expect(next[1].focus).toHaveBeenCalledOnce()
+    /* the last one went past the end: the one before */
+    const one = [el()]
+    focusAfterBringBack(card(one, []), 'swim', 3)
+    expect(one[0].focus).toHaveBeenCalledOnce()
+    /* none left: the rule's own row, back in its list */
+    const rows = [el('gym'), el('swim')]
+    focusAfterBringBack(card([], rows), 'swim', 0)
+    expect(rows[1].focus).toHaveBeenCalledOnce()
+    expect(rows[0].focus).not.toHaveBeenCalled()
+    /* and when it is not drawn, the card heading */
+    const bare = card([], [el('gym')])
+    focusAfterBringBack(bare, 'swim', 0)
+    expect(bare.heading.focus).toHaveBeenCalledOnce()
   })
 
   it('with nothing let go, the section is not drawn', () => {

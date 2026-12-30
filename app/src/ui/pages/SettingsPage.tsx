@@ -28,7 +28,12 @@ import { backupPath, isTauri, openBackupFolder } from '../../adapters/desktop'
 import { usePetPalette } from '../components/petPalette'
 import { NoticedCard } from '../components/NoticedCard'
 import { MemoryConsole } from '../components/MemoryConsole'
-import { keptRules, recordsView, type KeptRuleRows } from '../components/memoryRecords'
+import {
+  keptRules,
+  ownDismissals,
+  recordsView,
+  type KeptRuleRows,
+} from '../components/memoryRecords'
 import { brainRecordsStatus, brainRecordsWanted, onBrainRecordsStatus } from '../../state/brainSync'
 import { memoryConsole } from '../../domain/console'
 import { ApiKeySetupFlow } from '../components/ApiKeySetupFlow'
@@ -288,9 +293,15 @@ function MemoryConsoleFromStore() {
     }
   }, [loadKept, memory, recordsOn])
   const kept = useMemo(() => keptRules(keptRows, memory, nowMs), [keptRows, memory, nowMs])
+  /* a rule a delete in the brain let go is listed once, under "let go";
+     "not learning" is the owner's own call */
+  const shown = useMemo(
+    () => ({ ...data, dismissed: ownDismissals(data.dismissed, keptRows, memory) }),
+    [data, keptRows, memory]
+  )
   return (
     <MemoryConsole
-      data={data}
+      data={shown}
       records={records}
       kept={kept}
       onBringBack={bringBackRule}
