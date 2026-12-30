@@ -63,7 +63,7 @@ export function outsideOf(
     if (standsOut(key) && !own.has(key)) out.set(key, read)
   }
   /* the rules first: an event still in the week names itself over a rule's copy */
-  for (const p of rules.slice(0, 0)) {
+  for (const p of rules) {
     if (p.takenFrom != null) {
       const marked = { title: p.match, takenFrom: p.takenFrom }
       for (const t of new Set(names(p.match))) add(t, modelTitle(marked, calendars, t))
@@ -179,7 +179,7 @@ const compared = (text: string) => lookAlike(text.toLowerCase())
 function repeats(source: string, text: string): boolean {
   const old = compared(source)
   const low = compared(text)
-  if (old.length < LEAK_RUN) return standsOut(old) && low.includes(old)
+  if (old.length < LEAK_RUN) return false
   for (let i = 0; i + LEAK_RUN <= old.length; i++)
     if (low.includes(old.slice(i, i + LEAK_RUN))) return true
   return false
