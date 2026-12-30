@@ -5,21 +5,35 @@
    other had deleted, its nudges rewrote settings set elsewhere, each ran the
    once-a-day passes, and both pushed the calendar.
 
-   Now the profile has one writing tab at a time, held by a Web Lock on a name
-   tied to its storage. A tab that finds the lock held opens as a follower: it
-   shows the week as storage holds it, writes nothing and runs no tick pass,
-   sync or backup. One tap ("use MEW here") steals the lock; the tab that lost
-   it follows from then on. A follower queues for the lock, so when the writer
-   closes or crashes (the browser frees a dead page's locks) it becomes the
-   writer. Where Web Locks are missing, a BroadcastChannel heartbeat does the
-   same; with neither, this tab writes, as before. */
+   Storage decides the seat. A claim is a compare-and-swap of a seat row in
+   one IndexedDB transaction (SeatStore, adapters/storage.ts), and every write
+   checks the row inside its own transaction, so a tab whose seat moved
+   writes nothing, whatever it has or has not heard yet. Messages and locks
+   only say when to claim and when to look:
+
+   - With Web Locks, the tab holding a lock tied to the profile's storage
+     claims. A tab that finds it held follows and queues for it, so when the
+     writer closes or crashes (the browser frees a dead page's locks) the
+     next tab claims. "use MEW here" steals the lock, then claims.
+   - Where Web Locks are missing, a BroadcastChannel says who is open. A tab
+     never makes itself the writer because the writer went quiet: it claims
+     when it opens and no writer answers, when the writer says goodbye (each
+     follower claims from that writer's seat, and exactly one wins), or when
+     the owner taps "use MEW here".
+   - With neither, the tab claims and writes, as before.
+
+   A write refused because the seat moved is an outcome, not an error: the
+   tab follows and reads storage again (`moved`). */
+
+import type { SeatRow, SeatStore } from '../adapters/storage'
 
 export type Seat = 'writer' | 'follower'
 
 export interface SeatEvents {
-  /** this tab writes now: the lock freed, or this tab took it */
+  /** this tab writes now: it claimed the seat (it reads storage again before
+      it writes anything) */
   writer(): void
-  /** another tab took the profile: this one follows */
+  /** another tab holds the seat: this one follows */
   follower(): void
   /** the writer changed storage (followers only) */
   stale(): void
@@ -31,21 +45,25 @@ export interface WriterSeat {
   takeOver(): Promise<void>
   /** a write landed: followers read storage again */
   changed(): void
-  /** this tab is closing: its lock goes now */
+  /** a write was refused: another tab holds the seat now */
+  moved(): void
+  /** this tab is closing: its lock and its seat go now */
   release(): void
 }
 
 interface Env {
   locks?: LockManager
   channel?: (name: string) => BroadcastChannel
-  /** heartbeat timings (tests) */
-  beatMs?: number
-  silentMs?: number
+  /** the seat row in storage; without one (tools, tests) a claim always wins */
+  store?: SeatStore
+  /** how long a tab that opens listens for a writer (tests) */
+  listenMs?: number
 }
 
-type Msg = { t: 'who' | 'here' | 'take' | 'bye' | 'changed'; id: string }
+type Msg = { t: 'who' | 'here' | 'take' | 'bye' | 'changed'; id: string; seat?: SeatRow | null }
 
-const defaultEnv = (): Env => ({
+/** this page's Web Locks and BroadcastChannel, where it has them */
+export const seatEnv = (): Env => ({
   locks: globalThis.navigator?.locks,
   channel:
     typeof BroadcastChannel === 'function' ? (name) => new BroadcastChannel(name) : undefined,
@@ -54,49 +72,63 @@ const defaultEnv = (): Env => ({
 export async function claimSeat(
   name: string,
   on: SeatEvents,
-  env: Env = defaultEnv()
+  env: Env = seatEnv()
 ): Promise<WriterSeat> {
   const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+  const store = env.store
   const bc = env.channel?.(name) ?? null
   let closed = false
-  const send = (t: Msg['t']) => {
-    if (!closed) bc?.postMessage({ t, id } satisfies Msg)
+  /** the seat this tab holds (null while it follows) */
+  let held: SeatRow | null = null
+  const send = (t: Msg['t'], seat?: SeatRow | null) => {
+    if (!closed) bc?.postMessage({ t, id, ...(seat !== undefined ? { seat } : {}) } satisfies Msg)
   }
   const close = () => {
     closed = true
     bc?.close()
   }
-  let heard = 0
+  /** the compare-and-swap; without a store, the claim is this tab's */
+  const claim = async (expected: SeatRow | null | 'any'): Promise<boolean> => {
+    held = store ? await store.claim(expected, id) : { n: 0, tab: id }
+    return held !== null
+  }
   /* undecided until the claim settles: it decides without telling */
   const handle: WriterSeat = {
     seat: 'follower',
     takeOver: async () => {},
     changed: () => send('changed'),
+    moved: () => {},
     release: () => {},
   }
   const become = (seat: Seat) => {
     if (handle.seat === seat) return
     handle.seat = seat
     if (seat === 'writer') on.writer()
-    else on.follower()
+    else {
+      held = null
+      store?.drop()
+      on.follower()
+    }
   }
+  /** follow from the start, telling no one */
+  const startFollowing = () => {
+    handle.seat = 'follower'
+    held = null
+    store?.drop()
+  }
+  let heardWriter = false
   if (bc)
     bc.onmessage = (e: MessageEvent<Msg>) => {
       const m = e.data
       if (m.id === id) return
       if (m.t === 'changed' && handle.seat === 'follower') on.stale()
       if (env.locks) return
-      /* the heartbeat, where Web Locks are missing */
+      /* where Web Locks are missing: who is open, and when to claim */
       if (m.t === 'who' && handle.seat === 'writer') send('here')
-      else if (m.t === 'here') {
-        heard = Date.now()
-        /* two writers at once (both claimed in the same instant): the
-           smaller id keeps it */
-        if (handle.seat === 'writer' && m.id < id) become('follower')
-      } else if (m.t === 'take') {
-        heard = Date.now()
-        become('follower')
-      } else if (m.t === 'bye' && handle.seat === 'follower') become('writer')
+      else if (m.t === 'here') heardWriter = true
+      else if (m.t === 'take') become('follower')
+      else if (m.t === 'bye' && handle.seat === 'follower')
+        void claim(m.seat ?? null).then((won) => won && become('writer'))
     }
 
   if (env.locks) {
@@ -104,6 +136,12 @@ export async function claimSeat(
     let free: (() => void) | null = null
     let waiting: AbortController | null = null
     const hold = () => new Promise<void>((r) => (free = r))
+    /** let go of the lock, if this tab still has it */
+    const giveBack = () => {
+      const mine = free
+      free = null
+      mine?.()
+    }
     /* the request this tab held (or queued) ended without a grant: a steal
        took the lock from it, or its wait was called off */
     const lost = () => {
@@ -115,9 +153,9 @@ export async function claimSeat(
     const wait = () => {
       const ctl = (waiting = new AbortController())
       locks
-        .request(name, { signal: ctl.signal }, () => {
+        .request(name, { signal: ctl.signal }, async () => {
           if (waiting === ctl) waiting = null
-          become('writer')
+          if (await claim('any')) become('writer')
           return hold()
         })
         /* a wait this tab called off (it took the lock) is no loss */
@@ -131,8 +169,13 @@ export async function claimSeat(
         })
         .catch(lost)
     })
-    handle.seat = got ? 'writer' : 'follower'
-    if (!got) wait()
+    if (got && (await claim('any'))) handle.seat = 'writer'
+    else {
+      /* a claim that failed with the lock in hand gives the lock back */
+      startFollowing()
+      wait()
+      giveBack()
+    }
     handle.takeOver = async () => {
       if (handle.seat === 'writer') return
       waiting?.abort()
@@ -145,7 +188,16 @@ export async function claimSeat(
           })
           .catch(lost)
       })
-      become('writer')
+      if (await claim('any')) become('writer')
+    }
+    /* storage says another tab holds the seat, though this tab may not have
+       heard (a frozen page whose lock was taken, or a seat row cleared under
+       it): follow, give the lock back if it is still this tab's, and queue */
+    handle.moved = () => {
+      if (handle.seat !== 'writer') return
+      become('follower')
+      if (!waiting) wait()
+      giveBack()
     }
     handle.release = () => {
       waiting?.abort()
@@ -157,26 +209,25 @@ export async function claimSeat(
   }
 
   if (bc) {
-    const beatMs = env.beatMs ?? 1000
-    const silentMs = env.silentMs ?? 3500
     send('who')
-    await new Promise((r) => setTimeout(r, beatMs / 2))
-    handle.seat = heard ? 'follower' : 'writer'
-    const beat = setInterval(() => {
-      if (handle.seat === 'writer') send('here')
-      else if (Date.now() - heard > silentMs) become('writer')
-    }, beatMs)
+    await new Promise((r) => setTimeout(r, env.listenMs ?? 500))
+    const seen = store ? await store.read() : null
+    if (!heardWriter && (await claim(seen))) handle.seat = 'writer'
+    else startFollowing()
     handle.takeOver = async () => {
-      send('take')
+      if (handle.seat === 'writer') return
+      if (!(await claim('any'))) return
+      send('take', held)
       become('writer')
     }
+    handle.moved = () => become('follower')
     handle.release = () => {
-      clearInterval(beat)
-      if (handle.seat === 'writer') send('bye')
+      if (handle.seat === 'writer') send('bye', held)
       close()
     }
     return handle
   }
+  await claim('any')
   handle.seat = 'writer'
   return handle
 }

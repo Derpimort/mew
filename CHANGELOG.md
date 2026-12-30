@@ -166,9 +166,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   now" one tap away, and MEW offers it as soon as it opens.
 - MEW open in two tabs no longer undoes itself. Before, a tab left open put back what you deleted
   or moved in the other, its reminders rewrote settings you changed there, both placed meals, and
-  both synced your calendar. Now one tab writes and any other shows your week as it stands, with
-  a line that says so and one tap, "use MEW here", to write from that tab instead. Close or lose
-  the writing tab and the next one takes over.
+  both synced your calendar. Now one tab writes and any other shows your week as it stands, to
+  scroll and read, with a line that says so and one tap, "use MEW here", to write from that tab
+  instead. Close the writing tab and the next one takes over, and a tab that slept while another
+  took over writes nothing over it.
 
 ### Use your ChatGPT plan
 

@@ -1,13 +1,19 @@
-/* One writer per profile (task 77) in a real browser: two pages of ONE
-   context share IndexedDB, the Web Lock and the BroadcastChannel, as two tabs
-   of one profile do.
-   - the first page writes; the second opens as a follower: one line says MEW
-     is open in another tab, its chip "use MEW here" is the one thing the
-     keyboard reaches, and the week behind it takes no tap or key (inert);
+/* One writer per profile (task 77) in a real browser: pages of ONE context
+   share IndexedDB, the Web Lock and the BroadcastChannel, as tabs of one
+   profile do.
+   - the first page writes; the second opens as a follower: one line, in its
+     own band above the pages (it covers nothing they show at 900, 1280 and
+     1440 px), with the chip "use MEW here" on the chat's tinted fill;
+   - the follower reads: its chat scrolls, and no typed key or Ctrl+K reaches
+     anything; Tab from the top lands on the chip first;
    - the line and chip read in carbon and in white (WCAG contrast measured);
    - a change made in the writer reaches the follower;
    - Enter on the chip takes the profile over, and the old writer follows;
    - the writing page closing hands the profile to the follower.
+   Then the same where Web Locks are missing (hidden in a second context):
+   - three pages, the writer closes: exactly one other writes, never two;
+   - a writer frozen while the owner takes the profile elsewhere wakes and
+     writes nothing over the other page's change.
    Writes shots/latest/one-writer-*.png (no canon).
    Usage: node scripts/shoot-one-writer.mjs [baseUrl]  (default http://localhost:5199) */
 
@@ -57,16 +63,39 @@ const contrast = (p) =>
       return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)
     }
     const line = document.querySelector('.follower-line')
-    return { text: ratio(line.querySelector('span')), chip: ratio(line.querySelector('button')) }
+    const chip = line.querySelector('button')
+    /* the chip's fill as painted: its tint over the band */
+    const [r, g, b, a = 1] = rgba(getComputedStyle(chip).backgroundColor)
+    const under = behind(line)
+    const fill = [r, g, b].map((v, i) => a * v + (1 - a) * under[i])
+    const [f, u] = [lum(fill), lum(under)]
+    return {
+      text: ratio(line.querySelector('span')),
+      chip: ratio(chip),
+      fill: (Math.max(f, u) + 0.05) / (Math.min(f, u) + 0.05),
+    }
   })
-/** the composer exists in the follower but no key or tap reaches it */
-const composerLocked = (p) =>
+/** typed keys reach the composer? (null when there is none) */
+const composerLocked = async (p) => {
+  const box = p.locator('.prompt-row textarea, .prompt-row input').first()
+  if (!(await box.count())) return null
+  await box.focus()
+  await p.keyboard.type('zq')
+  const took = (await box.inputValue()).includes('zq')
+  if (took) await box.fill('')
+  return !took
+}
+/** nothing the pages show sits under the line's band */
+const coversNothing = (p) =>
   p.evaluate(() => {
-    const box = document.querySelector('.prompt-row input, .prompt-row textarea')
-    if (!box) return null
-    box.focus()
-    return box.closest('[inert]') !== null && document.activeElement !== box
+    const band = document.querySelector('.follower-line').getBoundingClientRect()
+    const under = ['.brand', '.seg2', '.right-col', '.left-stage'].filter((sel) => {
+      const el = document.querySelector(sel)
+      return el && el.getBoundingClientRect().top < band.bottom - 0.5
+    })
+    return { height: Math.round(band.height), under }
   })
+const writers = (pages) => Promise.all(pages.map(async (p) => !(await shows(p))))
 
 /* 1 · the first page opens the profile and writes */
 watch(a, 'a')
@@ -85,18 +114,52 @@ check(
   (await b.locator(`${LINE} button`, { hasText: 'use MEW here' }).count()) === 1,
   'one chip: "use MEW here"'
 )
-check((await composerLocked(b)) === true, 'the week behind it takes no key (inert)')
+check((await composerLocked(b)) === true, 'the composer takes no typed key')
+await b.keyboard.press('Control+k')
+check((await b.getByRole('dialog').count()) === 0, 'Ctrl+K opens nothing in a follower')
 const carbon = await contrast(b)
-console.log(`carbon contrast: text ${carbon.text.toFixed(1)}, chip ${carbon.chip.toFixed(1)}`)
+console.log(
+  `carbon contrast: text ${carbon.text.toFixed(1)}, chip ${carbon.chip.toFixed(1)}, chip fill on the band ${carbon.fill.toFixed(2)}`
+)
 check(carbon.text >= 4.5 && carbon.chip >= 4.5, 'carbon: line and chip read at 4.5:1 or more')
+check(carbon.fill >= 1.15, 'carbon: the chip has a tinted fill')
 await shot(b, `${out}/one-writer-1-follower-carbon.png`)
+
+/* 2b · the line covers nothing at 900, 1280 and 1440 wide */
+for (const width of [900, 1280, 1440]) {
+  await b.setViewportSize({ width, height: 800 })
+  const c = await until(async () => {
+    const r = await coversNothing(b)
+    return r.under.length === 0 ? r : null
+  }, 3000)
+  const r = c ?? (await coversNothing(b))
+  console.log(`${width} px: band ${r.height} px, under it: ${r.under.join(', ') || 'nothing'}`)
+  check(r.under.length === 0 && r.height < 44, `${width} px: one line, covering nothing`)
+  await shot(b, `${out}/one-writer-1b-follower-${width}.png`)
+}
+/* 2c · the follower's chat scrolls: a short window gives it room */
+await b.setViewportSize({ width: 1280, height: 520 })
+const scroll = b.locator('.session-scroll')
+const room = await scroll.evaluate((el) => el.scrollHeight - el.clientHeight)
+const top0 = await scroll.evaluate((el) => el.scrollTop)
+await scroll.hover()
+await b.mouse.wheel(0, -1500)
+const top1 = await until(async () => {
+  const t = await scroll.evaluate((el) => el.scrollTop)
+  return t < top0 ? t + 1 : null
+}, 3000)
+console.log(`follower chat: room ${room} px, scrollTop ${top0} -> ${top1 ? top1 - 1 : top0}`)
+check(room > 0 && top1 !== null, 'the follower scrolls its chat')
+await b.setViewportSize({ width: 1280, height: 840 })
 
 /* 3 · the writer's change reaches the follower: the writer turns white */
 await a.evaluate(() => window.__mewConfigure?.({ themeMode: 'white' }))
 check(!!(await until(() => light(b), 5000)), "the follower shows the writer's change (white)")
 const white = await contrast(b)
 console.log(`white contrast: text ${white.text.toFixed(1)}, chip ${white.chip.toFixed(1)}`)
+console.log(`white chip fill on the band ${white.fill.toFixed(2)}`)
 check(white.text >= 4.5 && white.chip >= 4.5, 'white: line and chip read at 4.5:1 or more')
+check(white.fill >= 1.1, 'white: the chip has a tinted fill')
 await shot(b, `${out}/one-writer-2-follower-white.png`)
 
 /* 4 · keyboard: Tab from the top lands on the chip, Enter takes over */
@@ -127,5 +190,68 @@ check(
   'the writer closed: the follower writes'
 )
 check((await composerLocked(a)) === false, 'and takes keys again')
+await a.close()
+
+/* 7 · where Web Locks are missing (a plain-http page): a context without
+   them; its pages say who is open on a BroadcastChannel, and the seat row
+   in storage decides */
+const fb = await browser.newContext({ viewport: { width: 1280, height: 840 } })
+await fb.addInitScript(() =>
+  Object.defineProperty(Navigator.prototype, 'locks', { get: () => undefined })
+)
+const [x, y, z] = [await fb.newPage(), await fb.newPage(), await fb.newPage()]
+for (const [p, who] of [
+  [x, 'x'],
+  [y, 'y'],
+  [z, 'z'],
+]) {
+  watch(p, who)
+  await boot(p, base)
+  await until(() => p.locator('.nx-stage').isVisible(), 5000)
+}
+check(
+  !!(await until(async () => (await writers([x, y, z])).join() === 'true,false,false', 5000)),
+  'no Web Locks: the first page writes, two follow'
+)
+check(await x.evaluate(() => navigator.locks === undefined), 'no Web Locks in this context')
+/* the writer closes: sample who writes every 25 ms for 2 s */
+await x.close({ runBeforeUnload: true })
+let most = 0
+let last = []
+for (let t = 0; t < 80; t++) {
+  last = await writers([y, z])
+  most = Math.max(most, last.filter(Boolean).length)
+  await new Promise((r) => setTimeout(r, 25))
+}
+console.log(`after the goodbye: at most ${most} writer(s) at once, ending with ${last}`)
+check(
+  most === 1 && last.filter(Boolean).length === 1,
+  'the goodbye: exactly one page writes, never two'
+)
+
+/* 8 · the writer's page freezes; the owner takes the profile in the other */
+const [w, f] = last[0] ? [y, z] : [z, y]
+const cdp = await fb.newCDPSession(w)
+await cdp.send('Page.setWebLifecycleState', { state: 'frozen' })
+await f.getByRole('button', { name: 'use MEW here' }).click()
+check(
+  !!(await until(async () => !(await shows(f)), 5000)),
+  'frozen writer: the other page takes it'
+)
+await f.evaluate(() => window.__mewConfigure?.({ themeMode: 'white' }))
+await new Promise((r) => setTimeout(r, 300))
+/* it wakes, and writes before it hears: the change is refused */
+await cdp.send('Page.setWebLifecycleState', { state: 'active' })
+await w.evaluate(() => window.__mewConfigure?.({ themeMode: 'carbon' }))
+check(!!(await until(() => shows(w), 5000)), 'the woken page follows')
+await new Promise((r) => setTimeout(r, 900))
+const lostLine = ((await w.locator(LINE).textContent()) ?? '').trim()
+console.log('woken page line:', lostLine)
+check(
+  (await light(f)) && !!(await until(() => light(w), 5000)),
+  "the other page's change stands, and the woken page shows it"
+)
+await shot(w, `${out}/one-writer-5-woken-writer-follows.png`)
+await fb.close()
 
 await finish(browser, pageErrors, `✓ one writer per profile verified → ${out}`)

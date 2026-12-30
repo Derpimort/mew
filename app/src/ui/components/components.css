@@ -3055,23 +3055,24 @@
   --mem-muted: color-mix(in srgb, var(--muted) 75%, var(--ink));
 }
 
-/* one writer per profile (task 77): a following tab's line, over the week it
-   shows; tokens only, so carbon and white both read it */
+/* one writer per profile (task 77): a following tab's line, in its own band
+   above the pages (App), so it covers nothing they show at any width; tokens
+   only, so carbon and white both read it. Its chip takes the tinted fill of
+   the chat's own send chip, so it reads as the one thing to tap here. */
 .follower-line {
-  position: fixed;
-  top: 10px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 200;
+  flex: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  max-width: calc(100vw - 24px);
-  padding: 6px 6px 6px 14px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
+  justify-content: center;
+  gap: 6px 12px;
+  padding: 6px 16px;
+  border-bottom: 1px solid var(--line2);
   background: var(--panel);
   color: var(--ink);
   font-size: 13px;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+  text-align: center;
+}
+.stl .follower-line .btn-chip {
+  background: var(--ice-soft);
 }

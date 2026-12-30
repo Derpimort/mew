@@ -1,7 +1,13 @@
 /* StoragePort + Dexie implementation. Local-first: everything lives in
    IndexedDB on this device. The Tauri vehicle swaps this file for SQLite. */
 
-import Dexie, { type DexieOptions, type EntityTable, type Table } from 'dexie'
+import Dexie, {
+  type DBCore,
+  type DBCoreMutateRequest,
+  type DexieOptions,
+  type EntityTable,
+  type Table,
+} from 'dexie'
 import type { Block, Capture, ChatMessage, MemoryEvent, Settings } from '../domain/types'
 import type { SyncEntry } from './calendar/types'
 import type { BaseRow, BrainSyncStore, ChatDigest, DirtyRow } from './brain/syncStore'
@@ -151,8 +157,124 @@ function corruptTables(errors: ValidationError[]): Set<ValidationError['table']>
   return fatal
 }
 
+/* ── the writer seat (task 77): one writing tab per profile ──────────────
+
+   The seat is a row in kv, `{ n, tab }`: a number every claim moves on, and
+   the tab that holds it (the pair, so a copy whose row was cleared and
+   claimed again never matches a seat held from before). A claim is a
+   compare-and-swap of that row in one transaction, so of two tabs claiming
+   at once exactly one wins.
+
+   Every write checks the seat inside its own transaction: every read-write
+   transaction takes kv into its scope, and each write reads the row on that
+   same transaction before it goes down (IndexedDB runs read-write
+   transactions that share a store one after another, across connections).
+   A tab whose seat has moved writes nothing, on any connection to this
+   database: the store's, the brain outbox's ledger, a load's heal. The
+   write is refused with SeatMoved, and the tab follows and reads again.
+
+   Exempt: the seat row itself (written only by a claim, which compares and
+   swaps on its own transaction). Not covered: `wipe()` deletes the whole
+   database (the dev helper __mewReset only). Until this tab claims or
+   follows (`seatGuard.on`), writes pass as before: tests and tools that open
+   the database without a seat. */
+
+export interface SeatRow {
+  n: number
+  tab: string
+}
+export const SEAT_KEY = 'writerSeat'
+/** this tab's seat, per page: `held` is null while it follows */
+const seatGuard: { on: boolean; held: SeatRow | null } = { on: false, held: null }
+
+/** A write refused because this tab does not hold the seat. */
+export class SeatMoved extends Error {
+  constructor() {
+    super('the writer seat is held by another tab')
+    this.name = 'SeatMoved'
+  }
+}
+export const isSeatMoved = (err: unknown): boolean =>
+  err instanceof Error && err.name === 'SeatMoved'
+
+const sameSeat = (a: SeatRow | null | undefined, b: SeatRow | null | undefined) =>
+  !!a && !!b && a.n === b.n && a.tab === b.tab
+
+/** the one write that never checks the seat: the claim's own */
+function seatRowOnly(table: string, req: DBCoreMutateRequest): boolean {
+  if (table !== 'kv') return false
+  if (req.type === 'put' || req.type === 'add')
+    return req.values.every((v) => (v as { key?: unknown } | null)?.key === SEAT_KEY)
+  if (req.type === 'delete') return req.keys.every((k) => k === SEAT_KEY)
+  return false
+}
+
+function seatCheck(down: DBCore): Partial<DBCore> {
+  return {
+    ...down,
+    transaction(stores, mode, options) {
+      const scope = mode === 'readwrite' && !stores.includes('kv') ? [...stores, 'kv'] : stores
+      return down.transaction(scope, mode, options)
+    },
+    table(name) {
+      const table = down.table(name)
+      return {
+        ...table,
+        async mutate(req) {
+          if (seatGuard.on && !seatRowOnly(name, req)) {
+            const held = seatGuard.held
+            const row = held
+              ? ((await down.table('kv').get({ trans: req.trans, key: SEAT_KEY })) as
+                  { value?: SeatRow } | undefined)
+              : undefined
+            if (!held || !sameSeat(row?.value, held)) throw new SeatMoved()
+          }
+          return table.mutate(req)
+        },
+      }
+    },
+  }
+}
+
+/** The seat's side of storage, for the writer seat (state/writer.ts). */
+export interface SeatStore {
+  /** the seat as storage holds it */
+  read(): Promise<SeatRow | null>
+  /** In one transaction: when storage holds `expected` (or whatever it
+      holds, for 'any', the claim of a tab that has the Web Lock or the
+      owner's "use MEW here"), this tab takes the next seat and holds it;
+      null when another tab took it first. */
+  claim(expected: SeatRow | null | 'any', tab: string): Promise<SeatRow | null>
+  /** this tab holds no seat: every write it makes is refused */
+  drop(): void
+}
+
+export function createSeatStore(): SeatStore {
+  const db = new MewDb()
+  const read = async () => ((await db.kv.get(SEAT_KEY))?.value as SeatRow | undefined) ?? null
+  return {
+    read,
+    async claim(expected, tab) {
+      const won = await db.transaction('rw', db.kv, async () => {
+        const now = await read()
+        if (expected !== 'any' && !(now === null ? expected === null : sameSeat(now, expected)))
+          return null
+        const next: SeatRow = { n: (now?.n ?? 0) + 1, tab }
+        await db.kv.put({ key: SEAT_KEY, value: next })
+        return next
+      })
+      if (won) Object.assign(seatGuard, { on: true, held: won })
+      return won
+    },
+    drop() {
+      Object.assign(seatGuard, { on: true, held: null })
+    },
+  }
+}
+
 /** The one IndexedDB schema. Exported for the brain outbox's ledger
-    (adapters/brain/syncStore.ts), which opens its own connection to it. */
+    (adapters/brain/syncStore.ts), which opens its own connection to it.
+    Every connection checks the writer seat on each write (seatCheck). */
 export class MewDb extends Dexie {
   blocks!: EntityTable<Block, 'id'>
   captures!: EntityTable<Capture, 'id'>
@@ -193,7 +315,14 @@ export class MewDb extends Dexie {
       brainDirty: '[brainKey+slug], brainKey',
       brainBase: '[brainKey+slug], brainKey',
     })
+    this.use({ stack: 'dbcore', name: 'writerSeat', create: seatCheck })
   }
+}
+
+/** a write a follower's read makes (a heal, the trail): refused, it is the
+    writer's to make */
+const unlessSeatMoved = (err: unknown) => {
+  if (!isSeatMoved(err)) throw err
 }
 
 export function createDexieStorage(): StoragePort & BrainSyncStore {
@@ -216,7 +345,8 @@ export function createDexieStorage(): StoragePort & BrainSyncStore {
         details,
       })
     } catch (err) {
-      console.warn('[mew/storage] could not write audit entry', err)
+      /* a follower's read leaves the trail to the writer (task 77) */
+      if (!isSeatMoved(err)) console.warn('[mew/storage] could not write audit entry', err)
     }
   }
 
@@ -226,7 +356,7 @@ export function createDexieStorage(): StoragePort & BrainSyncStore {
          Note it once per load so the trail shows which schema served the data. */
       const seen = (await db.kv.get('schemaVersion'))?.value
       if (seen !== SCHEMA_VERSION) {
-        await db.kv.put({ key: 'schemaVersion', value: SCHEMA_VERSION })
+        await db.kv.put({ key: 'schemaVersion', value: SCHEMA_VERSION }).catch(unlessSeatMoved)
         await audit(
           'migrate',
           `schema now at v${SCHEMA_VERSION}${typeof seen === 'number' ? ` (was v${seen})` : ' (first run on this version)'}`
@@ -276,8 +406,13 @@ export function createDexieStorage(): StoragePort & BrainSyncStore {
            remaining state. The corrupt table comes back empty, not undefined. */
         const fatal = corruptTables(errors)
         for (const table of fatal) {
-          await db[table].clear()
           state[table] = []
+          /* a tab that follows clears nothing: the writer's own load heals */
+          const cleared = await db[table].clear().then(
+            () => true,
+            (err: unknown) => (unlessSeatMoved(err), false)
+          )
+          if (!cleared) continue
           await audit('fallback', `cleared corrupted \`${table}\` table; other tables left intact`)
           console.warn(
             `[mew/storage] cleared corrupted \`${table}\` table to recover; other tables kept`

@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useRef } from 'react'
 import { useMew } from './state/store'
 import { MainPage } from './ui/pages/MainPage'
 import { ErrorBoundary } from './ui/components/ErrorBoundary'
-import { FollowerLine } from './ui/components/FollowerLine'
+import { FollowerLine, FollowerPages } from './ui/components/FollowerLine'
 import Preloader from './ui/react-bits/preloader'
 
 /* Settings is a first-paint-optional route (#340): the app always lands on the
@@ -85,8 +85,17 @@ export default function App() {
      wipes away — the app lives inside it as children (kept invisible until
      the wipe), so layout is already settled when the curtain moves */
   return (
-    <div className={rootClass} data-pet={pet} data-uifont={uiFont} style={{ height: '100%' }}>
+    <div
+      className={rootClass}
+      data-pet={pet}
+      data-uifont={uiFont}
+      style={{ height: '100%', display: 'flex', flexDirection: 'column' }}
+    >
+      {/* a following tab's line takes its own band above the pages, so it
+          covers nothing they show (task 77) */}
+      {hydrated && following && <FollowerLine />}
       <Preloader
+        className="min-h-0 flex-1"
         loading={!hydrated}
         variant="slide"
         position="fixed"
@@ -103,11 +112,10 @@ export default function App() {
             <div className="sys-wash" />
             {/* outermost last-resort catch: a render error nothing else caught
                 still lands on a calm fallback, never a white screen */}
-            {following && <FollowerLine />}
             <ErrorBoundary variant="full" label="mew">
               {/* a following tab shows the week and leaves it to the tab
-                  that writes it: nothing here takes a tap or a key */}
-              <div inert={following} style={{ display: 'contents' }}>
+                  that writes it: its pages scroll, and take no tap or key */}
+              <FollowerPages following={following}>
                 {page === 'week' ? (
                   <MainPage />
                 ) : page === 'inbox' ? (
@@ -123,7 +131,7 @@ export default function App() {
                     </Suspense>
                   </ErrorBoundary>
                 )}
-              </div>
+              </FollowerPages>
             </ErrorBoundary>
           </>
         )}

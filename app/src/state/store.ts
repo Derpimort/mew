@@ -117,7 +117,7 @@ import {
 import type { NudgeInstance } from '../domain/nudges/library'
 import { coalesceNudges } from '../domain/nudges/queue'
 import { NEW_CALENDAR_DEFAULTS } from '../domain/project'
-import { createDexieStorage, type StoragePort } from '../adapters/storage'
+import { createDexieStorage, createSeatStore, type StoragePort } from '../adapters/storage'
 import {
   brainRecordsOn,
   brainRecordsStatus,
@@ -316,7 +316,7 @@ import { icsToRemoteEvents } from '../adapters/calendar/ics'
 import type { RemoteCalendar } from '../adapters/calendar/types'
 import { ReauthRequiredError } from '../adapters/calendar/types'
 import { seed } from './seed'
-import { claimSeat, type WriterSeat } from './writer'
+import { claimSeat, seatEnv, type WriterSeat } from './writer'
 import { isSeedRow } from '../domain/seedRow'
 import { printWeek, untouchedSeed } from './seedPrint'
 
@@ -330,6 +330,24 @@ let seat: WriterSeat | null = null
     acts on the week it read as a follower (its pages stay a follower's, the
     tick runs no pass, the brain outbox waits), since that read replaces it */
 let relaunching = false
+/** The write doors: shut from the moment this tab takes the seat until its
+    launch read lands (the claim, then the read, then the doors), so a write
+    a follower's timer or listener queued never lands with the new seat. */
+let doorsOpen = true
+/** what the tab that takes the seat says once (receipts from the other tab
+    offer "undo that", which reaches only what was done in this one) */
+const SEAT_HERE_LINE =
+  'This tab writes your week now. "undo that" reaches the changes made in this tab.'
+/** storage refused a write: another tab holds the seat (adapters/storage) */
+const seatMovedError = (err: unknown) => err instanceof Error && err.name === 'SeatMoved'
+/** A write found the seat moved, before this tab heard: it follows and reads
+    storage again, and its page says once that what it just saved did not
+    reach the week. The write itself resolves: a moved seat is an outcome. */
+function seatMovedUnder(): void {
+  if (following) return
+  seat?.moved()
+  useMew.setState({ seatLostWrite: true })
+}
 const WRITES = [
   'putBlocks',
   'deleteBlocks',
@@ -359,8 +377,14 @@ function writerOnly<T extends object>(port: T): T {
     const write = out[key]
     if (typeof write !== 'function') continue
     out[key] = async (...args: unknown[]) => {
-      if (following) return
-      await (write as (...a: unknown[]) => Promise<unknown>).apply(port, args)
+      if (following || !doorsOpen) return
+      try {
+        await (write as (...a: unknown[]) => Promise<unknown>).apply(port, args)
+      } catch (err) {
+        if (!seatMovedError(err)) throw err
+        seatMovedUnder()
+        return
+      }
       seat?.changed()
     }
   }
@@ -829,6 +853,9 @@ export interface MewState {
   hydrated: boolean
   /** Task 77: whether this tab writes the profile or follows another */
   writerSeat: 'writer' | 'follower'
+  /** Task 77: this tab lost the seat with a write of its own refused, so what
+      it just saved is not in the week (until it writes again) */
+  seatLostWrite: boolean
   blocks: Block[]
   captures: Capture[]
   /** The hydrated chat window (#250 phase 2): boot loads only the newest
@@ -2111,8 +2138,10 @@ export const useMew = create<MewState>((set, get) => {
     if (reread) clearTimeout(reread)
     reread = null
     preMutationSnapshot = null
-    /* the pages open to the owner, and the brain outbox boots, on what the
-       launch read found (also in a tab that wrote before and followed since) */
+    /* the claim is in; the doors open when the launch read lands (hydrate),
+       and the pages open to the owner and the brain outbox boots on what it
+       found (also in a tab that wrote before and followed since) */
+    doorsOpen = false
     relaunching = true
     const turn = seatTurn
     return (leading = get()
@@ -2120,8 +2149,11 @@ export const useMew = create<MewState>((set, get) => {
       .finally(() => {
         if (turn !== seatTurn) return // the seat moved on while it read
         relaunching = false
-        set({ writerSeat: 'writer' })
+        set({ writerSeat: 'writer', seatLostWrite: false })
         records.observe()
+        /* receipts written in the other tab offer "undo that", which reaches
+           only what was done here: say so once */
+        if (get().chat.at(-1)?.body !== SEAT_HERE_LINE) post([mewMsg(SEAT_HERE_LINE)])
       }))
   }
 
@@ -2169,9 +2201,10 @@ export const useMew = create<MewState>((set, get) => {
      the plain way, and the next boot's safety net marks again any page that
      had already landed */
   const persistMemory = (evs: MewState['memory']) => {
-    if (following) return // the ledger is outside writerOnly
+    if (following || !doorsOpen) return // the ledger is outside writerOnly
     if (brainRecordsOn())
       records.save(evs).catch((err) => {
+        if (seatMovedError(err)) return seatMovedUnder()
         log.warn('brain-outbox/save', { note: 'saved on the device without a mark' }, err)
         storage.putMemory(evs).catch(() => {})
       })
@@ -2182,9 +2215,10 @@ export const useMew = create<MewState>((set, get) => {
      a drift mark, a stated preference) — the only path that retracts a logged
      event (memory is otherwise append-only). */
   const persistDeleteMemory = (ids: string[]) => {
-    if (!ids.length || following) return
+    if (!ids.length || following || !doorsOpen) return
     if (brainRecordsOn())
       records.remove(ids).catch((err) => {
+        if (seatMovedError(err)) return seatMovedUnder()
         log.warn('brain-outbox/remove', { note: 'removed on the device without a mark' }, err)
         storage.deleteMemory(ids).catch(() => {})
       })
@@ -8417,6 +8451,7 @@ export const useMew = create<MewState>((set, get) => {
   return {
     hydrated: false,
     writerSeat: 'writer',
+    seatLostWrite: false,
     blocks: [],
     captures: [],
     chat: [],
@@ -8466,17 +8501,22 @@ export const useMew = create<MewState>((set, get) => {
     async startProfile() {
       try {
         /* the lock's name is tied to the profile's storage (MewDb 'mew') */
-        seat = await claimSeat('mew-writer:mew', {
-          writer: () => void lead(),
-          follower: () => void follow(),
-          stale: () => {
-            if (reread) clearTimeout(reread)
-            reread = setTimeout(() => {
-              reread = null
-              if (following) void readStored()
-            }, 400)
+        seat = await claimSeat(
+          'mew-writer:mew',
+          {
+            writer: () => void lead(),
+            follower: () => void follow(),
+            stale: () => {
+              if (reread) clearTimeout(reread)
+              reread = setTimeout(() => {
+                reread = null
+                if (following) void readStored()
+              }, 400)
+            },
           },
-        })
+          /* the seat row in the profile's storage decides who writes */
+          { ...seatEnv(), store: createSeatStore() }
+        )
       } catch (err) {
         log.warn('writer/claim', { note: 'this tab writes, as before' }, err)
       }
@@ -8513,6 +8553,7 @@ export const useMew = create<MewState>((set, get) => {
           seedPrint: printWeek(s.blocks),
           ...(isTauri() ? { backupHold: 'offer' as const, backupOffer: LATEST_FILE } : {}),
         }
+        doorsOpen = true // the launch read landed (task 77)
         set({
           blocks: s.blocks,
           memory: s.memory,
@@ -8611,6 +8652,7 @@ export const useMew = create<MewState>((set, get) => {
         /* a `running` tool card in storage means the app closed mid-tool —
            replay it honestly as `interrupted`, never as a live shimmer (#282) */
         const cards = interruptStoredToolCards(loaded.chat)
+        doorsOpen = true // the launch read landed (task 77)
         set({
           blocks: swept.blocks,
           captures: loaded.captures,
@@ -8784,7 +8826,9 @@ export const useMew = create<MewState>((set, get) => {
     },
 
     interruption() {
-      if (following) return
+      /* a follower, or a tab whose launch read is still out, logs nothing on
+         the week it shows (task 77) */
+      if (following || relaunching) return
       const s = get()
       const now = new Date(s.nowMs)
       const live = liveNow(s.blocks, dayKey(now), minOfDay(now))

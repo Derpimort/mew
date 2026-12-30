@@ -1,20 +1,46 @@
 /* The writer seat (task 77) where Web Locks are missing: a BroadcastChannel
-   heartbeat keeps one writer per profile with the same behaviour as the
-   lock. Real channels (two seats in one thread, as two tabs of one origin),
-   short timings. */
+   says who is open and when to claim, and the seat row in storage decides
+   (here an in-memory row the tabs share, with the same compare-and-swap).
+   A tab never makes itself the writer because the writer went quiet. Real
+   channels (two seats in one thread, as two tabs of one origin). */
 
 import { afterEach, describe, expect, it } from 'vitest'
+import type { SeatRow, SeatStore } from '../../adapters/storage'
 import { claimSeat, type Seat, type WriterSeat } from '../writer'
 
-const timing = { beatMs: 40, silentMs: 140 }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const LISTEN = 30
 let open: WriterSeat[] = []
 let name = ''
 let n = 0
+/** the seat row the tabs of this test share */
+let row: SeatRow | null = null
 
-/** a tab's seat on the heartbeat, and what it was told */
+/** a tab's side of the shared seat row: a claim is a compare-and-swap, and
+    `held` is what this tab's writes would be checked against */
+const seats = (): SeatStore & { held: SeatRow | null | undefined } => ({
+  held: undefined,
+  read: async () => row,
+  async claim(expected, tab) {
+    await sleep(1)
+    const same =
+      expected === 'any' ||
+      (expected === null
+        ? row === null
+        : row !== null && row.n === expected.n && row.tab === expected.tab)
+    if (!same) return null
+    row = { n: (row?.n ?? 0) + 1, tab }
+    return (this.held = row)
+  },
+  drop() {
+    this.held = null
+  },
+})
+
+/** a tab's seat on the channel, and what it was told */
 async function tab() {
   const heard: string[] = []
+  const store = seats()
   const seat = await claimSeat(
     name,
     {
@@ -22,10 +48,10 @@ async function tab() {
       follower: () => heard.push('follower'),
       stale: () => heard.push('stale'),
     },
-    { channel: (c) => new BroadcastChannel(c), ...timing }
+    { channel: (c) => new BroadcastChannel(c), store, listenMs: LISTEN }
   )
   open.push(seat)
-  return { seat, heard }
+  return { seat, heard, store }
 }
 async function until(seat: WriterSeat, want: Seat) {
   for (let i = 0; i < 100 && seat.seat !== want; i++) await sleep(10)
@@ -35,9 +61,10 @@ async function until(seat: WriterSeat, want: Seat) {
 afterEach(() => {
   for (const s of open) s.release()
   open = []
+  row = null
 })
 
-describe('the writer seat without Web Locks (BroadcastChannel heartbeat)', () => {
+describe('the writer seat without Web Locks (BroadcastChannel and the seat row)', () => {
   it('the first tab writes, the second follows, and "use MEW here" swaps them', async () => {
     name = `seat-test-${n++}`
     const a = await tab()
@@ -48,6 +75,9 @@ describe('the writer seat without Web Locks (BroadcastChannel heartbeat)', () =>
     expect(b.seat.seat).toBe('writer')
     await until(a.seat, 'follower')
     expect(a.heard).toEqual(['follower'])
+    expect(row?.n).toBe(2)
+    /* A's writes are checked against no seat at all from here */
+    expect(a.store.held).toBeNull()
     /* the new writer's change reaches the follower */
     b.seat.changed()
     await sleep(20)
@@ -63,17 +93,61 @@ describe('the writer seat without Web Locks (BroadcastChannel heartbeat)', () =>
     expect(b.heard).toEqual(['writer'])
   })
 
-  it('a writer that goes silent (a crash) hands the profile on after the silence', async () => {
+  it('a writer that goes quiet keeps the seat: no follower takes it by itself', async () => {
     name = `seat-test-${n++}`
     const a = await tab()
     const b = await tab()
-    expect(b.seat.seat).toBe('follower')
-    /* the page dies: its heartbeat stops with no goodbye */
+    /* the page freezes or dies: it says nothing more, not even goodbye */
     a.seat.seat = 'follower' // so its release sends none
     a.seat.release()
-    await sleep(timing.silentMs / 2)
-    expect(b.seat.seat).toBe('follower') // a short silence is not a crash
-    await until(b.seat, 'writer')
+    await sleep(LISTEN * 10)
+    expect(b.seat.seat).toBe('follower')
+    expect(b.heard).toEqual([])
+    /* the owner taps "use MEW here" */
+    await b.seat.takeOver()
+    expect(b.seat.seat).toBe('writer')
+    expect(row?.n).toBe(2)
+  })
+
+  it("two followers hear one writer's goodbye: exactly one of them writes (F2)", async () => {
+    name = `seat-test-${n++}`
+    const a = await tab()
+    const b = await tab()
+    const c = await tab()
+    expect([a.seat.seat, b.seat.seat, c.seat.seat]).toEqual(['writer', 'follower', 'follower'])
+    /* a tab that follows from the start holds no seat either */
+    expect([b.store.held, c.store.held]).toEqual([null, null])
+    a.seat.release()
+    await sleep(LISTEN * 3)
+    expect([b.seat.seat, c.seat.seat].sort()).toEqual(['follower', 'writer'])
+    /* and neither was ever a writer that then stepped down */
+    expect([...b.heard, ...c.heard]).toEqual(['writer'])
+    expect(row?.n).toBe(2)
+  })
+
+  it('two tabs that open at once with no writer: exactly one of them writes', async () => {
+    name = `seat-test-${n++}`
+    const [a, b] = await Promise.all([tab(), tab()])
+    expect([a.seat.seat, b.seat.seat].sort()).toEqual(['follower', 'writer'])
+    expect(row?.n).toBe(1)
+  })
+
+  it('a tab that opens after a writer died with its seat claims from that seat', async () => {
+    name = `seat-test-${n++}`
+    row = { n: 4, tab: 'gone' }
+    const a = await tab()
+    expect(a.seat.seat).toBe('writer')
+    expect(row).toMatchObject({ n: 5 })
+  })
+
+  it('a writer told its write was refused follows, and says so', async () => {
+    name = `seat-test-${n++}`
+    const a = await tab()
+    expect(a.store.held).toEqual(row)
+    a.seat.moved()
+    expect(a.seat.seat).toBe('follower')
+    expect(a.heard).toEqual(['follower'])
+    expect(a.store.held).toBeNull()
   })
 })
 

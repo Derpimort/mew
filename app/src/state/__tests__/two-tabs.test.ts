@@ -13,6 +13,7 @@
    the lock as a browser does for a page that died. */
 
 import 'fake-indexeddb/auto'
+import Dexie from 'dexie'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BrainPage, BrainRecordPage } from '../../adapters/brain/types'
 import { META_SLUG, RECORD_V } from '../../adapters/brain/records'
@@ -48,63 +49,68 @@ const br = vi.hoisted(() => ({
   },
 }))
 
-/* the real Dexie storage, whose next read can be held */
-vi.mock('../../adapters/storage', async (real) => {
-  const mod = await real<typeof import('../../adapters/storage')>()
-  return {
-    ...mod,
-    createDexieStorage: () => {
-      const tab = br.tab
-      const port = mod.createDexieStorage()
-      return {
-        ...port,
-        load: async () => {
-          const held = slow.tab === null || slow.tab === tab ? slow.next : null
-          if (held) slow.next = slow.tab = null
-          const loaded = await port.load()
-          if (held) await held
-          return loaded
-        },
-      }
-    },
-  }
-})
-/* the outbox's own ledger (its own connection to the same database), with
-   each write counted */
-vi.mock('../../adapters/brain/syncStore', async (real) => {
-  const mod = await real<typeof import('../../adapters/brain/syncStore')>()
-  const writes = [
-    'putRemoteLogs',
-    'putMemory',
-    'deleteMemory',
-    'foldMemory',
-    'mark',
-    'settle',
-    'retry',
-    'takeDeviceId',
-    'restored',
-    'adopt',
-    'reseed',
-    'setSyncState',
-  ] as const
-  return {
-    ...mod,
-    createDexieOutboxLedger: (): OutboxLedger => {
-      const ledger = mod.createDexieOutboxLedger()
-      const count = { writes: 0 }
-      br.ledgers.push(count)
-      const out: Record<string, unknown> = { ...ledger }
-      for (const key of writes) {
-        const write = ledger[key] as (...a: unknown[]) => Promise<void>
-        out[key] = (...a: unknown[]) => {
-          count.writes++
-          return write.apply(ledger, a)
+/* The real Dexie storage, whose next read can be held, and the outbox's own
+   ledger (its own connection to the same database) with each write counted.
+   Each tab has its own instances of both, as each page has: the writer seat a
+   page holds lives in its storage module. A hoisted vi.mock's module outlives
+   vi.resetModules, so every tab would share one; `ownStorage` registers them
+   again after each reset instead. */
+function ownStorage() {
+  vi.doMock('../../adapters/storage', async (real) => {
+    const mod = await real<typeof import('../../adapters/storage')>()
+    return {
+      ...mod,
+      createDexieStorage: () => {
+        const tab = br.tab
+        const port = mod.createDexieStorage()
+        return {
+          ...port,
+          load: async () => {
+            const held = slow.tab === null || slow.tab === tab ? slow.next : null
+            if (held) slow.next = slow.tab = null
+            const loaded = await port.load()
+            if (held) await held
+            return loaded
+          },
         }
-      }
-      return out as unknown as OutboxLedger
-    },
-  }
-})
+      },
+    }
+  })
+  vi.doMock('../../adapters/brain/syncStore', async (real) => {
+    const mod = await real<typeof import('../../adapters/brain/syncStore')>()
+    const writes = [
+      'putRemoteLogs',
+      'putMemory',
+      'deleteMemory',
+      'foldMemory',
+      'mark',
+      'settle',
+      'retry',
+      'takeDeviceId',
+      'restored',
+      'adopt',
+      'reseed',
+      'setSyncState',
+    ] as const
+    return {
+      ...mod,
+      createDexieOutboxLedger: (): OutboxLedger => {
+        const ledger = mod.createDexieOutboxLedger()
+        const count = { writes: 0 }
+        br.ledgers.push(count)
+        const out: Record<string, unknown> = { ...ledger }
+        for (const key of writes) {
+          const write = ledger[key] as (...a: unknown[]) => Promise<void>
+          out[key] = (...a: unknown[]) => {
+            count.writes++
+            return write.apply(ledger, a)
+          }
+        }
+        return out as unknown as OutboxLedger
+      },
+    }
+  })
+}
 vi.mock('../../adapters/desktop', () => desktopMock())
 vi.mock('../../adapters/notify', () => notifyMock())
 /* gbrain as the pinned server keeps pages: an identical put moves nothing,
@@ -266,7 +272,11 @@ type Store = (typeof import('../store'))['useMew']
 let locks: ReturnType<typeof fakeLocks>
 let tabs: Store[] = []
 
+/** the profile's storage itself, as no tab: a fresh module instance holds
+    no writer seat, so its writes pass as they did before any tab opened */
 async function storage() {
+  vi.resetModules()
+  ownStorage()
   const { createDexieStorage } = await import('../../adapters/storage')
   return createDexieStorage()
 }
@@ -289,6 +299,21 @@ async function profile(
   )
 }
 const stored = async () => (await storage()).load()
+/** the block rows as storage holds them, read past any seat or check */
+async function rawBlockIds(): Promise<string[]> {
+  const db = new Dexie('mew')
+  await db.open()
+  const ids = (await db.table('blocks').toArray()).map((b: { id: string }) => b.id)
+  db.close()
+  return ids
+}
+/** the seat row as another page reaches it */
+async function elsewhere() {
+  vi.resetModules()
+  ownStorage()
+  const { createSeatStore } = await import('../../adapters/storage')
+  return createSeatStore()
+}
 /* tabs are numbered across the file, so a tab left from an earlier test
    never counts as one of this test's */
 let opened = 0
@@ -296,6 +321,7 @@ const tabNo = new Map<Store, number>()
 /** a tab opens: its own module instance of the store, over the same storage */
 async function openTab(): Promise<Store> {
   vi.resetModules()
+  ownStorage()
   br.tab = ++opened
   const { useMew } = await import('../store')
   tabNo.set(useMew, br.tab)
@@ -469,6 +495,15 @@ describe('two-tabs: one writer per profile', () => {
     await b.getState().takeOverHere()
     expect(b.getState().writerSeat).toBe('writer')
     await until(() => a.getState().writerSeat === 'follower', 'the old writer follows')
+    /* the receipts A wrote offer "undo that", which B cannot keep: B says
+       once what its undo reaches, in the chat both tabs show */
+    const line =
+      /This tab writes your week now\. "undo that" reaches the changes made in this tab\./
+    expect(b.getState().chat.at(-1)?.body).toMatch(line)
+    /* (the clock here stands still, so A's read orders it among A's own
+       receipts of the same instant: in A it is somewhere, not last) */
+    await until(() => a.getState().chat.some((m) => line.test(m.body)), 'A shows the line')
+    expect((await stored()).chat.filter((m) => line.test(m.body))).toHaveLength(1)
     /* B writes; A reads what B wrote */
     b.getState().dragMove('gym', DAY, 19 * 60)
     await until(
@@ -553,6 +588,7 @@ describe('two-tabs: one writer per profile', () => {
     let answer = () => {}
     slow.next = new Promise<void>((r) => (answer = r))
     vi.resetModules()
+    ownStorage()
     const { useMew: b } = await import('../store')
     const opening = b.getState().startProfile()
     await until(() => b.getState().writerSeat === 'follower', 'B follows')
@@ -570,6 +606,210 @@ describe('two-tabs: one writer per profile', () => {
     b.getState().toggleComplete('review')
     await landed()
     expect((await stored()).blocks.map((x) => x.id)).not.toContain('gym')
+  })
+
+  it("a follower's read heals nothing: a corrupt row stays for the writer's own read", async () => {
+    await profile()
+    await openTab()
+    /* a row in storage goes bad (no day) while A writes */
+    const db = new Dexie('mew')
+    await db.open()
+    await db.table('blocks').put({ id: 'broken', title: 'no day' })
+    db.close()
+    /* B opens as a follower: its read shows the table empty, and clears nothing */
+    const b = await openTab()
+    expect(b.getState().writerSeat).toBe('follower')
+    await landed()
+    expect((await rawBlockIds()).sort()).toEqual(['broken', 'gym', 'report', 'review'])
+  })
+
+  it('a tab that takes the seat writes nothing it queued before its launch read lands', async () => {
+    await profile()
+    const a = await openTab()
+    const b = await openTab()
+    /* B claims the seat; its read of the week is slow to come back */
+    let answer = () => {}
+    slow.tab = tabNo.get(b)!
+    slow.next = new Promise<void>((r) => (answer = r))
+    const taking = b.getState().takeOverHere()
+    await until(() => a.getState().writerSeat === 'follower', 'A follows')
+    /* what B's old page does meanwhile (a tap, a drag, its clock) lands nowhere */
+    b.getState().toggleComplete('review')
+    b.getState().dragMove('gym', DAY, 20 * 60)
+    b.getState().tick()
+    await landed()
+    const before = (await stored()).blocks
+    expect(before.find((x) => x.id === 'review')?.status).toBe('open')
+    expect(before.find((x) => x.id === 'gym')?.startMin).toBe(18 * 60)
+    /* the read lands: B shows the week as storage holds it, and writes */
+    answer()
+    await taking
+    expect(b.getState().blocks.find((x) => x.id === 'review')?.status).toBe('open')
+    b.getState().toggleComplete('review')
+    await landed()
+    expect((await stored()).blocks.find((x) => x.id === 'review')?.status).toBe('done')
+  })
+
+  it('a write that meets a moved seat lands nowhere: the tab follows, reads again, and says so', async () => {
+    await profile()
+    const a = await openTab()
+    const b = await openTab()
+    /* another page takes the seat in storage, and A has not heard (a frozen
+       page whose lock was taken, a seat row cleared under it) */
+    await (await elsewhere()).claim('any', 'elsewhere')
+    a.getState().toggleComplete('review')
+    await landed()
+    expect((await stored()).blocks.find((x) => x.id === 'review')?.status).toBe('open')
+    await until(() => a.getState().writerSeat === 'follower', 'A follows')
+    expect(a.getState().seatLostWrite).toBe(true)
+    await until(
+      () => a.getState().blocks.find((x) => x.id === 'review')?.status === 'open',
+      'A shows the week as storage holds it'
+    )
+    /* A gave its lock back: B writes the profile now */
+    await until(() => b.getState().writerSeat === 'writer', 'B writes')
+    b.getState().removeBlock('gym')
+    await landed()
+    expect((await stored()).blocks.map((x) => x.id)).not.toContain('gym')
+    /* the owner takes the profile back in A: its line goes with the seat */
+    await a.getState().takeOverHere()
+    expect(a.getState().writerSeat).toBe('writer')
+    expect(a.getState().seatLostWrite).toBe(false)
+  })
+})
+
+/* ── where Web Locks are missing (a plain-http page, an older browser) ── */
+
+/** BroadcastChannel among this file's tabs, as a browser has it; a frozen
+    page hears nothing until it thaws, as a real one */
+function fakeChannels() {
+  const open = new Set<FakeChannel>()
+  const frozen = new Set<number>()
+  let held: { tab: number; deliver: () => void }[] = []
+  class FakeChannel {
+    onmessage: ((e: MessageEvent) => void) | null = null
+    /** the tab whose store opened it */
+    readonly tab = br.tab
+    readonly name: string
+    constructor(name: string) {
+      this.name = name
+      open.add(this)
+    }
+    postMessage(data: unknown) {
+      for (const to of open) {
+        if (to === this || to.name !== this.name) continue
+        const deliver = () => open.has(to) && to.onmessage?.({ data } as MessageEvent)
+        setTimeout(() => (frozen.has(to.tab) ? held.push({ tab: to.tab, deliver }) : deliver()))
+      }
+    }
+    close() {
+      open.delete(this)
+    }
+  }
+  return {
+    FakeChannel,
+    freeze: (tab: number) => frozen.add(tab),
+    thaw(tab: number) {
+      frozen.delete(tab)
+      const mine = held.filter((h) => h.tab === tab)
+      held = held.filter((h) => h.tab !== tab)
+      for (const h of mine) h.deliver()
+    },
+  }
+}
+
+describe('two-tabs: where Web Locks are missing, the seat row decides', () => {
+  let channels: ReturnType<typeof fakeChannels>
+  /** each tab's own window, for its pagehide */
+  const windows = new Map<Store, EventTarget>()
+  async function openFallbackTab(): Promise<Store> {
+    const win = new EventTarget()
+    vi.stubGlobal('window', win)
+    const tab = await openTab()
+    windows.set(tab, win)
+    return tab
+  }
+  /** the page closes: the browser fires its pagehide */
+  const close = (tab: Store) =>
+    windows.get(tab)!.dispatchEvent(Object.assign(new Event('pagehide'), { persisted: false }))
+
+  beforeEach(() => {
+    channels = fakeChannels()
+    vi.stubGlobal('navigator', { ...globalThis.navigator, locks: undefined })
+    vi.stubGlobal('BroadcastChannel', channels.FakeChannel)
+    windows.clear()
+  })
+
+  it("a writer that missed the hand-over writes nothing: the other tab's settings stand (F3)", async () => {
+    await profile({ briefMin: 8 * 60 + 30 })
+    const a = await openFallbackTab()
+    const b = await openFallbackTab()
+    expect([a.getState().writerSeat, b.getState().writerSeat]).toEqual(['writer', 'follower'])
+    /* A's page freezes; the owner taps "use MEW here" in B, which A does not hear */
+    channels.freeze(tabNo.get(a)!)
+    await b.getState().takeOverHere()
+    expect(b.getState().writerSeat).toBe('writer')
+    b.getState().updateSettings({ dismissedEvents: [`${CAL}:evt-b`] })
+    b.getState().toggleComplete('report')
+    await landed()
+    /* A wakes before the news reaches it: its clock fires the brief (which
+       burns its key in settings) and the owner's old page takes a tap */
+    vi.setSystemTime(at(9))
+    a.getState().tick()
+    a.getState().toggleComplete('review')
+    await landed()
+    const kept = await stored()
+    expect(kept.settings!.dismissedEvents).toEqual([`${CAL}:evt-b`])
+    expect(kept.blocks.find((x) => x.id === 'report')?.status).toBe('done')
+    expect(kept.blocks.find((x) => x.id === 'review')?.status).toBe('open')
+    expect(kept.chat.filter((m) => m.nudgeType === 'morning-brief')).toHaveLength(0)
+    /* A follows, reads the week again, and says its change is not in it */
+    await until(() => a.getState().writerSeat === 'follower', 'A follows')
+    expect(a.getState().seatLostWrite).toBe(true)
+    await until(
+      () => a.getState().blocks.find((x) => x.id === 'report')?.status === 'done',
+      "A shows B's week"
+    )
+    /* the hand-over reaches A at last, and changes nothing */
+    channels.thaw(tabNo.get(a)!)
+    await landed()
+    expect([a.getState().writerSeat, b.getState().writerSeat]).toEqual(['follower', 'writer'])
+  })
+
+  it("after the writer's goodbye, of two followers one writes, and the brief comes once (F2)", async () => {
+    await profile({ briefMin: 8 * 60 + 30 })
+    const a = await openFallbackTab()
+    const b = await openFallbackTab()
+    const c = await openFallbackTab()
+    expect([a, b, c].map((t) => t.getState().writerSeat)).toEqual([
+      'writer',
+      'follower',
+      'follower',
+    ])
+    /* the brief is due, and the writer closes before its tick */
+    vi.setSystemTime(at(9))
+    close(a)
+    await until(() => [b, c].some((t) => t.getState().writerSeat === 'writer'), 'a follower writes')
+    for (let i = 0; i < 3; i++) {
+      b.getState().tick()
+      c.getState().tick()
+      await landed()
+    }
+    expect([b, c].filter((t) => t.getState().writerSeat === 'writer')).toHaveLength(1)
+    const chat = (await stored()).chat
+    expect(chat.filter((m) => m.nudgeType === 'morning-brief')).toHaveLength(1)
+  })
+
+  it('a writer that goes quiet keeps the seat: the follower waits for "use MEW here"', async () => {
+    await profile()
+    const a = await openFallbackTab()
+    const b = await openFallbackTab()
+    channels.freeze(tabNo.get(a)!)
+    await new Promise((r) => setTimeout(r, 600)) // past one listen window (500 ms)
+    expect([a.getState().writerSeat, b.getState().writerSeat]).toEqual(['writer', 'follower'])
+    b.getState().removeBlock('gym')
+    await landed()
+    expect((await stored()).blocks.map((x) => x.id)).toContain('gym')
   })
 })
 

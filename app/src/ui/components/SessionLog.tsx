@@ -114,6 +114,7 @@ export function SessionLog() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        if (useMew.getState().writerSeat === 'follower') return // task 77
         e.preventDefault()
         inputRef.current?.focus()
       }
