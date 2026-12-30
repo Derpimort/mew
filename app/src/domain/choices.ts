@@ -7,9 +7,10 @@
 import { dayKey } from './time'
 import type { ChatChoice, ChatMessage } from './types'
 
-/** True once any option on the message was picked. */
+/** True once any option on the message was picked; a side chip's pick (the
+    day's start, an anchor's room on a proposal) leaves the others live. */
 export function choicePicked(msg: ChatMessage): boolean {
-  return (msg.choices ?? []).some((c) => c.picked)
+  return (msg.choices ?? []).some((c) => c.picked && !c.side)
 }
 
 /** Index of the newest user message, -1 when none. The one number a log needs

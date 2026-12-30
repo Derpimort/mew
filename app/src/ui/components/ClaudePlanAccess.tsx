@@ -9,6 +9,7 @@ import {
 import {
   CLAUDE_PLAN_MODELS,
   CLAUDE_PROBE_FIXES,
+  checkClaude,
   claudeProbeState,
   claudeSignedIn,
   isClaudePlanModel,
@@ -27,6 +28,9 @@ export interface ClaudePlanAccessCardProps {
   onCheck?: () => void
   /** A check is running: the chip waits for it. */
   checking?: boolean
+  /** The check did not answer: its line, shown instead of a fix (a probe
+      that did not run says nothing about the install). */
+  error?: string
 }
 
 /* The fix lines, as the card shows them: the same words chat uses (CLAUDE_PROBE_FIXES),
@@ -77,6 +81,7 @@ export function ClaudePlanAccessCard({
   onModel,
   onCheck,
   checking = false,
+  error = '',
 }: ClaudePlanAccessCardProps) {
   const state = checked ? claudeProbeState(desktop, probe) : null
   /* A restored backup can hold a model this list does not offer: show it as unchosen, so
@@ -95,7 +100,7 @@ export function ClaudePlanAccessCard({
       ) : state !== 'ready' ? (
         <>
           <p className="rs plan-fix" role="status">
-            {fixLine(state)}
+            {error || fixLine(state)}
           </p>
           {/* the web build has nothing to check; on the desktop, one chip checks again
               (MEW also checks when its window gets focus back) */}
@@ -144,6 +149,7 @@ export function ClaudePlanAccess() {
   const [checked, setChecked] = useState(() => !isTauri())
   const [checking, setChecking] = useState(false)
   const [probe, setProbe] = useState<AgentProbe | null>(null)
+  const [error, setError] = useState('')
   const alive = useRef(true)
   const inFlight = useRef(false)
 
@@ -151,11 +157,12 @@ export function ClaudePlanAccess() {
     if (!isTauri() || inFlight.current) return
     inFlight.current = true
     setChecking(true)
-    void claudeProbe()
+    void checkClaude(claudeProbe)
       .then((result) => {
-        if (alive.current) setProbe(result)
+        if (!alive.current) return
+        if ('probe' in result) setProbe(result.probe)
+        setError('error' in result ? result.error : '')
       })
-      .catch(() => {})
       .finally(() => {
         inFlight.current = false
         if (alive.current) {
@@ -186,6 +193,7 @@ export function ClaudePlanAccess() {
       onModel={(claudePlanModel) => updateSettings({ claudePlanModel })}
       onCheck={check}
       checking={checking}
+      error={error}
     />
   )
 }

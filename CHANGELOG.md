@@ -195,6 +195,26 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   backup comes back from your brain. A saved row missing a field MEW reads is kept aside on this
   device while everything else loads, and one line says how many. Picking a file other than a MEW
   backup leaves your week, keys and calendars just as they were, and MEW says which file to pick.
+- A standing time you taught is on every day it applies. Fitness taught as "always at 5:45", "takes
+  60 min" and ranked first is now in "plan my day", "propose tomorrow" and "plan <weekday>" at
+  5:45–6:45, and the reply that completes it says so ("So I hold 5:45 for fitness each day"). A
+  taught time with a length stands like this once the thing matters to you: it is in your
+  priorities, you said it stays put, or it has a budget. A work thing stands on your work days and
+  the rest of your life every day, and the reply says which ("So I hold 14:00 for sprint planning on
+  your work days"). A thing is work when you put it in your work area, else by its name: gaming,
+  partner time, personal time, paperwork, housework and chores are life, and fitness,
+  workout, exercise and training are health, wherever MEW reads a block's kind. A budget keeps to its
+  days and its count, and letting go of one of its parts says the daily hold has ended, with the
+  blocks already placed left where they are. With a day that begins at 8:00 the
+  proposal says so, and "start my day at 5:45" is one tap away: the tap keeps the proposal's shapes
+  ready to pick, and "undo that" puts the old start back. When something already holds 5:45, the
+  reply says what holds it and offers the nearest free hour in one tap. Dinner taught at 18:45 is
+  proposed at 18:45, and when the evening holds something then, dinner takes the nearest free hour
+  on either side, inside your dinner window first and then anywhere in your day, and the line names
+  where it went and what holds the hour from 18:45, with its hours. The time
+  a proposal says is left to spare counts everything that shape places, meals and breathers
+  included. A meeting that runs past your work stop is named in the day's proposal, with what waits
+  for it.
 - After a reinstall, "bring it back" brings back your own week. When the desktop app starts on an
   empty profile and offers the backup it found in Documents/MEW, it holds that backup and restores
   the very copy it offered. While the demo week is untouched, it writes no backup over yours and
@@ -268,6 +288,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   MEW" chip that finishes saving before it reloads; a new profile cut off from its sample
   week starts on an empty page and gets the sample on a later start while the page is still
   empty, settings kept.
+- The web's first load is about 6 KB lighter: the desktop app's own calls (backups, the tray,
+  updates, sign-in, Claude Code) now load only inside the desktop app, at its start. If they
+  are cut off there, MEW says a reload brings them, with the "reload MEW" chip, and keeps an
+  existing backup on disk as it is until a start that reads it. On the desktop a restore starts
+  only once its way back is on disk; until then the week stays as it is, and the place you
+  restored from says what the restore waits for.
 - Every option MEW offers in chat now carries a picture of what picking it would do to the week:
   the blocks it adds, moves, resizes or removes, the blocks it renames, retags or marks done, or a
   plain flag when MEW works the change out only once the option is picked, ready for the dial and

@@ -1,13 +1,15 @@
 /* SEC 3 (c): a link clicked in chat opens in the system browser on the
    desktop. Two halves, each pinned here: the capability lets the opener reach
    http and https addresses only, in the default browser; the click hook
-   (desktop.ts) hands it exactly those and keeps every other scheme in place. */
+   (desktopShell.ts) hands it exactly those and keeps every other scheme in
+   place. */
 
 import { readFileSync } from 'node:fs'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { Markdown } from '../../ui/components/Markdown'
-import { browserUrl, installLinkHook, linkClickHook, type LinkClick } from '../desktop'
+import { desktopShellReady, installLinkHook } from '../desktop'
+import { browserUrl, linkClickHook, type LinkClick } from '../desktopShell'
 import { capability, openUrlEntries, openUrlPatterns, openerAllows } from './openerScope'
 
 const APP = 'tauri://localhost'
@@ -47,6 +49,13 @@ function run(event: LinkClick) {
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+/* the shell's calls are in, as hydrate has them at a desktop boot */
+beforeAll(async () => {
+  vi.stubGlobal('window', { __TAURI_INTERNALS__: {} })
+  expect(await desktopShellReady()).toBe(true)
+  vi.unstubAllGlobals()
+})
 
 afterEach(() => vi.unstubAllGlobals())
 

@@ -25,6 +25,7 @@ import {
   brainMock,
   clearTimersKeepClock,
   desktopMock,
+  desktopShellOut,
   fakeDb,
   freshStore,
   notifyMock,
@@ -55,6 +56,8 @@ const h = vi.hoisted(() => ({
   imports: 0,
   /* the desktop write of the copy a put-back keeps fails */
   asideWriteFails: false,
+  /* the desktop write of a restore's way back fails (PERF 6 G1) */
+  restoreWriteFails: false,
   /* DS-1's disk: mew-backup.json (it can be there and not open), the
      copies kept under a dated name, and what the shell did, in order */
   backup: null as string | null,
@@ -64,6 +67,9 @@ const h = vi.hoisted(() => ({
   /* what the shell runs when the window closes: the store's backup flush
      (registered at its module init) and the outbox's */
   closers: [] as { dirty: () => boolean; flush: () => Promise<void> }[],
+  /* PERF 6: MEW's desktop side did not load at this start: every call
+     answers as the facade does then (lazy-desktop.test.ts pins it) */
+  shellOut: false,
 }))
 const keptName = (n: number) => `mew-backup-kept-2026-06-10${n > 1 ? `-${n}` : ''}.json`
 const keptAt = (file: string) => {
@@ -142,45 +148,58 @@ vi.mock('../../adapters/brain/syncStore', async (importOriginal) => {
     },
   }
 })
-vi.mock('../../adapters/desktop', () => ({
-  ...desktopMock(),
-  isTauri: () => h.tauri,
-  setCaptureHotkey: async () => true,
-  restoreSnapshotPath: (which = 'restore') => `Documents/MEW/mew-backup-before-${which}.json`,
-  /* one file of each kind, replaced by the next; no disk on the web */
-  writeRestoreSnapshot: async (json: string, which = 'restore') => {
-    if (!h.tauri) return null
-    if (which === 'restore') {
-      h.calls.push('snapshot')
-      h.file = json
-    } else {
-      if (h.asideWriteFails) return false
-      h.calls.push('aside')
-      h.asideFile = json
-    }
-    return true
-  },
-  readRestoreSnapshot: async (which = 'restore') =>
-    h.tauri ? (which === 'restore' ? h.file : h.asideFile) : null,
-  /* DS-1: mew-backup.json, or a kept copy by its name (the n-th is kept[n-1]) */
-  backupPath: (file = 'mew-backup.json') => `Documents/MEW/${file}`,
-  readBackup: async (file = 'mew-backup.json') =>
-    file === 'mew-backup.json' ? (h.readFails ? null : h.backup) : (h.kept[keptAt(file)] ?? null),
-  hasBackup: async (file = 'mew-backup.json') =>
-    file === 'mew-backup.json' ? h.backup !== null : h.kept[keptAt(file)] !== undefined,
-  keepBackup: async (json: string) => {
-    h.kept.push(json)
-    h.ops.push('keep')
-    return `Documents/MEW/${keptName(h.kept.length)}`
-  },
-  writeBackup: async (json: string) => {
-    h.backup = json
-    h.ops.push('write')
-  },
-  registerCloseFlush: (dirty: () => boolean, flush: () => Promise<void>) => {
-    h.closers.push({ dirty, flush })
-  },
-}))
+/* PERF 6: with h.shellOut on, the whole shell answers as the facade does
+   when MEW's desktop side did not load (SHELL_MISSING, pinned against the
+   facade by lazy-desktop.test.ts); otherwise the disk below answers */
+vi.mock('../../adapters/desktop', () =>
+  desktopShellOut(
+    {
+      ...desktopMock(),
+      isTauri: () => h.tauri,
+      setCaptureHotkey: async () => true,
+      restoreSnapshotPath: (which = 'restore') => `Documents/MEW/mew-backup-before-${which}.json`,
+      /* one file of each kind, replaced by the next; no disk on the web */
+      writeRestoreSnapshot: async (json: string, which = 'restore') => {
+        if (!h.tauri) return null
+        if (which === 'restore') {
+          if (h.restoreWriteFails) return false
+          h.calls.push('snapshot')
+          h.file = json
+        } else {
+          if (h.asideWriteFails) return false
+          h.calls.push('aside')
+          h.asideFile = json
+        }
+        return true
+      },
+      readRestoreSnapshot: async (which = 'restore') =>
+        h.tauri ? (which === 'restore' ? h.file : h.asideFile) : null,
+      /* DS-1: mew-backup.json, or a kept copy by its name (the n-th is kept[n-1]) */
+      backupPath: (file = 'mew-backup.json') => `Documents/MEW/${file}`,
+      readBackup: async (file = 'mew-backup.json') =>
+        file === 'mew-backup.json'
+          ? h.readFails
+            ? null
+            : h.backup
+          : (h.kept[keptAt(file)] ?? null),
+      hasBackup: async (file = 'mew-backup.json') =>
+        file === 'mew-backup.json' ? h.backup !== null : h.kept[keptAt(file)] !== undefined,
+      keepBackup: async (json: string) => {
+        h.kept.push(json)
+        h.ops.push('keep')
+        return `Documents/MEW/${keptName(h.kept.length)}`
+      },
+      writeBackup: async (json: string) => {
+        h.backup = json
+        h.ops.push('write')
+      },
+      registerCloseFlush: (dirty: () => boolean, flush: () => Promise<void>) => {
+        h.closers.push({ dirty, flush })
+      },
+    },
+    () => h.tauri && h.shellOut
+  )
+)
 vi.mock('../../adapters/notify', () => notifyMock())
 vi.mock('../../adapters/brain/gbrainHttp', () => {
   /* the server's clock: never twice the same instant */
@@ -237,6 +256,7 @@ import { createGbrainHttp } from '../../adapters/brain/gbrainHttp'
 import { NO_SYNC_STATE, createMemoryOutboxLedger } from '../../adapters/brain/syncStore'
 import { isDayEvent } from '../../domain/memory'
 import { choicesActive } from '../../domain/choices'
+import { NOT_LOADED } from '../firstUse'
 
 const pristine = useMew.getState()
 const WED = new Date(2026, 5, 10, 9, 40)
@@ -381,8 +401,10 @@ beforeEach(() => {
   h.failAt = null
   h.imports = 0
   h.asideWriteFails = false
+  h.restoreWriteFails = false
   h.backup = null
   h.readFails = false
+  h.shellOut = false
   h.kept = []
   h.ops = []
   setBrainRecords(true)
@@ -1245,6 +1267,193 @@ describe('DS-1 through the one door: a put-back imports as a restore does', () =
     expect(mewSaid(/^Put back:/)).toEqual([])
     await relaunch()
     await expectPutBackOfAnOffer(restored)
+  })
+
+  /* PERF 6 G1: the offer takes the one door too; a way back the disk did not
+     take leaves the offer as it was, its card saying why */
+  it('an offer tap whose way back the disk did not take imports nothing; the offer stays, and its next tap restores', async () => {
+    h.backup = OWNERS
+    await seededBoot()
+    const seeded = useMew.getState().blocks.map((b) => b.title)
+    h.restoreWriteFails = true
+    h.imports = 0
+    useMew.getState().nudgeAction(offers()[0].id, 'accept')
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    await run(5_000)
+    expect(h.imports).toBe(0)
+    expect(useMew.getState().blocks.map((b) => b.title)).toEqual(seeded)
+    expect(mewSaid(/^Restored/)).toEqual([])
+    expect(machine()).toEqual({ hold: 'offer', offer: 'mew-backup.json' })
+    const open = offers().filter((m) => !m.resolved)
+    expect(open).toHaveLength(1)
+    expect(open[0].body).toMatch(/^The restore waits for its way back/)
+    expect(open[0].actions?.map((a) => a.id)).toEqual(['accept', 'decline'])
+    h.restoreWriteFails = false
+    useMew.getState().nudgeAction(open[0].id, 'accept')
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    await run(5_000)
+    expect(chip()!.msg.body).toMatch(/^Restored/)
+    expect(useMew.getState().blocks.map((b) => b.title)).toEqual(['Planning from the disk'])
+    expect(machine()).toEqual({ hold: undefined, offer: undefined })
+  })
+})
+
+/* PERF 6 (#297's round): inside the shell, MEW's desktop side loads at start.
+   A start without it reads no snapshot, and that is no answer about the
+   snapshot: the read rejects with the reload line (the facade's own missing
+   answer, pinned in lazy-desktop.test.ts), and every way back stays as it
+   is: the chips, a put-back under way, the files on disk. */
+describe('PERF 6 — without the desktop side, every way back is kept', () => {
+  const reloadLines = () => chat().filter((m) => m.body === NOT_LOADED.desktop)
+  const stored = (id: string) => fakeDb.chat.get(id) as ChatMessage | undefined
+
+  it('a start keeps the chip and the planned put-back; the next start with it finishes the put-back', async () => {
+    const before = await restored()
+    h.failAt = 'import' // the put-back is planned, cut off before its import
+    await putBack()
+    expect(h.kv.get('brainPutBack')).toMatchObject({ stage: 'planned' })
+    const offered = chip()!
+    h.shellOut = true
+    await relaunch()
+    /* kept: the chip in the chat and on disk, the plan, the data as restored */
+    expect(chip()?.choice.id).toBe(offered.choice.id)
+    expect(stored(offered.msg.id)?.choices?.map((c) => c.id)).toContain(offered.choice.id)
+    expect(h.kv.get('brainPutBack')).toMatchObject({ stage: 'planned' })
+    expect(mewSaid(/^Put back:/)).toEqual([])
+    expect(reloadLines()).toHaveLength(1)
+    /* the next start has it: the put-back finishes, as if never cut off */
+    h.shellOut = false
+    await relaunch()
+    expect(await exported()).toEqual(before.local)
+    expectBrainAsBefore(before.brain)
+    expect(mewSaid(/^Put back:/).map((m) => m.body)).toEqual([PUT_BACK_LINE])
+    expect(h.kv.get('brainPutBack')).toBeUndefined()
+    expect(chip()).toBeNull()
+  })
+
+  it('a put-back tap says the reload line and keeps the chip; with the desktop side in, the tap puts back', async () => {
+    const before = await restored()
+    h.shellOut = true
+    await relaunch()
+    const offered = chip()!
+    const imports = h.imports
+    await putBack()
+    expect(chat().at(-1)?.body).toBe(NOT_LOADED.desktop)
+    expect(chip()?.choice.id).toBe(offered.choice.id)
+    expect(stored(offered.msg.id)?.choices?.map((c) => c.id)).toContain(offered.choice.id)
+    expect(h.imports).toBe(imports)
+    expect(mewSaid(/^Put back:/)).toEqual([])
+    h.shellOut = false
+    await relaunch()
+    await putBack()
+    expect(await exported()).toEqual(before.local)
+    expect(mewSaid(/^Put back:/).map((m) => m.body)).toEqual([PUT_BACK_LINE])
+  })
+
+  it('a bring-back tap says the reload line and keeps the chip; with the desktop side in, it brings back', async () => {
+    await restored()
+    useMew.getState().capture('Call the dentist')
+    await putBack()
+    const ask = chat().at(-1)!
+    await tap(ask, ask.choices![0].id)
+    const bringMsg = () =>
+      chat().findLast((m) => m.choices?.some((c) => c.id.startsWith('bring-back-')))
+    const line = bringMsg()!
+    const bring = line.choices!.find((c) => c.id.startsWith('bring-back-'))!
+    h.shellOut = true
+    await relaunch()
+    expect(bringMsg()?.id).toBe(line.id)
+    await tap(bringMsg()!, bring.id)
+    expect(chat().at(-1)?.body).toBe(NOT_LOADED.desktop)
+    expect(stored(line.id)?.choices?.map((c) => c.id)).toContain(bring.id)
+    expect(useMew.getState().captures).toEqual([])
+    h.shellOut = false
+    await relaunch()
+    await tap(bringMsg()!, bring.id)
+    expect(useMew.getState().captures.map((c) => c.title)).toEqual(['Call the dentist'])
+  })
+
+  /* G1 (round 3): the guard is at the one door every restore takes
+     (restoreFrom), so a restore starts only once its way back is on disk */
+  const restoreWait = () => (useMew.getState() as { restoreWait?: unknown }).restoreWait ?? null
+  const tablesOf = (json: string) => {
+    const { blocks, captures, memory } = JSON.parse(json) as Record<string, unknown>
+    return { blocks, captures, memory }
+  }
+  const wayBackOnDisk = () => tablesOf(h.file!)
+  const tablesNow = async () => tablesOf(await useMew.getState().exportData())
+
+  it('a Settings restore with the desktop side out imports nothing, and Settings says the reload line; with it in, the restore runs with its way back on disk', async () => {
+    await boot()
+    h.shellOut = true
+    await relaunch()
+    const before = await exported()
+    const way = useMew.getState().restoreSnapshot
+    h.imports = 0
+    h.calls.length = 0
+    await expect(useMew.getState().importData(BACKUP)).resolves.toBe('needs-reload')
+    await run(5_000)
+    /* nothing imported, nothing written, the way back as it was */
+    expect(h.imports).toBe(0)
+    expect(h.calls).toEqual([])
+    expect(h.file).toBeNull()
+    expect(await exported()).toEqual(before)
+    expect(useMew.getState().restoreSnapshot).toBe(way)
+    expect(mewSaid(/^Restored/)).toEqual([])
+    expect(chip()).toBeNull()
+    /* the Settings row reads this: the reload line with its chip */
+    expect(restoreWait()).toBe('needs-reload')
+    /* the next start has the desktop side: the same restore runs, its way
+       back written before the import */
+    h.shellOut = false
+    await relaunch()
+    const now = await tablesNow()
+    await expect(useMew.getState().importData(BACKUP)).resolves.toBe('restored')
+    await run(5_000)
+    expect(h.calls.slice(0, 2)).toEqual(['snapshot', 'import'])
+    expect(wayBackOnDisk()).toEqual(now)
+    expect(mewSaid(/^Restored/)).toHaveLength(1)
+    expect(chip()).not.toBeNull()
+    expect(restoreWait()).toBeNull()
+  })
+
+  it('a restore whose way back the disk did not take imports nothing and says it waits for its copy; the next try restores', async () => {
+    await boot()
+    const before = await exported()
+    const tables = await tablesNow()
+    const way = useMew.getState().restoreSnapshot
+    h.restoreWriteFails = true
+    h.imports = 0
+    await expect(useMew.getState().importData(BACKUP)).resolves.toBe('copy-waits')
+    await run(5_000)
+    expect(h.imports).toBe(0)
+    expect(await exported()).toEqual(before)
+    expect(useMew.getState().restoreSnapshot).toBe(way)
+    expect(mewSaid(/^Restored/)).toEqual([])
+    expect(restoreWait()).toBe('copy-waits')
+    h.restoreWriteFails = false
+    await expect(useMew.getState().importData(BACKUP)).resolves.toBe('restored')
+    await run(5_000)
+    expect(wayBackOnDisk()).toEqual(tables)
+    expect(mewSaid(/^Restored/)).toHaveLength(1)
+    expect(restoreWait()).toBeNull()
+  })
+
+  it('a bring-back whose way back the disk did not take brings nothing and says it waits; the next tap brings it back', async () => {
+    await restored()
+    useMew.getState().capture('Call the dentist')
+    await putBack()
+    const ask = chat().at(-1)!
+    await tap(ask, ask.choices![0].id)
+    const line = chat().findLast((m) => m.choices?.some((c) => c.id.startsWith('bring-back-')))!
+    const bring = line.choices!.find((c) => c.id.startsWith('bring-back-'))!
+    h.restoreWriteFails = true
+    await tap(line, bring.id)
+    expect(chat().at(-1)?.body).toMatch(/^The restore waits for its way back/)
+    expect(useMew.getState().captures).toEqual([])
+    h.restoreWriteFails = false
+    await tap(line, bring.id)
+    expect(useMew.getState().captures.map((c) => c.title)).toEqual(['Call the dentist'])
   })
 })
 

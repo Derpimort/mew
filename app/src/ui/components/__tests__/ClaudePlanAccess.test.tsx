@@ -10,8 +10,9 @@ vi.mock('../../../adapters/desktop', async (original) => ({
 }))
 
 const { ClaudePlanAccessCard } = await import('../ClaudePlanAccess')
+const { NOT_LOADED } = await import('../../../state/firstUse')
 const { recheckOnFocus } = await import('../recheckOnFocus')
-const { CLAUDE_PROBE_FIXES } = await import('../../../adapters/model/claudeProbe')
+const { CLAUDE_PROBE_FIXES, checkClaude } = await import('../../../adapters/model/claudeProbe')
 const { Button } = await import('../../primitives')
 const { CLAUDE_SETUP_URL } = await import('../../../adapters/desktop')
 
@@ -123,6 +124,19 @@ describe('Claude plan Settings card', () => {
     ;(chips[0].props as { onClick: () => void }).onClick()
     expect(onCheck).toHaveBeenCalledOnce()
     expect(card({ ...state, checking: true })).toContain('disabled=""')
+  })
+
+  it('a check that did not run shows its own line and the chip, never "install" (PERF 6)', async () => {
+    /* the desktop side one reload away: claudeProbe rejects with the reload line */
+    const result = await checkClaude(() => Promise.reject(new Error(NOT_LOADED.desktop)))
+    expect(result).toEqual({ error: NOT_LOADED.desktop })
+    const html = card({ probe: null, error: NOT_LOADED.desktop })
+    expect(text(html)).toContain(NOT_LOADED.desktop)
+    expect(text(html)).not.toMatch(/Install Claude Code/)
+    expect(text(html)).toContain('Check again')
+    /* an answer clears it: the card reads the probe again */
+    await expect(checkClaude(async () => READY)).resolves.toEqual({ probe: READY })
+    expect(text(card({ probe: READY }))).toMatch(/Claude Code 2\.1\.336/)
   })
 
   it('the web build has nothing to check, so it offers no chip', () => {
