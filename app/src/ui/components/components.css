@@ -567,6 +567,31 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
+/* the skip link (task 92): the page's first Tab stop, out of sight until it
+   has focus, then a small chip at the top left with the app's ring */
+.skip-link:not(:focus) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.skip-link:focus {
+  position: fixed;
+  top: 10px;
+  left: 10px;
+  z-index: 1000;
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 13px;
+  text-decoration: none;
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
 /* Keyboard focus on the dial (WCAG 2.2 §2.4.7, §1.4.11 non-text contrast ≥3:1).
    Only :focus-visible — a mouse promote never shows the ring, a Tab/arrow always
    does. The arc is a thin SVG path, so a bounding-box outline would read oddly;
@@ -982,8 +1007,12 @@
 /* a past day reads dimmed. Its opacity makes the column a stacking context,
    so during a drop into a past day a noted neighbour's dashed outline paints
    under the ghost; there the ghost's own 'with a note' chip (a grid sibling,
-   above the ghost) carries the cue. Today and later columns show both. */
-.nxb-col.past {
+   above the ghost) carries the cue. Today and later columns show both.
+   Task 92: not while the day or a block in it has keyboard focus. An outline
+   cannot escape its parent's opacity, so the ring on a past day's block (where
+   the Week's Tab stop lands first) faded with it, 2.93:1 carbon and 1.90:1
+   white. With focus in it the day reads at full strength, ring and all. */
+.nxb-col.past:not(:focus-visible, :has(:focus-visible)) {
   opacity: 0.45;
 }
 /* the day-load density tint (#301): planned work vs the user's demonstrated

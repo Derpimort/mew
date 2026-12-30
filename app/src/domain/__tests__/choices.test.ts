@@ -3,7 +3,14 @@
    and the session log's inert rendering — one reason to fail each. */
 
 import { describe, expect, it } from 'vitest'
-import { choicePicked, choicesActive, choicesSuperseded, typedChipLabel } from '../choices'
+import {
+  choicePicked,
+  choicesActive,
+  choicesSuperseded,
+  nudgeAskedAgain,
+  nudgesAskedAgain,
+  typedChipLabel,
+} from '../choices'
 import type { ChatMessage } from '../types'
 
 const mew = (id: string, choices?: ChatMessage['choices']): ChatMessage => ({
@@ -168,5 +175,64 @@ describe('typedChipLabel (#139)', () => {
        afterwards, the owner's own words would supersede the chips they name and
        no label could ever match */
     expect(typedChipLabel([newer, user('u1')], 'do it')).toBeNull()
+  })
+})
+
+/* Task 92: a tick can ask the same again while an older card still waits (the
+   right-size ask comes back after its cooldown). The newest card is the live
+   one; an older card with the same ask has its actions inert, in the log and
+   in the store's nudgeAction, so the same action is never offered twice. */
+describe('a nudge card asked again (task 92)', () => {
+  const RIGHT_SIZE = [
+    { id: 'rightsize', label: 'Right-size it', kind: 'primary' as const },
+    { id: 'keep', label: 'Keep as is', kind: 'secondary' as const },
+  ]
+  const card = (id: string, over: Partial<ChatMessage> = {}): ChatMessage => ({
+    id,
+    role: 'nudge',
+    body: 'you have planned 7 hours of deep work thursday',
+    ts: 3,
+    nudgeType: 'right-size',
+    actions: RIGHT_SIZE,
+    payload: { dayKey: '2026-06-11' },
+    ...over,
+  })
+
+  it('the same kind about the same thing: the older card is asked again, the newest is live', () => {
+    const chat = [card('n1'), user('u1'), mew('m1'), card('n2')]
+    expect([...nudgesAskedAgain(chat)]).toEqual(['n1'])
+    expect(nudgeAskedAgain(chat, 'n1')).toBe(true)
+    expect(nudgeAskedAgain(chat, 'n2')).toBe(false)
+  })
+
+  it('three of one ask: all but the newest; the payload’s key order does not matter', () => {
+    const chat = [
+      card('n1', { payload: { dayKey: '2026-06-11', extra: 1 } }),
+      card('n2', { payload: { extra: 1, dayKey: '2026-06-11' } }),
+      card('n3', { payload: { dayKey: '2026-06-11', extra: 1 } }),
+    ]
+    expect([...nudgesAskedAgain(chat)].sort()).toEqual(['n1', 'n2'])
+  })
+
+  it('a newer card that was answered still asks it again', () => {
+    const chat = [card('n1'), card('n2', { resolved: 'Keep as is' })]
+    expect(nudgeAskedAgain(chat, 'n1')).toBe(true)
+  })
+
+  it('another day, another kind or other actions is another ask: both stay live', () => {
+    const chat = [
+      card('n1'),
+      card('n2', { payload: { dayKey: '2026-06-12' } }),
+      card('n3', { nudgeType: 'drift' }),
+      card('n4', { actions: [RIGHT_SIZE[1]] }),
+    ]
+    expect(nudgesAskedAgain(chat).size).toBe(0)
+  })
+
+  it('a card with no actions asks nothing; other rows and an unknown id are never asked again', () => {
+    const chat = [card('n1', { actions: [] }), card('n2', { actions: [] }), mew('m1'), user('u1')]
+    expect(nudgesAskedAgain(chat).size).toBe(0)
+    expect(nudgeAskedAgain(chat, 'm1')).toBe(false)
+    expect(nudgeAskedAgain(chat, 'nope')).toBe(false)
   })
 })

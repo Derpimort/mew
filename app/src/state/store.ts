@@ -309,6 +309,7 @@ import {
   choicePicked,
   choicesActive,
   lastUserIndex,
+  nudgeAskedAgain,
   scenariosActive,
   typedChipLabel,
   typedRemoveAnswer,
@@ -13364,6 +13365,9 @@ export const useMew = create<MewState>((set, get) => {
       const s = get()
       const msg = s.chat.find((m) => m.id === msgId)
       if (!msg || msg.resolved || !msg.nudgeType) return
+      /* task 92: a newer card asks the same; that card is the live one, and
+         this one's actions are inert in the log too (domain/choices.ts) */
+      if (nudgeAskedAgain(s.chat, msgId)) return
       const label = msg.actions?.find((a) => a.id === actionId)?.label ?? actionId
       const now = new Date(s.nowMs)
       const todayKey = dayKey(now)

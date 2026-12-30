@@ -1041,7 +1041,8 @@ assert(
   'the rail lists the slipped meeting with when it was'
 )
 await page.screenshot({ path: path.join(outDir, 'focusmode-list-threads.png') })
-await slippedRow.getByRole('button', { name: 'done', exact: true }).click()
+/* a rail chip's name carries its row's title (task 92) */
+await slippedRow.getByRole('button', { name: 'done: Vendor call', exact: true }).click()
 await page
   .waitForFunction(
     () =>

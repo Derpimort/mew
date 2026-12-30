@@ -3,6 +3,7 @@
    and model settings keep their full behavior, re-skinned. */
 
 import {
+  useContext,
   useEffect,
   useId,
   useMemo,
@@ -133,6 +134,8 @@ function ModelPicker({
 }) {
   const known = models.some((m) => m.id === value)
   const [custom, setCustom] = useState(!known)
+  /* task 92: named by its Settings row's title, as a switch is */
+  const labelledBy = useContext(SwitchLabelContext)
   return (
     <span
       style={{
@@ -145,6 +148,8 @@ function ModelPicker({
     >
       <select
         className="modelsel"
+        aria-labelledby={labelledBy}
+        aria-label={labelledBy ? undefined : 'Model'}
         value={custom ? '__custom__' : value}
         onChange={(e) => {
           const v = e.target.value
@@ -165,6 +170,7 @@ function ModelPicker({
       {custom && (
         <span className="keyfield">
           <input
+            aria-label="custom model id"
             placeholder="exact model id"
             defaultValue={known ? '' : value}
             onBlur={(e) => {
@@ -658,7 +664,7 @@ function CalendarsCard() {
                     onClick={() => !landing && cycleVisibility(c.id, t)}
                     aria-disabled={landing || undefined}
                     aria-busy={landing || undefined}
-                    title="click to cycle details → busy → hidden"
+                    title="cycles details → busy → hidden"
                   >
                     {VIS_LABEL[v]}
                   </button>
@@ -1070,7 +1076,7 @@ function TimeCycle({
       <button
         type="button"
         className="on"
-        title="click to cycle times"
+        title="cycles the times"
         onClick={() => onChange(presets[(idx + 1) % presets.length])}
       >
         {fmtPreset(value)}
@@ -1123,7 +1129,7 @@ function MealCycle({ meal }: { meal: ScaffoldMealId }) {
         <button
           type="button"
           className="on"
-          title="click to cycle the window"
+          title="cycles the window"
           onClick={() => {
             const next = wins[(wIdx + 1) % wins.length]
             patch({ startMin: next.startMin, endMin: next.endMin })
@@ -1136,7 +1142,7 @@ function MealCycle({ meal }: { meal: ScaffoldMealId }) {
         <button
           type="button"
           className="on"
-          title="click to cycle the duration"
+          title="cycles the duration"
           onClick={() => patch({ durationMin: durs[(dIdx + 1) % durs.length] })}
         >
           {plan.durationMin} min
@@ -1162,7 +1168,7 @@ function BufferCycle() {
       <button
         type="button"
         className="on"
-        title="click to cycle the buffer"
+        title="cycles the buffer"
         onClick={() =>
           updateSettings({ meetingBufferMin: BUFFER_PRESETS[(idx + 1) % BUFFER_PRESETS.length] })
         }
@@ -1203,7 +1209,7 @@ function NudgesCard() {
           <button
             type="button"
             className="on"
-            title="click to cycle presets"
+            title="cycles the presets"
             onClick={() => {
               const next = QUIET_PRESETS[(quietIdx + 1) % QUIET_PRESETS.length]
               updateSettings({ quietHours: { startMin: next.startMin, endMin: next.endMin } })

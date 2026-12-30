@@ -66,6 +66,46 @@ export function scenariosActive(chat: ChatMessage[], msg: ChatMessage): boolean 
   )
 }
 
+/* Nudge cards (task 92): a tick can ask the same thing again while an older
+   card still waits (the right-size ask comes back after its cooldown). The
+   newest card is the live one. An older card that asks the same keeps its
+   words, and its actions go inert, so the same action is never offered twice.
+   The same ask is the same kind of nudge about the same thing, with the same
+   actions: its type, its whole payload and its action ids. A card with no
+   actions asks nothing. Shared by the store's nudgeAction guard and the log. */
+
+/** The ask a nudge card makes, or null for any other row. */
+function nudgeAsk(m: ChatMessage): string | null {
+  if (m.role !== 'nudge' || !m.nudgeType || !m.actions?.length) return null
+  const p = m.payload ?? {}
+  const fields = Object.keys(p)
+    .sort()
+    .map((k) => [k, p[k]])
+  return JSON.stringify([m.nudgeType, fields, m.actions.map((a) => a.id)])
+}
+
+/** The ids of the nudge cards that a newer card in the chat asks again: one pass. */
+export function nudgesAskedAgain(chat: readonly ChatMessage[]): ReadonlySet<string> {
+  const seen = new Set<string>()
+  const again = new Set<string>()
+  for (let i = chat.length - 1; i >= 0; i--) {
+    const ask = nudgeAsk(chat[i])
+    if (ask == null) continue
+    if (seen.has(ask)) again.add(chat[i].id)
+    else seen.add(ask)
+  }
+  return again
+}
+
+/** True when a newer card in the chat asks what this nudge card asks. */
+export function nudgeAskedAgain(chat: readonly ChatMessage[], msgId: string): boolean {
+  const idx = chat.findIndex((m) => m.id === msgId)
+  const ask = idx < 0 ? null : nudgeAsk(chat[idx])
+  if (ask == null) return false
+  for (let i = idx + 1; i < chat.length; i++) if (nudgeAsk(chat[i]) === ask) return true
+  return false
+}
+
 /* ── a remove ask answered in words (#131) ─────────────────────────────
    The remove ask says "Tell me which, or say "both"/"all of them"", so a typed
    answer must do what the chip would. While the newest live chips message is a

@@ -299,6 +299,43 @@ export function commitAnnouncement(
   }
 }
 
+/** An action the dock's card takes on its block (task 92). */
+export type DockAct = 'done' | 'interrupt' | 'start' | 'move' | 'hold' | 'release' | 'remove'
+
+/** What the Week's status says after a dock action (task 92): read from the
+    block before the tap and the store's block after it, so the line never
+    claims more than the store did. The store's chat line says the rest. */
+export function dockAnnouncement(before: Block, after: Block | undefined, act: DockAct): string {
+  const t = spokenTitle(before)
+  if (!after) return `${t}, removed`
+  const placed = after.dayKey !== before.dayKey || after.startMin !== before.startMin
+  const changed = placed || after.endMin !== before.endMin || after.status !== before.status
+  switch (act) {
+    case 'done':
+      return after.status === 'done' ? `${t}, done — a mew` : `${t} stays open`
+    case 'start':
+      return after.startedAt != null && after.startedAt !== before.startedAt
+        ? `${t}, started at ${fmtTime(after.startMin)}`
+        : `${t} is already running`
+    case 'interrupt':
+      return changed ? `${t}, paused — the rest goes to the next free slot` : `${t} stays open`
+    case 'move': {
+      if (!placed) return `${t} stays at ${fmtTime(before.startMin)}`
+      const where =
+        after.dayKey === before.dayKey
+          ? fmtTime(after.startMin)
+          : `${fmtDowLong(after.dayKey).toLowerCase()} at ${fmtTime(after.startMin)}`
+      return `${t}, moved to ${where}`
+    }
+    case 'hold':
+      return after.protected ? `${t}, held` : `${t} stays as it was`
+    case 'release':
+      return after.protected ? `${t} stays held` : `${t}, hold released`
+    case 'remove':
+      return `${t} stays`
+  }
+}
+
 /* ── the dispatcher: one claimed keypress → focus step, or ONE door call ────
    The seams are injected so the contract is pinned with a recording fake and
    the real store action alike: `dragMove` IS the store's drag door — keyboard
