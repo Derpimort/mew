@@ -44,16 +44,26 @@ jobs:
       # times, asserts the warn budgets, and writes the LHRs to .lighthouseci/.
       # `|| true` keeps the step green even if a warn assertion "fails" — warn-only
       # means a budget miss must not fail the job (the reporter step surfaces it).
+      # The CLI is pinned exactly: 0.15.1, published 2025-06-25 (it is what the old
+      # `0.15.x` range resolved to, so the run does not change). Its own dependencies
+      # are caret ranges (lighthouse itself is exact, 12.6.1), so npm's `before`
+      # holds the whole tree npx installs to releases at least 7 days old.
       - name: Lighthouse-CI (collect + warn-assert)
-        run: npx -y @lhci/cli@0.15.x autorun || true
+        run: |
+          export npm_config_before="$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ)"
+          npx -y @lhci/cli@0.15.1 autorun || true
       # Parse the LHRs and post the FCP/LCP/CLS table to the job summary, marking
       # any metric over budget. Exits non-zero ONLY if no report was produced
       # (a real failure of the run above), never on a budget miss.
       - name: Report Core Web Vitals
         run: node app/scripts/check-lighthouse.mjs .lighthouseci
+      # .lighthouseci is a dot-directory, and upload-artifact skips hidden files
+      # unless told otherwise: without include-hidden-files the reports were never
+      # kept ("No files were found with the provided path: .lighthouseci").
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: lighthouse-reports
           path: .lighthouseci
+          include-hidden-files: true
           if-no-files-found: ignore

@@ -122,6 +122,7 @@ export type NudgeId =
   | 'micro-break'
   | 'update' // system offer (desktop update staged), not an engine nudge
   | 'restore' // system offer (desktop backup found on first boot), not an engine nudge
+  | 'reload' // system offer (a part that loads on first use did not arrive; state/reloadMew.ts), not an engine nudge
   | 'start-by'
   | 'pref-drift'
   | 'delegate'
@@ -499,6 +500,22 @@ export interface Settings {
       restart (the brief/wrap once-per-day law); hydrate seeds the engine from
       it. Absent ⇒ nothing has fired yet. */
   nudgeLastFired?: NudgeFiredMap
+  /** DS-1: the print of the demo week this profile was seeded with
+      (state/seedPrint.ts), kept until the owner makes the profile theirs.
+      While the profile is still that untouched seed, a backup already on disk
+      stays as it is. Absent ⇒ not seeded here, or the owner's now. */
+  seedPrint?: string
+  /** DS-1: a seeded boot's restore offer holds the disk. 'offer': the offer
+      is open and the profile is still the untouched seed, so no backup is
+      written and the brain waits; 'keep': mew-backup.json is kept under a
+      dated name before the next backup is written (an offer declined, a
+      backup that did not open, or a profile that became the owner's while
+      the offer was open). Absent ⇒ backups are written as usual. */
+  backupHold?: 'offer' | 'keep'
+  /** DS-1: the file in Documents/MEW the restore offer brings back while it
+      is open or still owed: mew-backup.json, or the dated copy kept from it.
+      Absent ⇒ no offer is open. Machine state, like backupHold. */
+  backupOffer?: string
   /** The standing day-scaffold (#299, v0.5 16b): each morning, after the
       brief, the day's missing meals + paced breathers join the day proposal
       (PLANNER slice 6) and land on the owner's tap, through the executor.

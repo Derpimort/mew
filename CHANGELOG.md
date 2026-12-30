@@ -148,12 +148,28 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   names it and "undo that", so a rule you let go stays let go. An event that another device's page
   lists under this device's name stays that page's, and lines recalled from the brain reach the
   model as plain text, at most 120 characters each.
+- On desktop, a link in a reply or in the sources under it opens in your default browser. MEW
+  opens only http and https links this way. The desktop's content policy names one Google
+  address, the Calendar API, since sign-in runs in your browser, and the file holding your ChatGPT
+  sign-in is set to owner-only access each time MEW writes it.
+- Ticking a block done, dropping it on another time or day, or deleting it now saves only the blocks
+  that changed. Before, every change saved every block MEW has ever held, so with a year of history
+  (about 5,000 blocks) each tick or drop saved all 5,000 and the page paused while it did. A restore,
+  an import and the first start still save everything, as they replace it all.
 
 ### Fixed
 
 - MEW's count of how much work rolls over keeps working across the new year. From Monday 4 January
   it would have read the four weeks before as empty for a month, and with more than a year of
   history it mixed each week with the same week a year earlier. Weeks are now told apart by date.
+- After a reinstall, "bring it back" brings back your own week. When the desktop app starts on an
+  empty profile and offers the backup it found in Documents/MEW, it holds that backup and restores
+  the very copy it offered. While the demo week is untouched, it writes no backup over yours and
+  your brain waits for your answer. Once you start planning in the demo week, MEW keeps your backup
+  in the same folder as `mew-backup-kept-<date>.json`, says so, and "bring it back" restores that
+  copy. "Start fresh" keeps it the same way, and your brain gets none of the demo's history. A
+  backup that does not open at first (a cloud file still offline) stays as it is, with "try again
+  now" one tap away, and MEW offers it as soon as it opens.
 
 ### Use your ChatGPT plan
 
@@ -164,6 +180,13 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - The main-bundle CI budget rises from 440 KB to 520 KB for v2026.12-rc2, making room for
   the planner, memory flip, plan access and Focus view. The next RC splits the planner into
   a chunk loaded after first paint and lowers the gate again.
+- MEW's first load is about 26 KB lighter. The calendar connection and its .ics reader, the
+  command palette, the weekly review and a new profile's sample week now load the first time
+  they are used. Keys typed while the palette is on its way land in it. A part cut off on its
+  way gets one chat line saying a reload brings it and what stays as it is, with a "reload
+  MEW" chip that finishes saving before it reloads; a new profile cut off from its sample
+  week starts on an empty page and gets the sample on a later start while the page is still
+  empty, settings kept.
 - Every option MEW offers in chat now carries a picture of what picking it would do to the week:
   the blocks it adds, moves, resizes or removes, the blocks it renames, retags or marks done, or a
   plain flag when MEW works the change out only once the option is picked, ready for the dial and
@@ -218,6 +241,13 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   for each live test file, so the move, the outbox, the reconcile, the records and the round trip
   are proven on every pull request that changes the brain code, and by hand on any branch. The job
   fails if a test skips, so a missing brain cannot pass for a green one.
+- Moving memory into the brain can be rehearsed on a copy of a backup first, with one command
+  (`app/scripts/rehearse-brain-move.mjs`). It restores the copy into a throwaway profile, moves it
+  into a throwaway gbrain at the pin, and checks that nothing was lost, doubled or written twice:
+  the local copy, one brain page per record with every week's totals, a quiet second launch, the
+  switch off and on, the same backup restored again, and the move's receipts. It shows counts,
+  kinds, dates and verdicts only, only reads the backup, and removes the brain and the profile at
+  the end, also when a check fails.
 - Three security advisories that came out on 29 December are cleared, so the scan in front of a
   release passes again. The desktop app's Linux D-Bus libraries, zbus and zvariant, move to their
   patched releases, together with the two companion crates those releases require. The lint
@@ -225,6 +255,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   them was held a step back by the age pin from the last advisory sweep, and that pin moves up to the
   version the fix asks for. These releases are less than a week old, which the security fix
   justifies; nothing else in either lockfile changed version.
+- Pull requests get their UI proofs back sooner. The proofs now run in three groups side by side,
+  all against one shared build, and the check that gates a merge keeps its name. The Lighthouse
+  job now keeps its reports, and its command-line tool is pinned to an exact release, with
+  everything it installs held to releases at least a week old. The desktop check on a release pull
+  request now refuses a Rust lockfile that does not already match what builds.
 
 ## [2026.12.0] — 2026-12-29
 
