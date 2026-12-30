@@ -126,8 +126,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   event joins the parts and the meeting stays where it is; a calendar event you split or batch-move
   becomes your own copy while your calendar stays as it was; and a batch move onto a meeting lands
   there. Each time MEW names what the block shares time with and puts "put it back" one tap away:
-  its preview shows the week as it stood, the tap restores it exactly, calendar links included, and
-  one undo takes back the whole change. MEW's own picks still go around all of these.
+  its preview shows the week as it stood, the tap takes back what the change did (a calendar event
+  comes back linked to your calendar) while what you changed since stays, and one undo takes back
+  the whole change. MEW's own picks still go around all of these.
 - Condensed chat days now stay on this device, travel in backups, and restore without a brain.
   Digests the brain already holds come home the next time MEW connects to it, and restoring a
   backup from an earlier version keeps the ones on this device.
@@ -196,6 +197,20 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- Dates hold at the day's edges. A copy downloaded from Settings carries your own day in its name.
+  An overnight event from your calendar holds the next morning until it ends, the way a range you
+  type past midnight does, and one delete takes all of it, with one undo to bring it back. An hour
+  asked for at 23:30 reads 23:30–0:30 in both of MEW's lines. On a Sunday night before the clocks
+  change, "the coming week" is the one that starts the next morning. A clock set back a day leaves
+  MEW's day as it is, and the dial's date line and the day picker each read in one language.
+- "Put it back" after MEW moved a block to make room, or after a merge, split or batch you asked
+  for, takes back what that change did and keeps what you changed since: a new name, a tag,
+  protection, a deadline or a series edit stays, and the receipt names it. What a merge set on the
+  block it kept (protection, a deadline, a focus setting, a tentative mark) goes back with its slot.
+  A calendar copy you renamed since stays your own copy, so the next sync keeps your name, and the
+  receipt says your calendar keeps the original. When you have edited a piece the change added, the
+  way back says the week has moved on and leaves it as it is. "Undo that" after the tap returns to
+  just before it.
 - Disconnecting a Google calendar removes each event MEW put there in one request: a sync that runs
   at the same moment leaves that calendar to the disconnect, which cleans it up and then forgets it.
 - A budget named for a kind of time counts every block of that kind. "At most 20h of work a week"
@@ -209,7 +224,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - When MEW moves a block to make room for a new one, the block lands where its own rules hold:
   lunch stays in its lunch window, deep work ends by your work stop, and a block with a usual time
   keeps that time, with the shared time named. The line that moved a block carries "put Lunch
-  back": one tap puts it back while the new block keeps its time, and one undo takes that back. An
+  back": one tap puts it back in its slot, keeping what you changed since, while the new block
+  keeps its time, and one undo takes that back. An
   "instead" option names what its tap would move before you tap it, and dragging a block away from
   its usual time asks once: "keep it at 12:05 today?" with "just today" and "put it back", in the
   same one message as the move. A move that takes a block off its usual time says the time it
@@ -254,6 +270,22 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   block under way stays, and today's lands at or after the time you tap; when today's free time has
   passed, the receipt says so and today keeps its time. A repeat you make or copy says the year it
   runs through when that is next year ("through Jan 3, 2028").
+- With no model key, a line that says two things does both. "Add fitness at 7am and paperwork
+  at 3pm" holds both blocks in one receipt with one undo, "block focus 9-11 then 1-3" puts the
+  second span one tap away, and "move standup and lunch to tomorrow" moves both. "Add gym at 6
+  or 7" offers both times as taps and places nothing until you pick one, and "add gym at 6 if
+  I'm free" holds it when the time is free, or says what holds it and offers the nearest free
+  time. "On the 3rd" is the next 3rd, named as a date in the receipt, "1h30", "1h30m" and "1:30h"
+  are lengths ("shorten focus to 1:30h" too), and "at 11h30", "at 14:30h" and "at 14:30 hrs"
+  are 11:30 and 14:30. "Change focus to 14h" moves Focus to 14:00, and "change focus from 9h
+  to 11h", "from 9h30 to 11h30" or "from 9:30 to 11:30" gives it that span. A plan's activity row shows the day and span the block really got. A
+  time your rules set that has already passed today goes to the next free time, with
+  tomorrow at that time one tap away. A question MEW leaves with you names the block it read in
+  it, one tap away. The rest of a line sits under its receipt, and its tap places beside the
+  line's own block. "Bring it back" is the tap on a way back on screen; with none, the week stays
+  as it is, and "undo that" is offered when there is a change to take back. The part of MEW that
+  reads these lines loads as it starts; if it has yet to arrive, such a line gets a "reload MEW"
+  tap that brings it, and your week stays as it is.
 - A ChatGPT-plan reply still at work when you sign out stops at its next step: MEW reads the sign-in
   for every request it sends, so nothing goes to OpenAI after the sign-out. What the reply already
   changed stays and one undo takes it back, and its last line says "Your ChatGPT plan is signed out.
@@ -388,6 +420,16 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   an earlier sync made for it become one. A sync cut off partway picks up the event it already
   created instead of adding a second, and a calendar event you move while a sync is fetching stays
   yours.
+- MEW open in two tabs no longer undoes itself. Before, a tab left open put back what you deleted
+  or moved in the other, its reminders rewrote settings you changed there, both placed meals, and
+  both synced your calendar. Now one tab writes and any other shows your week as it stands, to
+  scroll, read and switch between Focus and Week, with a line that says so and one tap, "use MEW
+  here", to write from that tab instead; a restore or a put-back under way finishes first. Close
+  the writing tab and the next one takes over, and a tab that slept while another took over writes
+  nothing over it, here, in your calendar or in your brain. In a browser, the way back from a
+  restore or a put-back is kept in the tab where you made it: one tap there brings it back, also
+  after another tab has written, and the other tabs say where it is. After updating MEW in a
+  browser, reload any other MEW tab that was left open.
 - Your week stays safe when this device's storage has trouble. A change the device turns away is
   held in the window and saved again after 1, 5 and 15 seconds, then every half minute. If that
   keeps happening, MEW says so once, with one tap that keeps a copy (on the desktop, the backup in
@@ -429,6 +471,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Under the hood
 
+- MEW's first load is about 46 KB lighter again: the part that reads your lines on MEW's own
+  rules (the command grammar, its replies and the check on a choice tapped a day later) now
+  loads as MEW opens, right after the first screen. A line sent or a choice tapped while it
+  loads waits for it and then acts once. One cut off on its way gets a chat line saying a reload
+  brings it, with the "reload MEW" chip; the choice stays ready for the same tap, and your week
+  stays as it is.
 - MEW's first load is about 3 KB lighter again: what the calendar settings do (importing an .ics
   file, connecting Google and adding a calendar, a calendar's visibility and default tag, and
   removing a calendar) now loads with the calendar connection, when the Settings calendar card

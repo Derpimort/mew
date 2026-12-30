@@ -1,5 +1,9 @@
 /* Local-time helpers. The week is Mon–Sun (PRD §2). All day math uses local
-   YYYY-MM-DD keys and minutes-of-day so DST shifts can't corrupt the plan. */
+   YYYY-MM-DD keys and minutes-of-day so DST shifts can't corrupt the plan.
+   The same holds for a countdown, by design: time left is wall-clock minutes,
+   so across the DST hour it reads the nominal span. A 01:00–03:00 block at
+   01:30 shows 1h 30m left on a spring-forward night (30 min real) and on a
+   fall-back night both times 01:30 comes (pinned in date-edges.test.ts). */
 
 export function dayKey(d: Date): string {
   const y = d.getFullYear()
@@ -21,6 +25,15 @@ export function addDaysKey(key: string, n: number): string {
   const d = fromDayKey(key)
   d.setDate(d.getDate() + n)
   return dayKey(d)
+}
+
+/** A once-a-period key already spent for `current` (task 82): this period's
+    own, or the next one's, which a clock set back across the turn of a day (or
+    a week, `periodDays` 7) left behind. A key further ahead came from a shifted
+    clock, a `?d=` preview ahead of today, and reads as unspent, so the line
+    posts on the real day and writes that day's key over it. */
+export function spentFor(key: string | undefined, current: string, periodDays = 1): boolean {
+  return key != null && key >= current && key <= addDaysKey(current, periodDays)
 }
 
 /** Monday of the week containing `d`. */
@@ -50,6 +63,14 @@ export function weekKeys(d: Date, offsetWeeks = 0): string[] {
     survives month and year boundaries without a week-number ambiguity. */
 export function weekKey(d: Date): string {
   return dayKey(mondayOf(d))
+}
+
+/** "The coming week": the week of the next Monday, by calendar days. Seven
+    days of hours (now + 168 h) is a day late or an hour short across a DST
+    change: late on a spring-forward Sunday night, this same week on a
+    fall-back Monday's first hour. */
+export function comingWeekKey(d: Date): string {
+  return weekKeys(d, 1)[0]
 }
 
 export function isoWeek(d: Date): number {
@@ -142,15 +163,21 @@ export function fmtDayWords(key: string): string {
 /** A day as receipts and tool rows name it (round of #287): "today", the
     weekday inside this Monday-to-Sunday week, and outside it the date in
     words ("Tuesday 15 June"), with the year when it is another year's. */
-export function dayInWords(key: string, todayKey: string): string {
-  if (key === todayKey) return 'today'
-  if (dayKey(mondayOf(fromDayKey(key))) === dayKey(mondayOf(fromDayKey(todayKey))))
+export function dayInWords(key: string, todayKey: string, dated?: boolean): string {
+  /* a date the owner said reads as a date (task 144) */
+  if (!dated && key === todayKey) return 'today'
+  if (!dated && dayKey(mondayOf(fromDayKey(key))) === dayKey(mondayOf(fromDayKey(todayKey))))
     return fmtDowLong(key)
   return `${fmtDayWords(key)}${key.slice(0, 4) === todayKey.slice(0, 4) ? '' : ` ${key.slice(0, 4)}`}`
 }
 /** "Tuesday, June 9" */
 export function fmtLongDate(d: Date): string {
   return `${DOW_LONG[d.getDay()]}, ${MON_LONG[d.getMonth()]} ${d.getDate()}`
+}
+/** "September 2026": a month and its year, in MEW's words */
+export function fmtMonthYear(key: string): string {
+  const d = fromDayKey(key)
+  return `${MON_LONG[d.getMonth()]} ${d.getFullYear()}`
 }
 
 export function hoursLabel(totalMin: number): string {

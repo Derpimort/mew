@@ -109,6 +109,8 @@ export function statedTimeTurns(
     taken: boolean
     aWeekOn?: boolean
     halfDay?: boolean
+    /** a ruled start gone by today, the place took the next free time (task 144) */
+    gone?: number
   }
 ): { notes: PlacementNote[]; alternative: Placement | null } {
   const notes: PlacementNote[] = []
@@ -117,6 +119,12 @@ export function statedTimeTurns(
   if (at.asked && free() && at.landKey === at.todayKey && placed.startMin < at.nowMin) {
     notes.push({ kind: 'passed', text: `${fmtTime(placed.startMin)} has already passed today` })
     alternative = sameSpanOn(placed, addDaysKey(at.todayKey, 1))
+  }
+  /* a ruled time gone by today: today took the next free time, and the
+     ruled time tomorrow is the one tap (task 144) */
+  if (at.gone != null && free()) {
+    notes.push({ kind: 'passed', text: `${fmtTime(at.gone)} has already passed today` })
+    alternative = sameSpanOn(placed, addDaysKey(at.todayKey, 1), at.gone - placed.startMin)
   }
   if (free() && at.aWeekOn && placed.startMin >= at.nowMin)
     alternative = sameSpanOn(placed, at.todayKey)
