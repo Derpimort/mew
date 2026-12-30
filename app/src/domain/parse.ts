@@ -2,8 +2,9 @@
    adapters (PRD §9: everything degrades gracefully). The Claude adapter
    produces the same ScheduleIntent through strict tool use. */
 
-import type { ScheduleIntent, Tag } from './types'
+import type { PrefPayload, ScheduleIntent, Tag } from './types'
 import { dayKey, fmtTime, fromDayKey, weekdayOffset } from './time'
+import { normTitle } from './insights'
 import { parseClockRange } from './split'
 import { parseBudget, parseFlex, parsePlannerPref, parsePriorityList } from './planPrefs'
 
@@ -13,9 +14,13 @@ const PARTS: Record<string, { start: number; end: number }> = {
   evening: { start: 18 * 60, end: 21 * 60 },
 }
 
+/* the root knows the owner's life (round-299 R1, carried by #298): gaming,
+   partner and personal time and the chores are private, and the fitness
+   words are health (ruling 4309) */
 const PRIVATE_WORDS =
-  /\b(walk|run|gym|yoga|swim|fitness|workout|exercise|lunch|dinner|family|(?:partner|personal|me)[\s-]time|time\s+with\s+(?:my\s+)?partner|kids?|friends?|groceries|errand|date|movie|read(ing)?)\b/i
-const HEALTH_WORDS = /\b(doctor|dentist|therapy|checkup|meditat|health)\b/i
+  /\b(walk|run|gym|yoga|swim|lunch|dinner|family|(?:partner|personal|me)[\s-]time|time\s+with\s+(?:my\s+)?partner|kids?|friends?|groceries|errand|date|movie|read(ing)?|gaming|games|paperwork|housework|chores?)\b/i
+const HEALTH_WORDS =
+  /\b(doctor|dentist|therapy|checkup|meditat|health|fitness|workout|exercise|training)\b/i
 const REST_WORDS = /\b(rest|break|recover|nap|unwind|off)\b/i
 
 export function inferTag(title: string): Tag {
@@ -23,6 +28,19 @@ export function inferTag(title: string): Tag {
   if (HEALTH_WORDS.test(title)) return 'health'
   if (PRIVATE_WORDS.test(title)) return 'private'
   return 'work'
+}
+
+/** Whether a thing is work, from one source (ruling 4441; round 2 of #298,
+    item 10): the owner's word first, a rule of theirs that names the thing's
+    area (a priority's tag), else the root tag above. The standing days and
+    the life tags both read it. */
+export function workThing(match: string, prefs: readonly PrefPayload[] = []): boolean {
+  const own = prefs
+    .map((p) =>
+      normTitle(p.match) === normTitle(match) && p.spec && 'tag' in p.spec ? p.spec.tag : undefined
+    )
+    .find(Boolean)
+  return (own ?? inferTag(match)) === 'work'
 }
 
 function parseDayOffset(

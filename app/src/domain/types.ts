@@ -203,6 +203,9 @@ export interface ChatChoice {
       what follows it): live until it is picked or withdrawn, whatever is said
       in between */
   lasting?: boolean
+  /** a side chip beside a proposal's shapes (task 100: the day's start, an
+      anchor's nearest room): its tap leaves the message's other options live */
+  side?: boolean
 }
 
 /** A plan scenario as chat carries it (#293 · propose_scenarios): the engine's

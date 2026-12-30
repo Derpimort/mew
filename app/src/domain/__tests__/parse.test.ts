@@ -749,7 +749,7 @@ describe('the day proposal (PLANNER slice 6)', () => {
       kind: 'proposeDay',
       proposeDay: { dayOffset: 0, apply: true },
       places: [
-        { title: 'paperwork', tag: 'work', durationMin: 60, protected: true },
+        { title: 'paperwork', tag: 'private', durationMin: 60, protected: true },
         { title: 'call the bank', tag: 'work', protected: true },
         { title: 'gym', tag: 'private', protected: true },
       ],
@@ -772,7 +772,7 @@ describe('the day proposal (PLANNER slice 6)', () => {
     /* two timed tasks: two */
     expect(titles('plan my day: gym 1h and paperwork 30m')).toEqual([
       { title: 'gym', tag: 'private', durationMin: 60, protected: true },
-      { title: 'paperwork', tag: 'work', durationMin: 30, protected: true },
+      { title: 'paperwork', tag: 'private', durationMin: 30, protected: true },
     ])
     /* one task whose name holds "and": one */
     expect(titles('plan my day: call mom and dad')).toEqual([
