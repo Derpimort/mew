@@ -328,11 +328,12 @@ async fn sign_out_revokes_and_removes_the_stored_secret() {
     assert!(service.access_token().await.unwrap().is_none());
 }
 
-/// SEC 4: a renewal in flight when the owner signs out finishes first, and the sign-out
-/// then removes what it saved. The renewal is held at the endpoint while the sign-out
-/// runs, and released once the sign-out has gone as far as it can on its own.
+/// SEC 7: sign-out is the last word and never waits. A renewal is held at a token endpoint
+/// that does not answer, under the client's own 30 s bound. The sign-out returns within a
+/// second and leaves no credential; released after it, the renewal saves nothing, hands
+/// out no token and keeps none in memory.
 #[tokio::test]
-async fn a_sign_out_during_a_refresh_in_flight_leaves_no_credential() {
+async fn a_sign_out_never_waits_for_a_stalled_renewal_which_then_saves_nothing() {
     let server = mock_server_with(MockOptions {
         hold_refresh: true,
         ..MockOptions::default()
@@ -342,36 +343,35 @@ async fn a_sign_out_during_a_refresh_in_flight_leaves_no_credential() {
     let service = service(&server, store.clone());
     exchange(&service).await;
     let state = server.state.clone();
-    let signed_out = async {
+    let signing_out = async {
         state.refresh_arrived.notified().await;
-        let (result, _) = tokio::join!(service.sign_out(), async {
-            // a sign-out that revokes while the renewal is held has also cleared by
-            // the time the renewal goes on; one that waits for the renewal never
-            // revokes first, and the renewal goes on after half a second
-            tokio::select! {
-                _ = async {
-                    state.revoke_arrived.notified().await;
-                    tokio::time::sleep(Duration::from_millis(100)).await;
-                } => {}
-                _ = tokio::time::sleep(Duration::from_millis(500)) => {}
-            }
-            state.release_refresh.notify_one();
-        });
-        result
+        let asked = std::time::Instant::now();
+        let result = tokio::time::timeout(Duration::from_secs(1), service.sign_out())
+            .await
+            .expect("the sign-out returns within a second while the renewal is held");
+        let waited = asked.elapsed();
+        assert!(store.load().unwrap().is_none());
+        state.release_refresh.notify_one();
+        (result, waited)
     };
-    let (refreshed, signed_out) = tokio::join!(service.access_token(), signed_out);
-    assert_eq!(refreshed.unwrap().unwrap().token, "renewed-access");
+    let (renewed, (signed_out, waited)) = tokio::join!(service.access_token(), signing_out);
+    assert!(waited < Duration::from_secs(1), "{waited:?}");
     assert!(signed_out.unwrap().remote_revoked);
+    assert!(
+        renewed.unwrap().is_none(),
+        "a renewal that ends after a sign-out hands out no token"
+    );
     assert!(store.load().unwrap().is_none());
+    assert!(service.session.lock().await.access.is_none());
     assert!(service.status().unwrap().is_none());
     assert!(service.access_token().await.unwrap().is_none());
+    assert_eq!(*server.state.token_calls.lock().unwrap(), 2);
 }
 
-/// SEC 4: the client's bound ends a stalled renewal, so a sign-out behind it waits at most
-/// that long and then removes the saved session. The renewal is held at the endpoint and
-/// never released.
+/// SEC 4 and 7: the client's bound still ends a renewal that is never released, and the
+/// sign-out beside it stands: no credential, no access token.
 #[tokio::test]
-async fn a_sign_out_behind_a_stalled_renewal_ends_within_the_clients_bound() {
+async fn a_stalled_renewal_ends_within_the_clients_bound_and_the_sign_out_stands() {
     let server = mock_server_with(MockOptions {
         hold_refresh: true,
         ..MockOptions::default()
@@ -400,7 +400,7 @@ async fn a_sign_out_behind_a_stalled_renewal_ends_within_the_clients_bound() {
         let asked = std::time::Instant::now();
         let result = tokio::time::timeout(Duration::from_secs(5), service.sign_out())
             .await
-            .expect("the sign-out ends behind the stalled renewal");
+            .expect("the sign-out ends while the renewal is stalled");
         (result, asked.elapsed())
     };
     let (renewed, (signed_out, waited)) = tokio::join!(renewal, signing_out);
@@ -413,6 +413,173 @@ async fn a_sign_out_behind_a_stalled_renewal_ends_within_the_clients_bound() {
     assert!(store.load().unwrap().is_none());
     assert!(service.status().unwrap().is_none());
     assert!(service.access_token().await.unwrap().is_none());
+}
+
+/// SEC 7, across processes: two services on one store stand for two MEW processes, each
+/// with its own session and its own count of sign-outs. One signs out while the other's
+/// renewal is held; released, that renewal finds the store empty and saves nothing.
+#[tokio::test]
+async fn a_renewal_saves_nothing_after_another_process_signed_out() {
+    let server = mock_server_with(MockOptions {
+        hold_refresh: true,
+        ..MockOptions::default()
+    })
+    .await;
+    let store = Arc::new(MemoryStore::default());
+    let first = service(&server, store.clone());
+    let second = service(&server, store.clone());
+    exchange(&first).await;
+    let state = server.state.clone();
+    let elsewhere = async {
+        state.refresh_arrived.notified().await;
+        second.sign_out().await.unwrap();
+        assert!(store.load().unwrap().is_none());
+        state.release_refresh.notify_one();
+    };
+    let (renewed, ()) = tokio::join!(first.access_token(), elsewhere);
+    assert!(
+        renewed.unwrap().is_none(),
+        "a renewal that ends after another process signed out hands out no token"
+    );
+    assert!(store.load().unwrap().is_none());
+    assert!(first.session.lock().await.access.is_none());
+    assert!(first.status().unwrap().is_none());
+}
+
+/// SEC 7, across processes: while one renewal is held, another process renews or signs in
+/// again, so the store holds a different credential. Released, the held renewal leaves
+/// that credential as it is and keeps no access token.
+#[tokio::test]
+async fn a_renewal_leaves_a_credential_another_process_saved_meanwhile() {
+    let server = mock_server_with(MockOptions {
+        hold_refresh: true,
+        ..MockOptions::default()
+    })
+    .await;
+    let store = Arc::new(MemoryStore::default());
+    let first = service(&server, store.clone());
+    exchange(&first).await;
+    let state = server.state.clone();
+    let elsewhere = async {
+        state.refresh_arrived.notified().await;
+        let held = store.load().unwrap().unwrap();
+        store
+            .save(&Credentials {
+                refresh_token: "another-process-refresh".into(),
+                ..held
+            })
+            .unwrap();
+        state.release_refresh.notify_one();
+    };
+    let (renewed, ()) = tokio::join!(first.access_token(), elsewhere);
+    let error = renewed
+        .err()
+        .expect("a renewal hands out no token from a session the store no longer holds");
+    assert_eq!(error.kind, ErrorKind::Unavailable);
+    assert_eq!(
+        store.load().unwrap().unwrap().refresh_token,
+        "another-process-refresh"
+    );
+    assert!(first.session.lock().await.access.is_none());
+}
+
+/// SEC 7: a sign-out never waits for the session lock, and the access token in memory goes
+/// with it: held by another call at the time, the lock is free again, and the next call
+/// hands out no token.
+#[tokio::test]
+async fn a_sign_out_while_the_session_is_busy_still_ends_the_access_token_in_memory() {
+    let server = mock_server(false).await;
+    let store = Arc::new(MemoryStore::default());
+    let service = service(&server, store.clone());
+    exchange(&service).await;
+    assert_eq!(
+        service.access_token().await.unwrap().unwrap().token,
+        "renewed-access"
+    );
+    let busy = service.session.lock().await;
+    tokio::time::timeout(Duration::from_secs(1), service.sign_out())
+        .await
+        .expect("the sign-out returns while the session lock is held")
+        .unwrap();
+    drop(busy);
+    assert!(store.load().unwrap().is_none());
+    assert!(service.access_token().await.unwrap().is_none());
+}
+
+/// A store whose next save, once armed, waits at the door until the test lets it through
+/// (5 s at most), so a sign-out can land between a renewal's last check and its write.
+#[derive(Default)]
+struct GateStore {
+    inner: MemoryStore,
+    armed: std::sync::atomic::AtomicBool,
+    saving: StdMutex<Option<std::sync::mpsc::Sender<()>>>,
+    go: StdMutex<Option<std::sync::mpsc::Receiver<()>>>,
+}
+
+impl CredentialStore for GateStore {
+    fn load(&self) -> Result<Option<Credentials>, String> {
+        self.inner.load()
+    }
+    fn save(&self, credentials: &Credentials) -> Result<(), String> {
+        if self.armed.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            if let Some(saving) = self.saving.lock().unwrap().take() {
+                let _ = saving.send(());
+            }
+            if let Some(go) = self.go.lock().unwrap().take() {
+                let _ = go.recv_timeout(Duration::from_secs(5));
+            }
+        }
+        self.inner.save(credentials)
+    }
+    fn clear(&self) -> Result<(), String> {
+        self.inner.clear()
+    }
+    fn description(&self) -> String {
+        self.inner.description()
+    }
+}
+
+/// SEC 7: a sign-out that lands after a renewal's last check, while its save is under way,
+/// still leaves no credential: the renewal sees the count move once it has written, and
+/// takes back what it wrote.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sign_out_during_a_renewals_save_leaves_no_credential() {
+    let server = mock_server(false).await;
+    let store = Arc::new(GateStore::default());
+    let service = Arc::new(ChatGptService::with_endpoints(
+        store.clone(),
+        "urn:uuid:00000000-0000-4000-8000-000000000000".into(),
+        server.endpoints.clone(),
+    ));
+    exchange(&service).await;
+    let (saving_tx, saving_rx) = std::sync::mpsc::channel();
+    let (go_tx, go_rx) = std::sync::mpsc::channel();
+    *store.saving.lock().unwrap() = Some(saving_tx);
+    *store.go.lock().unwrap() = Some(go_rx);
+    store
+        .armed
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let renewing = tokio::spawn({
+        let service = service.clone();
+        async move { service.access_token().await }
+    });
+    tokio::task::spawn_blocking(move || saving_rx.recv_timeout(Duration::from_secs(5)))
+        .await
+        .unwrap()
+        .expect("the renewal reaches its save");
+    tokio::time::timeout(Duration::from_secs(1), service.sign_out())
+        .await
+        .expect("the sign-out returns while the renewal is saving")
+        .unwrap();
+    assert!(store.load().unwrap().is_none());
+    go_tx.send(()).unwrap();
+    let renewed = renewing.await.unwrap();
+    assert!(
+        renewed.unwrap().is_none(),
+        "a renewal whose save a sign-out overtook hands out no token"
+    );
+    assert!(store.load().unwrap().is_none());
+    assert!(service.session.lock().await.access.is_none());
 }
 
 /// SEC 4: sign-out is the last word. A sign-in whose code exchange is still running when
