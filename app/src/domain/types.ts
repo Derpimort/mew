@@ -272,6 +272,10 @@ export interface ChatMessage {
      (task 108). It is no part of the owner's story: the brain's chat digest
      leaves it out, and it stays in chat on this device. */
   sample?: true
+  /* MEW's lines (SEC 5b, task 163): the words as the model reads them in a later
+     turn's thread, kept from when the line was saved, when they name outside text
+     (a calendar's title, a brain line). The screen reads `body`. */
+  modelBody?: string
   /* nudge messages */
   nudgeType?: NudgeId
   nudgeLabel?: string

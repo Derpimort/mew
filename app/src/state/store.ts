@@ -109,6 +109,8 @@ import { pixieInputs } from '../domain/pixie'
 import { dayShape } from '../domain/dayShape'
 import { listReadout } from '../domain/listing'
 import { modelTitle } from '../domain/outsideText'
+import { aboutEvent, carrying, modelCopy, outsideOf, threadCopy } from '../domain/modelCopy'
+import { bareName } from '../domain/blockNames'
 import { quoted } from '../domain/quoted'
 import {
   moveBlockedBy,
@@ -2775,7 +2777,37 @@ export const useMew = create<MewState>((set, get) => {
   }
   const persistChat = (msgs: ChatMessage[]) => {
     if (msgs.some((m) => m.role === 'user')) seedMayGo()
-    return storage.putChat(msgs).catch(() => {})
+    return storage.putChat(keepModelCopy(msgs)).catch(() => {})
+  }
+  /* SEC 5b (task 163): the outside text the week holds now (outsideOf): each calendar
+     event's names, and the brain lines MEW holds for a heads-up and the Monday review */
+  const outsideNow = () =>
+    outsideOf(get().blocks, get().settings.calendars, [
+      ...Object.values(personRecall).flat(),
+      ...(weekColor?.lines ?? []),
+    ])
+  /* the calendar event a nudge is about, when its block is one, and the brain lines a
+     heads-up carries */
+  const aboutOf = (m: ChatMessage) => {
+    const b = get().blocks.find((x) => x.id === m.payload?.blockId)
+    const event = b?.external ? aboutEvent(b, get().settings.calendars) : undefined
+    return carrying(event, (m.nudgeType === 'heads-up' && b && personRecall[b.id]) || [])
+  }
+  /* A line MEW saves keeps the model's copy of its words (threadCopy) when they name
+     outside text, so a later turn's thread reads them quoted even after the event is
+     gone */
+  function keepModelCopy(msgs: ChatMessage[]): ChatMessage[] {
+    const outside = outsideNow()
+    const copies = new Map<string, string>()
+    for (const m of msgs)
+      if (m.role !== 'user' && m.modelBody == null) {
+        const modelBody = threadCopy(m.body, outside, aboutOf(m))
+        if (modelBody !== m.body) copies.set(m.id, modelBody)
+      }
+    if (!copies.size) return msgs
+    const kept = (m: ChatMessage) => (copies.has(m.id) ? { ...m, modelBody: copies.get(m.id)! } : m)
+    set((s) => ({ chat: s.chat.map(kept) }))
+    return msgs.map(kept)
   }
   /* with brainRecords on, the outbox writes the rows with their marks; if it
      cannot (its chunk failed to load, its ledger failed), the rows are saved
@@ -7121,14 +7153,10 @@ export const useMew = create<MewState>((set, get) => {
      un-completes), and it is undoable. clear_blocks stays the silent-collateral
      guard: it never sweeps a mew, only surfaces the ones it kept as selectable. */
 
-  /** A query's human base title — em-dash detail and a leading article dropped. */
+  /** A query's human base title — em-dash detail and a leading article dropped
+      (blockNames.ts holds every name MEW gives a block, SEC 5b). */
   function baseOf(text: string): string {
-    return (
-      text
-        .split('—')[0]
-        .replace(/^\s*(the|my|a|an)\s+/i, '')
-        .trim() || text.trim()
-    )
+    return bareName(text)
   }
 
   /** Resolve a plain-title target precisely (#334): the `at` clock string pins
@@ -10502,14 +10530,21 @@ export const useMew = create<MewState>((set, get) => {
       loop already carried the tool results within their turn, and replaying
       them as prose would double the model's ground truth. */
   function buildThread(chat: ChatMessage[]): ChatTurn[] {
+    const outside = outsideNow()
     return chat
       .filter((m) => m.role !== 'tool')
       .filter((m) => m.body.trim())
       .slice(-16)
-      .map((m) => ({
-        role: m.role === 'user' ? ('user' as const) : ('assistant' as const),
-        text: m.role === 'nudge' ? `[nudge · ${m.nudgeLabel ?? m.nudgeType}] ${m.body}` : m.body,
-      }))
+      .map((m) => {
+        /* SEC 5b: MEW's lines as the model reads them, from their saved copy, or made
+           now for a line saved without one; the owner's words as written */
+        const body =
+          m.role === 'user' ? m.body : (m.modelBody ?? threadCopy(m.body, outside, aboutOf(m)))
+        return {
+          role: m.role === 'user' ? ('user' as const) : ('assistant' as const),
+          text: m.role === 'nudge' ? `[nudge · ${m.nudgeLabel ?? m.nudgeType}] ${body}` : body,
+        }
+      })
   }
 
   /* ── the tool executor (PLANNER slice 0) ─────────────────────────────────
@@ -10529,6 +10564,16 @@ export const useMew = create<MewState>((set, get) => {
        undo_last_action can take back exactly that one change (#162). The
        read-only tools below never snapshot — there's nothing to reverse. */
     const exec: ToolExecutor = {
+      /* SEC 5b (task 163): the model's one door (runTool) hands each call through
+         here. What a call says is written for the owner; it reaches the model with
+         its outside text quoted (modelCopy), read against the week before the call
+         and after it, so an event the call took out is still known */
+      forModel: (run) => {
+        const before = outsideNow()
+        const read = (said: string) => modelCopy(said, new Map([...before, ...outsideNow()]))
+        const said = run()
+        return typeof said === 'string' ? read(said) : said.then(read)
+      },
       plan: (args) => {
         onAct()
         snapshotForUndo()

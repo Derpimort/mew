@@ -455,6 +455,10 @@ export interface BatchArgs {
 }
 
 export interface ToolExecutor {
+  /** SEC 5b (task 163): the model's one door. runTool hands each call through it, and
+      what the call says, written for the owner, comes back with its outside text quoted
+      for the model. A caller that reads the words itself calls the tools directly. */
+  forModel?(run: () => string | Promise<string>): string | Promise<string>
   plan(args: PlanArgs): string
   /** `at` (#334) is the TARGET block's start time ("19:45", "9am") — with it,
       name AND time must both match, so a shared title resolves to exactly one
