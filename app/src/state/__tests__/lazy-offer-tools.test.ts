@@ -86,8 +86,8 @@ async function reload() {
 }
 
 /* an offer as a turn that read the web posts it */
-const offer = (name: string, input: unknown, line: string): ChatMessage => {
-  makeExecutor().offer!({ name, input, line, body: offerBody(line) })
+const offer = async (name: string, input: unknown, line: string): Promise<ChatMessage> => {
+  ;(await makeExecutor()).offer!({ name, input, line, body: offerBody(line) })
   return st().chat.at(-1)!
 }
 const doIt = (m: ChatMessage) => m.choices!.find((c) => c.appliesTool)!
@@ -119,7 +119,7 @@ afterEach(() => {
 
 describe('SEC 3 — MEW’s tools on the tap of an offer, cold', () => {
   it('the tap waits for its tools, then makes exactly that change', async () => {
-    const m = offer('clear_blocks', { scope: 'week' }, "clear the week's open blocks")
+    const m = await offer('clear_blocks', { scope: 'week' }, "clear the week's open blocks")
     await reload()
     expect(held(m)?.choices).toEqual(m.choices)
     expect(chunk.loads).toBe(0)
@@ -137,8 +137,12 @@ describe('SEC 3 — MEW’s tools on the tap of an offer, cold', () => {
   })
 
   it('taps that arrive while the tools load are answered after it, on one load', async () => {
-    const clear = offer('clear_blocks', { scope: 'week' }, "clear the week's open blocks")
-    const jot = offer('capture_intention', { title: 'call the plumber' }, 'add "call the plumber"')
+    const clear = await offer('clear_blocks', { scope: 'week' }, "clear the week's open blocks")
+    const jot = await offer(
+      'capture_intention',
+      { title: 'call the plumber' },
+      'add "call the plumber"'
+    )
     await reload()
     expect([held(clear), held(jot)].every(Boolean)).toBe(true)
     const taps = [tap(jot), tap(clear)]
@@ -151,7 +155,7 @@ describe('SEC 3 — MEW’s tools on the tap of an offer, cold', () => {
   })
 
   it('two taps on one line while the tools load make its change once; the other line waits', async () => {
-    const m = offer(
+    const m = await offer(
       'plan_blocks',
       { places: [{ title: 'reading', startMin: 1020 }] },
       'put "reading"'
@@ -193,7 +197,7 @@ describe('SEC 3 — MEW’s tools on the tap of an offer, cold', () => {
   })
 
   it('a failed load says a reload brings it, with the chip; the offer stays live, and the next tap makes it', async () => {
-    const m = offer('clear_blocks', { scope: 'week' }, "clear the week's open blocks")
+    const m = await offer('clear_blocks', { scope: 'week' }, "clear the week's open blocks")
     const offline = () => st().chat.filter((x) => x.body === NOT_LOADED.offer)
     await reload()
     expect(held(m)).toBeDefined()

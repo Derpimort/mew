@@ -222,6 +222,45 @@ describe('M1: a waiting journal goes with the copy an import replaces', { timeou
     await weekStands(a, RESTORED_WEEK)
   })
 
+  /* task 139 x task 171 (the join of #347 and #355): a waiting journal is the
+     owner's last edits to the copy of before the restore, so it is laid
+     before the import's landing window opens and before the way back's copy.
+     Laid after the copy, the way back would lose it; laid inside the window,
+     a settings edit in it would be laid on the restored row. A journal that
+     holds a settings edit: the way back holds it, and the restored settings
+     stand without it, on screen and on disk */
+  it('a restore, with a journal that holds a settings edit: the way back holds the edit, and the restored settings stand', async () => {
+    const a = await start()
+    const value = JSON.stringify({
+      v: SCHEMA_VERSION,
+      rows: { ...JOURNAL_ROWS, settings: { settings: { ...HERE, briefMin: 6 * 60 + 15 } } },
+    })
+    ls.setItem(JOURNAL, value)
+    page.dispatchEvent(Object.assign(new Event('storage'), { key: JOURNAL, newValue: value }))
+    expect(await a.useMew.getState().importData(BACKUP)).toBe('restored')
+    await a.writesSettled()
+    const way = a.useMew.getState().restoreSnapshot?.json
+    expect(
+      (JSON.parse(way!) as { settings: Settings }).settings.briefMin,
+      "the way back holds the journal's setting"
+    ).toBe(6 * 60 + 15)
+    expect(heldIn(way)).toContain(EDITED)
+    const { MewDb } = await import('../../adapters/storage')
+    const db = new MewDb()
+    const row = (await db.kv.get('settings'))?.value as Settings
+    db.close()
+    for (const [where, settings] of [
+      ['on screen', a.useMew.getState().settings],
+      ['on disk', row],
+    ] as const) {
+      expect(settings.mewName, `the restored settings stand, ${where}`).toBe('Mochi')
+      expect(settings.briefMin, `the journal's setting is not laid on them, ${where}`).toBe(
+        DEFAULT_SETTINGS.briefMin
+      )
+    }
+    await weekStands(a, RESTORED_WEEK)
+  })
+
   it('a restore, with the journal of a start whose replay chunk was out and is in at the tap: the same', async () => {
     ls.setItem(JOURNAL, journalText())
     const a = await start({ chunkOut: true })

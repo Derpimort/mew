@@ -93,8 +93,8 @@ function hostOf(url: string): string {
     DS-1's print of the seed this profile started as, the hold and offer on
     its own Documents/MEW backup, the copy it kept of one, the dated copy
     it writes while one is owed (backupDated, #291) and the day of its last
-    dated copy (backupDatedDay, PERF 22), and the debrief pages
-    it still owes its brains (task 108). A restore, a bring-back and
+    dated copy (backupDatedDay, PERF 22), and the debrief pages and block
+    events it still owes its brains (tasks 108 and 88). A restore, a bring-back and
     the start-up offer's accept never take them from a backup: a backup's
     hold would let a backup be written over one still owed a copy. A
     put-back's copy was taken on this device, so it brings back what it held
@@ -108,6 +108,7 @@ export const MACHINE_KEYS = [
   'backupDated',
   'backupDatedDay',
   'brainDebriefOwed',
+  'brainEventsOwed',
 ] as const
 export type MachineKey = (typeof MACHINE_KEYS)[number]
 

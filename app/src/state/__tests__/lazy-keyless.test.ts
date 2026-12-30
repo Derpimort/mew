@@ -412,6 +412,68 @@ describe("PERF 8 — the keyless floor's chunk, cold", () => {
       .getState()
       .chat.flatMap((m) => m.choices ?? [])
       .map((c) => c.reply)
-    expect(replies).toContain('move the paperwork at 21:30 to tomorrow at 8:00')
+    /* task 101 (#337): past the day's usual end, the ask lands on the
+       nearest day with room (tomorrow 8:00), and tonight's 21:30 is the
+       other option; its reply still names the block's time */
+    expect(replies.filter((r) => r.startsWith('move the paperwork'))).toEqual([
+      'move the paperwork at 8:00 to today at 21:30',
+    ])
+  })
+
+  /* VIEW 5 with PERF 8: keyed, a chip whose fresh picture draws a change
+     speaks its reply on the rules floor, so its tap waits for the floor's
+     chunk as a keyless tap does, and the model is not asked */
+  it('(j) keyed, a drawn chip tapped while the chunk is out: the tap line, the chip stays ready and the model unasked; tapped again once the floor is in, it lands as drawn', async () => {
+    /* the start's ask and the tap's ask fail; the next one brings the chunk */
+    let asks = 0
+    const { useMew, added } = await boot(
+      (real) => {
+        if (++asks <= 2) throw new Error('chunk load failed')
+        return real()
+      },
+      { settings: { modelLocation: 'local', sustenance: 'off' } }
+    )
+    scriptedModel.chunks = ['Okay.']
+    const offer: ChatMessage = {
+      id: 'offer-drawn',
+      role: 'mew',
+      body: 'Want paperwork this afternoon?',
+      ts: AT.getTime(),
+      choices: [
+        {
+          id: 'later',
+          label: 'paperwork at 15:00',
+          reply: 'add paperwork at 15',
+          preview: {
+            v: 1,
+            todayKey: '2026-12-30',
+            ghosts: [
+              {
+                kind: 'add',
+                title: 'paperwork',
+                tag: 'work',
+                dayKey: '2026-12-30',
+                startMin: 900,
+                endMin: 960,
+              },
+            ],
+            notes: [],
+          },
+        },
+      ],
+    }
+    useMew.setState({ chat: [...useMew.getState().chat, offer] })
+    const chip = () => useMew.getState().chat.find((m) => m.id === offer.id)!.choices![0]
+    await useMew.getState().pickChoice(offer.id, 'later')
+    expect(added()).toEqual([])
+    const said = useMew.getState().chat.at(-1)!
+    expect(said).toMatchObject({ role: 'nudge', nudgeType: 'reload', body: NOT_LOADED.keylessTap })
+    expect(chip().picked).toBeFalsy()
+    expect(scriptedModel.ctxToday).toBeNull()
+    await useMew.getState().pickChoice(offer.id, 'later')
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    expect(added()).toEqual([['paperwork', 900]])
+    expect(chip().picked).toBe(true)
+    expect(scriptedModel.ctxToday).toBeNull()
   })
 })

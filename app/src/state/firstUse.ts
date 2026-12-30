@@ -105,6 +105,11 @@ export const NOT_LOADED = {
   /* task 139: the replay of a close's journal; the journal waits for it */
   closeEdits: `Your last edits before MEW closed are one reload away: reloading MEW lays them in, and your week and chats stay as they are.`,
   closeAside: `The answers for your edits kept aside are one reload away: reloading MEW brings them, and the edits stay aside as they are.`,
+  /* PERF 25 (task 204): the tool executors (state/executors.ts), for a line */
+  executors: `Acting on that is one reload away: reloading MEW brings it, and your week and chats stay as they are.`,
+  /* PERF 25 (task 204): a tap that runs an executor (a scenario pick, a
+     nudge's "update it" or capture, a rule kept from the console) */
+  executorsTap: `That step is one reload away: reloading MEW brings it, and the choice stays here for the same tap.`,
 } as const
 
 /** How the seed's reload offer reads once a later start brings the sample

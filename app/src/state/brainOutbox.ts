@@ -65,7 +65,7 @@ import { isDayEvent } from '../domain/memory'
 import { dayKey } from '../domain/time'
 import type { LearnedRule } from '../domain/prefs'
 import type { MemoryEvent, PrefPayload } from '../domain/types'
-import { isSeedRow } from '../domain/seedRow'
+import { isSeedRow, onNoPage } from '../domain/seedRow'
 import { BrainRejected, BrainToolError } from '../adapters/brain/types'
 import { logger } from '../adapters/logger'
 import {
@@ -369,10 +369,11 @@ export async function mergeDays(pass: DayPass): Promise<boolean> {
     const ref: PageRef = { rec: 'events', day }
     const slug = slugOfRef(ref, device)
     /* a row of this device's that its page lacks; the demo week's history
-       is on no page (DS-1), so it marks none */
+       is on no page (DS-1), nor is the sample history (task 185), so they
+       mark none */
     if (
       !queued.has(slug) &&
-      events.some((event) => event.by === device && !ownIds.has(event.id) && !isSeedRow(event))
+      events.some((event) => event.by === device && !ownIds.has(event.id) && !onNoPage(event))
     ) {
       if (!pass.live()) return changed
       await pass.mark(slug, ref)
@@ -465,8 +466,11 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     /* A restored mark carries the event onto this install's page even when
        its origin has already dropped its own copy. A demo row (DS-1) never
        reaches a page, as a row or as a mark: an undo or a restore on the demo
-       week marks it here, and those marks stay on this device. */
-    const marks = eventMarks.filter((mark) => mark.day === ref.day && !isSeedRow(mark))
+       week marks it here, and those marks stay on this device. A sample row
+       (task 185) restored by an undo stays here the same way. */
+    const marks = eventMarks.filter(
+      (mark) => mark.day === ref.day && !isSeedRow(mark) && !mark.event?.sample
+    )
     for (const mark of marks) {
       if (
         mark.by === device &&
