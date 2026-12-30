@@ -532,6 +532,18 @@ const NOT_A_BUDGET =
 
 function parsePlannerAsk(text: string, now: Date): ScheduleIntent | null {
   const t = text.trim().replace(/[.!]+$/, '')
+  /* task 101 item 5: "does my week fit?" · "is my week too full?" · "fit
+     check for the week" ask about the week as a week */
+  if (
+    /^(?:does|will|can)\s+(?:my|this|the)\s+week\s+(?:fit|work|hold(?:\s+it\s+all|\s+everything)?)(?:\s+(?:it\s+)?all|\s+everything)?\??$/i.test(
+      t
+    ) ||
+    /^(?:is|will)\s+(?:my|this|the)\s+week\s+(?:be\s+)?(?:too\s+full|overbooked|over\s*full)\??$/i.test(
+      t
+    ) ||
+    /^fit\s+check\s+(?:for\s+)?(?:my|this|the)\s+week\??$/i.test(t)
+  )
+    return { kind: 'fit', fit: { dayOffset: 0, week: true } }
   /* PLANNER slice 3: "does today fit?" · "will thursday fit?" · "fit check" */
   const fitM =
     t.match(
@@ -1972,6 +1984,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
           startMin: 0,
           durationMin: st.next,
           protected: true,
+          continues: true,
         })
       continue
     }

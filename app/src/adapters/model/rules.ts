@@ -121,6 +121,7 @@ export function runIntent(
             aWeekOn: p.aWeekOn,
             fresh: p.fresh,
             halfDay: p.halfDay,
+            continues: p.continues,
             dated: p.dated,
           })),
           frees: frees.map((f) => ({
@@ -329,7 +330,10 @@ export function runIntent(
     }
     case 'fit':
       /* PLANNER slice 3: "does today fit?" — the same fit check the model reads */
-      return exec.planningContext({ dayOffset: intent.fit?.dayOffset ?? 0, reply: 'fit' })
+      return exec.planningContext({
+        dayOffset: intent.fit?.dayOffset ?? 0,
+        reply: intent.fit?.week ? 'week' : 'fit',
+      })
     case 'proposeDay': {
       /* PLANNER slice 6: "plan my day" sets it; "propose today" offers it,
          and then the chips ARE the reply: the floor stays quiet on the

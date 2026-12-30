@@ -389,7 +389,7 @@ export const MEW_TOOLS: NeutralTool[] = [
   {
     name: 'get_planning_context',
     description:
-      'Read what planning needs in one call: the user\'s ranked priorities, each weekly budget against the live week (done, planned, what reaches the floor and the target, what each day left is asked for), and for each day its calendar load and its fit — held time against the plannable hours, with every flexible piece at its shortest and at its longest ("fits at your minimums with zero slack; at your maximums it runs 2h over"). A pure read: the week and the undo history stay exactly as they are. Call it before planning a day or a week, before proposing a plan, and when the user asks whether a day fits or how a budget stands; then place with the other tools, giving way from the lowest priority first.',
+      'Read what planning needs in one call: the user\'s ranked priorities, each weekly budget against the live week (done, planned, what reaches the floor and the target, what each day left is asked for), and for each day its calendar load and its fit — held time against the plannable hours, with every flexible piece at its shortest and at its longest ("has room at your minimums, with 30 min free; at your maximums it runs 2 hours over"), and any time a block holds past the hours or two blocks share, said first. A pure read: the week and the undo history stay exactly as they are. Call it before planning a day or a week, before proposing a plan, and when the user asks whether a day or the week fits or how a budget stands; then place with the other tools, giving way from the lowest priority first.',
     parameters: {
       type: 'object',
       properties: {
@@ -903,6 +903,13 @@ export const tapOffer = (host: OfferHost, msgId: string, choiceId: string) =>
   tap(host, { runTool, callLacks }, msgId, choiceId)
 
 export async function runTool(name: string, input: unknown, exec: ToolExecutor): Promise<string> {
+  /* SEC 5b (task 163): the model reads what the call says through the executor's door,
+     with the outside text in it quoted */
+  const call = () => callTool(name, input, exec)
+  return exec.forModel ? exec.forModel(call) : call()
+}
+
+function callTool(name: string, input: unknown, exec: ToolExecutor): string | Promise<string> {
   /* SEC 3 (task 115): after a web result in this turn, a change is offered to the
      owner (webGate.ts); a read runs as usual */
   const gated = gate(name, input, exec)
