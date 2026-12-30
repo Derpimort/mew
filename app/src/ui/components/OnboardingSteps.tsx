@@ -12,6 +12,7 @@
 
 import { useState } from 'react'
 import { useMew } from '../../state/store'
+import { asDayDump } from '../../domain/parse'
 import { Button } from '../primitives'
 import { KeyProbeField } from './KeyProbeField'
 import { consoleUrl } from '../../adapters/model/validate'
@@ -233,7 +234,7 @@ export function OnboardingPlanStep({ titleId, bodyId }: OnboardingStepProps) {
     // complete onboarding FIRST so the modal clears and the picker + reply are
     // what the user sees; then send it as an ordinary turn (chat-first law).
     advance()
-    if (dump) void speak(dump)
+    if (dump) void speak(asDayDump(dump))
   }
 
   return (

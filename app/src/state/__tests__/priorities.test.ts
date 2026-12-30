@@ -102,7 +102,10 @@ describe('PLANNER slice 2 — priorities by talk', () => {
       ['paperwork', 'priority 1'],
       ['fitness', 'priority 2'],
     ])
-    expect(lastMew()).toBe('Priorities set — 1 paperwork · 2 fitness · 3 work.')
+    /* every change to the order carries its undo (task 73) */
+    expect(lastMew()).toBe(
+      'Priorities set — 1 paperwork · 2 fitness · 3 work. "Undo that" puts them back as they were.'
+    )
   })
 
   it('"what are my priorities?" lists them in rank order', async () => {
@@ -164,7 +167,7 @@ describe('PLANNER slice 2 — priorities by talk', () => {
     expect(order()).toEqual(['fitness', 'work', 'paperwork'])
   })
 
-  it('a rank said alone moves what is ranked, offers the rest, and leaves dates to the day (review #255)', async () => {
+  it('a rank said alone acts, keeping the order is one tap, and dates stay with the day (review #255, task 73)', async () => {
     await boot()
     await say('priorities: fitness, paperwork')
     const before = priorityEvents().length
@@ -175,18 +178,20 @@ describe('PLANNER slice 2 — priorities by talk', () => {
         .chat.filter((m) => m.choices?.length && !m.choices.some((c) => c.id === 'day-use'))
     for (const ask of ['put the review on 12th', 'put the dentist on the 5th']) await say(ask)
     expect(chips()).toHaveLength(0)
-    await say('put the call first')
-    await say('put dinner last')
-    /* neither writes a priority; each is offered, as a chip */
     expect(priorityEvents()).toHaveLength(before)
-    expect(order()).toEqual(['fitness', 'paperwork'])
-    expect(chips().map((m) => [m.body, m.choices!.map((c) => [c.label, c.reply])])).toEqual([
-      ['Add call to your priorities at 1?', [['add it at 1', 'make call priority 1']]],
-      ['Add dinner to your priorities at 3?', [['add it at 3', 'make dinner priority 3']]],
+    /* task 73 (the owner's rule: act when I asked): a rank said alone sets it,
+       says so, and keeping the order as it was is the one tap */
+    await say('put the call first')
+    expect(order()).toEqual(['call', 'fitness', 'paperwork'])
+    const kept = chips().at(-1)!
+    expect([kept.body, kept.choices!.map((c) => [c.label, c.reply])]).toEqual([
+      'Priorities set — 1 call · 2 fitness · 3 paperwork. "Undo that" puts them back as they were.',
+      [['keep them as they were', 'undo that']],
     ])
-    const offer = chips().at(-1)!
-    await useMew.getState().pickChoice(offer.id, offer.choices![0].id)
+    await useMew.getState().pickChoice(kept.id, kept.choices![0].id)
     await settle((ms) => vi.advanceTimersByTime(ms))
+    expect(order()).toEqual(['fitness', 'paperwork'])
+    await say('put dinner last')
     expect(order()).toEqual(['fitness', 'paperwork', 'dinner'])
     /* a ranked entry still moves on a rank said alone */
     await say('put dinner first')

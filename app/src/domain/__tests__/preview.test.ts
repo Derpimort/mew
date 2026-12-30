@@ -372,10 +372,11 @@ describe('replyPreview — an unmarked [] means the week stays as it is', () => 
         endMin: 10 * 60 + 15,
       }),
     ])
-    expect(replyPreview(lived, 'plan a walk at 17:00 for 30 min', TUE)).toMatchObject({
-      ghosts: [],
-      unresolved: true,
-    })
+    /* task 71: the keyless floor reads a stated start and length, so the
+       walk draws where the words put it (it read as unresolved before) */
+    expect(replyPreview(lived, 'plan a walk at 17:00 for 30 min', TUE).ghosts).toEqual([
+      addGhost('walk', 'private', { dayKey: TODAY, startMin: 17 * 60, endMin: 17 * 60 + 30 }),
+    ])
     for (const r of [
       'clear today',
       'mark the paperwork done',
