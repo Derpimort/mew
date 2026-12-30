@@ -1155,11 +1155,11 @@ function loadReplyReader(): Promise<void> {
    hydrate starts it, the morning pass waits for it before it burns its key,
    and propose_day awaits it. */
 let dayPlanner: typeof import('../domain/dayProposal') | null = null
-/** what a failed planner load tells the owner (lazy-load rule 7): the week
-    is saved (a reload keeps the week and the chats; text typed and not yet
-    sent is the one thing it would lose, so the line claims the week alone),
-    and a reload is the way through */
-const RELOAD_BRINGS_IT = 'Your week is saved, and reloading MEW brings it.'
+/** what a failed planner load tells the owner (lazy-load rule 7, the
+    manager's ruling on reviewer-gate's line): a reload is the way through,
+    and the day it was asked about stays as it is */
+const plannerReload = (word: string) =>
+  `The day planner is one reload away: reloading MEW brings it, and ${word} stays as it is.`
 let dayPlannerLoad: Promise<void> | null = null
 
 /** Load the day planner once; a failed chunk load tries again on the next
@@ -3035,7 +3035,7 @@ export const useMew = create<MewState>((set, get) => {
     await loadDayPlanner()
     const changed = `${Cap(word)} changed since this shape was drawn, so everything stays as it is.`
     if (!dayPlanner) {
-      post([mewMsg(`${changed} The day planner did not load this time. ${RELOAD_BRINGS_IT}`)])
+      post([mewMsg(`${Cap(word)} changed since this shape was drawn. ${plannerReload(word)}`)])
       return
     }
     const pr = proposalFor(key)
@@ -3144,8 +3144,7 @@ export const useMew = create<MewState>((set, get) => {
     const word = dayName(key, todayKey)
     /* a failed chunk load (lazy-load rule 7): the line says what happened and
        that a reload brings it; the loader still tries again on the next call */
-    if (!dayPlanner)
-      return `The day planner did not load this time, so ${word} stays as it is. ${RELOAD_BRINGS_IT}`
+    if (!dayPlanner) return plannerReload(word)
     const pr = proposalFor(key)
     /* the keyless braindump ("plan my day: paperwork 1h, …"): each task goes in
        on the day once it is set, inside the same undo step; a task with no

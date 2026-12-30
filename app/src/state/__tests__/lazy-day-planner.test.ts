@@ -29,6 +29,9 @@ vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 import { dayKey } from '../../domain/time'
 
 const TUE = (h: number, m = 0) => new Date(2026, 5, 9, h, m) // Tuesday, June 9; the brief is 08:30
+/** positive-voice.test.ts's regex (design section 1.9): a failed-load line
+    is a tool result, so it says what to do in positive words */
+const NEGATION = /\b(never|not|no|without|nothing|neither|nor|cannot)\b|\w+n't/i
 const TODAY = '2026-06-09'
 
 /** a fresh store module whose planner chunk has never loaded, at `at`, over
@@ -123,8 +126,9 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
       await useMew.getState().speak('plan my day')
       /* lazy-load rule 7: what happened, and that a reload brings it */
       expect(mewSaid().at(-1)).toBe(
-        'The day planner did not load this time, so today stays as it is. Your week is saved, and reloading MEW brings it.'
+        'The day planner is one reload away: reloading MEW brings it, and today stays as it is.'
       )
+      expect(mewSaid().at(-1)).not.toMatch(NEGATION)
       expect(useMew.getState().blocks).toEqual([])
       /* the loader: the failed load is forgotten, so this ask loads it afresh */
       await useMew.getState().speak('plan my day')
@@ -165,8 +169,9 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
       await useMew.getState().pickChoice(proposal.id, 'day-use')
       const said = useMew.getState().chat.filter((m) => m.role === 'mew')
       expect(said.at(-1)!.body).toBe(
-        'Today changed since this shape was drawn, so everything stays as it is. The day planner did not load this time. Your week is saved, and reloading MEW brings it.'
+        'Today changed since this shape was drawn. The day planner is one reload away: reloading MEW brings it, and today stays as it is.'
       )
+      expect(said.at(-1)!.body).not.toMatch(NEGATION)
       expect(useMew.getState().blocks).toEqual([paperwork])
     } finally {
       vi.doUnmock('../../domain/dayProposal')
