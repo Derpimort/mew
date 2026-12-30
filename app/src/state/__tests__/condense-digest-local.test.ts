@@ -102,7 +102,9 @@ vi.mock('../../adapters/brain/gbrainHttp', () => ({
       return { pages: brainFake.legacyChanges, cursor: null }
     },
     getPage: async (slug: string) => {
-      brainFake.getCalls++
+      /* the legacy digest pages it fetches; a rule told with the switch off
+         also reads mew/meta and the rule's own page (task 72) */
+      if (slug.startsWith('week/')) brainFake.getCalls++
       return brainFake.legacyPages.get(slug) ?? null
     },
     listPrefs: async () => [],
