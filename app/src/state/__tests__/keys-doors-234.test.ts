@@ -147,3 +147,34 @@ describe('task 234: a key is held at every door that stores typed text', () => {
     })
   })
 })
+
+/* the rule door while the executors' chunk is on its way (PERF 25): the save
+   waits for that one load and comes back past the door, which has read the
+   line once already */
+describe('task 234: a rule’s text entered again while the executors load', () => {
+  afterEach(() => {
+    vi.doUnmock('../executors')
+  })
+
+  it('is kept as typed once they are in', async () => {
+    let asks = 0
+    let open: () => void = () => {}
+    const gate = new Promise<void>((done) => (open = done))
+    /* the start's ask fails; the next one waits for open() */
+    vi.doMock('../executors', async (importOriginal) => {
+      if (++asks === 1) throw new Error('chunk load failed')
+      await gate
+      return importOriginal()
+    })
+    await boot()
+    const save = () => st().saveStandingPref(rule(`call about ${ANTHROPIC}`))
+    expect(said(save())).toBe(held('key', 'your rules'))
+    const again = save()
+    await vi.waitFor(() => expect(asks).toBe(2))
+    open()
+    await flush()
+    await again
+    expect(kept()).toContain(ANTHROPIC)
+    expect(st().consoleReload).toBeNull()
+  })
+})

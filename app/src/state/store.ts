@@ -12147,7 +12147,10 @@ export const useMew = create<MewState>((set, get) => {
          before it is in waits for that one load and comes back through here,
          and when it does not arrive, the console's reload line says what
          brings it */
-      if (!exReady()) return tapOnceIn(() => get().saveStandingPref(pref), true)
+      if (!exReady())
+        return tapOnceIn(async () => {
+          await get().saveStandingPref(pref)
+        }, true)
       ex().execRemember(pref)
     },
     forgetStandingPref(pref) {
