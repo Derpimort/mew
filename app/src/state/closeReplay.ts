@@ -166,6 +166,27 @@ export async function lay(
   return { loaded: laid, lines }
 }
 
+/** A journal still waiting when a restore or a put-back is tapped (the
+    start's chunk was out, or another tab closed since) is laid on the copy
+    now, as a start lays it, so the way back the tap keeps holds the owner's
+    last edits (browser rows 5b, 5c). Its ask goes with the copy the import
+    replaces. Answers the copy as it now reads, or null with no journal of
+    this version waiting. */
+export async function layNow(
+  port: StoragePort,
+  copy: PersistedState
+): Promise<PersistedState | null> {
+  const [, journal] = readJournal()
+  if (!journal) return null
+  const laid = await replay(port, copy, journal)
+  try {
+    localStorage.removeItem(JOURNAL_KEY)
+  } catch {
+    /* a storage that refuses: the import's drop takes it (journalReplaced) */
+  }
+  return laid
+}
+
 const keepAsides = (list: Aside[]) =>
   list.length
     ? localStorage.setItem(JOURNAL_ASIDE_KEY, JSON.stringify(list))

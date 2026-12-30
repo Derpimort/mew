@@ -199,7 +199,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   is offered again, as "You asked "…" just before MEW closed.", with one chip that asks it again and
   one that lets it go; one whose tools had begun is told what ran instead. Edits saved by another
   version of MEW wait aside for 7 days, with a chip that brings them in and one that lets them go,
-  and a restore lands as the backup holds it. Keys and tokens stay out of what is kept.
+  and a restore lands as the backup holds it, with those last edits kept in its way back. A reload
+  or a navigation away during a model's reply says nothing of it and offers the command again at
+  the next start, and a busy local model is said to have been retried only when a retry went out.
+  Keys and tokens stay out of what is kept.
 - Disconnecting a Google calendar removes each event MEW put there in one request: a sync that runs
   at the same moment leaves that calendar to the disconnect, which cleans it up and then forgets it.
 - A budget named for a kind of time counts every block of that kind. "At most 20h of work a week"

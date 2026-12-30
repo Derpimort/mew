@@ -408,6 +408,15 @@ const storage: StoragePort & BrainSyncStore & { keeper: WriteKeeper } = keepWrit
 /* task 139: the command a model was asked, while it has no reply yet: a
    close journals it as text, and the next start offers it again */
 let closeAsk: CloseAsk | null = null
+/* task 139 (browser row 3): a reload or a navigation away cuts a model call
+   before pagehide. A turn cut so says nothing (no floor answer, no "busy"),
+   and its ask stays for the journal, offered at the next start. The mark
+   comes at beforeunload; on a page that stays, it clears */
+let leaving = false
+const leave = () => {
+  leaving = true
+  setTimeout(() => (leaving = false), 3_000)
+}
 const closeJournal = () => writeJournal(storage.keeper.pending(), closeAsk)
 const heardJournal = (e: StorageEvent) => e.key === JOURNAL_KEY && journalWaits()
 const notifier = createNotifier() // native on the desktop shell, browser API on web (#168)
@@ -3413,6 +3422,7 @@ export const useMew = create<MewState>((set, get) => {
             await endPutBack(id, kept)
           })
         }
+        await layWaitingJournal()
         const copy = await keepPutBackCopy(id, snap, confirmed)
         if (!copy) return
         if (kept) await records.planPutBack(id, snap.memory, snap.times!)
@@ -3446,6 +3456,19 @@ export const useMew = create<MewState>((set, get) => {
       }
     })()
     return puttingBack
+  }
+
+  /** Task 139: a close's journal still waiting when a restore or a put-back
+      is tapped is laid first, as a start lays it, so the way back the tap
+      keeps holds the owner's last edits. With its chunk out, the journal
+      goes with the copy the import replaces (journalReplaced). */
+  async function layWaitingJournal() {
+    if (!journalWaits()) return
+    const { blocks, captures, chat, memory, settings } = get()
+    const now = { blocks, captures, chat, memory, settings }
+    const laid = await (await closeReplay.load())?.layNow(storage, now)
+    journalWaits()
+    if (laid) set({ ...laid, settings: laid.settings ?? settings })
   }
 
   /** A put-back's copy of the data as it is now, before its import. With
@@ -3679,6 +3702,7 @@ export const useMew = create<MewState>((set, get) => {
     json: string,
     say: (brain: string | null) => string
   ): Promise<'restored' | 'needs-reload' | 'copy-waits'> {
+    await layWaitingJournal()
     /* MEMORY S6b: the way back, kept before the import: the local copy as
        it is now, with the brain ledger's times */
     const kept = brainRecordsOn()
@@ -6994,6 +7018,7 @@ export const useMew = create<MewState>((set, get) => {
   ): Promise<{ loaded: PersistedState; lines: ChatMessage[] }> {
     if (typeof addEventListener === 'function') {
       addEventListener('pagehide', closeJournal)
+      addEventListener('beforeunload', leave)
       addEventListener('storage', heardJournal)
     }
     /* a journal kept aside brings the chunk too: its 7 days are counted there */
@@ -11689,7 +11714,12 @@ export const useMew = create<MewState>((set, get) => {
                  none on either side: the SDK never retries a started stream.
                  When the floor was out (task 144, m8), its reload line is the
                  turn's answer and the note says the model's part alone. */
-              const local = failed.includes('ollama')
+              /* the local retry is claimed only when one went out: the SDK
+                 throws its own error after one request, and wraps it in
+                 AI_RetryError once a retry was sent (task 139, row 3) */
+              const local =
+                failed.includes('ollama') &&
+                (lastModelErr as { name?: unknown } | null)?.name === 'AI_RetryError'
               const kind = classifyFailure(lastModelErr)
               /* a transport that knows the fixing step says it itself (ACCESS:
                  not installed, signed out, usage limit) — its ready line wins */
@@ -11745,6 +11775,7 @@ export const useMew = create<MewState>((set, get) => {
               post([mewMsg(`(stopped — what's above stands.)`)])
               return
             }
+            if (leaving) return // task 139: the page is going; the ask waits in the journal
             if (acted || spoke || live.buffer.trim()) {
               /* the week already changed (or MEW already spoke — including a
                  row a tool card closed, #282) — finish honestly, don't replay.
@@ -11781,7 +11812,7 @@ export const useMew = create<MewState>((set, get) => {
            stopSpeaking() can't abort the next turn (#117). */
         set({ thinking: false, workingStatus: null })
         turnInFlight = false
-        closeAsk = null
+        if (!leaving) closeAsk = null
         if (turnAbort === abort) turnAbort = null
         flushPendingNudges()
         /* callers waiting on whenTurnSettles re-check after this tick's queued

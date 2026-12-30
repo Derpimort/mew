@@ -494,6 +494,39 @@ describe('a command asked of a model that had no reply when the page went', () =
     expect(said(b).some((x) => /just before MEW closed/.test(x))).toBe(false)
   })
 
+  /* browser row 3 (6318): a reload or a navigation away cuts the call
+     before pagehide (Chromium fails the fetch first). Each fires
+     beforeunload, then the cut, then pagehide */
+  it.each(['a navigation away', 'a reload'])(
+    'a call cut by %s says nothing, and the next start offers [ask it again]',
+    async () => {
+      const a = await start(model)
+      let reached = () => {}
+      const atTheModel = new Promise<void>((r) => (reached = r))
+      let cut = () => {}
+      const cutOff = new Promise<void>((r) => (cut = r))
+      scriptedModel.midTurn = async () => {
+        reached()
+        await cutOff
+        throw new TypeError('Failed to fetch')
+      }
+      const turn = a.getState().speak(ASKED)
+      await atTheModel
+      page.dispatchEvent(new Event('beforeunload'))
+      cut()
+      await turn
+      expect(said(a).at(-1), 'nothing said of the cut').toBe(ASKED)
+      io.hold = true
+      close()
+      io.hold = false
+      scriptedModel.reset()
+      const b = await start(model)
+      expect(said(b).some((x) => /busy|handled (this|it)|hiccuped/.test(x))).toBe(false)
+      const offer = b.getState().chat.find((m) => m.body === line)
+      expect(offer?.choices?.map((c) => c.label)).toEqual(['ask it again', 'let it go'])
+    }
+  )
+
   it('a keyless command is not offered again: the floor answers at once', async () => {
     const a = await start()
     io.hold = true

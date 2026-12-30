@@ -67,17 +67,21 @@ const journalText = () => JSON.stringify({ v: SCHEMA_VERSION, rows: JOURNAL_ROWS
 /* a step run once, as the next read of the copy begins (an import's
    read-back, after the import has committed and the keeper has let go) */
 const hook = vi.hoisted(() => ({ beforeLoad: null as (() => void) | null }))
+/* whether the replay's chunk arrives when the app asks for it */
+const chunk = vi.hoisted(() => ({ out: false }))
 
 let ls: ReturnType<typeof memStorage>
 /** the page's window events, one target per start */
 let page: EventTarget
 
 /** A start: the app's modules, fresh, over the same database and
-    localStorage. `chunkOut`: the replay's chunk does not arrive. */
+    localStorage. `chunkOut`: the replay's chunk does not arrive (until a
+    case lets it, `chunk.out = false`). */
 async function start({ chunkOut = false } = {}) {
   vi.resetModules()
+  chunk.out = chunkOut
   vi.doMock('../closeReplay', async (original) => {
-    if (chunkOut) throw new TypeError('Failed to fetch dynamically imported module')
+    if (chunk.out) throw new TypeError('Failed to fetch dynamically imported module')
     return original()
   })
   vi.doMock('../../adapters/storage', async (real) => {
@@ -135,22 +139,32 @@ const RESTORED_WEEK = week([block('kept-1', 'Plan the quarter', 9 * 60)])
 
 /** the restore's way back, tapped; it lands with its line. A start checks
     for a put-back to finish (resumePutBack), and a tap made meanwhile joins
-    that check, so the tap is made again until its line comes, as the owner
-    would make it */
+    that check (task 202), so the tap is made again until its line comes, as
+    the owner would make it. With something changed since the restore, the
+    first tap names it and its own chip confirms. */
 async function putBack({ useMew, writesSettled }: Started) {
-  const line = useMew
-    .getState()
-    .chat.findLast((m: ChatMessage) => m.choices?.some((c) => c.id.startsWith('put-back-')))!
-  const chip = line.choices!.find((c) => c.id.startsWith('put-back-'))!
+  const chips = (prefix: string) =>
+    useMew
+      .getState()
+      .chat.flatMap((m: ChatMessage) =>
+        (m.choices ?? []).filter((c) => c.id.startsWith(prefix)).map((c) => [m.id, c.id] as const)
+      )
   await vi.waitFor(
     async () => {
-      await useMew.getState().pickChoice(line.id, chip.id)
+      const [msgId, chipId] = (chips('set-aside-').at(-1) ?? chips('put-back-').at(-1))!
+      await useMew.getState().pickChoice(msgId, chipId)
       expect(useMew.getState().chat.some((m) => /^Put back: /.test(m.body))).toBe(true)
     },
     { timeout: 4_000 }
   )
   await writesSettled()
 }
+
+/** the rows a way back holds (a restore's copy, or what a put-back set aside) */
+const heldIn = (json: string | undefined) => week((JSON.parse(json!) as { blocks: Block[] }).blocks)
+/** the journal's own rows, as the week shows them */
+const EDITED = 'own-1: Spec review, edited just before the close'
+const LATE = 'late-1: Call the dentist'
 
 /** what each case checks once the import has landed: the week is the one
     the import brought, on screen and on disk; the journal is gone; and the
@@ -186,42 +200,76 @@ afterEach(() => {
 /* the first row brings the store's module graph in, cold: 1.8 s alone, and
    past 5 s on a loaded machine */
 describe('M1: a waiting journal goes with the copy an import replaces', { timeout: 20_000 }, () => {
-  it('a restore, with the journal of a start whose replay chunk was out: the restored week stands', async () => {
-    ls.setItem(JOURNAL, journalText())
-    const a = await start({ chunkOut: true })
-    expect(ls.getItem(JOURNAL), 'the journal waits for a start that lays it').not.toBeNull()
-    expect(week(a.useMew.getState().blocks)).toBe(OWN_WEEK)
-    expect(await a.useMew.getState().importData(BACKUP)).toBe('restored')
-    await a.writesSettled()
-    await weekStands(a, RESTORED_WEEK)
-  })
-
-  it("a restore, with the journal of another tab's close: the restored week stands", async () => {
+  /* browser rows 5b and 5c (6318): a journal older than a restore never
+     lands on the restored copy; it lands in what the restore sets aside,
+     laid at the tap as a start lays it, or goes with the copy when its
+     chunk is still out */
+  it("a restore, with the journal of another tab's close: the restored week stands, and its way back holds the edits", async () => {
     const a = await start()
     journalFromAnotherTab()
     expect(await a.useMew.getState().importData(BACKUP)).toBe('restored')
     await a.writesSettled()
+    const held = heldIn(a.useMew.getState().restoreSnapshot?.json)
+    expect(held).toContain(EDITED)
+    expect(held).toContain(LATE)
     await weekStands(a, RESTORED_WEEK)
   })
 
-  it('a put-back, with the journal of a start whose replay chunk was out: the week from before the restore stands', async () => {
+  it('a restore, with the journal of a start whose replay chunk was out and is in at the tap: the same', async () => {
+    ls.setItem(JOURNAL, journalText())
+    const a = await start({ chunkOut: true })
+    expect(ls.getItem(JOURNAL), 'the journal waits for a start that lays it').not.toBeNull()
+    expect(week(a.useMew.getState().blocks)).toBe(OWN_WEEK)
+    chunk.out = false
+    expect(await a.useMew.getState().importData(BACKUP)).toBe('restored')
+    await a.writesSettled()
+    expect(heldIn(a.useMew.getState().restoreSnapshot?.json)).toContain(LATE)
+    await weekStands(a, RESTORED_WEEK)
+  })
+
+  it('a restore, with that journal and the chunk still out at the tap: the restored week stands, and the journal goes with the copy', async () => {
+    ls.setItem(JOURNAL, journalText())
+    const a = await start({ chunkOut: true })
+    expect(await a.useMew.getState().importData(BACKUP)).toBe('restored')
+    await a.writesSettled()
+    expect(heldIn(a.useMew.getState().restoreSnapshot?.json)).toBe(OWN_WEEK)
+    await weekStands(a, RESTORED_WEEK)
+  })
+
+  it("a put-back, with the journal of another tab's close: the week from before the restore stands, and what it sets aside holds the edits", async () => {
+    const a = await start()
+    expect(await a.useMew.getState().importData(BACKUP)).toBe('restored')
+    await a.writesSettled()
+    journalFromAnotherTab()
+    await putBack(a)
+    const aside = heldIn(a.useMew.getState().putBackSnapshot?.json)
+    expect(aside).toContain(EDITED)
+    expect(aside).toContain(LATE)
+    await weekStands(a, OWN_WEEK)
+  })
+
+  it('a put-back, with the journal of a start whose replay chunk was out and is in at the tap: the same', async () => {
+    const first = await start()
+    expect(await first.useMew.getState().importData(BACKUP)).toBe('restored')
+    await first.writesSettled()
+    ls.setItem(JOURNAL, journalText())
+    const a = await start({ chunkOut: true })
+    expect(week(a.useMew.getState().blocks)).toBe(RESTORED_WEEK)
+    chunk.out = false
+    await putBack(a)
+    expect(heldIn(a.useMew.getState().putBackSnapshot?.json)).toContain(LATE)
+    await weekStands(a, OWN_WEEK)
+  })
+
+  it('a put-back, with that journal and the chunk still out at the tap: the week from before the restore stands, and the journal goes with the copy', async () => {
     const first = await start()
     expect(await first.useMew.getState().importData(BACKUP)).toBe('restored')
     await first.writesSettled()
     ls.setItem(JOURNAL, journalText())
     const a = await start({ chunkOut: true })
     expect(ls.getItem(JOURNAL)).not.toBeNull()
-    expect(week(a.useMew.getState().blocks)).toBe(RESTORED_WEEK)
     await putBack(a)
-    await weekStands(a, OWN_WEEK)
-  })
-
-  it("a put-back, with the journal of another tab's close: the week from before the restore stands", async () => {
-    const a = await start()
-    expect(await a.useMew.getState().importData(BACKUP)).toBe('restored')
-    await a.writesSettled()
-    journalFromAnotherTab()
-    await putBack(a)
+    expect(heldIn(a.useMew.getState().putBackSnapshot?.json)).toBe(RESTORED_WEEK)
     await weekStands(a, OWN_WEEK)
   })
 
