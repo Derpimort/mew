@@ -113,7 +113,10 @@ async function upAgain(page: Page) {
   await expect(page.locator('[aria-label="MEW loading"]')).toHaveCount(0, { timeout: 15_000 })
   await expect(page.getByLabel('compose message to MEW')).toBeVisible({ timeout: 15_000 })
 }
-const backupRow = (page: Page) => page.locator('.set-row', { hasText: 'Backup' })
+/* the Backup & restore row, by its own title: hasText 'Backup' also matches the brain token's
+   row ("backups never carry it") and, on the desktop, the auto-backup row */
+const backupRow = (page: Page) =>
+  page.locator('.set-row', { has: page.locator('.rt', { hasText: /^Backup & restore$/ }) })
 
 test.describe('a reload mid-restore (task 213, case 1)', () => {
   test.describe.configure({ timeout: 40_000 })
