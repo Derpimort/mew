@@ -99,10 +99,8 @@ import { pixieInputs } from '../domain/pixie'
 import { dayShape } from '../domain/dayShape'
 import { listReadout } from '../domain/listing'
 import {
-  driftCollisions,
   moveBlockedBy,
   restInsertion,
-  ruleBentBy,
   scoreSlots,
   type SlotQuery,
   type TimeWindow,
@@ -293,6 +291,7 @@ import {
 } from '../domain/choices'
 import { chipReplyEffect, chipStillMeans } from '../domain/chipEffect'
 import type { DayProposal } from '../domain/dayProposal'
+import type { CollisionDrift } from '../domain/mover'
 import { piecesLine } from '../domain/plannerTerms'
 import {
   editedSpan,
@@ -308,6 +307,7 @@ import {
   type PlacementNote,
 } from '../domain/preview'
 import {
+  andList,
   dayLabel,
   heldOverlapNotes,
   noteOverlaps,
@@ -2022,6 +2022,22 @@ function sharedTimeNote(shares: Block[]): string {
   return ` — it shares time with ${names.join(' and ')}, as you said`
 }
 
+/** With the mover's chunk out (task 105's cut): every block the new work
+    lands on stays where it is, a fixed one as a fact and the rest named as
+    sharing that time; protected rest as always. */
+function staysAll(blocks: Block[], placed: Block, prefs: PrefPayload[]): CollisionDrift {
+  const clash = week.isBackground(placed)
+    ? []
+    : week.conflictsWith(blocks, placed.dayKey, placed.startMin, placed.endMin, placed.id, prefs)
+  const rest = (c: Block) => c.tag === 'rest' && c.protected
+  return {
+    drifts: [],
+    fixed: clash.filter((c) => week.isFixedTime(c, prefs)),
+    stuck: clash.filter((c) => !week.isFixedTime(c, prefs) && !rest(c)),
+    rests: clash.filter((c) => !week.isFixedTime(c, prefs) && rest(c)),
+  }
+}
+
 /** #324 own-vs-own collision drift — the placement-time sibling of #345's
     edit-time drift-offer. New explicit-time WORK landing on the user's own
     flexible blocks clears them out of its way in the SAME pass (meals re-anchor
@@ -2053,7 +2069,13 @@ function driftReply(
   /** why those blocks keep their time, in owner words (a drag adds it too) */
   keptNote: string
 } {
-  const res = driftCollisions(blocks, placed, todayKey, nowMin, prefs, holdProtected, hours)
+  /* the mover rides the day planner's chunk (domain/mover.ts), which hydrate
+     loads; with it out, every block the new work lands on stays, named */
+  const mover = dayPlanner
+  if (!mover) void loadDayPlanner()
+  const res = mover
+    ? mover.driftCollisions(blocks, placed, todayKey, nowMin, prefs, holdProtected, hours)
+    : staysAll(blocks, placed, prefs)
   let next = blocks
   const driftedIds: string[] = []
   const moved: string[] = []
@@ -2078,10 +2100,7 @@ function driftReply(
     ? ` — ${stuckNames.join(' and ')} still ${stuckNames.length === 1 ? 'shares' : 'share'} that time`
     : ''
   /* task 105: a block with a usual time is never moved to clear anything */
-  const heldNames = (res.held ?? []).map((b) => b.title.split('—')[0].trim())
-  const heldPart = heldNames.length
-    ? ` — ${heldNames.join(' and ')} ${heldNames.length === 1 ? 'keeps its' : 'keep their'} usual time, so ${heldNames.length === 1 ? 'it shares' : 'they share'} that time`
-    : ''
+  const heldPart = mover && res.held ? mover.heldNote(res.held) : ''
   /* #122: work over a protected rest stays where it was asked and the rest
      stays too, so the reply names the time it runs over; a rest the owner kept
      after protect-rest's one ask would otherwise go unmentioned */
@@ -2114,7 +2133,9 @@ function keptLine(kept: Block[], placedBase: string): string {
     by the same mover a typed time, a drag and a chip's tap run (driftReply,
     rule 4), so a chip's preview names exactly what its tap moves. Each such
     block is a ghost that `clears` the moved one; the note names each move
-    ("moves Q3 deck to 18:00"). */
+    ("moves Q3 deck to 18:00"). The words and ghosts are the planner chunk's
+    (domain/mover.ts); with it out, the preview names nothing it moves, as
+    its tap then moves nothing. */
 function clearingFor(
   blocks: Block[],
   id: string,
@@ -2128,24 +2149,9 @@ function clearingFor(
   const landed = moved.find((b) => b.id === id)
   if (!landed || landed.tag !== 'work' || week.isBackground(landed))
     return { ghosts: [], note: null }
+  if (!dayPlanner) return { ghosts: [], note: null }
   const d = driftReply(moved, landed, todayKey, nowMin, prefs, false, hours)
-  const ghosts: GhostBlock[] = []
-  const moves: string[] = []
-  for (const did of d.driftedIds) {
-    const was = blocks.find((b) => b.id === did)
-    const now = d.blocks.find((b) => b.id === did)
-    if (!was || !now) continue
-    ghosts.push({ ...ghostOf('move', was, now), clears: id })
-    const day =
-      now.dayKey === to.dayKey
-        ? ''
-        : `${now.dayKey === todayKey ? 'today' : fmtDowLong(now.dayKey)} `
-    moves.push(`${was.title.split('—')[0].trim()} to ${day}${fmtTime(now.startMin)}`)
-  }
-  return {
-    ghosts,
-    note: moves.length ? { kind: 'moves', text: `moves ${andList(moves)}` } : null,
-  }
+  return dayPlanner.clearingOf(blocks, d, id, to, todayKey)
 }
 
 function weekContext(s: MewState, recallLines: string[] = [], recallDegraded = false): WeekContext {
@@ -3661,13 +3667,13 @@ export const useMew = create<MewState>((set, get) => {
     const reply = resized
       ? `make ${base} at ${fmtTime(b.startMin)} ${from.endMin - from.startMin} min`
       : `move the ${base} at ${fmtTime(b.startMin)} to ${word} at ${fmtTime(from.startMin)}`
-    const onDay = b.dayKey === todayKey ? 'today' : `on ${fmtDowLong(b.dayKey)}`
+    const ask = bent && dayPlanner ? dayPlanner.bentAsk(bent, b, notes, todayKey) : null
     const msg = choicesMsg(
-      bent
-        ? `${Cap(bent)}: keep it at ${fmtTime(b.startMin)} ${onDay}?${notes.length ? ` It ${notesText(notes)} there.` : ''}`
+      ask
+        ? ask
         : `${base} sits ${placementLabel(b, todayKey)}, as you asked: it ${notesText(notes)}. It stood ${placementLabel(from, todayKey)} before.`,
       [
-        ...(bent
+        ...(ask
           ? [
               {
                 id: 'keep',
@@ -3688,7 +3694,7 @@ export const useMew = create<MewState>((set, get) => {
           ),
           appliesPreview: true,
         },
-        ...(bent
+        ...(ask
           ? []
           : [
               {
@@ -3753,41 +3759,19 @@ export const useMew = create<MewState>((set, get) => {
      their time; "undo that" still takes back the whole act. `was` holds each
      moved block as it stood before the act. */
   function offerDriftBack(was: ReadonlyMap<string, Block>, placedIds: string[], todayKey: string) {
-    const s = get()
-    const base = (b: Pick<Block, 'title'>) => b.title.split('—')[0].trim()
-    const placed = placedIds
-      .map((id) => s.blocks.find((b) => b.id === id))
-      .filter((b): b is Block => b != null)
-    const moved = [...was.values()]
-      .map((old) => [old, s.blocks.find((b) => b.id === old.id)] as const)
-      .filter(
-        (pair): pair is readonly [Block, Block] =>
-          pair[1] != null &&
-          (pair[1].dayKey !== pair[0].dayKey || pair[1].startMin !== pair[0].startMin)
-      )
-    if (!placed.length || !moved.length) return false
-    const one = moved.length === 1
-    const name = one ? base(moved[0][1]) : 'them'
-    const moves = moved.map(([old, now]) => {
-      const day = now.dayKey === old.dayKey ? '' : `${dayLabel(now.dayKey, todayKey)} `
-      return `${base(now)} to ${day}${fmtTime(now.startMin)}`
-    })
-    const spans = placed.map((b) => `${base(b)} at ${fmtTime(b.startMin)}–${fmtTime(b.endMin)}`)
-    const msg = choicesMsg(
-      `Moved ${andList(moves)} to make room for ${andList(placed.map(base))}. Putting ${name} back keeps ${andList(spans)} too, and ${one ? 'the two share' : 'they share'} that time.`,
-      [
-        {
-          id: DRIFT_BACK,
-          label: `put ${name} back`,
-          reply: one ? `put the ${name} back` : 'put them back',
-          preview: previewOf(
-            todayKey,
-            moved.map(([old, now]) => ({ ...ghostOf('move', now, old), restores: old }))
-          ),
-          appliesPreview: true,
-        },
-      ]
-    )
+    /* its words and ghosts are the planner chunk's (domain/mover.ts); a drift
+       happened, so the mover, and with it the chunk, is in */
+    const offer = dayPlanner?.driftBackOffer(was.values(), get().blocks, placedIds, todayKey)
+    if (!offer) return false
+    const msg = choicesMsg(offer.body, [
+      {
+        id: DRIFT_BACK,
+        label: offer.label,
+        reply: offer.reply,
+        preview: previewOf(todayKey, offer.ghosts),
+        appliesPreview: true,
+      },
+    ])
     if (turnInFlight) pendingAltMsgs.push(msg)
     else queueMicrotask(() => post([msg]))
     return true
@@ -3800,16 +3784,8 @@ export const useMew = create<MewState>((set, get) => {
       105, the drift's way back): the line also says what each block then
       shares its time with. */
   function applyRestore(p: OptionPreview, sharesNamed = false): void {
-    /* "Lunch shares 12:00–12:45 with STG push." */
-    const sharesLine = (b: Block): string => {
-      const others = week
-        .conflictsWith(get().blocks, b.dayKey, b.startMin, b.endMin, b.id, [])
-        .filter((o) => o.status === 'open')
-      if (!others.length) return ''
-      const from = Math.max(b.startMin, Math.min(...others.map((o) => o.startMin)))
-      const to = Math.min(b.endMin, Math.max(...others.map((o) => o.endMin)))
-      return `${b.title.split('—')[0].trim()} shares ${fmtTime(from)}–${fmtTime(to)} with ${andList(others.map((o) => o.title.split('—')[0].trim()))}.`
-    }
+    /* "Lunch shares 12:00–12:45 with STG push." (the planner chunk's words) */
+    const sharesLine = (b: Block): string => dayPlanner?.sharesLine(get().blocks, b) ?? ''
     snapshotForUndo()
     try {
       const line = runChange('move', { query: 'put it back' }, () => {
@@ -6273,7 +6249,7 @@ export const useMew = create<MewState>((set, get) => {
        asks once, in the same message as its way back */
     const bent =
       offerBack === 'gesture' && !ruleAsked(target.id, landKey)
-        ? ruleBentBy(target, start, prefs)
+        ? (dayPlanner?.ruleBentBy(target, start, prefs) ?? null)
         : null
     const backOffered =
       backNotes.length || bent
@@ -12467,13 +12443,6 @@ function restoreAsideLine(aside: RestoreAside): string {
     ? ` Settings holds the backup's brain address, ${aside.brainReady}, ready to switch on with its token.`
     : ''
   return `${own}${ready}`
-}
-
-/** #90: "a", "a and b", "a, b and c", "a, b and 2 more" — a short, human list */
-function andList(parts: string[]): string {
-  if (parts.length <= 1) return parts[0] ?? ''
-  if (parts.length > 3) return `${parts.slice(0, 2).join(', ')} and ${parts.length - 2} more`
-  return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`
 }
 
 /** #90: the spoken names of the blocks with `ids`, in id order, each title once */

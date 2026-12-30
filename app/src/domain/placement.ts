@@ -93,6 +93,13 @@ export function placementLabel(
   return `${dayLabel(p.dayKey, todayKey)} ${fmtTime(p.startMin)}–${end}`
 }
 
+/** #90: "a", "a and b", "a, b and c", "a, b and 2 more" — a short, human list */
+export function andList(parts: string[]): string {
+  if (parts.length <= 1) return parts[0] ?? ''
+  if (parts.length > 3) return `${parts.slice(0, 2).join(', ')} and ${parts.length - 2} more`
+  return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`
+}
+
 /** The notes as one clause for a tool result ("runs 30 min past your usual
     22:30"); empty when there are none. */
 export function notesText(notes: PlacementNote[]): string {

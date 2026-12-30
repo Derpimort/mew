@@ -5,7 +5,7 @@
    The rows from the two browser reports come first. */
 
 import { describe, expect, it } from 'vitest'
-import { driftCollisions, ownStarts, ruleBentBy } from '../scheduler'
+import { driftCollisions, ownStarts, ruleBentBy } from '../mover'
 import type { Block, PlannableHours, PrefPayload, PrefSpec } from '../types'
 
 const D = '2026-06-09' // Tuesday

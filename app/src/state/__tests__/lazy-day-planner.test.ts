@@ -139,6 +139,38 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
     }
   })
 
+  it('the mover rides the planner chunk: with it out, a placement moves nothing and names what shares its time', async () => {
+    vi.doMock('../../domain/dayProposal', () => {
+      throw new Error('chunk load failed')
+    })
+    try {
+      const { useMew } = await coldStore(TUE(8, 31), true)
+      const lunch = {
+        id: 'lunch',
+        title: 'Lunch',
+        tag: 'private' as const,
+        dayKey: TODAY,
+        startMin: 12 * 60,
+        endMin: 12 * 60 + 45,
+        protected: false,
+        status: 'open' as const,
+        calendarRefs: [],
+        estimateSource: 'user' as const,
+      }
+      useMew.setState({ blocks: [lunch] })
+      await useMew.getState().speak('block 1h for paperwork today at 12:00')
+      const s = useMew.getState()
+      /* task 105's cut: the lunch stays where it is, and the receipt says so */
+      expect(s.blocks.find((b) => b.id === 'lunch')).toMatchObject({ startMin: 12 * 60 })
+      expect(s.blocks.find((b) => b.title === 'paperwork')).toMatchObject({ startMin: 12 * 60 })
+      const receipt = s.chat.filter((m) => m.role === 'mew').find((m) => /paperwork/.test(m.body))
+      expect(receipt?.body).toContain('Lunch still shares that time')
+      expect(s.chat.some((m) => m.choices?.some((c) => c.id === 'drift-back'))).toBe(false)
+    } finally {
+      vi.doUnmock('../../domain/dayProposal')
+    }
+  })
+
   it('a stale day chip tapped after a boot whose planner failed to load says so, and the week stays as it is', async () => {
     /* this morning's proposal, posted by a session whose planner loaded */
     const first = await coldStore(TUE(8, 40), true)

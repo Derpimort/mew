@@ -429,3 +429,6 @@ export function proposeDay(
 /* the pieces' one line lives in plannerTerms, which the store reads without
    loading this module (it loads lazily: the morning pass and propose_day) */
 export { piecesLine } from './plannerTerms'
+/* the mover and its way back (task 105) ride this chunk: hydrate loads it, and
+   the store reaches them through it alone */
+export * from './mover'
