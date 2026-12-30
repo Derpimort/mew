@@ -60,6 +60,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   page was deleted in the brain. A restore says when the brain's pages match the backup. With your
   own gbrain connected, MEW asks once whether to keep memory there.
 
+### Use your ChatGPT plan
+- Desktop Settings can connect an eligible ChatGPT plan with OpenAI's signed-in OAuth flow, keep renewal credentials in protected on-device storage, and run MEW's existing tools through the plan.
+
 ### Under the hood
 - The main-bundle CI budget rises from 440 KB to 520 KB for v2026.12-rc2, making room for
   the planner, memory flip, plan access and Focus view. The next RC splits the planner into

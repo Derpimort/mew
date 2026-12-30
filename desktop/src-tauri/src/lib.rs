@@ -1,4 +1,6 @@
+mod chatgpt;
 mod mcp;
+mod secrets;
 
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
@@ -450,10 +452,16 @@ pub fn run() {
         .manage(TrayHandle(Mutex::new(None)))
         .manage(CaptureHotkey(Mutex::new(None)))
         .manage(mcp::McpServerState::default())
+        .manage(chatgpt::ChatGptState::default())
         .invoke_handler(tauri::generate_handler![
             apply_update,
             brain_endpoint,
             brain_status,
+            chatgpt::chatgpt_access_token,
+            chatgpt::chatgpt_begin,
+            chatgpt::chatgpt_exchange,
+            chatgpt::chatgpt_sign_out,
+            chatgpt::chatgpt_status,
             focus_main_window,
             mcp::mcp_respond,
             mcp::mcp_server_set_enabled,
@@ -472,6 +480,13 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            if app
+                .state::<chatgpt::ChatGptState>()
+                .initialize(app.handle())
+                .is_err()
+            {
+                eprintln!("mew: ChatGPT plan sign-in is unavailable in this session");
+            }
             /* check-on-launch: download quietly in the background, then let
                the webview ask in MEW's voice (mew://update-ready). Install
                happens only when the human accepts (apply_update above). */
