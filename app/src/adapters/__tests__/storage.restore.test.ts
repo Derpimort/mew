@@ -86,13 +86,18 @@ describe("task 113 — this device's machine keys stay its own through a restore
 describe('task 113, the ruling on M1 — the backfill marks follow the brain they name', () => {
   const ENDPOINT = 'endpoint:http://127.0.0.1:3131'
   const OTHER = 'endpoint:http://brain.example.test:3131'
-  const marks = async (here: Record<string, number> | undefined, theirs: Record<string, number> | undefined) => {
+  const marks = async (
+    here: Record<string, number> | undefined,
+    theirs: Record<string, number> | undefined
+  ) => {
     await store.putSettings(device({ brainBackfillAt: here }))
     return (await restore({ brainBackfillAt: theirs })).brainBackfillAt
   }
 
   it('an older backup on the same profile never rewinds a mark', async () => {
-    expect(await marks({ [ENDPOINT]: 200, sidecar: 200 }, { [ENDPOINT]: 100, sidecar: 100 })).toEqual({
+    expect(
+      await marks({ [ENDPOINT]: 200, sidecar: 200 }, { [ENDPOINT]: 100, sidecar: 100 })
+    ).toEqual({
       [ENDPOINT]: 200,
       sidecar: 200,
     })
