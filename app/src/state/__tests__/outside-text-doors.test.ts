@@ -764,7 +764,7 @@ function expectNoUnquotedRun(text: string, where: string) {
   /* where the first run stands, with the quoted lines around it marked */
   const rest = unquote(text)
   const at = runs.length ? rest.toLowerCase().indexOf(runs[0]) : 0
-  expect(runs, `${where}: …${rest.slice(Math.max(0, at - 200), at + 120)}…`).toEqual([])
+  expect.soft(runs, `${where}: …${rest.slice(Math.max(0, at - 200), at + 120)}…`).toEqual([])
 }
 /** One key-route turn whose every request holds no unquoted run. */
 async function turnSendsQuoted(
@@ -1328,10 +1328,10 @@ describe("SEC 5d: a block placed or retitled under an invite's words keeps the i
     const saved = block('saved', ODD[0], 9 * 60, 30, undefined, addDaysKey(TODAY, 2))
     await boot('key', [...oddWeek(), saved])
     const kept = () => useMew.getState().blocks.find((b) => b.id === 'saved')
-    expect(kept()?.titleFrom).toBe('cal-work')
+    expect.soft(kept()?.titleFrom).toBe('cal-work')
     expect(kept()).toMatchObject({ title: ODD[0], startMin: 9 * 60, endMin: 9 * 60 + 30 })
     await turnSendsQuoted('the start', [['list_blocks', { day: 'week' }]], 'thanks')
-    expect((fakeDb.blocks.get('saved') as Block | undefined)?.titleFrom).toBe('cal-work')
+    expect.soft((fakeDb.blocks.get('saved') as Block | undefined)?.titleFrom).toBe('cal-work')
     useMew.setState((s) => ({ blocks: s.blocks.filter((b) => b.external == null) }))
     await turnSendsQuoted('the events gone', [['list_blocks', { day: 'week' }]], 'thanks again')
   })

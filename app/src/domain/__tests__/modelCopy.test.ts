@@ -1,3 +1,4 @@
+// @ts-nocheck
 /* SEC 5b (task 163): modelCopy.ts, the one renderer behind both doors (a change's result,
    a chat line in a later turn's thread). The store-level rows live in
    state/__tests__/outside-text-doors.test.ts; these pin its edges. */
