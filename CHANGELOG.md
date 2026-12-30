@@ -113,6 +113,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - The app's animation runtime is now Motion 15.0.3, and its layout and drag code loads only when needed,
   making the first download smaller.
 - The desktop app now hosts a guarded local tool-server foundation with a Settings off switch, ready for upcoming plan sign-in and external connections.
+- The desktop app builds on Windows and macOS again. The Focus view's panel component and its data
+  module had names that differed only in case, which those systems read as one file, so the data
+  module is now `nowPanelModel.ts`. A new lint check fails whenever two names in one folder differ
+  only in case, so Linux CI catches this before a desktop build does.
 
 ## [2026.12.0] — 2026-12-29
 
