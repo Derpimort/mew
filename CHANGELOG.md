@@ -194,6 +194,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- An OpenAI key works on the web build. Settings offered OpenAI there, but the page's security
+  policy did not let MEW reach OpenAI, so the key never tested as working and every turn got the
+  answer MEW gives without a model. The desktop app already reached it.
 - Disconnecting a Google calendar removes each event MEW put there in one request: a sync that runs
   at the same moment leaves that calendar to the disconnect, which cleans it up and then forgets it.
 - A budget named for a kind of time counts every block of that kind. "At most 20h of work a week"
