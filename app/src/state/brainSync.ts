@@ -60,8 +60,15 @@
      are kept in the ledger, so a later restore can bring it back. Sending
      to that page again restores it first: a put alone leaves it deleted.
    - A page that does not read (broken JSON, a match edited to name another
-     rule, a newer or older MEW's format) is left exactly as it is, named
-     once per edit in a note, and never overwritten.
+     rule, a newer MEW's format) is left exactly as it is, named once per
+     edit in a note, and never overwritten.
+   - A page an older MEW wrote over a rule's page (an rc1 device, or this
+     build's own switch-off writes before task 72) reads as the move reads
+     it: an older copy of the rule, dated when the brain stored it. Written
+     over what this device landed, with nothing changed here since, it is
+     the newer (cause before clock); otherwise the newer wins by date. Either
+     way the page is written back in this format, never held, and a page an
+     earlier build held is read again at the next launch.
 
    The move (MEMORY S6): the first sync with a brain that has no mew/meta
    moves memory in. It keeps a safety backup first, takes what the brain
@@ -74,7 +81,10 @@
    The switch is the setting brainRecords: unset, it is on with the
    desktop's built-in brain, and for your own gbrain MEW asks once. Off,
    nothing here runs, the copy on this device is the record, and nothing in
-   the brain is deleted.
+   the brain is deleted. A rule changed while off still reaches a connected
+   brain (task 72, offWrite): a brain MEW has moved into takes the rule's
+   record, so the brain keeps one format; a brain never moved takes the
+   older page, as rc1 wrote it.
 
    This module is the switch and a door: the drain itself (state/brainOutbox,
    with the page codec and the ledger) loads on first use, so first paint
@@ -82,6 +92,8 @@
 
 import type { BrainPort } from '../adapters/brain/types'
 import type { KeptRule, OutboxLedger } from '../adapters/brain/syncStore'
+import { META_SLUG } from '../adapters/brain/records'
+import type { StateRef } from '../domain/memorySync'
 import type { MemoryEvent } from '../domain/types'
 
 /* The switch, set from the setting (brainRecordsWanted) on every store
@@ -210,6 +222,19 @@ export interface BrainSync {
       rows it had (S4 keeps them), for Settings to offer back; none while the
       switch is off. */
   kept(): Promise<KeptRule[]>
+  /** MEMORY S6 fix (task 72): rules changed while the switch is off, for the
+      brain they changed with. A brain MEW has moved into (it holds mew/meta)
+      takes each rule's record, rendered as the outbox renders it, at its
+      record's page; with `ifChanged`, only where that page does not already
+      read as it. `rows` are rules this device writes back for the brain
+      (an undo's copy of what only the brain held), rendered as this device's.
+      Resolves to how many pages went (0 when a newer MEW keeps the brain), or
+      null for a brain MEW has not moved into: the caller writes the older
+      pages there, as before. Rejects when the brain does not answer. */
+  offWrite(
+    refs: StateRef[],
+    opts?: { ifChanged?: boolean; rows?: readonly MemoryEvent[] }
+  ): Promise<number | null>
   /** MEMORY S6b: the ledger's retire and change times now, kept with a
       restore's snapshot (empty while the switch is off). */
   times(): Promise<LedgerTimes>
@@ -285,6 +310,14 @@ export function createBrainSync(deps: BrainSyncDeps): BrainSync {
     restored: async () => (await load()).restored(),
     reconcile: async () => (await load()).reconcile(),
     kept: async () => (recordsOn ? (await load()).kept() : []),
+    /* a brain never moved is answered here, so with the switch off the
+       outbox loads only for a brain MEW keeps its memory in (a port with no
+       page read is one MEW cannot have moved into) */
+    async offWrite(refs, opts) {
+      if (typeof deps.brain.getPage !== 'function') return null
+      if (!(await deps.brain.getPage(META_SLUG))?.body) return null
+      return (await load()).offWrite(refs, opts)
+    },
     times: async () => (recordsOn ? (await load()).times() : { changed: {}, retired: {} }),
     planPutBack: async (id, before, times) => (await load()).planPutBack(id, before, times),
     putBackImported: async () => (await load()).putBackImported(),

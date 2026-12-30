@@ -37,6 +37,8 @@ import {
 /* in-memory $DOCUMENT: path → contents */
 function fakeShell() {
   const files = new Map<string, string>()
+  /* the mode each file was last written with (undefined: the default) */
+  const modes = new Map<string, number | undefined>()
   const removed: string[] = []
   const closeHandlers: Array<(e: { preventDefault(): void }) => void | Promise<void>> = []
   const openedUrls: string[] = []
@@ -46,8 +48,9 @@ function fakeShell() {
   const t = {
     fs: {
       mkdir: async () => {},
-      writeTextFile: async (path: string, contents: string) => {
+      writeTextFile: async (path: string, contents: string, opts?: { mode?: number }) => {
         files.set(path, contents)
+        modes.set(path, opts?.mode)
       },
       readTextFile: async (path: string) => {
         const c = files.get(path)
@@ -100,6 +103,7 @@ function fakeShell() {
   }
   return {
     files,
+    modes,
     removed,
     closeHandlers,
     openedUrls,
@@ -267,6 +271,26 @@ describe('desktop adapter', () => {
     vi.stubGlobal('window', {})
     expect(await writeRestoreSnapshot('{}')).toBeNull()
     expect(await readRestoreSnapshot()).toBeNull()
+  })
+
+  it("every copy MEW writes to Documents/MEW is the owner's alone to read: mode 0600 (SEC 2)", async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    await writeBackup('{"week":1}')
+    expect(await writeSafetyBackup(async () => '{"memory":[]}')).toBe(true)
+    expect(await writeRestoreSnapshot('{"memory":["restore"]}')).toBe(true)
+    expect(await writeRestoreSnapshot('{"memory":["set aside"]}', 'put-back')).toBe(true)
+    /* DS-1's copy of a declined offer's backup too */
+    expect(await keepBackup('{"week":"kept"}')).toBe(`Documents/MEW/mew-backup-kept-${day()}.json`)
+    expect([...shell.modes.keys()].sort()).toEqual([
+      `MEW/mew-backup-${day()}.json`,
+      'MEW/mew-backup-before-brain.json',
+      'MEW/mew-backup-before-put-back.json',
+      'MEW/mew-backup-before-restore.json',
+      `MEW/mew-backup-kept-${day()}.json`,
+      'MEW/mew-backup.json',
+    ])
+    for (const [path, mode] of shell.modes) expect(mode, path).toBe(0o600)
   })
 
   it("keeps a declined offer's backup under a dated name that rotation never prunes (DS-1)", async () => {

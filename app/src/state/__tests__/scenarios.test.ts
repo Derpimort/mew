@@ -3478,6 +3478,39 @@ describe("DS-1: a seeded boot keeps the owner's backup", () => {
     expect(desktopFake.ops).toEqual(['keep', 'write'])
   })
 
+  /* SEC 2 with DS-1: the tap restores through restoreBackup, so a file that
+     opens and holds no MEW backup (restore safety M4) takes the tap's own
+     catch: its one line, a copy owed before the next write, and no line or
+     way back of a restore */
+  it.each([
+    ['JSON of another shape', JSON.stringify({ events: [{ title: 'Weekly review' }] })],
+    ['a list of another kind', JSON.stringify({ name: 'Groceries', items: ['milk', 'bread'] })],
+    ['an empty object', '{}'],
+    ['blocks with no memory array', JSON.stringify({ blocks: [] })],
+  ])(
+    "an offered file that opens as %s keeps the week, says the tap's one line, and is kept before the next write",
+    async (_, notOurs) => {
+      const line =
+        'That file opened as something other than a MEW backup, so this week stays as it is. The backup stays in Documents/MEW/mew-backup.json, and I keep a copy of it before I write the next backup.'
+      await seededBoot(notOurs)
+      act(nudges('restore')[0], 'accept')
+      await vi.waitFor(() => expect(lastMsg().body).toBe(line))
+      expect(
+        chat()
+          .filter((m) => m.role === 'mew' && /MEW backup|^Restored/.test(m.body))
+          .map((m) => m.body)
+      ).toEqual([line])
+      expect(useMew.getState().settings.backupHold).toBe('keep')
+      expect(useMew.getState().settings.backupOffer).toBeUndefined()
+      expect(useMew.getState().restoreSnapshot).toBeNull()
+      expect(titles()).toContain('Q3 deck — deep work')
+      await say('block 1h for spec review today at 15')
+      await vi.advanceTimersByTimeAsync(31_000)
+      expect(desktopFake.kept).toEqual([notOurs])
+      expect(desktopFake.ops).toEqual(['keep', 'write'])
+    }
+  )
+
   it("a profile brought back by a tap never brings an open offer's hold with it", async () => {
     await seededBoot(ownWeek())
     expect(useMew.getState().settings.backupHold).toBe('offer')
@@ -3575,7 +3608,8 @@ describe('interface font setting', () => {
        the merge-defaults backfill fills uiFont with the default */
     const legacy = { ...useMew.getState().settings } as Partial<Settings>
     delete legacy.uiFont
-    await useMew.getState().importData(JSON.stringify({ settings: legacy }))
+    const week = JSON.parse(await useMew.getState().exportData()) as Record<string, unknown>
+    await useMew.getState().importData(JSON.stringify({ ...week, settings: legacy }))
     expect(useMew.getState().settings.uiFont).toBe('hanken')
     await vi.advanceTimersByTimeAsync(60_000)
   })
@@ -3615,7 +3649,8 @@ describe('onboarding tour first-run flag', () => {
        flag as unseen, so a returning user gets the one-time tour, never a crash */
     const legacy = { ...useMew.getState().settings } as Partial<Settings>
     delete legacy.hasSeenOnboarding
-    await useMew.getState().importData(JSON.stringify({ settings: legacy }))
+    const week = JSON.parse(await useMew.getState().exportData()) as Record<string, unknown>
+    await useMew.getState().importData(JSON.stringify({ ...week, settings: legacy }))
     expect(useMew.getState().settings.hasSeenOnboarding).toBe(false)
     await vi.advanceTimersByTimeAsync(60_000)
   })

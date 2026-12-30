@@ -72,7 +72,11 @@ vi.mock('../../adapters/storage', () => {
     ...real,
     createDexieStorage: () => ({
       ...real.createDexieStorage(),
-      exportJson: async () => JSON.stringify({ memory: [...fakeDb.memory.values()] }),
+      exportJson: async () =>
+        JSON.stringify({
+          blocks: [...fakeDb.blocks.values()],
+          memory: [...fakeDb.memory.values()],
+        }),
       importJson: async (json: string) => {
         fakeDb.memory.clear()
         for (const e of (JSON.parse(json) as { memory: MemoryEvent[] }).memory)
