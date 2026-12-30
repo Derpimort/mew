@@ -261,3 +261,78 @@ describe('PERF 2 — the brain port waits for its chunk in one queue', () => {
     await expect(read).resolves.toBeNull()
   })
 })
+
+/* Task 108: the sample week is nobody's history. The store hands the port a
+   gate (`hears`); while it is shut, nothing that carries content reaches the
+   brain, by any call. Every port method is placed here: a method added to
+   BrainPort fails this file until it is. */
+describe('task 108 — what the brain may hear', () => {
+  /* a page, a timeline entry, a link, or a query: content the gate holds */
+  const HELD = ['ingest', 'links', 'recall']
+  /* reads that carry nothing of the week (health, the rule list), and the
+     records' calls, which the outbox makes once DS-1's hold lifts (its
+     `ready`), and which never carry a seed row (round 284, rulings 6, 8, 9) */
+  const PASSES = ['getPage', 'health', 'listChanged', 'listPrefs', 'putRecord', 'restorePage']
+
+  /** a brain stack whose port records the name of every call it takes */
+  function recordingStack() {
+    const calls: string[] = []
+    const port = Object.fromEntries(
+      [...HELD, ...PASSES].map((m) => [
+        m,
+        async () => {
+          calls.push(m)
+          return m === 'listChanged' ? { pages: [], cursor: null } : m === 'getPage' ? null : []
+        },
+      ])
+    ) as unknown as BrainPort
+    const stack = {
+      createGbrainHttp: () => port,
+      debriefPage: (body: string, day: string): BrainPage => ({ slug: `week/${day}`, body }),
+    } as unknown as BrainStack
+    return { stack, calls }
+  }
+
+  it('every port method is placed: held while the gate is shut, or passing', async () => {
+    const brain = lazyBrain(cfg({ value: true }), handChunk().chunk, { hears: () => false })
+    expect(Object.keys(brain.port).sort()).toEqual([...HELD, ...PASSES].sort())
+  })
+
+  it('while the gate is shut, no page, link or query reaches the brain; once it opens, they go', async () => {
+    const hand = handChunk()
+    const rec = recordingStack()
+    const open = { value: false }
+    const brain = lazyBrain(cfg({ value: true }), hand.chunk, { hears: () => open.value })
+    /* one asked before the chunk lands is held as well */
+    const early = brain.port.ingest({ slug: 'week/2026-06-08' })
+    const loading = brain.load()
+    hand.land(rec.stack)
+    await Promise.all([early, loading])
+
+    await brain.port.ingest({ slug: 'week/2026-06-09' })
+    await brain.ingestPage((k) => k.debriefPage('a day of the sample week', '2026-06-09'))
+    expect(await brain.port.recall('Q3 deck')).toEqual([])
+    expect(await brain.port.links('week/2026-06-09')).toEqual([])
+    expect(rec.calls).toEqual([])
+
+    open.value = true
+    await brain.port.ingest({ slug: 'week/2026-06-10' })
+    await brain.ingestPage((k) => k.debriefPage('the owner’s own day', '2026-06-10'))
+    await brain.port.recall('spec review')
+    await brain.port.links('week/2026-06-10')
+    expect(rec.calls).toEqual(['ingest', 'ingest', 'recall', 'links'])
+  })
+
+  it('the brain port is made in one place, behind the gate', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { execFileSync } = await import('node:child_process')
+    const made = execFileSync('git', ['grep', '-l', 'createGbrainHttp(', '--', 'src'], {
+      encoding: 'utf8',
+    })
+      .split('\n')
+      .filter((f) => f && !f.includes('__tests__'))
+    /* gbrainHttp.ts defines it; lazyBrain.ts is the one caller */
+    expect(made.sort()).toEqual(['src/adapters/brain/gbrainHttp.ts', 'src/state/lazyBrain.ts'])
+    expect(readFileSync('src/state/lazyBrain.ts', 'utf8')).toMatch(/stack\.createGbrainHttp\(cfg\)/)
+  })
+})

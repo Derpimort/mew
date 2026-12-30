@@ -36,11 +36,19 @@ function canonical(v: unknown): string {
     (`placedBy` marks the meals and breathers the day scaffold adds), in id
     order, every field of each. */
 export function printWeek(blocks: readonly Block[]): string {
-  const own = blocks
-    .filter((b) => !b.placedBy)
-    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-  return hash64(canonical(own))
+  let print = printed.get(blocks)
+  if (print === undefined) {
+    const own = blocks
+      .filter((b) => !b.placedBy)
+      .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    print = hash64(canonical(own))
+    printed.set(blocks, print)
+  }
+  return print
 }
+/* the store replaces its block list on every change, so a list's print is
+   worked out once: the brain's gate (task 108) asks on every change */
+const printed = new WeakMap<readonly Block[], string>()
 
 /** An untouched seed: the week still prints as it was seeded, there is no
     capture, and the owner has said nothing in chat. MEW's own lines, the
