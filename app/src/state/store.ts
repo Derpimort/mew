@@ -8247,12 +8247,11 @@ export const useMew = create<MewState>((set, get) => {
          there stays where it is (task 132, round 1). */
       const pool0 = [...matches, ...candidates]
       if (scope === 'series' && pool0.length && !pool0.some((b) => b.recurringBlockId)) {
-        if (day != null || opts.at) {
-          const b = pool0[0]
-          const base = baseOf(query)
-          const when = `${onWeekday(b.dayKey, todayKey) || ` on ${fmtDowLong(b.dayKey)}`} at ${fmtTime(b.startMin)}`
-          return `The ${base}${when} is a one-off, so everything stays as it is: "remove ${base} across the whole series" takes the series, and "remove ${base}${when}" takes that one.`
-        }
+        if (day != null || opts.at)
+          return (
+            dayPlanner?.oneOffLine(baseOf(query), pool0[0], todayKey) ??
+            'That one is a one-off, so everything stays as it is.'
+          )
         wholeSeries = true
         resolve(true)
       }

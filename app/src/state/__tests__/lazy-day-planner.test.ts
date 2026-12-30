@@ -197,6 +197,15 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
         estimateSource: 'user' as const,
       }
       useMew.setState({ blocks: [paperwork] })
+      /* a scope word with a day that holds a one-off: it stays, said short */
+      await useMew.getState().speak('remove paperwork today across the whole series')
+      expect(
+        useMew
+          .getState()
+          .chat.filter((m) => m.role === 'mew')
+          .at(-1)!.body
+      ).toBe('That one is a one-off, so everything stays as it is.')
+      expect(useMew.getState().blocks).toEqual([paperwork])
       await useMew.getState().speak('remove paperwork')
       const said = useMew.getState().chat.filter((m) => m.role === 'mew')
       expect(said.at(-1)!.body).toBe('Removed — 1 block.')

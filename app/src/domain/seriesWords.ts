@@ -4,7 +4,7 @@
    store says a count. Pure. */
 
 import { ghostOf, previewOf } from './preview'
-import { fmtDowLong, fmtShortDate, fmtTime } from './time'
+import { dayWord, fmtDowLong, fmtShortDate, fmtTime } from './time'
 import { isAllDay, isBackground, isFixedTime, overlaps } from './week'
 import type { Block, ChatChoice, PlannableHours, PrefPayload } from './types'
 
@@ -48,6 +48,15 @@ export function removedNames(removed: Block[], todayKey: string): string {
     } else parts.push(`${nameOf(b)} (${dayOf(b.dayKey, todayKey)} ${fmtTime(b.startMin)})`)
   }
   return parts.join(', ')
+}
+
+/** "across the whole series" with a day or a time named that holds a one-off
+    and no series member: the one-off stays, and the line says how to take
+    each (task 132, round 1) */
+export function oneOffLine(base: string, b: Block, todayKey: string): string {
+  const day = fmtDowLong(b.dayKey)
+  const when = ` on ${dayWord(b.dayKey, todayKey) ? day.toLowerCase() : day} at ${fmtTime(b.startMin)}`
+  return `The ${base}${when} is a one-off, so everything stays as it is: "remove ${base} across the whole series" takes the series, and "remove ${base}${when}" takes that one.`
 }
 
 /** A run that made a series paces only the days it covers (today and the week
