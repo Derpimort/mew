@@ -9,6 +9,7 @@ import {
   addDaysKey,
   fmtDow,
   fmtDowLong,
+  fmtLongDate,
   fmtShortDate,
   fromDayKey,
   hoursLabel,
@@ -32,17 +33,17 @@ export function washMinute(viewDayKey: string, todayKey: string, nowMin: number)
   return rel === 'past' ? 24 * 60 : 0
 }
 
-/** The date line above the dial — the exact format the live clock already
-    shows for today ("Thu · Sep 17"), so today's face never changes. */
+/** The date line above the dial: "Thu · Sep 17". The weekday and the date
+    are both MEW's own words, so a device set to another language never reads
+    "Wed · 16. Sept." (task 82). */
 export function dayLine(key: string): string {
-  return `${fmtDow(key)} · ${fromDayKey(key).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`
+  return `${fmtDow(key)} · ${fmtShortDate(key)}`
 }
 
 /** A day as the day-step buttons and the dial's accessible name speak it:
-    "Friday, September 18". */
+    "Friday, September 18", in one language too. */
 export function spokenDay(key: string): string {
-  const month = fromDayKey(key).toLocaleDateString(undefined, { month: 'long' })
-  return `${fmtDowLong(key)}, ${month} ${fromDayKey(key).getDate()}`
+  return fmtLongDate(fromDayKey(key))
 }
 
 /** The resting centre's title off today: "Wednesday, Sep 16" (fits the 280px stack). */
