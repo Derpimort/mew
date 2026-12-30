@@ -16,8 +16,10 @@
    app group moved a module; 2 = no manifest (build first) or an app-group
    build failed.
 
-   It also counts the modulepreload links in dist/index.html, the scripts
-   the entry asks for before MEW runs, and fails past ENTRY_PRELOADS_MAX.
+   It also holds the scripts MEW loads before it runs, the entry and its
+   static imports from the manifest: it fails past ENTRY_PRELOADS_MAX beside
+   the entry, or when one of them has no modulepreload link in
+   dist/index.html. The printed line counts those links.
 
    In CI (CI=true), or with --app-group, it also runs the app group's
    standing check (PERF 17, scripts/lib/appGroup.mjs): the app built with
@@ -263,13 +265,19 @@ export function eagerFiles(manifest) {
   return files
 }
 
-/* The entry's static scripts (manager 5183, on #312's first paint): what the
-   built index.html asks for before MEW runs, the entry script and its
-   modulepreload links. On a slow link each batch of about six requests pays a
-   round trip before the first paint: #312 alone took that to 22 scripts and
-   first paint +1.0 s at 4x CPU on Fast 3G. The `app` group (PERF 17) leaves
-   three preloads (the rolldown runtime, vendor and app); the gate fails past
-   that, whatever the bytes. */
+/* The entry's static scripts (manager 5183, on #312's first paint): what MEW
+   loads before it runs, the entry and every chunk it imports statically. On a
+   slow link each batch of about six requests pays a round trip before the
+   first paint: #312 alone took that to 22 scripts and first paint +1.0 s at
+   4x CPU on Fast 3G. The `app` group (PERF 17) leaves three beside the entry
+   (the rolldown runtime, vendor and app); the gate fails past that, whatever
+   the bytes.
+
+   It counts the scripts from the manifest, not the hints (reviewer-gate
+   5239): a build that stops writing modulepreload links still loads them, one
+   import level at a time, so each one past the entry needs its link too. The
+   printed line keeps the link count, the number a reader checks in
+   index.html. */
 export const ENTRY_PRELOADS_MAX = 3
 
 /** The modulepreload links in a built index.html, by href, in order. */
@@ -280,12 +288,30 @@ export function entryPreloads(html) {
     .map((tag) => /\bhref=["']?([^"'\s>]+)/i.exec(tag)?.[1] ?? '(no href)')
 }
 
-/** The preload gate: ok while the entry preloads at most `max` scripts. */
-export function checkPreloads(html, max = ENTRY_PRELOADS_MAX) {
+/** The preload gate: ok while the entry's static scripts past the entry
+ *  (eagerFiles over the manifest) number at most `max` and each has its
+ *  modulepreload link. `problems` says what failed, by file. */
+export function checkPreloads(html, manifest, max = ENTRY_PRELOADS_MAX) {
   const files = entryPreloads(html)
-  const ok = files.length <= max
-  const line = `entry preloads: ${files.length} of ${max}${ok ? '' : ` (${files.join(', ')})`}`
-  return { ok, count: files.length, files, line }
+  const linked = new Set(files.map((href) => href.replace(/^\.?\//, '')))
+  const entries = new Set(
+    Object.values(manifest)
+      .filter((node) => node.isEntry)
+      .map((node) => node.file)
+  )
+  const eager = [...eagerFiles(manifest)].filter((file) => !entries.has(file))
+  const unlinked = eager.filter((file) => !linked.has(file))
+  const problems = []
+  if (eager.length > max)
+    problems.push(
+      `${eager.length} scripts load before MEW runs beside the entry, where the app group leaves ${max}: ${eager.join(', ')}`
+    )
+  if (unlinked.length)
+    problems.push(
+      `${unlinked.length} of the ${eager.length} scripts MEW loads before it runs lack a modulepreload link, so each waits for the chunk that imports it: ${unlinked.join(', ')}`
+    )
+  const line = `entry preloads: ${files.length} of ${max}`
+  return { ok: !problems.length, count: files.length, eager, unlinked, line, problems }
 }
 
 // ---- CLI ----------------------------------------------------------------
@@ -338,7 +364,9 @@ if (invokedDirectly) {
 
   /* the scripts index.html asks for before MEW runs */
   const htmlFile = path.join(distDir, 'index.html')
-  const preloads = existsSync(htmlFile) ? checkPreloads(readFileSync(htmlFile, 'utf8')) : null
+  const preloads = existsSync(htmlFile)
+    ? checkPreloads(readFileSync(htmlFile, 'utf8'), manifest)
+    : null
   if (preloads) {
     console.log(`\n${preloads.line}`)
     if (process.env.GITHUB_STEP_SUMMARY) {
@@ -366,10 +394,10 @@ if (invokedDirectly) {
   if (!result.ok || (group && !group.ok) || (preloads && !preloads.ok)) {
     console.error('\ncheck-bundle-size: FAIL')
     for (const line of result.failures) console.error(`  - ${line}`)
-    if (preloads && !preloads.ok)
-      console.error(
-        `  - ${preloads.line}: the entry asks for more scripts before first paint than the app group leaves (ENTRY_PRELOADS_MAX)`
-      )
+    if (preloads && !preloads.ok) {
+      console.error(`  - ${preloads.line} (ENTRY_PRELOADS_MAX):`)
+      for (const line of preloads.problems) console.error(`    ${line}`)
+    }
     if (group && !group.ok) {
       console.error(`  - ${group.summary} (scripts/lib/appGroup.mjs, vite.config.ts):`)
       for (const line of group.lines) console.error(`    ${line}`)

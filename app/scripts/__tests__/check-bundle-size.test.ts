@@ -221,44 +221,89 @@ describe('main is the eager app: the entry plus its static non-vendor chunks (#8
 })
 
 describe("the entry's preloads stay at what the app group leaves (manager 5183)", () => {
-  /* a built index.html as vite writes it, with `n` app chunks beside the
-     runtime and vendor */
-  const html = (n: number) =>
+  const runtime = 'assets/rolldown-runtime-b2.js'
+  const vendor = 'assets/vendor-c3.js'
+  const apps = (n: number) => Array.from({ length: n }, (_, i) => `assets/app${i}-d4.js`)
+  /* a built index.html as vite writes it, the entry with a modulepreload
+     link for each of `linked` */
+  const html = (linked: string[]) =>
     [
       '<!doctype html><html><head>',
       '<script type="module" crossorigin src="/assets/index-a1.js"></script>',
-      '<link rel="modulepreload" crossorigin href="/assets/rolldown-runtime-b2.js">',
-      '<link rel="modulepreload" crossorigin href="/assets/vendor-c3.js">',
-      ...Array.from(
-        { length: n },
-        (_, i) => `<link rel="modulepreload" crossorigin href="/assets/app${i}-d4.js">`
-      ),
+      ...linked.map((file) => `<link rel="modulepreload" crossorigin href="/${file}">`),
       '<link rel="stylesheet" crossorigin href="/assets/app-e5.css">',
       '</head><body><div id="root"></div></body></html>',
     ].join('\n')
+  /* its manifest: the entry imports the runtime, vendor and `n` app chunks
+     statically, and one screen lazily */
+  const manifest = (n: number) => {
+    const key = (file: string) => '_' + file.slice('assets/'.length)
+    const chunks = [runtime, vendor, ...apps(n)]
+    return {
+      'index.html': {
+        file: 'assets/index-a1.js',
+        isEntry: true,
+        imports: chunks.map(key),
+        dynamicImports: ['src/Screen.tsx'],
+        css: ['assets/app-e5.css'],
+      },
+      'src/Screen.tsx': {
+        file: 'assets/Screen-f6.js',
+        isDynamicEntry: true,
+        imports: [key(vendor)],
+      },
+      ...Object.fromEntries(chunks.map((file) => [key(file), { file }])),
+    }
+  }
+  const scripts = (n: number) => [runtime, vendor, ...apps(n)]
 
   it('reads the modulepreload links by href, in order, and nothing else', () => {
-    expect(entryPreloads(html(1))).toEqual([
+    expect(entryPreloads(html(scripts(1)))).toEqual([
       '/assets/rolldown-runtime-b2.js',
       '/assets/vendor-c3.js',
       '/assets/app0-d4.js',
     ])
   })
 
-  it('passes the three the app group leaves: runtime, vendor and app', () => {
+  it('passes the three the app group leaves: runtime, vendor and app, each with its link', () => {
     expect(ENTRY_PRELOADS_MAX).toBe(3)
-    expect(checkPreloads(html(1))).toMatchObject({
+    expect(checkPreloads(html(scripts(1)), manifest(1))).toMatchObject({
       ok: true,
       count: 3,
+      eager: scripts(1),
+      unlinked: [],
       line: 'entry preloads: 3 of 3',
+      problems: [],
     })
   })
 
-  it("fails when the entry's static chain splits again, naming every preload (#312 alone: 21)", () => {
-    const res = checkPreloads(html(19))
+  it("fails when the entry's static chain splits again, naming every script (#312 alone: 21)", () => {
+    const res = checkPreloads(html(scripts(19)), manifest(19))
     expect(res.ok).toBe(false)
     expect(res.count).toBe(21)
-    expect(res.line).toMatch(/^entry preloads: 21 of 3 \(\/assets\/rolldown-runtime-b2\.js, /)
-    expect(res.line).toContain('/assets/app18-d4.js')
+    expect(res.line).toBe('entry preloads: 21 of 3')
+    expect(res.problems).toHaveLength(1)
+    expect(res.problems[0]).toMatch(
+      /^21 scripts load before MEW runs beside the entry, where the app group leaves 3: assets\/rolldown-runtime-b2\.js, /
+    )
+    expect(res.problems[0]).toContain('assets/app18-d4.js')
+  })
+
+  /* reviewer-gate 5239: the links are the proxy; the scripts are what costs */
+  it('fails a build that writes no modulepreload links, though it reads 0 of 3', () => {
+    const res = checkPreloads(html([]), manifest(1))
+    expect(res.line).toBe('entry preloads: 0 of 3')
+    expect(res.ok).toBe(false)
+    expect(res.unlinked).toEqual(scripts(1))
+    expect(res.problems).toEqual([
+      '3 of the 3 scripts MEW loads before it runs lack a modulepreload link, so each waits for the chunk that imports it: assets/rolldown-runtime-b2.js, assets/vendor-c3.js, assets/app0-d4.js',
+    ])
+  })
+
+  it('fails when one static script has no link, and names it; a relative base reads the same', () => {
+    const res = checkPreloads(html([runtime, vendor]), manifest(1))
+    expect(res).toMatchObject({ ok: false, count: 2, unlinked: ['assets/app0-d4.js'] })
+    const relative = html(scripts(1)).replaceAll('="/assets/', '="./assets/')
+    expect(checkPreloads(relative, manifest(1)).ok).toBe(true)
   })
 })
