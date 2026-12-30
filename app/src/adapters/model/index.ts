@@ -14,6 +14,7 @@ export type {
   ChatTurn,
   BatchArgs,
   CompleteArgs,
+  UncompleteArgs,
   DuplicateArgs,
   EditArgs,
   FindSlotArgs,

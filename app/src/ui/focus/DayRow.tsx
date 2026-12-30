@@ -30,19 +30,27 @@ export function DayRow({
   const current = row.relation === 'current'
   const lit = useFocusLinkSelected(row.id)
   const background = isBackground(row.block)
+  /* VIEW 5: a row an option would add is a picture of the pick, with no block
+     behind it yet: it holds no tab stop and opens nothing (the panel's line
+     says it in words) */
+  const ghost = row.ghost?.kind
+  const added = ghost === 'add'
   return (
     <div
-      className={`focus-row ${row.relation}${lit ? ' lit' : ''}`}
+      className={`focus-row ${row.relation}${lit ? ' lit' : ''}${ghost ? ` ghost ghost-${ghost}` : ''}${row.ghost?.touch ? ' touched' : ''}`}
       style={style}
       role="listitem"
       data-block-id={row.id}
+      data-ghost={ghost}
+      aria-hidden={added || undefined}
     >
       {/* the row is pressable: one button carries the tab stop, the keys and
           the card it opens */}
       <button
         type="button"
         className="focus-row-hit"
-        tabIndex={tabIndex}
+        tabIndex={added ? -1 : tabIndex}
+        disabled={added || undefined}
         ref={rowRef}
         onFocus={() => {
           onFocus()
@@ -68,6 +76,7 @@ export function DayRow({
           <span className="focus-row-title">{row.title}</span>
           {row.note && <span className="focus-row-note">{row.note}</span>}
         </span>
+        {row.ghost?.touch && <span className="focus-row-touch">{row.ghost.touch}</span>}
         {current && <span className="focus-now-pill">NOW</span>}
         {row.relation === 'next' && <span className="focus-next-pill">NEXT</span>}
       </button>
