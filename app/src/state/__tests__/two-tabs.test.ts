@@ -33,7 +33,9 @@ const cal = vi.hoisted(() => ({ created: 0, deleted: [] as string[], listed: 0 }
 const slow = vi.hoisted(() => ({
   next: null as Promise<void> | null,
   tab: null as number | null,
-  importing: null as { until: Promise<void>; reached: boolean } | null,
+  /** hold the next import until `until`: before it reaches storage, or
+      (`after`) once it has landed there and before it answers the tab */
+  importing: null as { until: Promise<void>; reached: boolean; after?: boolean } | null,
   /** hold every write of tab `tab` before it reaches storage until `until` */
   writes: null as { tab: number; until: Promise<void>; reached: boolean } | null,
   /** hold tab `tab`'s next export (the copy a put-back takes) until `until` */
@@ -190,11 +192,16 @@ function ownStorage() {
           },
           importJson: async (...a: Parameters<typeof port.importJson>) => {
             const held = slow.importing
-            if (held && !held.reached) {
+            if (held && !held.reached && !held.after) {
               held.reached = true
               await held.until
             }
-            return port.importJson(...a)
+            const out = await port.importJson(...a)
+            if (held && !held.reached && held.after) {
+              held.reached = true
+              await held.until
+            }
+            return out
           },
         }
       },
@@ -1688,10 +1695,11 @@ function tapPutBack(tab: Store) {
   const chip = msg.choices!.find((c) => c.id.startsWith('put-back-'))!
   return tab.getState().pickChoice(msg.id, chip.id)
 }
-/** the next import waits on the disk until the answer */
-function holdImport() {
+/** the next import waits on the disk until the answer (`after`: once it
+    has landed, before the tab hears it did) */
+function holdImport(after = false) {
   let answer = () => {}
-  slow.importing = { until: new Promise<void>((r) => (answer = r)), reached: false }
+  slow.importing = { until: new Promise<void>((r) => (answer = r)), reached: false, after }
   return { reached: () => slow.importing?.reached === true, answer: () => answer() }
 }
 
@@ -1836,6 +1844,61 @@ describe('two-tabs: a restore and its way back are the writer’s', () => {
       'A shows the one line, read from storage'
     )
     expect(a.getState().seatLostWrite, 'nothing of the owner’s was lost').toBe(false)
+  })
+
+  /* M1 (review 8222370942, ruling 08:27): the seat moves after the import
+     has landed and before the tab looks. The ask promised a copy of what the
+     put-back set aside "for as long as this tab stays open": it stays */
+  it('a put-back the seat cuts after its import landed keeps the copy it said it kept', async () => {
+    await profile()
+    const a = await openTab()
+    expect(await a.getState().importData(BACKUP)).toBe('restored')
+    await landed()
+    vi.setSystemTime(at(7, 5))
+    await a.getState().speak('block paperwork at 15:00 today')
+    await landed()
+    await tapPutBack(a)
+    const ask = lineWith(a.getState().chat, 'set-aside-')!
+    const b = await openTab()
+    const landing = holdImport(true)
+    const confirming = a.getState().pickChoice(ask.id, chipOf(ask, 'set-aside-')!.id)
+    await until(landing.reached, "A's import has landed, and A has not looked at the seat yet")
+    const copy = a.getState().putBackSnapshot
+    expect(copy, 'A kept a copy of what it set aside').not.toBeNull()
+    await b.getState().takeOverHere()
+    await until(() => a.getState().writerSeat === 'follower', 'A follows')
+    landing.answer()
+    await confirming
+    await landed()
+    expect(a.getState().putBackSnapshot, 'the copy MEW said it kept is never reset').toEqual(copy)
+    expect(copy!.json, 'it holds what was set aside').toMatch(/paperwork/i)
+  })
+
+  it('a put-back whose import the seat refused keeps no copy: nothing was set aside', async () => {
+    await profile()
+    const a = await openTab()
+    expect(await a.getState().importData(BACKUP)).toBe('restored')
+    await landed()
+    vi.setSystemTime(at(7, 5))
+    await a.getState().speak('block paperwork at 15:00 today')
+    await landed()
+    await tapPutBack(a)
+    const ask = lineWith(a.getState().chat, 'set-aside-')!
+    const b = await openTab()
+    const importing = holdImport()
+    const confirming = a.getState().pickChoice(ask.id, chipOf(ask, 'set-aside-')!.id)
+    await until(importing.reached, "A's import waits on the disk, before storage")
+    expect(a.getState().putBackSnapshot, 'A took its copy first').not.toBeNull()
+    await b.getState().takeOverHere()
+    await until(() => a.getState().writerSeat === 'follower', 'A follows')
+    importing.answer()
+    await confirming
+    await landed()
+    expect(a.getState().putBackSnapshot, 'the copy from before the tap').toBeNull()
+    expect(
+      (await stored()).blocks.some((x) => /paperwork/i.test(x.title)),
+      'the week the put-back would have set aside stays'
+    ).toBe(true)
   })
 
   /* #303's minute: a step of a put-back that waits is tried again a minute

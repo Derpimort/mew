@@ -3748,7 +3748,11 @@ export const useMew = create<MewState>((set, get) => {
             return false
           })
           if (cut) {
-            set({ putBackSnapshot: wasAside })
+            /* M1: an import that landed before the tab heard of the move
+               keeps the copy MEW said it kept (its mark says it landed); one
+               the seat refused leaves the copy from before */
+            if ((await storage.putBackLanded?.().catch(() => null)) !== id)
+              set({ putBackSnapshot: wasAside })
             cutBySeat()
           }
         } catch (err) {
