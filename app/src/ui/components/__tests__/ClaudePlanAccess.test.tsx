@@ -78,10 +78,85 @@ describe('Claude plan Settings card', () => {
     expect(html).not.toContain('Check again')
   })
 
-  it('ready with any other sign-in: plainly signed in', () => {
-    expect(text(card({ probe: { ...READY, authMethod: 'api_key' } }))).toContain(
+  it('ready with a sign-in it has no words for: plainly signed in', () => {
+    expect(text(card({ probe: { ...READY, authMethod: 'a_later_method' } }))).toContain(
       'Claude Code 2.1.336 · signed in.'
     )
+  })
+
+  /* task 208: the sign-in Claude Code reports for the plan route, by name. One that bills
+     elsewhere says where its turns go and the step in Claude Code itself; MEW reads the
+     method alone */
+  it.each([
+    [
+      'api_key',
+      'signed in with a Claude Console API key',
+      'Turns through Claude Code here are billed to that API key. For your Claude plan, run claude auth logout and then claude auth login in a terminal, sign in with your Claude account, and come back to MEW. If your Claude Code settings set ANTHROPIC_API_KEY in their env, take it out there as well.',
+      ['claude auth logout', 'claude auth login', 'ANTHROPIC_API_KEY'],
+      true,
+    ],
+    [
+      'api_key_helper',
+      'signed in with the key from apiKeyHelper',
+      'Claude Code here takes its key from apiKeyHelper in its settings, and turns through it are billed to that key. For your Claude plan, remove apiKeyHelper from your Claude Code settings, or ask whoever manages them, then come back to MEW.',
+      ['apiKeyHelper'],
+      true,
+    ],
+    [
+      'third_party',
+      'signed in through a cloud provider',
+      'Claude Code here runs through the cloud provider that a CLAUDE_CODE_USE_… variable sets, and turns through it are billed there. For your Claude plan, take that variable out of your environment and your Claude Code settings, then restart MEW.',
+      ['CLAUDE_CODE_USE_…'],
+      false,
+    ],
+  ])(
+    '%s: the sign-in by name, where its turns are billed, and the step in Claude Code',
+    (authMethod, said, note, codes, check) => {
+      const html = card({ probe: { ...READY, authMethod } })
+      expect(text(html)).toContain(`Claude Code 2.1.336 · ${said}.`)
+      expect(text(html)).toContain(note)
+      for (const code of codes) expect(html).toContain(`<code>${code}</code>`)
+      /* the model choice stays: the route runs, on that sign-in */
+      expect(html).toContain('aria-label="Claude plan model"')
+      /* the second look, ruled: each step that ends "come back to MEW" keeps Check again
+         beside it; the cloud provider's step ends in restarting MEW */
+      const onCheck = vi.fn()
+      const buttons = tree({ probe: { ...READY, authMethod }, onCheck }).filter(
+        (element) => element.type === Button
+      )
+      expect(buttons.map((chip) => (chip.props as { children: string }).children)).toEqual(
+        check ? ['Check again'] : []
+      )
+      buttons.forEach((chip) => (chip.props as { onClick: () => void }).onClick())
+      expect(onCheck).toHaveBeenCalledTimes(check ? 1 : 0)
+    }
+  )
+
+  /* review Y1: Claude Code has six provider switches (CLAUDE_CODE_USE_BEDROCK, _VERTEX,
+     _FOUNDRY, _ANTHROPIC_AWS, _ANTHROPIC_GOOGLE_CLOUD, _MANTLE), so the line names none of
+     them, and its step is the one each takes */
+  it('a cloud provider is said by the switch family, so the line holds for each provider', () => {
+    const cloud = text(card({ probe: { ...READY, authMethod: 'third_party' } }))
+    expect(cloud).not.toMatch(/Bedrock|Vertex|Foundry|Agent Platform|AWS|Google|Mantle|Microsoft/)
+    expect(cloud).toContain('take that variable out of your environment')
+  })
+
+  /* review round 3, as ruled: Claude Code reports 'oauth_token' for a token from claude
+     setup-token and for an ANTHROPIC_AUTH_TOKEN alike (measured on 2.1.336), so the card says
+     a token sign-in as what it is, with both readings, and claims no plan for it */
+  it('a token sign-in is said as a token, with both readings and no plan claim', () => {
+    const html = card({ probe: { ...READY, authMethod: 'oauth_token' } })
+    expect(text(html)).toContain('Claude Code 2.1.336 · signed in with a token.')
+    expect(text(html)).toContain(
+      'A token from claude setup-token counts toward your plan, and an ANTHROPIC_AUTH_TOKEN in its settings is billed where it sends its turns.'
+    )
+    expect(text(html)).not.toMatch(PLAN_CLAIM)
+    expect(html).toContain('<code>claude setup-token</code>')
+    expect(html).toContain('<code>ANTHROPIC_AUTH_TOKEN</code>')
+  })
+
+  it('the plan sign-in names no other billing', () => {
+    expect(text(card())).not.toMatch(/billed/)
   })
 
   it.each(STATES)('%s: the line only, with no model choice to save', (_, state) => {
@@ -345,7 +420,11 @@ describe('Claude plan Settings card', () => {
     }
     const html = card(patch)
     expect(text(html)).not.toMatch(/gateway/)
-    expect(html).not.toContain('class="rs plan-fix"')
+    /* task 208: the provider's own sign-in and line */
+    expect(text(html)).toContain('Claude Code 2.1.336 · signed in through a cloud provider.')
+    expect(text(html)).toContain(
+      'Claude Code here runs through the cloud provider that a CLAUDE_CODE_USE_… variable sets'
+    )
     expect(chips(patch)).toEqual([])
   })
 
@@ -460,5 +539,51 @@ describe('Claude plan Settings card', () => {
       { probe: { ...SET_ASIDE, environmentGateway: true }, keysAside: true },
     ]
     for (const patch of cases) expect(text(card(patch)).match(NEGATION)).toBeNull()
+  })
+
+  it('the sign-in lines are said in positive words', async () => {
+    const { CLAUDE_SIGN_INS } = await import('../../../adapters/model/claudeProbe')
+    const lines = Object.values(CLAUDE_SIGN_INS).flatMap((line) => [line.said, line.note])
+    for (const line of lines) expect((line ?? '').match(NEGATION)).toBeNull()
+  })
+
+  /* review Y2, on #366's set-aside status: a key helper behind the key in MEW's environment
+     is the route's to say, before the tap and after it. After it, Claude Code reports the
+     helper, and the sign-in names it; the line stays the route's */
+  it('a key helper behind the key in the environment: the route has the first word, before the tap and after it', () => {
+    const before = card({ probe: { ...KEY_ABOVE_PLAN, asideMethod: 'api_key_helper' } })
+    expect(text(before)).toContain(
+      'Claude Code 2.1.336 · signed in with the key in your environment.'
+    )
+    expect(text(before)).not.toContain('remove apiKeyHelper')
+    const after = card({
+      probe: { ...SET_ASIDE, authMethod: 'api_key_helper', asideMethod: 'api_key_helper' },
+      keysAside: true,
+    })
+    expect(text(after)).toContain('Claude Code 2.1.336 · signed in with the key from apiKeyHelper.')
+    expect(text(after)).toContain(
+      'Claude Code then signs in with the key helper (apiKeyHelper) in its settings, which ranks above your plan sign-in.'
+    )
+    expect(text(after)).not.toContain('remove apiKeyHelper')
+  })
+
+  /* round 2 read these plainly. Round 3, as ruled: the key line follows what MEW's own
+     environment holds, whatever the method Claude Code reports, so with the environment as
+     it is a key or token in it is the route's to say, and the card names no other kind */
+  it.each(['oauth_token', 'api_key_helper', 'a_later_method'])(
+    'a key in the environment as it is, with %s reported: the key in your environment, and no other kind named',
+    (authMethod) => {
+      const html = card({ probe: { ...KEY_ABOVE_PLAN, authMethod } })
+      expect(text(html)).toContain(
+        'Claude Code 2.1.336 · signed in with the key in your environment.'
+      )
+      expect(text(html)).toContain(KEY_LINE)
+      expect(text(html)).not.toMatch(/setup-token|apiKeyHelper|cloud provider|Console/)
+    }
+  )
+
+  it('a key in the environment as it is, beside a cloud provider: the provider, which ranks above every key', () => {
+    const html = card({ probe: { ...KEY_ABOVE_PLAN, authMethod: 'third_party' } })
+    expect(text(html)).toContain('Claude Code 2.1.336 · signed in through a cloud provider.')
   })
 })
