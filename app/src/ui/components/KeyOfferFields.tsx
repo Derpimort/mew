@@ -3,24 +3,45 @@
    can call it and drive its handlers (keyOffer.ts holds the acts). */
 import { keyProvider } from '../../adapters/keyProvider'
 import type { Settings } from '../../domain/types'
+import { Button } from '../primitives'
 import { ApiKeySetupFlow } from './ApiKeySetupFlow'
 import { saveOfferedKey, saveOfferedServeKey, settleKeyOffer } from './keyOffer'
 
-/** The serve key's field, with the offered key in it */
+/** The serve key's field, with the offered key in it as a draft (review Y2).
+    Its save act is the form's submit: Enter in the field, or "save". Escape
+    keeps the stored key and settles the offer. Leaving the field keeps the
+    draft on screen and writes nothing, so closing Settings or leaving the
+    page keeps the stored key too. */
 export function OfferedServeKey({ offered }: { offered: string }) {
   return (
-    <span className="keyfield">
-      <input
-        autoFocus
-        type="password"
-        placeholder="serve API key"
-        defaultValue={offered}
-        onBlur={(e) => saveOfferedServeKey(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
-        }}
-      />
-    </span>
+    <form
+      style={{ display: 'contents' }}
+      onSubmit={(e) => {
+        e.preventDefault()
+        const field = e.currentTarget.elements.namedItem('serveKey') as HTMLInputElement | null
+        saveOfferedServeKey(field?.value ?? '')
+      }}
+    >
+      <span className="keyfield">
+        <input
+          name="serveKey"
+          autoFocus
+          type="password"
+          placeholder="serve API key"
+          aria-label="Serve key"
+          defaultValue={offered}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              e.preventDefault()
+              settleKeyOffer()
+            }
+          }}
+        />
+      </span>
+      <Button type="submit" variant="primary" size="sm">
+        save
+      </Button>
+    </form>
   )
 }
 

@@ -54,6 +54,14 @@ export const KEY_PREFIXES: Record<RemoteProvider | 'brain', readonly string[]> =
   brain: ['gbrain_'],
 }
 export type KeyProvider = keyof typeof KEY_PREFIXES
+
+/** A Claude sign-in token, the one `claude setup-token` prints for Claude
+    Code (CLAUDE_CODE_OAUTH_TOKEN): sk-ant-oat01-…, and since Claude Code
+    2.1.332 sk-ant-oat02-… as well. It carries Anthropic's prefix, so the
+    chat holds it like any key; it belongs to Claude Code, so MEW offers it
+    as no key of its own (task 194, the manager's ruling). */
+export const SIGN_IN_PREFIX = 'sk-ant-oat'
+export const signInToken = (key: string) => key.startsWith(SIGN_IN_PREFIX)
 const ANY_PREFIX = `\\b(?:${Object.values(KEY_PREFIXES).flat().join('|')})`
 /* the chat's shape: twenty or more characters after the prefix, a digit
    among them, so prose that names a prefix ("the sk-ant- prefix") goes
