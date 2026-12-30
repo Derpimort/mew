@@ -1468,7 +1468,7 @@ const readWhole = async (chip, ghosts, words, read) => {
       after = await chipAt(chip)
       wholeAfter = await ghostPage.evaluate(isWhole, [ghosts, words])
       const held = before === after && after !== OFF
-      if (whole && wholeAfter && held) return result
+      if (wholeAfter && held) return result
       assert(!held || (await ghostCount(ghosts)) > 0, `a held hover lost its picture (${ghosts})`)
     }
     assert(tries < 3, `the chat moved under the pointer on ${tries} reads (${before}; ${after})`)
@@ -1530,6 +1530,28 @@ assert(
   `the read's control: a picture lost under a held hover fails the read at once (${lostAt})`
 )
 console.log(`the read's control failed the read as it should: ${lostAt}`)
+await away()
+
+/* Its second control, for the other half of "whole": a held read that is not
+   whole after its shot, with its ghosts still drawn, is read again. A 2 s
+   animation started on the ghosts inside the first read stands for a
+   re-render during the shot (it changes nothing drawn: opacity 1 to 1). The
+   read must go again once and then pass: two reads. */
+const dialGhosts = '.focus-dial-ghosts [data-ghost="add"]'
+let controlReads = 0
+await readWhole(useDay, dialGhosts, null, async () => {
+  controlReads += 1
+  if (controlReads === 1)
+    await ghostPage.evaluate((selector) => {
+      for (const ghost of document.querySelectorAll(selector))
+        ghost.animate([{ opacity: 1 }, { opacity: 1 }], { duration: 2000 })
+    }, dialGhosts)
+})
+assert(
+  controlReads === 2,
+  `the read's second control: a read not whole after its shot is read again once, then passes (${controlReads} reads)`
+)
+console.log(`the read's second control read again once, then passed: ${controlReads} reads`)
 await away()
 
 /* carbon and white, with the text a ghost carries read from pixels */
