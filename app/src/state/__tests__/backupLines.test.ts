@@ -39,6 +39,7 @@ const forms: Record<keyof typeof backupLines, () => string[]> = {
   openFailed: () => [backupLines.openFailed],
   cleared: () => [backupLines.cleared('Documents/MEW'), backupLines.cleared(null)],
   restoreUnread: () => [backupLines.restoreUnread],
+  restoreUnopened: () => [backupLines.restoreUnopened],
   restoreFailed: () => [backupLines.restoreFailed],
 }
 

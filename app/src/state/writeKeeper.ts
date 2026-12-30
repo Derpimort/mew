@@ -9,7 +9,9 @@
    says so once (hooks.trouble); when everything held has landed, it says so
    (hooks.recovered). An export, and so every backup, carries what is held,
    so a copy taken meanwhile is the week on screen. A restore or a wipe
-   replaces the copy, so what was held for the one before goes with it. */
+   replaces the copy: while it runs nothing held is retried over it, once it
+   lands what was held for the copy before goes with it, and when it fails
+   the copy is as it was, so what is held stays held and is tried again. */
 
 import { stripSecrets, type StoragePort } from '../adapters/storage-port'
 import type { Settings } from '../domain/types'
@@ -70,6 +72,8 @@ export function keepWrites<S extends StoragePort>(
   let failedRounds = 0
   let said = false
   let closed = false
+  /* a restore or a wipe is replacing the copy */
+  let replacing = false
   let lastErr: unknown = null
 
   const heldCount = () => TABLES.reduce((n, t) => n + held[t].size, 0)
@@ -112,6 +116,7 @@ export function keepWrites<S extends StoragePort>(
   }
 
   function schedule() {
+    if (replacing) return // the replace schedules again if it fails
     const wait = RETRY_MS[failedRounds] ?? RETRY_EVERY_MS
     timer = setTimeout(() => {
       timer = null
@@ -150,7 +155,7 @@ export function keepWrites<S extends StoragePort>(
   }
 
   async function retry() {
-    if (closed) return
+    if (closed || replacing) return
     retrying = true
     const writes: Promise<void>[] = []
     for (const table of TABLES) {
@@ -158,8 +163,15 @@ export function keepWrites<S extends StoragePort>(
       if (!intents.length) continue
       const puts = intents.flatMap(([, i]) => (i.row ? [i.row] : []))
       const dels = intents.flatMap(([id, i]) => (i.row ? [] : [id]))
-      if (puts.length) writes.push(putsOf(table, puts))
-      if (dels.length) writes.push(delsOf(table, dels))
+      /* a held fold goes again as one transaction, so a store that takes
+         deletes and refuses puts keeps the originals (one intent per id, so
+         the order inside it is free) */
+      if (table === 'memory' && puts.length && dels.length && wrapped.foldMemory)
+        writes.push(wrapped.foldMemory(puts as never, dels))
+      else {
+        if (puts.length) writes.push(putsOf(table, puts))
+        if (dels.length) writes.push(delsOf(table, dels))
+      }
     }
     const results = await Promise.allSettled(writes)
     retrying = false
@@ -180,8 +192,7 @@ export function keepWrites<S extends StoragePort>(
     if (!timer) schedule()
   }
 
-  /** A restore or a wipe replaces the copy: what was held for the one before
-      goes, and so does a line about it. */
+  /** What was held for the copy before goes, and so does a line about it. */
   function forget() {
     for (const t of TABLES) {
       held[t].clear()
@@ -191,6 +202,24 @@ export function keepWrites<S extends StoragePort>(
     timer = null
     failedRounds = 0
     said = false
+  }
+
+  /** A restore or a wipe replaces the copy. While it runs, nothing held is
+      retried over it. Once it lands, what was held for the copy before goes;
+      when it fails, the copy is as it was, so what is held stays held and is
+      tried again (DATA-SAFETY M5, review M1). */
+  async function replace<T>(op: () => Promise<T>): Promise<T> {
+    if (timer) clearTimeout(timer)
+    timer = null
+    replacing = true
+    try {
+      const out = await op()
+      forget()
+      return out
+    } finally {
+      replacing = false
+      if (heldCount() && !timer && !retrying) schedule()
+    }
   }
 
   /** The export with what is held laid over it. */
@@ -231,14 +260,8 @@ export function keepWrites<S extends StoragePort>(
     putSettings: (settings) =>
       send('settings', [settingsRow(settings)], [], () => inner.putSettings(settings)),
     exportJson: async () => overlay(await inner.exportJson()),
-    importJson: async (json) => {
-      forget()
-      return inner.importJson(json)
-    },
-    wipe: async () => {
-      forget()
-      return inner.wipe()
-    },
+    importJson: (json) => replace(() => inner.importJson(json)),
+    wipe: () => replace(() => inner.wipe()),
     keeper: {
       held: heldCount,
       reset: forget,

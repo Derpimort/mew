@@ -60,6 +60,10 @@ export const backupLines = {
   /** m2: Settings' restore picker, a file that is not a MEW backup */
   restoreUnread:
     'That file reads as something other than a MEW backup, so your week stays as it is.',
+  /** m2: Settings' restore picker, a file that did not read at all (moved,
+      or locked while it was picked) */
+  restoreUnopened:
+    'That file was out of reach just now, so your week stays as it is. Pick it again, or another copy.',
   /** m2: Settings' restore picker, a restore that threw (one transaction) */
   restoreFailed:
     'That restore stopped before it changed anything, so your week stays as it is, and so does the file, ready for another try.',

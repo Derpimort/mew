@@ -56,6 +56,9 @@ function keptIndex(file: string) {
   return m ? Number(m[1] ?? 1) - 1 : -1
 }
 
+/* the files the line's "download a copy" handed the browser */
+const downloaded: { name: string; json: string }[] = []
+
 /* the desktop shell, faked at the adapter seam (web runs leave tauri=false) */
 const desktopFake = {
   tauri: false,
@@ -183,6 +186,7 @@ vi.mock('../../adapters/storage', () => ({
        via the same stripSecrets the real vehicles use (so the fake can't
        under-strip, e.g. forget brainToken) */
     exportJson: async () => {
+      refused('export') // a copy whose reads fail too
       return JSON.stringify({
         blocks: [...fakeDb.blocks.values()],
         captures: [...fakeDb.captures.values()],
@@ -209,6 +213,12 @@ vi.mock('../../adapters/storage', () => ({
     },
     wipe: async () => fakeDb.reset(),
   }),
+}))
+
+vi.mock('../../adapters/download', () => ({
+  downloadJson: (json: string, name: string) => {
+    downloaded.push({ name, json })
+  },
 }))
 
 vi.mock('../../adapters/desktop', () => ({
@@ -252,6 +262,11 @@ vi.mock('../../adapters/desktop', () => ({
     closeFlushRef.all.push({ dirty, flush })
   },
   backupPath: (file = 'mew-backup.json') => `Documents/MEW/${file}`,
+  datedBackupPath: () => {
+    const d = new Date()
+    const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+    return `Documents/MEW/mew-backup-${day}.json`
+  },
   /* MEMORY S6: the copy kept before the move, written once */
   safetyBackupPath: () => 'Documents/MEW/mew-backup-before-brain.json',
   writeSafetyBackup: async (json: () => Promise<string>) => {
@@ -3398,7 +3413,10 @@ describe('DATA-SAFETY: storage trouble is seen and survived (M5, M6, m2, m5)', (
     expect(said).toBe(
       'That file reads as something other than a MEW backup, so your week stays as it is.'
     )
-    expect(await useMew.getState().restoreFile(null)).toBe(said) // a file that did not read
+    /* a file that did not read at all has its own line */
+    expect(await useMew.getState().restoreFile(null)).toBe(
+      'That file was out of reach just now, so your week stays as it is. Pick it again, or another copy.'
+    )
     expect(JSON.stringify(useMew.getState().blocks)).toBe(week)
   })
 
@@ -3416,6 +3434,48 @@ describe('DATA-SAFETY: storage trouble is seen and survived (M5, M6, m2, m5)', (
     fakeDb.refuse.delete('import')
     expect(await useMew.getState().restoreFile(backup)).toBeNull()
     expect(lastMsg().body).toMatch(/^Restored —/)
+  })
+
+  it('"download a copy" when this device reads nothing either: the copy is the screen\'s', async () => {
+    await fresh(TUE(9, 40))
+    await drain()
+    fakeDb.refuse.add('chat')
+    fakeDb.refuse.add('memory')
+    fakeDb.refuse.add('export')
+    await say('block 1h for spec review today at 15')
+    await vi.advanceTimersByTimeAsync(1_000 + 5_000 + 15_000)
+    const line = nudges('storage')
+    expect(line).toHaveLength(1)
+    downloaded.length = 0
+    act(line[0], 'download')
+    await vi.waitFor(() => expect(downloaded).toHaveLength(1))
+    expect(downloaded[0].name).toBe(`mew-backup-${dayKey(TUE(9, 40))}.json`)
+    const copy = JSON.parse(downloaded[0].json)
+    expect(copy.blocks.map((b: Block) => b.title)).toEqual(
+      useMew.getState().blocks.map((b) => b.title)
+    )
+    expect(copy.chat.map((m: ChatMessage) => m.id)).toEqual(chat().map((m) => m.id))
+    expect(copy.settings.anthropicKey ?? '').toBe('')
+  })
+
+  it('a restore that fails while writes are held: the week on screen is written once the store takes writes', async () => {
+    await fresh(TUE(9, 40))
+    const backup = await useMew.getState().exportData()
+    await drain()
+    fakeDb.refuse.add('blocks')
+    fakeDb.refuse.add('chat')
+    fakeDb.refuse.add('import')
+    await say('block 1h for spec review today at 15')
+    const spec = useMew.getState().blocks.find((b) => /spec review/.test(b.title))!
+    expect(fakeDb.blocks.has(spec.id)).toBe(false)
+    expect(await useMew.getState().restoreFile(backup)).toBe(
+      'That restore stopped before it changed anything, so your week stays as it is, and so does the file, ready for another try.'
+    )
+    /* the store takes writes again: what the screen holds lands */
+    fakeDb.refuse.clear()
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(fakeDb.blocks.get(spec.id)).toMatchObject({ title: spec.title, dayKey: spec.dayKey })
+    expect(chat().filter((m) => !fakeDb.chat.has(m.id))).toEqual([])
   })
 
   it('a chat line queues a backup', async () => {
@@ -3669,6 +3729,26 @@ describe("DS-1: a seeded boot keeps the owner's backup", () => {
     act(offer[0], 'accept')
     await vi.waitFor(() => expect(lastMsg().body).toMatch(/^Restored —/))
     expect(titles()).toContain(OWN)
+  })
+
+  it("with mew-backup.json held unread, the storage line names today's dated copy", async () => {
+    const theirs = ownWeek()
+    desktopFake.readFails = true
+    await seededBoot(theirs)
+    await say('block 1h for spec review today at 15')
+    await vi.advanceTimersByTimeAsync(31_000)
+    /* this device refuses its writes from here: the line names the copy
+       that holds the week, today's dated one, and the held file stays */
+    fakeDb.refuse.add('chat')
+    await say('block 30m for inbox today at 16:30')
+    await vi.advanceTimersByTimeAsync(1_000 + 5_000 + 15_000)
+    const line = nudges('storage')
+    expect(line).toHaveLength(1)
+    expect(line[0].body).toBe(
+      `Your latest changes are held in this window, and I keep writing them to this device every half minute. Everything from this window is safe in Documents/MEW/mew-backup-${dayKey(new Date())}.json, written just now.`
+    )
+    expect(desktopFake.backup).toBe(theirs)
+    expect(desktopFake.dated.at(-1)).toContain('inbox')
   })
 
   it('an untouched seed writes nothing over a backup that arrives after the boot', async () => {

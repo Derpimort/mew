@@ -130,7 +130,7 @@ import {
 import { createGbrainHttp } from '../adapters/brain/gbrainHttp'
 import type { BrainPort } from '../adapters/brain/types'
 import type { BrainSyncStore, ChatDigest, KeptRule } from '../adapters/brain/syncStore'
-import { LEGACY_DIGESTS_MARKER } from '../adapters/storage-port'
+import { LEGACY_DIGESTS_MARKER, stripSecrets } from '../adapters/storage-port'
 import {
   type BlockEventKind,
   blockEventPage,
@@ -198,6 +198,7 @@ import {
 import {
   applyUpdate,
   backupPath,
+  datedBackupPath,
   brainEndpoint,
   brainStatus,
   isTauri,
@@ -384,16 +385,17 @@ export const RESTORE_UNREAD = backupLines.restoreUnread
 export const RESTORE_FAILED = backupLines.restoreFailed
 
 /** DATA-SAFETY M5: the one line MEW posts when this device keeps refusing
-    its writes: what is safe, and the one tap that keeps a copy. */
-function storageNudge(onDisk: boolean): ChatMessage {
+    its writes: what is safe (the backup just written, named), and the one
+    tap that keeps a copy. */
+function storageNudge(written: string | null): ChatMessage {
   return {
     id: uid(),
     role: 'nudge',
-    body: backupLines.held(onDisk ? backupPath() : null),
+    body: backupLines.held(written),
     ts: nowFn(),
     nudgeType: 'storage',
     nudgeLabel: 'saving',
-    actions: onDisk
+    actions: written
       ? [{ id: 'folder', label: 'open the folder', kind: 'secondary' }]
       : [{ id: 'download', label: 'download a copy', kind: 'primary' }],
   }
@@ -436,12 +438,13 @@ async function settleKeep(): Promise<'kept' | 'gone' | 'unread' | 'refused'> {
   return where ? 'kept' : 'gone'
 }
 
-/** true once a backup with the week on screen is on disk. */
-async function backupToDisk(): Promise<boolean> {
-  if (!isTauri()) return false
+/** The backup just written with the week on screen (its display path), or
+    null when none was written. */
+async function backupToDisk(): Promise<string | null> {
+  if (!isTauri()) return null
   let settings = useMew.getState().settings
   if (settings.backupHold === 'offer') {
-    if (settings.seedPrint && untouchedSeed(settings.seedPrint, useMew.getState())) return false
+    if (settings.seedPrint && untouchedSeed(settings.seedPrint, useMew.getState())) return null
     /* the week is the owner's now, with the offer still open: the offered
        backup is kept first, then backups and the brain run again */
     settings = await saveMachineSettings({ backupHold: 'keep' })
@@ -454,22 +457,22 @@ async function backupToDisk(): Promise<boolean> {
          one's week, so it writes none) */
       const seeded = settings.seedPrint && untouchedSeed(settings.seedPrint, useMew.getState())
       log.warn('backup/write', { note: 'mew-backup.json waits until it is kept' })
-      return (
-        !seeded && (await writeBackup(await storage.exportJson(), { datedOnly: true })) === true
-      )
+      if (seeded) return null
+      const wrote = await writeBackup(await storage.exportJson(), { datedOnly: true })
+      return wrote === true ? datedBackupPath() : null
     }
     if (kept === 'refused') {
       log.warn('backup/write', { note: 'waits until the earlier backup is kept' })
-      return false
+      return null
     }
     settings = useMew.getState().settings
   }
   if (settings.seedPrint) {
     if (untouchedSeed(settings.seedPrint, useMew.getState())) {
-      if (await hasBackup()) return false
+      if (await hasBackup()) return null
     } else await saveMachineSettings({ seedPrint: undefined })
   }
-  return (await writeBackup(await storage.exportJson())) === true
+  return (await writeBackup(await storage.exportJson())) === true ? backupPath() : null
 }
 
 /* the optional knowledge brain — config read per call so Settings edits
@@ -2060,8 +2063,8 @@ export const useMew = create<MewState>((set, get) => {
     void (async () => {
       /* on the desktop a backup now carries everything on screen: the export
          lays what is held over this device's copy */
-      const onDisk = isTauri() && (await backupToDisk().catch(() => false))
-      post([storageNudge(onDisk)])
+      const written = isTauri() ? await backupToDisk().catch(() => null) : null
+      post([storageNudge(written)])
     })()
   }
   writeHooks.recovered = () => post([mewMsg(backupLines.saved)])
@@ -2070,6 +2073,26 @@ export const useMew = create<MewState>((set, get) => {
      says so; the chat older than the screen's window lives on in the backups
      on the desktop. Only after a start: before one, the screen holds none of
      the owner's week. */
+  /** A backup of what the screen holds, for a download when this device's
+      copy reads nothing: the week, captures, the chat on screen, memory and
+      settings (keys stripped). The chat older than the screen's window and
+      the day digests live in the backups from earlier days. */
+  const screenCopy = () => {
+    const s = get()
+    return JSON.stringify(
+      {
+        blocks: s.blocks,
+        captures: s.captures,
+        chat: s.chat,
+        memory: s.memory,
+        chatDigests: [],
+        settings: stripSecrets(s.settings),
+      },
+      null,
+      2
+    )
+  }
+
   storage.onLost?.(() => {
     const s = get()
     if (!s.hydrated) return
@@ -10111,10 +10134,14 @@ export const useMew = create<MewState>((set, get) => {
           break
         /* DATA-SAFETY M5: a system line, not an engine nudge (no outcome stats) */
         case 'storage:download':
-          void storage.exportJson().then(
-            (json) => downloadJson(json, `mew-backup-${todayKey}.json`),
-            (err) => log.warn('storage/export', { note: 'the copy on screen stays' }, err)
-          )
+          void storage
+            .exportJson()
+            .catch((err: unknown) => {
+              /* this device reads nothing either: the copy is the screen's */
+              log.warn('storage/export', { note: 'the copy comes from the screen' }, err)
+              return screenCopy()
+            })
+            .then((json) => downloadJson(json, `mew-backup-${todayKey}.json`))
           break
         case 'storage:folder':
           void openBackupFolder()
@@ -10885,7 +10912,8 @@ export const useMew = create<MewState>((set, get) => {
           return false
         }
       }
-      if (text === null || !parses(text)) return RESTORE_UNREAD
+      if (text === null) return backupLines.restoreUnopened
+      if (!parses(text)) return RESTORE_UNREAD
       try {
         await get().importData(text)
         return null

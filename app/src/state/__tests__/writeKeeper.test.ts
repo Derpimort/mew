@@ -9,7 +9,8 @@ import { RETRY_EVERY_MS, RETRY_MS, keepWrites } from '../writeKeeper'
 
 type Row = { id: string; ts?: number; v?: number }
 
-/* a store of five tables, each of which can be made to refuse writes */
+/* a store of five tables, each of which can be made to refuse writes (a
+   table's name), or only its puts or its deletes ('memory put') */
 function fakeStore() {
   const tables = {
     blocks: new Map<string, Row>(),
@@ -25,7 +26,8 @@ function fakeStore() {
   }
   const gate = async (what: string) => {
     db.calls.push(what)
-    if (db.refuse.has(what.split(' ')[0])) throw new Error('QuotaExceededError')
+    if (db.refuse.has(what) || db.refuse.has(what.split(' ')[0]))
+      throw new Error('QuotaExceededError')
   }
   const put = (t: keyof typeof tables) => async (rows: Row[]) => {
     await gate(`${t} put`)
@@ -44,6 +46,13 @@ function fakeStore() {
     deleteChat: del('chat'),
     putMemory: put('memory'),
     deleteMemory: del('memory'),
+    /* one transaction: a refused put leaves the deletes undone too */
+    foldMemory: async (rows: Row[], ids: string[]) => {
+      await gate('memory fold')
+      if (rows.length && db.refuse.has('memory put')) throw new Error('QuotaExceededError')
+      for (const id of ids) tables.memory.delete(id)
+      for (const r of rows) tables.memory.set(r.id, r)
+    },
     putSettings: async (s: Settings) => {
       await gate('settings put')
       db.settings = s
@@ -215,6 +224,83 @@ describe('what is held travels in an export, and goes with a restore', () => {
     expect(s.keeper.held()).toBe(0)
     expect(h.trouble).not.toHaveBeenCalled()
     expect(h.recovered).not.toHaveBeenCalled()
+  })
+
+  it('a restore that fails keeps what is held: it lands once the store takes writes, and the export carries it meanwhile', async () => {
+    const { db, port } = fakeStore()
+    const h = hooks()
+    const s = keepWrites(port, h)
+    port.importJson = async () => {
+      throw new Error('QuotaExceededError') // one transaction: rolled back whole
+    }
+    db.refuse.add('blocks')
+    await quiet(s.putBlocks([{ id: 'edit', v: 2 } as never]))
+    await expect(s.importJson('{}')).rejects.toThrow('Quota')
+    expect(s.keeper.held()).toBe(1)
+    expect(JSON.parse(await s.exportJson()).blocks).toEqual([{ id: 'edit', v: 2 }])
+    db.refuse.clear()
+    await wait(RETRY_MS[0])
+    expect(db.tables.blocks.get('edit')).toEqual({ id: 'edit', v: 2 })
+    expect(s.keeper.held()).toBe(0)
+  })
+
+  it('a wipe that fails keeps what is held the same way', async () => {
+    const { db, port } = fakeStore()
+    const s = keepWrites(port, hooks())
+    port.wipe = async () => {
+      throw new Error('InvalidStateError')
+    }
+    db.refuse.add('chat')
+    await quiet(s.putChat([{ id: 'm1', ts: 1 } as never]))
+    await expect(s.wipe()).rejects.toThrow('InvalidState')
+    db.refuse.clear()
+    await wait(RETRY_MS[0])
+    expect(db.tables.chat.has('m1')).toBe(true)
+  })
+
+  it('while a restore runs, nothing held is retried over the copy it brings', async () => {
+    const { db, port } = fakeStore()
+    const s = keepWrites(port, hooks())
+    let land!: () => void
+    port.importJson = () =>
+      new Promise<void>((done) => {
+        land = done
+      })
+    db.refuse.add('blocks')
+    await quiet(s.putBlocks([{ id: 'old' } as never]))
+    db.refuse.clear()
+    const restoring = s.importJson('{}')
+    /* a write refused while it runs would schedule a retry of its own */
+    db.refuse.add('blocks')
+    await quiet(s.putBlocks([{ id: 'during' } as never]))
+    db.refuse.clear()
+    await wait(RETRY_EVERY_MS * 2)
+    expect(db.calls.filter((c) => c === 'blocks put')).toHaveLength(2) // the two refused ones alone
+    land()
+    await restoring
+    await wait(RETRY_EVERY_MS * 2)
+    expect(db.tables.blocks.has('old')).toBe(false)
+    expect(db.tables.blocks.has('during')).toBe(false)
+    expect(s.keeper.held()).toBe(0)
+  })
+
+  it('a held fold is retried as one transaction: with puts refused, the originals stay', async () => {
+    const { db, port } = fakeStore()
+    const s = keepWrites(port, hooks())
+    db.tables.memory.set('a', { id: 'a', ts: 1 })
+    db.tables.memory.set('b', { id: 'b', ts: 2 })
+    db.refuse.add('memory')
+    await quiet(s.foldMemory!([{ id: 'week', ts: 3 } as never], ['a', 'b']))
+    /* the store now takes deletes and refuses puts (a full disk) */
+    db.refuse.delete('memory')
+    db.refuse.add('memory put')
+    await wait(RETRY_MS[0])
+    expect([...db.tables.memory.keys()].sort()).toEqual(['a', 'b'])
+    expect(db.calls).not.toContain('memory delete')
+    db.refuse.clear()
+    await wait(RETRY_MS[1])
+    expect([...db.tables.memory.keys()]).toEqual(['week'])
+    expect(s.keeper.held()).toBe(0)
   })
 
   it('a start drops what was held for the screen before it, and no line follows', async () => {

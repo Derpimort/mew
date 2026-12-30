@@ -211,7 +211,8 @@ export function createDexieStorage(): StoragePort & BrainSyncStore {
      again on the next use, and a deleted one comes back new and empty
      (Dexie 4.4, checked). A copy that opens without its settings row is a
      lost one: the app is told, and puts back what it holds. One a newer MEW
-     upgraded does not open at this version, and nothing is said. */
+     upgraded opens again at the version it has (Dexie 4.4 reopens on a
+     VersionError) with its settings row, so nothing is said. */
   const lostHandlers: (() => void)[] = []
   let wiping = false
   db.on('close', () => {

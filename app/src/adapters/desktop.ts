@@ -100,6 +100,12 @@ export function backupPath(file: string = LATEST_NAME): string {
   return `Documents/${DIR}/${file}`
 }
 
+/** Today's dated copy, for display: where the week is while mew-backup.json
+    is held as it is (DS-1 ruling 7). */
+export function datedBackupPath(): string {
+  return backupPath(`mew-backup-${localDay()}.json`)
+}
+
 /** Latest snapshot + a dated rotation, pruned to the newest KEEP days. true
     once it is on disk, false when a write failed (logged; the next change
     tries again), null in a plain browser.
