@@ -1637,6 +1637,11 @@ export interface MewState {
       (as it shows a connect's or a sync's NOT_LOADED.calendarSync). Both
       settle when the chunk lands. */
   calendarReload: string | null
+  /** PERF 25 (task 204): the reload line a memory console tap got (a rule
+      saved or brought back) while the executors' chunk stayed out; the
+      console in Settings shows it with its chip. It settles once the chunk
+      is in. */
+  consoleReload: string | null
   /** PERF 7 round 3: a Settings calendar tap waits for the calendar chunk.
       The card's chunk controls wait with it (pressed, aria-busy), so a
       second tap during the wait starts nothing; they free once it acts. */
@@ -1743,7 +1748,7 @@ export interface MewState {
   reEnableRule(match: string): void
   /** Save a standing rule (stated preference) — the same remember path a typed
       rule takes; newest per kind+match wins. */
-  saveStandingPref(pref: PrefPayload): void
+  saveStandingPref(pref: PrefPayload): void | Promise<void>
   /** Forget a standing rule: delete its preference event(s) so it stops
       applying (and refresh the brain-backed cache). */
   forgetStandingPref(pref: PrefPayload): void
@@ -1760,7 +1765,7 @@ export interface MewState {
   /** MEMORY S6: bring back a rule let go by a delete in the brain, one undo
       step: a standing rule is told again; a learned rule is confirmed again
       and its "not learning" entry lifted. */
-  bringBackRule(rule: { pref?: PrefPayload; rule?: LearnedRule }): void
+  bringBackRule(rule: { pref?: PrefPayload; rule?: LearnedRule }): void | Promise<void>
   /** Set the ranked priorities (PLANNER slice 2), first first: one set per
       rank that changes, an entry left out is let go, one undo step. The memory
       console's reorder handles call it. */
@@ -1804,7 +1809,7 @@ export interface MewState {
       exactly through the plan executor (snapshot taken first, so "undo that"
       as the very next turn reaches it). Synchronous end to end — the apply is
       one deterministic executor call, never a model round-trip (#102). */
-  pickScenario(msgId: string, scenarioId: string): void
+  pickScenario(msgId: string, scenarioId: string): void | Promise<void>
   focusDay(key: string | null): void
   setPage(page: 'week' | 'settings' | 'inbox'): void
   setView(view: 'focus' | 'week'): void
@@ -7567,7 +7572,10 @@ export const useMew = create<MewState>((set, get) => {
       forgotten (firstUse), so the next call fetches again (H5). */
   async function loadExecutors(): Promise<boolean> {
     await executorsChunk.load()
-    return exReady() != null
+    const ok = exReady() != null
+    /* the console's reload line settles once the chunk is in */
+    if (ok && get().consoleReload) set({ consoleReload: null })
+    return ok
   }
   /** A tap that runs an executor, made before their chunk is in: it waits
       for that one load, then comes back through `again`, the tap itself, so
@@ -7575,9 +7583,13 @@ export const useMew = create<MewState>((set, get) => {
       whose seat moved meanwhile acts on nothing and follows, as a turn that
       waited does (task 77: cutBySeat). When the chunk stays out, the tap's
       reload line says what brings it, and what the tap would answer stays
-      open for the same tap. */
-  async function tapOnceIn(again: () => void | Promise<void>): Promise<void> {
-    if (!(await loadExecutors())) return get().noteNotLoaded(NOT_LOADED.executorsTap)
+      open for the same tap: in the chat, or on the memory console in
+      Settings where the tap was (`onConsole`). */
+  async function tapOnceIn(again: () => void | Promise<void>, onConsole = false): Promise<void> {
+    if (!(await loadExecutors()))
+      return onConsole
+        ? set({ consoleReload: NOT_LOADED.executorsTap })
+        : get().noteNotLoaded(NOT_LOADED.executorsTap)
     if (cutBySeat()) return
     return again()
   }
@@ -7922,6 +7934,7 @@ export const useMew = create<MewState>((set, get) => {
     lastSyncAt: 0,
     syncError: null,
     calendarReload: null,
+    consoleReload: null,
     calendarLanding: false,
     needsReconnect: false,
 
@@ -9236,7 +9249,7 @@ export const useMew = create<MewState>((set, get) => {
          first applies and the second finds the picker settled. When it does
          not arrive, the picker stays open as it is and the reload line says
          what brings it */
-      if (!exReady()) return void tapOnceIn(() => get().pickScenario(msgId, scenarioId))
+      if (!exReady()) return tapOnceIn(() => get().pickScenario(msgId, scenarioId))
 
       const now = new Date(s.nowMs)
       const todayKey = dayKey(now)
@@ -10532,8 +10545,8 @@ export const useMew = create<MewState>((set, get) => {
       /* PERF 25 (task 204): a rule comes back through the remember executor,
          in the executors' chunk. A tap before it is in waits for that one
          load and comes back through here; when it does not arrive, the
-         console stays as it is and the reload line says what brings it */
-      if (pref && !exReady()) return void tapOnceIn(() => get().bringBackRule({ pref, rule }))
+         console stays as it is and its reload line says what brings it */
+      if (pref && !exReady()) return tapOnceIn(() => get().bringBackRule({ pref, rule }), true)
       snapshotForUndo()
       if (pref) ex().execRemember(pref)
       if (rule) {
@@ -10555,8 +10568,9 @@ export const useMew = create<MewState>((set, get) => {
          the console re-renders from memory, so no chat confirmation is posted.
          PERF 25 (task 204): that path is in the executors' chunk; a save
          before it is in waits for that one load and comes back through here,
-         and when it does not arrive, the reload line says what brings it */
-      if (!exReady()) return void tapOnceIn(() => get().saveStandingPref(pref))
+         and when it does not arrive, the console's reload line says what
+         brings it */
+      if (!exReady()) return tapOnceIn(() => get().saveStandingPref(pref), true)
       ex().execRemember(pref)
     },
     forgetStandingPref(pref) {
