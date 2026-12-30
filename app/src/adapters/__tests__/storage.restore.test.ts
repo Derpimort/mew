@@ -339,3 +339,46 @@ describe('MEMORY restore safety (M1) — a restore forgets what landed in its ow
     expect(await ledger()).toEqual({ base: 1, dirty: 1, pending: undefined })
   })
 })
+
+describe('task 110 — which put-back these tables are commits with them', () => {
+  const BACKUP = JSON.stringify({ blocks: [block('b-1')], memory: [event('e-1')] })
+  const blocks = async () => (await store.load()).blocks.map((b) => b.id)
+
+  it("a put-back's import names its restore, and the next import clears it", async () => {
+    expect(await store.putBackLanded!()).toBeNull()
+    await store.importJson(BACKUP, { putBack: 'r-1' })
+    expect(await store.putBackLanded!()).toBe('r-1')
+    await store.importJson(BACKUP, { restore: true })
+    expect(await store.putBackLanded!()).toBeNull()
+  })
+
+  it('an import its transaction rolls back leaves the name and the tables as they were', async () => {
+    await store.importJson(BACKUP, { putBack: 'r-1' })
+    /* a digest with no day: its write fails inside the transaction, after
+       the tables were cleared and written */
+    const torn = JSON.stringify({
+      blocks: [block('b-2')],
+      memory: [],
+      chatDigests: [{ lines: ['a line'] }],
+    })
+    await expect(store.importJson(torn, { putBack: 'r-2' })).rejects.toThrow()
+    expect(await store.putBackLanded!()).toBe('r-1')
+    expect(await blocks()).toEqual(['b-1'])
+  })
+
+  it('a name its write refuses takes the whole import back: the mark and the tables are one write', async () => {
+    await store.importJson(BACKUP, { putBack: 'r-1' })
+    const next = JSON.stringify({ blocks: [block('b-2')], memory: [] })
+    /* a value IndexedDB cannot store: the mark's own write fails */
+    const unstorable = (() => 'r-2') as unknown as string
+    await expect(store.importJson(next, { putBack: unstorable })).rejects.toThrow()
+    expect(await blocks()).toEqual(['b-1'])
+    expect(await store.putBackLanded!()).toBe('r-1')
+  })
+
+  it('a file that holds no backup leaves the name as it was', async () => {
+    await store.importJson(BACKUP, { putBack: 'r-1' })
+    await expect(store.importJson('{}', { putBack: 'r-2' })).rejects.toThrow()
+    expect(await store.putBackLanded!()).toBe('r-1')
+  })
+})
