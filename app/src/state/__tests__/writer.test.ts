@@ -40,14 +40,25 @@ const seats = (): SeatStore & { held: SeatRow | null | undefined } => ({
   },
 })
 
+/** a tab's side of the seat row whose next `fails` reads storage does not
+    answer (review n2r) */
+function readsFailing(fails = 1) {
+  const store = seats()
+  const read = store.read
+  store.read = async () => {
+    if (fails-- > 0) throw new Error('the disk did not answer')
+    return read()
+  }
+  return store
+}
+
 /** how long "use MEW here" waits for a writer's answer here */
 const SETTLE = LISTEN * 8
 
 /** a tab's seat on the channel, and what it was told; `settle` is what it
     has in flight when another tab asks for the seat */
-async function tab(settle?: () => Promise<void>) {
+async function tab(settle?: () => Promise<void>, store = seats()) {
   const heard: string[] = []
-  const store = seats()
   const seat = await claimSeat(
     name,
     {
@@ -200,6 +211,57 @@ describe('the writer seat without Web Locks (BroadcastChannel and the seat row)'
     expect(row).toMatchObject({ n: 5 })
   })
 
+  it('a seat read storage does not answer at launch takes no seat: the tab follows, and looks again (n2r)', async () => {
+    name = `seat-test-${n++}`
+    const a = await tab(undefined, readsFailing())
+    expect(a.seat.seat).toBe('follower')
+    expect(a.store.held, 'its writes stay refused').toBeNull()
+    expect(row).toBeNull()
+    await until(a.seat, 'writer')
+    expect(a.heard).toEqual(['writer'])
+    expect(row).toEqual(a.store.held)
+  })
+
+  it('a tab opened after one whose seat read failed is the one writer (n2r)', async () => {
+    name = `seat-test-${n++}`
+    const a = await tab(undefined, readsFailing())
+    const b = await tab()
+    expect(b.seat.seat).toBe('writer')
+    await sleep(LISTEN * 4) // past A's look again
+    expect([a.seat.seat, b.seat.seat]).toEqual(['follower', 'writer'])
+    expect(a.heard, 'A never wrote').toEqual([])
+    expect(a.store.held).toBeNull()
+    expect(row?.n).toBe(1)
+  })
+
+  it('a tab that opens while another decides takes no seat from it', async () => {
+    name = `seat-test-${n++}`
+    const first = tab()
+    await sleep(LISTEN / 2)
+    const b = await tab()
+    const a = await first
+    expect([a.seat.seat, b.seat.seat]).toEqual(['writer', 'follower'])
+    expect(row?.n).toBe(1)
+    expect(b.store.held).toBeNull()
+  })
+
+  it('"use MEW here" whose seat read storage does not answer asks all the same, and takes the seat (n2r)', async () => {
+    name = `seat-test-${n++}`
+    const a = await tab()
+    const b = await tab()
+    const read = b.store.read
+    let once = true
+    b.store.read = async () => {
+      if (!once) return read()
+      once = false
+      throw new Error('the disk did not answer')
+    }
+    await b.seat.takeOver()
+    expect(b.seat.seat).toBe('writer')
+    await until(a.seat, 'follower')
+    expect(row?.n).toBe(2)
+  })
+
   it('a writer told its write was refused follows, and says so', async () => {
     name = `seat-test-${n++}`
     const a = await tab()
@@ -208,6 +270,45 @@ describe('the writer seat without Web Locks (BroadcastChannel and the seat row)'
     expect(a.seat.seat).toBe('follower')
     expect(a.heard).toEqual(['follower'])
     expect(a.store.held).toBeNull()
+  })
+})
+
+describe('the writer seat with neither Web Locks nor a channel', () => {
+  it('a claim storage does not answer takes no seat: the tab follows, and its tap claims (n2r)', async () => {
+    const store = seats()
+    let down = true
+    const claim = store.claim.bind(store)
+    store.claim = async (expected, tab) => {
+      if (down) throw new Error('the disk did not answer')
+      return claim(expected, tab)
+    }
+    const heard: string[] = []
+    const seat = await claimSeat(
+      'seat-test-neither',
+      { writer: () => heard.push('writer'), follower: () => {}, stale: () => {} },
+      { store }
+    )
+    open.push(seat)
+    expect(seat.seat).toBe('follower')
+    expect(store.held, 'its writes stay refused').toBeNull()
+    down = false
+    await seat.takeOver()
+    expect(seat.seat).toBe('writer')
+    expect(heard).toEqual(['writer'])
+    expect(row).toEqual(store.held)
+  })
+
+  it('a tab with neither and no seat row writes, as before', async () => {
+    const seat = await claimSeat(
+      'seat-test-neither',
+      {
+        writer: () => {},
+        follower: () => {},
+        stale: () => {},
+      },
+      {}
+    )
+    expect(seat.seat).toBe('writer')
   })
 })
 

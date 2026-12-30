@@ -338,7 +338,7 @@ import { ReauthRequiredError } from '../adapters/calendar/types'
 import { firstUse, NOT_LOADED, SEED_LANDED } from './firstUse'
 import { trackWrites, writesSettled } from './pendingWrites'
 import { reloadMew, reloadOffer } from './reloadMew'
-import { claimSeat, seatEnv, type WriterSeat } from './writer'
+import { claimSeat, seatEnv, type SeatEvents, type WriterSeat } from './writer'
 import { isSeedRow } from '../domain/seedRow'
 import { printWeek, untouchedSeed } from './seedPrint'
 
@@ -9647,28 +9647,34 @@ export const useMew = create<MewState>((set, get) => {
          writer's as after any claim (review n1): a write made before the
          claim settles would carry a week this page has not read yet */
       doorsOpen = false
+      /* the lock's name is tied to the profile's storage (MewDb 'mew') */
+      const name = 'mew-writer:mew'
+      const events: SeatEvents = {
+        writer: () => void lead(),
+        follower: () => void follow(),
+        stale: () => {
+          if (reread) clearTimeout(reread)
+          reread = setTimeout(() => {
+            reread = null
+            if (following) void readStored()
+          }, 400)
+        },
+        /* "use MEW here" elsewhere: what is in flight here lands first (H6) */
+        settle: handOverSettled,
+      }
       try {
-        /* the lock's name is tied to the profile's storage (MewDb 'mew') */
-        seat = await claimSeat(
-          'mew-writer:mew',
-          {
-            writer: () => void lead(),
-            follower: () => void follow(),
-            stale: () => {
-              if (reread) clearTimeout(reread)
-              reread = setTimeout(() => {
-                reread = null
-                if (following) void readStored()
-              }, 400)
-            },
-            /* "use MEW here" elsewhere: what is in flight here lands first (H6) */
-            settle: handOverSettled,
-          },
-          /* the seat row in the profile's storage decides who writes */
-          { ...seatEnv(), store: (seatStore = createSeatStore()) }
-        )
+        /* the seat row in the profile's storage decides who writes */
+        seat = await claimSeat(name, events, {
+          ...seatEnv(),
+          store: (seatStore = createSeatStore()),
+        })
       } catch (err) {
-        log.warn('writer/claim', { note: 'this tab writes, as before' }, err)
+        /* storage's own failures are caught in claimSeat (n2r). Should
+           anything else throw, the tab claims on the seat row alone, as with
+           neither Web Locks nor a channel: it writes only on a seat storage
+           gave it, so a tab that claims after it stops its writes */
+        log.warn('writer/claim', { note: 'this tab claims on the seat row alone' }, err)
+        seat = await claimSeat(name, events, { store: (seatStore ??= createSeatStore()) })
       }
       if (typeof window !== 'undefined')
         window.addEventListener('pagehide', (e) => {

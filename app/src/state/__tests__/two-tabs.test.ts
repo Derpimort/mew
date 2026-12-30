@@ -39,6 +39,8 @@ const slow = vi.hoisted(() => ({
   exporting: null as { tab: number; until: Promise<void>; reached: boolean } | null,
   /** the next launch read of tab `tab` fails */
   failRead: null as number | null,
+  /** the next read of tab `tab`'s seat row fails (review n2r) */
+  failSeatRead: null as number | null,
 }))
 /* the brain both tabs reach, and what each tab asked of it and wrote to its
    outbox ledger. A tab's ports are made as its store module loads, so they
@@ -125,6 +127,20 @@ function ownStorage() {
               await held.until
             }
             return port.importJson(...a)
+          },
+        }
+      },
+      createSeatStore: () => {
+        const tab = br.tab
+        const seats = mod.createSeatStore()
+        return {
+          ...seats,
+          read: async () => {
+            if (slow.failSeatRead === tab) {
+              slow.failSeatRead = null
+              throw new Error('the disk did not answer')
+            }
+            return seats.read()
           },
         }
       },
@@ -443,6 +459,7 @@ beforeEach(async () => {
   slow.importing = null
   slow.writes = null
   slow.failRead = null
+  slow.failSeatRead = null
   slow.exporting = null
   copies.length = 0
   toasts.length = 0
@@ -1076,6 +1093,61 @@ describe('two-tabs: where Web Locks are missing, the seat row decides', () => {
     b.getState().removeBlock('gym')
     await landed()
     expect((await stored()).blocks.map((x) => x.id)).toContain('gym')
+  })
+
+  /* review n2r: the seat row did not read at launch. Before, claimSeat threw
+     and startProfile hydrated with no seat and no check on its writes */
+  it('the seat read fails at launch: the tab writes nothing and follows, and writes once a look again proves its seat (n2r)', async () => {
+    await profile()
+    slow.failSeatRead = opened + 1
+    const a = await openFallbackTab()
+    /* it takes no seat it cannot prove: it follows, with its line */
+    expect(a.getState().writerSeat).toBe('follower')
+    a.getState().toggleComplete('report')
+    await landed()
+    expect((await stored()).blocks.find((x) => x.id === 'report')?.status).toBe('open')
+    /* it looks again, and storage answers */
+    await until(() => a.getState().writerSeat === 'writer', 'A writes')
+    a.getState().toggleComplete('report')
+    await landed()
+    expect((await stored()).blocks.find((x) => x.id === 'report')?.status).toBe('done')
+  })
+
+  it('the seat read fails at launch: a tab opened after it is the one writer (n2r)', async () => {
+    await profile()
+    slow.failSeatRead = opened + 1
+    const a = await openFallbackTab()
+    const b = await openFallbackTab()
+    expect([a.getState().writerSeat, b.getState().writerSeat]).toEqual(['follower', 'writer'])
+    await new Promise((r) => setTimeout(r, 1200)) // past A's look again (500 ms, then 500)
+    expect([a.getState().writerSeat, b.getState().writerSeat]).toEqual(['follower', 'writer'])
+    a.getState().removeBlock('gym')
+    b.getState().toggleComplete('review')
+    await landed()
+    const kept = (await stored()).blocks
+    expect(kept.map((x) => x.id)).toContain('gym')
+    expect(kept.find((x) => x.id === 'review')?.status).toBe('done')
+  })
+
+  it('a seat start that throws leaves no unchecked writer: the tab claims on the seat row alone (n2r)', async () => {
+    await profile()
+    vi.stubGlobal(
+      'BroadcastChannel',
+      class {
+        constructor() {
+          throw new Error('no channel here')
+        }
+      }
+    )
+    const a = await openFallbackTab()
+    expect(a.getState().writerSeat).toBe('writer')
+    /* another page claims, and A has no channel to hear it on */
+    await seatTakenElsewhere()
+    a.getState().removeBlock('gym')
+    await landed()
+    expect((await stored()).blocks.map((x) => x.id)).toContain('gym')
+    await until(() => a.getState().writerSeat === 'follower', 'A follows')
+    expect(a.getState().seatLostWrite).toBe(true)
   })
 })
 

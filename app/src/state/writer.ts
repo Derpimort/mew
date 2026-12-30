@@ -19,8 +19,14 @@
      never makes itself the writer because the writer went quiet: it claims
      when it opens and no writer answers, when the writer says goodbye (each
      follower claims from that writer's seat, and exactly one wins), or when
-     the owner taps "use MEW here".
+     the owner taps "use MEW here". It claims from the seat it read before
+     it listened, so a tab that took the seat meanwhile keeps it.
    - With neither, the tab claims and writes, as before.
+
+   A tab writes only on a seat storage gave it. Where storage does not
+   answer (the seat's read or its claim), the tab takes none: it follows,
+   every write it makes is refused, and it tries again after a pause (or at
+   the owner's tap, with neither).
 
    A write refused because the seat moved is an outcome, not an error: the
    tab follows and reads storage again (`moved`).
@@ -118,17 +124,23 @@ export async function claimSeat(
     closed = true
     bc?.close()
   }
-  /** the compare-and-swap; without a store, the claim is this tab's */
-  const claim = async (expected: SeatRow | null | 'any'): Promise<boolean> => {
+  /** the compare-and-swap; without a store, the claim is this tab's. A
+      claim that loses leaves `held` as it was: a follower holds none, and a
+      claim that won while this one was out keeps the seat it won (n2r) */
+  const tryClaim = async (
+    expected: SeatRow | null | 'any'
+  ): Promise<'won' | 'lost' | 'unanswered'> => {
     try {
-      held = store ? await store.claim(expected, id) : { n: 0, tab: id }
+      const won = store ? await store.claim(expected, id) : { n: 0, tab: id }
+      if (won) held = won
+      return won ? 'won' : 'lost'
     } catch {
       /* storage did not answer: no seat is taken here, so the tab follows
          (review n2), and every write it makes stays refused */
-      held = null
+      return 'unanswered'
     }
-    return held !== null
   }
+  const claim = async (expected: SeatRow | null | 'any') => (await tryClaim(expected)) === 'won'
   /* undecided until the claim settles: it decides without telling */
   const handle: WriterSeat = {
     seat: 'follower',
@@ -161,7 +173,9 @@ export async function claimSeat(
   let answered: ((m: Msg) => void) | null = null
   const askWriter = async () => {
     if (!bc) return
-    const writer = store ? await store.read() : null
+    /* a seat storage does not answer for is no writer recorded: every
+       answer counts (n2r) */
+    const writer = store ? await store.read().catch(() => null) : null
     await new Promise<void>((done) => {
       const finish = () => {
         clearTimeout(timer)
@@ -292,11 +306,40 @@ export async function claimSeat(
   }
 
   if (bc) {
-    send('who')
-    await new Promise((r) => setTimeout(r, env.listenMs ?? LISTEN_MS))
-    const seen = store ? await store.read() : null
-    if (!heardWriter && (await claim(seen))) handle.seat = 'writer'
-    else startFollowing()
+    /** Who is open, and the seat storage records. The seat is read before
+        the tab listens, so a tab that claimed while it listened (and could
+        not answer yet) keeps the seat: this claim no longer matches it */
+    const look = async (): Promise<'writer' | 'follower' | 'unanswered'> => {
+      let seen: SeatRow | null
+      try {
+        seen = store ? await store.read() : null
+      } catch {
+        return 'unanswered'
+      }
+      heardWriter = false
+      send('who')
+      await new Promise((r) => setTimeout(r, env.listenMs ?? LISTEN_MS))
+      /* a writer's goodbye made this tab the writer while it listened */
+      if (writing()) return 'writer'
+      if (heardWriter || closed) return 'follower'
+      const got = await tryClaim(seen)
+      return got === 'won' ? 'writer' : got === 'lost' ? 'follower' : 'unanswered'
+    }
+    /* storage did not answer: the tab follows, and looks again after a
+       pause until it writes, hears a writer, or closes (n2r) */
+    const lookAgain = () =>
+      setTimeout(async () => {
+        if (closed || writing()) return
+        const now = await look()
+        if (now === 'writer') become('writer')
+        else if (now === 'unanswered') lookAgain()
+      }, env.listenMs ?? LISTEN_MS)
+    const first = await look()
+    if (first === 'writer') handle.seat = 'writer'
+    else {
+      startFollowing()
+      if (first === 'unanswered') lookAgain()
+    }
     handle.takeOver = async () => {
       if (handle.seat === 'writer') return
       await askWriter()
@@ -313,7 +356,13 @@ export async function claimSeat(
     }
     return handle
   }
-  await claim('any')
-  handle.seat = 'writer'
+  /* a claim storage does not answer takes no seat: the tab follows, and
+     the owner's tap claims (n2r); without a store, the claim is this tab's */
+  handle.takeOver = async () => {
+    if (!writing() && (await claim('any'))) become('writer')
+  }
+  handle.moved = () => become('follower')
+  if (await claim('any')) handle.seat = 'writer'
+  else startFollowing()
   return handle
 }
