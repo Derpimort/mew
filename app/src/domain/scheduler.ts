@@ -10,7 +10,17 @@
    slice 2 — see the ADR's impl plan. */
 import type { Block, PrefPayload, Tag, TimeWindow } from './types'
 import { DEFAULT_PLANNABLE_HOURS, type PlannableHours } from './types'
-import { addDaysKey, roundness, snapStart, START_GRID_MIN } from './time'
+import { addDaysKey, fmtTime, roundness, snapStart, START_GRID_MIN } from './time'
+import type { PlacementNote } from './preview'
+import { spanText } from './ledger'
+import {
+  anchorTerm,
+  budgetTerm,
+  flexTerm,
+  outranks,
+  plannerTermsFor,
+  rankFor,
+} from './plannerTerms'
 import { mealAdjacencyPenalty, mealClassOf, mealWindowFor, type MealWindow } from './sustenance'
 import {
   blocksForDay,
@@ -51,6 +61,10 @@ export interface SlotCandidate {
   score: number
   /** human-readable reason, for the model to reason over and for transparency */
   why: string
+  /** PLANNER 5: what a planner rule says about this slot (off the anchor's
+      tolerance, outside the flex window, past the work stop, past a weekly
+      cap); present only when one does */
+  notes?: PlacementNote[]
 }
 
 export interface ScoreWeights {
@@ -248,16 +262,37 @@ export function scoreSlots(
      firm window sets q.window — so at most one collapse applies to a candidate. */
   const firmWindow = q.window != null && q.windowFirm === true
   const dayEnd = mealWins ? Math.max(hours.endMin, ...mealWins.map((w) => w.endMin)) : hours.endMin
+  /* PLANNER 5: the owner's planner rules for this item (anchor, flex window,
+     weekly budget, the work stop). Null when none speaks for it, and then every
+     line below scores exactly as before the slice. */
+  const terms = plannerTermsFor(q, prefs)
+  /* the budget weighs a whole day the same, so each day reads its ledger once */
+  const budgetByDay = new Map<string, ReturnType<typeof budgetTerm>>()
+  const budgetOn = (dayKey: string) => {
+    if (!terms?.budget) return null
+    if (!budgetByDay.has(dayKey))
+      budgetByDay.set(dayKey, budgetTerm(terms.budget, blocks, dayKey, q.durationMin))
+    return budgetByDay.get(dayKey)!
+  }
   return candidateSlots(blocks, q, todayKey, nowMin, horizonDays, dayEnd, bufferMin, hours.startMin)
     .map((c) => {
       const inWin = mealWins ? inMealWindow(mealWins, c) : false
+      /* a flex window holds the start when no meal or firm window speaks */
+      const flex = terms?.flex && !mealWins && !firmWindow ? flexTerm(terms.flex, c.startMin) : null
       const tod = mealWins
         ? inWin
           ? 1
           : mealTimeScore(mealWins, c.startMin)
-        : timeOfDayScore(q, c.startMin)
+        : flex?.inside
+          ? 1
+          : timeOfDayScore(q, c.startMin)
       const rest = restScore(blocks, c)
-      const pref = prefScore(q, c.startMin, prefs)
+      const notes: PlacementNote[] = []
+      /* an anchor generalises the time-default rule: full inside its
+         tolerance, fading over two hours past it */
+      const anchor = terms?.anchor ? anchorTerm(terms.anchor, c.dayKey, c.startMin) : null
+      if (anchor?.note) notes.push(anchor.note)
+      const pref = anchor ? anchor.score : prefScore(q, c.startMin, prefs)
       let score = weights.timeOfDay * tod + weights.rest * rest + weights.preference * pref
       const reasons: string[] = []
       if (meal && mealWins) {
@@ -270,11 +305,32 @@ export function scoreSlots(
         const hit = windowOf(c.startMin) === q.window
         if (!hit) score *= OFF_WINDOW
         reasons.push(hit ? `your usual ${q.window}` : `outside your usual ${q.window}`)
+      } else if (flex) {
+        if (flex.note) {
+          score *= OFF_WINDOW
+          notes.push(flex.note)
+        }
+        reasons.push(flex.inside ? 'inside your window' : 'outside your window')
       } else if (tod >= 1) {
         reasons.push(`${preferredWindow(q)} fit`)
       }
-      if (!mealWins && c.endMin > DAY_END && q.window !== 'evening' && pref <= 0.5)
+      /* the evening ranks low past the work stop the owner set (work only),
+         else past the classic day's end; a flex window there holds its own */
+      const lateAt = terms?.workStopMin ?? DAY_END
+      if (!mealWins && !flex?.inside && c.endMin > lateAt && q.window !== 'evening' && pref <= 0.5)
         score *= LATE_DAMP
+      if (terms?.workStopMin != null && c.endMin > terms.workStopMin)
+        notes.push({
+          kind: 'past-hours',
+          text: `runs ${spanText(c.endMin - terms.workStopMin)} past your ${fmtTime(terms.workStopMin)} stop`,
+          minutes: c.endMin - terms.workStopMin,
+        })
+      /* a weekly budget: past the cap scores down, a day behind its floor up */
+      const budget = budgetOn(c.dayKey)
+      if (budget) {
+        score = Math.min(1, score * budget.factor)
+        if (budget.note) notes.push(budget.note)
+      }
       if (pref >= 1) reasons.push('matches your rule')
       if (rest >= 1) reasons.push('breathing room')
       else if (rest < 0.6) reasons.push('back-to-back')
@@ -284,6 +340,7 @@ export function scoreSlots(
         endMin: c.endMin,
         score: Number(score.toFixed(3)),
         why: reasons.length ? reasons.join(', ') : 'fits a free gap',
+        ...(notes.length ? { notes } : {}),
       }
     })
     .sort(
@@ -489,7 +546,9 @@ export interface CollisionDrift {
   drifts: FlexDrift[]
   /** external/fixed collisions — never moved, an honest overlap note */
   fixed: Block[]
-  /** own-flexible blocks with no clean slot — the offer_choices fallback */
+  /** own-flexible blocks that keep their time — no clean slot, or (PLANNER 5)
+      they outrank the new work in the owner's priorities — the offer_choices
+      fallback */
   stuck: Block[]
   /** #122: protected rest the placement runs over — never moved here (the
       protect-rest flow owns sacred rest), but named in the reply */
@@ -531,7 +590,9 @@ function driftSlot(
     blocks). A background hold shares the clock, not the slot — it clears
     nothing. A drag reads the owner's protected blocks as held
     (`holdProtected`, PLANNER 1b): they stay where they are, and the caller
-    names them with the way back. */
+    names them with the way back. PLANNER 5: rank decides who yields — a
+    flexible block the owner ranks above the new work keeps its time and joins
+    `stuck`, so the reply names it and offers the choice. */
 export function driftCollisions(
   blocks: Block[],
   placed: Block,
@@ -554,6 +615,7 @@ export function driftCollisions(
     prefs
   )
   let working = blocks
+  const placedRank = rankFor(placed, prefs)
   for (const c of [...clash].sort((a, b) => a.startMin - b.startMin)) {
     if (isFixedTime(c, prefs)) {
       fixed.push(c) // external/fixed: a fact to schedule around, never moved
@@ -564,6 +626,10 @@ export function driftCollisions(
       continue
     }
     if (holdProtected && c.protected) continue // held: it stays, the caller names it
+    if (outranks(rankFor(c, prefs), placedRank)) {
+      stuck.push(c) // ranked above the new work: it keeps its time, the owner chooses
+      continue
+    }
     const slot = driftSlot(working, c, placed, todayKey, nowMin, prefs)
     if (!slot) {
       stuck.push(c)

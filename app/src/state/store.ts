@@ -268,6 +268,7 @@ import {
   placementTiers,
   type Placement,
 } from '../domain/placement'
+import { planAcross, type PlanItem } from '../domain/planAcross'
 import type { ReplyPreviewCtx } from '../domain/replyPreview'
 import { createNotifier, type NotifyActionId } from '../adapters/notify'
 import { logger } from '../adapters/logger'
@@ -3342,8 +3343,61 @@ export const useMew = create<MewState>((set, get) => {
         : week.conflictsWith(blocks, key, landed.startMin, landed.endMin, landed.id, prefs)
       return clashNote(clash, prefs)
     }
-    for (const p of places) {
-      const key = addDaysKey(todayKey, p.dayOffset)
+    /* PLANNER 5: MEW picks the day. The places that name no day and leave
+       their time to MEW go through planAcross together: the one the owner
+       ranks first chooses first, the scarcest next, and several sessions of
+       one activity take a day each, inside its weekly budget. This settles
+       the day; the scorer below picks the slot on it, as for any other day. */
+    const pickedDay = new Map<number, string>()
+    {
+      const groups = new Map<string, { item: PlanItem; at: number[] }>()
+      places.forEach((p, i) => {
+        if (p.dayOffset != null || p.startMin != null || p.window != null) return
+        const { spec } = resolveTaskSpec(
+          p.title,
+          { durationMin: p.durationMin, tag: p.tag, attention: p.attention, rrule: p.rrule },
+          prefs,
+          hist,
+          learned
+        )
+        if (spec.startMin != null || spec.rrule || spec.attention === 'background') return
+        const tag = spec.tag ?? p.tag
+        const id = `${p.title.toLowerCase()}|${tag}`
+        const g = groups.get(id)
+        if (g) {
+          g.at.push(i)
+          g.item.count = g.at.length
+          return
+        }
+        groups.set(id, {
+          item: {
+            title: p.title,
+            tag,
+            durationMin: spec.durationMin ?? 60,
+            count: 1,
+            ...(spec.window != null ? { window: spec.window, windowFirm: spec.windowFirm } : {}),
+          },
+          at: [i],
+        })
+      })
+      if (groups.size) {
+        const across = planAcross(
+          blocks,
+          [...groups.values()].map((g) => g.item),
+          { todayKey, nowMin: minOfDay(now), hours: plannableOf(s.settings), prefs, bufferMin }
+        )
+        for (const g of groups.values()) {
+          const days = across.placed
+            .filter((x) => x.title === g.item.title && x.tag === g.item.tag)
+            .map((x) => x.dayKey)
+          g.at.forEach((i, n) => {
+            if (days[n]) pickedDay.set(i, days[n])
+          })
+        }
+      }
+    }
+    for (const [i, p] of places.entries()) {
+      const key = pickedDay.get(i) ?? addDaysKey(todayKey, p.dayOffset ?? 0)
       /* deterministic apply (#328): one resolver fills every field the user left
          open this message — their explicit words this turn always win over any
          confirmed rule or history. Seeded with everything a place may leave
@@ -3472,6 +3526,10 @@ export const useMew = create<MewState>((set, get) => {
             : [])
         )
       let q: SlotQuery | null = null // the slot query, kept for the placement fallback
+      /* PLANNER 5: what the owner's planner rules say about the slot MEW
+         picked, and the best slot they say nothing about, as the one tap */
+      let pickNotes: PlacementNote[] = []
+      let pickAlt: Placement | null = null
       if (start == null && !bg) {
         const occupied = existing ? blocks.filter((b) => b.id !== existing.id) : blocks
         q = {
@@ -3488,7 +3546,7 @@ export const useMew = create<MewState>((set, get) => {
               ? { window: prefd.window, windowFirm: prefd.windowFirm }
               : {}),
         }
-        const best = scoreSlots(
+        const slots = scoreSlots(
           occupied,
           q,
           todayKey,
@@ -3499,8 +3557,17 @@ export const useMew = create<MewState>((set, get) => {
           undefined, // mealBase: the circadian default (#298)
           bufferMin, // #302: keep MEW's placements shy of external meetings
           plannableOf(s.settings) // #22: the owner's plannable day
-        ).find((c) => c.dayKey === key && (p.window == null || c.startMin >= eveningFrom(key)))
+        )
+        const best = slots.find(
+          (c) => c.dayKey === key && (p.window == null || c.startMin >= eveningFrom(key))
+        )
         if (best) start = best.startMin
+        if (best?.notes?.length) {
+          pickNotes = best.notes
+          const clean = slots.find((c) => !c.notes?.length)
+          if (clean)
+            pickAlt = { ...clean, tier: clean.dayKey === key ? 'fits' : 'other-day', notes: [] }
+        }
       }
       /* #323 the meal guardrail: the circadian window + inter-meal gap engage
          through the SCORER above, so an EXPLICIT meal time (a plan_blocks
@@ -3612,8 +3679,8 @@ export const useMew = create<MewState>((set, get) => {
          best place the tiers find (past the usual hours that day, the nearest
          other day, or sharing time with own flexible work), named with what it
          costs, and the runner-up waits as a one-tap alternative */
-      let landNotes: PlacementNote[] = []
-      let alternative: Placement | null = null
+      let landNotes: PlacementNote[] = pickNotes
+      let alternative: Placement | null = pickAlt
       if (!placed && auto && q) {
         const evening = p.window != null // #117: an evening ask is bound to its own day
         const found = placementsFor(
@@ -6553,8 +6620,10 @@ export const useMew = create<MewState>((set, get) => {
     const label = (k: string) =>
       k === todayKey ? 'today' : k === addDaysKey(todayKey, 1) ? 'tomorrow' : fmtDowLong(k)
     const shown = ranked.slice(0, 4)
+    /* PLANNER 5: what a planner rule says about a slot rides beside its reason */
     const top = shown.map(
-      (c) => `${label(c.dayKey)} ${fmtTime(c.startMin)}–${fmtTime(c.endMin)} (${c.why})`
+      (c) =>
+        `${label(c.dayKey)} ${fmtTime(c.startMin)}–${fmtTime(c.endMin)} (${c.why}${c.notes?.length ? `; ${notesText(c.notes)}` : ''})`
     )
     /* #22: an evening slot ranks low by design, so tomorrow can fill the list —
        when tonight still has room, say so, or the model reads it as held */

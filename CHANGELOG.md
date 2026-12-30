@@ -40,6 +40,13 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   list that fits the available space. Readable is the default dial text mode, with labels that cannot fit hidden;
   the dial folds into the list below 680px of stage height. Dial size and list/panel/text modes can be tried with
   URL overrides.
+- MEW picks the day when you leave it open. Ask for three sessions of personal time and they land
+  on three days, inside your weekly cap whenever the days ahead have room. Placement follows
+  your planner rules: a block lands near its usual time, starts inside its window, work after the
+  time you stop work ranks last, and a day behind its daily floor comes first. When a pick goes past
+  a cap or outside a window, MEW says so and puts the best slot your rules are happy with one tap
+  away, with a preview. When a time you name lands on flexible work you rank higher, that block
+  keeps its time and MEW offers which one moves.
 
 ### Changed
 - An ask now lands even when the day you named is full. "Block 1h for taxes today" at 22:00 holds

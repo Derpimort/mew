@@ -71,7 +71,11 @@ export interface ChatTurn {
 export interface PlaceSpec {
   title: string
   tag: Tag
-  dayOffset: number
+  /** days from today; omitted (PLANNER 5), MEW picks the day: an auto-placed
+      block goes through planAcross with the rest of the call's day-less
+      places, by the owner's priorities, budgets and windows; a timed one
+      lands today */
+  dayOffset?: number
   startMin?: number
   /** #323: startMin is a clock time the USER stated in their own words this
       turn ("dinner at 6"), not one the model derived while reshaping. The meal

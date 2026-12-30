@@ -137,7 +137,7 @@ export const MEW_TOOLS: NeutralTool[] = [
               dayOffset: {
                 type: 'integer',
                 description:
-                  'Days from today (0 = today). Resolve weekday words against the context date.',
+                  'Days from today (0 = today). Resolve weekday words against the context date. Leave it out when the owner leaves the day open: MEW picks the day from their priorities, budgets and windows, and spreads several sessions of one activity (one place each) across the week.',
               },
               startMin: {
                 type: 'integer',
@@ -215,7 +215,7 @@ export const MEW_TOOLS: NeutralTool[] = [
                 additionalProperties: false,
               },
             },
-            required: ['title', 'tag', 'dayOffset'],
+            required: ['title', 'tag'],
             additionalProperties: false,
           },
         },
@@ -875,7 +875,7 @@ export async function runTool(name: string, input: unknown, exec: ToolExecutor):
           tag: (['work', 'private', 'health', 'rest'] as const).includes(p.tag as never)
             ? (p.tag as 'work')
             : ('work' as const),
-          dayOffset: clampInt(p.dayOffset, 0, 13, 0),
+          dayOffset: optInt(p.dayOffset, 0, 13), // PLANNER 5: absent, MEW picks the day
           startMin: optInt(p.startMin, 0, 1439),
           startStated: p.startStated === true ? true : undefined,
           durationMin: optInt(p.durationMin, 15, 600),
