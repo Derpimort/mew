@@ -175,13 +175,11 @@ import {
   type SidecarStatus,
 } from '../adapters/brain/sidecar'
 import {
-  asPlannerPrefs,
   batchAdminRule,
   deepWorkAnytime,
   parseTimeValue,
   matchesPref,
   resolveTaskSpec,
-  weightOf,
   type LearnedRule,
 } from '../domain/prefs'
 import {
@@ -7402,36 +7400,15 @@ export const useMew = create<MewState>((set, get) => {
     return `Updated — ${next.title.split('—')[0].trim()} is now ${fmtTime(startMin)}–${fmtTime(endMin)} (${endMin - startMin} min)${patch.tag ? `, tagged ${patch.tag}` : ''}${patch.attention ? `, ${patch.attention === 'background' ? 'running in the background' : 'holding your focus'}` : ''}${patch.due != null ? `, due ${fmtTime(patch.due)}` : ''}.${clashNote(clash, prefs)}`
   }
 
-  /** The standing times the rulebook makes (task 100, ruling 4386): a taught
-      time with a length, held on its days because the owner gave it weight. */
-  function standingNow(): Map<string, { match: string; at: string; days: string }> {
-    const prefs = rulebookNow()
-    const out = new Map<string, { match: string; at: string; days: string }>()
-    for (const p of asPlannerPrefs(prefs)) {
-      const w =
-        p.kind === 'time-default' && p.spec?.t === 'anchor' ? weightOf(p.match, prefs) : null
-      if (w && p.spec?.t === 'anchor')
-        out.set(p.match.trim().toLowerCase(), {
-          match: p.match,
-          at: fmtTime(p.spec.atMin),
-          days: w.budget ? 'on the days its budget asks' : w.work ? 'each work day' : 'each day',
-        })
-    }
-    return out
+  /** The standing times the rulebook makes (task 100), read through the
+      loaded planner; before it is in, a receipt says nothing of them. */
+  function standingNow() {
+    return dayPlanner?.standingTimes(rulebookNow()) ?? null
   }
-  /** What a rule change did to the standing times, said in its receipt: one
-      that begins, and one that ends (round of #298, check 4). Blocks already
-      placed stay where they are either way. */
+  /** What a rule change did to the standing times, for its receipt. */
   function standingSaid(before: ReturnType<typeof standingNow>): string {
     const after = standingNow()
-    const began = [...after].filter(([k]) => !before.has(k)).map(([, v]) => v)
-    const ended = [...before].filter(([k]) => !after.has(k)).map(([, v]) => v)
-    return `${began.map((x) => ` So I hold ${x.at} for ${x.match} ${x.days}.`).join('')}${ended
-      .map(
-        (x) =>
-          ` ${Cap(x.match)} is off its ${x.at} ${x.days} now; the blocks already placed stay where they are.`
-      )
-      .join('')}`
+    return before && after && dayPlanner ? dayPlanner.standingChange(before, after) : ''
   }
 
   function execRemember(pref: PrefPayload): string {
@@ -8376,6 +8353,8 @@ export const useMew = create<MewState>((set, get) => {
       hours: plannableOf(s.settings),
       /* today's fit measures the rest of the day, from now */
       nowMin: minOfDay(new Date(s.nowMs)),
+      /* a taught time with a length counts on its days (task 100) */
+      read: dayPlanner?.asPlannerPrefs,
     }
     const dayOffset = Math.min(13, Math.max(0, Math.round(args.dayOffset ?? 0)))
     if (args.reply === 'fit') return fitReply(inp, dayOffset)

@@ -210,6 +210,26 @@ describe('round of #298: what a real morning trips on', () => {
     expect(mew().at(-1)!.body).not.toContain('So I hold')
   })
 
+  it('"does tomorrow fit?" counts the taught fitness through the planner\'s reader', async () => {
+    await boot(at(0, 20))
+    /* with no rule counted, the reply asks for the day's shape; once the
+       taught fitness stands, the fit counts it */
+    await say('does tomorrow fit?')
+    expect(mew().at(-1)!.body).toContain('Tell me the shape of your day')
+    for (const t of [
+      'remember that fitness is always at 5:45',
+      'remember that fitness takes 60 min',
+    ])
+      await say(t)
+    await say('does tomorrow fit?')
+    expect(mew().at(-1)!.body).toContain('Tell me the shape of your day')
+    await say('my priorities are fitness, paperwork')
+    await say('does tomorrow fit?')
+    expect(mew().at(-1)!.body).toMatch(
+      /^Tomorrow fits at your maximums with .* to spare \(measured/
+    )
+  })
+
   it('a day already holding something on the anchor says so on both paths, with one tap to the nearest room', async () => {
     const paperwork = (d: number): Block => ({
       ...sync(`paper-${d}`, addDaysKey(MON, d), 330, 390),

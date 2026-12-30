@@ -10,7 +10,7 @@ import type { Block, PrefPayload, PrefSpec } from '../types'
 import { DEFAULT_SUSTENANCE_MEALS } from '../types'
 import { proposeDay, type DayCtx } from '../dayProposal'
 import { fitCheck } from '../fit'
-import { asPlannerPrefs } from '../prefs'
+import { asPlannerPrefs } from '../standing'
 import { priorityPref } from '../planPrefs'
 import { addDaysKey } from '../time'
 
@@ -115,7 +115,7 @@ describe('task 100: the three records read as one anchor', () => {
   })
 
   it('the fit check counts the taught fitness', () => {
-    const fit = fitCheck([], MON, [...FITNESS, FIRST], DEFAULT_HOURS)
+    const fit = fitCheck([], MON, [...FITNESS, FIRST], DEFAULT_HOURS, undefined, asPlannerPrefs)
     expect(fit.parts.map((x) => x.match)).toContain('fitness')
   })
 })
@@ -372,7 +372,7 @@ describe("ruling 4386: a standing time needs the owner's weight, on its days", (
   it('dentist at 9 for 30 min, with no weight, stands on no day and stays a default', () => {
     expect(asPlannerPrefs(DENTIST)[0].spec).toBeUndefined()
     expect(daysWith(DENTIST, 'dentist')).toEqual([])
-    expect(fitCheck([], MON, DENTIST, DEFAULT_HOURS).parts).toEqual([])
+    expect(fitCheck([], MON, DENTIST, DEFAULT_HOURS, undefined, asPlannerPrefs).parts).toEqual([])
   })
 
   it('fitness ranked first stands on all seven days, within 15 minutes of 5:45', () => {
@@ -410,7 +410,7 @@ describe("ruling 4386: a standing time needs the owner's weight, on its days", (
 
   it('the fit check counts a standing time on its days only', () => {
     const parts = (day: string) =>
-      fitCheck([], day, REVIEW, DEFAULT_HOURS).parts.map((x) => x.match)
+      fitCheck([], day, REVIEW, DEFAULT_HOURS, undefined, asPlannerPrefs).parts.map((x) => x.match)
     expect(parts(MON)).toContain('team review')
     expect(parts(SAT)).not.toContain('team review')
   })

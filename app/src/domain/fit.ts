@@ -24,7 +24,7 @@
    (`ended`), the day has nothing left to fit, and the line says so. */
 
 import { dowOf, minutesOn, spanText } from './ledger'
-import { asPlannerPrefs, matchesPref } from './prefs'
+import { matchesPref } from './prefs'
 import { fmtTime } from './time'
 import type { Block, Dow, PlannableHours, PrefKind, PrefPayload } from './types'
 import { isAllDay, isBackground } from './week'
@@ -97,16 +97,24 @@ function closesAt(s: NonNullable<PrefPayload['spec']>, weekend: boolean): number
 
 /** `nowMin`, given for today only, measures the rest of the day (see above);
     without it the whole day is measured. */
+/** The owner's records as the planner reads them for one day (task 100). */
+export type ReadPrefs = (
+  prefs: readonly PrefPayload[],
+  day: { dayKey: string; blocks: readonly Block[] }
+) => readonly PrefPayload[]
+
 export function fitCheck(
   blocks: readonly Block[],
   dayKey: string,
   stored: readonly PrefPayload[],
   hours: PlannableHours,
-  nowMin?: number
+  nowMin?: number,
+  /** the planner's reading of the records (task 100: a taught time with a
+      length is the anchor it is, on the days it stands); the store hands it
+      in from the lazy planner once it is in, and the proposal reads first */
+  read?: ReadPrefs
 ): FitReport {
-  /* a taught time with a length counts as the anchor it is, on the days it
-     stands (task 100, ruling 4386) */
-  const prefs = asPlannerPrefs(stored, { dayKey, blocks })
+  const prefs = read ? read(stored, { dayKey, blocks }) : stored
   const day = blocks.filter(
     (b) =>
       b.dayKey === dayKey &&
