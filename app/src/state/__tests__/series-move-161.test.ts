@@ -290,7 +290,10 @@ describe('task 161: "add gym every wednesday at 7am" makes the weekly series, wi
     const { seriesFill } = useMew.getState().settings
     expect(seriesFill?.[sid]).toBeDefined()
     const past = addDaysKey(seriesFill![sid].through, 1)
-    expect(fillSeries(useMew.getState().blocks, seriesFill, past).added).toEqual([])
+    /* the fixture's two other series fill on as they should; this one adds none */
+    const { added } = fillSeries(useMew.getState().blocks, seriesFill, past)
+    expect(added.length).toBeGreaterThan(0)
+    expect(added.filter((b) => b.recurringBlockId === sid)).toEqual([])
   })
 
   it('a bound it reads ends the series at once: "for 4 weeks" is four Wednesdays, and "this week" ends on Sunday', async () => {
