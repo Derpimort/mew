@@ -9,10 +9,7 @@ import { BlockCard } from '../components/BlockCard'
 import { DayPicker } from '../components/DayPicker'
 import { dayLine, spokenDay, stepDay } from '../components/dialDay'
 import { badgeAriaLabel, dialBadges } from '../components/orbitGeometry'
-import { DayList } from './DayList'
-import { dayRowsFor } from './dayRows'
-import { useDrawnPreview } from './drawnPreview'
-import { previewRows } from './ghostModel'
+import { PreviewDayList } from './PreviewDayList'
 import { PreviewLine } from './PreviewLine'
 import { NowPanel } from './NowPanel'
 import { nowPanelModel, offDayPanelModel } from './nowPanelModel'
@@ -92,15 +89,6 @@ export function FocusView() {
   const panel = isToday
     ? nowPanelModel(live, nowMin)
     : offDayPanelModel(blocks, viewDayKey, isPast ? 'past' : 'future')
-  /* VIEW 5: while an option is pointed at, the list shows the day it would make */
-  const preview = useDrawnPreview()
-  const rows = useMemo(
-    () =>
-      preview
-        ? previewRows(blocks, preview, viewDayKey, nowMin, isToday)
-        : dayRowsFor(blocks, viewDayKey, nowMin, isToday),
-    [blocks, preview, viewDayKey, nowMin, isToday]
-  )
   const allDay = useMemo(() => dialBadges(blocks, viewDayKey), [blocks, viewDayKey])
   const mode = layout?.mode
   const dialHidden = mode !== 'dial'
@@ -314,9 +302,12 @@ export function FocusView() {
             <PreviewLine viewDayKey={viewDayKey} />
           </NowPanel>
           {mode !== 'panel' && (
-            <DayList
+            <PreviewDayList
               key={viewDayKey}
-              rows={rows}
+              blocks={blocks}
+              viewDayKey={viewDayKey}
+              nowMin={nowMin}
+              isToday={isToday}
               density={layout.density}
               label={`Blocks for ${isToday ? 'today' : viewDayKey}`}
               emptyText={isPast ? 'A clear day.' : 'A clear day — room for what matters.'}
