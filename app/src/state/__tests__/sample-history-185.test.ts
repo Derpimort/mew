@@ -17,7 +17,8 @@ import type { BrainPage, BrainRecordPage } from '../../adapters/brain/types'
 import { META_SLUG, RECORD_V, parseRecord } from '../../adapters/brain/records'
 import { renderRecord } from '../../adapters/brain/recordRender'
 import type { DirtyRow } from '../../adapters/brain/syncStore'
-import type { MemoryEvent } from '../../domain/types'
+import { RESTORE_PENDING_KEY } from '../../adapters/storage-port'
+import type { ChatMessage, MemoryEvent } from '../../domain/types'
 import { addDaysKey, dayKey, fromDayKey, uid } from '../../domain/time'
 import { seed } from '../../domain/__tests__/seed2026_9'
 import {
@@ -30,6 +31,7 @@ import {
   notifyMock,
   storageMock,
 } from './storeHarness'
+import { NOT_LOADED } from '../firstUse'
 
 const h = vi.hoisted(() => ({
   dirty: new Map<string, DirtyRow>(),
@@ -46,6 +48,10 @@ const h = vi.hoisted(() => ({
   silent: false,
   /* every page put, by slug */
   puts: [] as string[],
+  /* the sample chunk out of reach, as a failed fetch leaves it */
+  sampleOut: false,
+  /* the audit log does not open */
+  auditFails: false,
 }))
 
 vi.mock('../../adapters/storage', () => {
@@ -55,9 +61,39 @@ vi.mock('../../adapters/storage', () => {
     createDexieStorage: () => ({
       ...real.createDexieStorage(),
       exportJson: async () => JSON.stringify({ memory: [...fakeDb.memory.values()] }),
-      getAuditLog: async () => [...h.audit].reverse(),
+      getAuditLog: async () => {
+        if (h.auditFails) throw new Error('the audit log did not open')
+        return [...h.audit].reverse()
+      },
+      /* a restore replaces memory, and its transaction leaves the rest of
+         the restore to the outbox (the ledger's restore mark), as storage.ts
+         does */
+      importJson: async (json: string, opts?: { restore?: boolean }) => {
+        fakeDb.memory.clear()
+        for (const e of (JSON.parse(json) as { memory: MemoryEvent[] }).memory)
+          fakeDb.memory.set(e.id, e)
+        if (opts?.restore) {
+          h.base.clear()
+          h.dirty.clear()
+          h.kv.set(RESTORE_PENDING_KEY, Date.now())
+        }
+      },
     }),
   }
+})
+/* the sample chunk's loader (store.ts sampleChunk): while h.sampleOut, it
+   answers as a chunk that did not arrive (null), and nothing of it is in */
+vi.mock('../firstUse', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../firstUse')>()
+  const firstUse = ((...args: Parameters<typeof real.firstUse>) => {
+    const use = real.firstUse(...args)
+    if (args[1] !== 'sampleRows') return use
+    return {
+      ready: () => (h.sampleOut ? null : use.ready()),
+      load: () => (h.sampleOut ? Promise.resolve(null) : use.load()),
+    }
+  }) as typeof real.firstUse
+  return { ...real, firstUse }
 })
 vi.mock('../../adapters/brain/syncStore', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../adapters/brain/syncStore')>()
@@ -197,6 +233,13 @@ const disk = () => [...(fakeDb.memory as Map<string, MemoryEvent>).values()]
 const sampleLines = () =>
   useMew.getState().chat.filter((m) => /sample entries an earlier MEW/.test(m.body))
 const LINE = `${SAMPLE.length} sample entries an earlier MEW started you with stay on this device, so your brain holds your own history.`
+/* the reload lines in the chat (lazy-load rule 7), by their words */
+const reloadLines = () =>
+  useMew
+    .getState()
+    .chat.filter((m) => m.nudgeType === 'reload')
+    .map((m) => m.body)
+const ownDays = () => OWN.map((e) => e.dayKey).sort()
 
 beforeAll(async () => {
   /* module loads are real time, which fake timers cannot advance: they
@@ -217,6 +260,8 @@ beforeEach(() => {
   h.ingested = []
   h.silent = false
   h.puts = []
+  h.sampleOut = false
+  h.auditFails = false
 })
 afterEach(() => {
   vi.clearAllTimers()
@@ -326,5 +371,101 @@ describe('task 185: the sample history 2026.9.0 wrote stays on this device', () 
     expect(h.pages.has(META_SLUG)).toBe(true)
     expect(sampleOnBrain()).toEqual([])
     expect(sampleLines().map((m) => m.body)).toEqual([LINE])
+  })
+  /* review round 1 (M1, m2, m3): each moment that needs the sample chunk or
+     the audit log, with it out of reach */
+  it('the sample chunk out at the start: the brain waits, one line says a reload brings it, and the next start marks the rows and moves without them', async () => {
+    h.sampleOut = true
+    await boot()
+    await run(10_000)
+    expect(h.puts).toEqual([])
+    expect(h.ingested).toEqual([])
+    expect(disk().filter((e) => e.sample)).toEqual([])
+    expect(reloadLines()).toEqual([NOT_LOADED.brainRow])
+    /* the reload */
+    h.sampleOut = false
+    await relaunch()
+    await run(10_000)
+    expect(h.pages.has(META_SLUG)).toBe(true)
+    expect(sampleOnBrain()).toEqual([])
+    expect(dayPages()).toEqual(ownDays())
+    expect(disk().filter((e) => sampleIds.has(e.id) && e.sample)).toHaveLength(SAMPLE.length)
+  })
+
+  it('the audit log out of reach at the start: nothing is marked and the brain waits; the next start marks the rows and moves without them', async () => {
+    h.auditFails = true
+    await boot()
+    await run(10_000)
+    expect(h.puts).toEqual([])
+    expect(sampleOnBrain()).toEqual([])
+    expect(disk().filter((e) => e.sample)).toEqual([])
+    expect(reloadLines()).toEqual([NOT_LOADED.brainRow])
+    h.auditFails = false
+    await relaunch()
+    await run(10_000)
+    expect(h.pages.has(META_SLUG)).toBe(true)
+    expect(sampleOnBrain()).toEqual([])
+    expect(dayPages()).toEqual(ownDays())
+    expect(disk().filter((e) => sampleIds.has(e.id) && e.sample)).toHaveLength(SAMPLE.length)
+  })
+
+  it('the sample chunk out when the brain comes: the move says the line all the same, with its chip', async () => {
+    await boot(memory0(), { sustenance: 'off', brainEnabled: false })
+    await run(10_000)
+    expect(disk().filter((e) => sampleIds.has(e.id) && e.sample)).toHaveLength(SAMPLE.length)
+    h.sampleOut = true
+    fakeDb.settings = { ...fakeDb.settings!, ...ON } as never
+    await relaunch()
+    await run(10_000)
+    expect(h.pages.has(META_SLUG)).toBe(true)
+    expect(sampleOnBrain()).toEqual([])
+    expect(sampleLines().map((m) => m.body)).toEqual([LINE])
+    expect(sampleLines()[0].choices?.map((c) => c.label)).toEqual(['send them too'])
+  })
+
+  it('"send them too" with the sample chunk out: the reload line, the chip stays live, and the same tap after the reload sends them once', async () => {
+    await boot()
+    await run(10_000)
+    const line = sampleLines()[0]
+    const chip = () => useMew.getState().chat.find((m) => m.id === line.id)!.choices![0]
+    h.sampleOut = true
+    await useMew.getState().pickChoice(line.id, line.choices![0].id)
+    await run(70_000)
+    expect(reloadLines()).toEqual([NOT_LOADED.keylessTap])
+    expect(chip().picked).toBeFalsy()
+    expect((fakeDb.chat.get(line.id) as ChatMessage).choices![0].picked).toBeFalsy()
+    expect(sampleOnBrain()).toEqual([])
+    expect(useMew.getState().settings.sampleSent).toBeFalsy()
+    /* the reload, and the same tap */
+    h.sampleOut = false
+    await relaunch()
+    await useMew.getState().pickChoice(line.id, chip().id)
+    await run(70_000)
+    expect(sampleOnBrain().sort()).toEqual([...sampleIds].sort())
+    expect(disk().filter((e) => e.sample)).toEqual([])
+    const sent = useMew
+      .getState()
+      .chat.filter((m) => /sample entries go to your brain/.test(m.body))
+    expect(sent).toHaveLength(1)
+  })
+
+  it('a restore with brain records on and the sample chunk out: its pages wait for the next start, which sends none for a day only the sample fills', async () => {
+    await boot()
+    await run(10_000)
+    expect(dayPages()).toEqual(ownDays())
+    /* a backup 2026.9.0 wrote: its sample rows carry no mark */
+    const backup = JSON.stringify({ blocks: [], memory: memory0() })
+    h.sampleOut = true
+    expect(await useMew.getState().importData(backup)).toBe('restored')
+    await run(10_000)
+    expect(reloadLines()).toContain(NOT_LOADED.brainRow)
+    /* the reload */
+    h.sampleOut = false
+    await relaunch()
+    await run(70_000)
+    expect(h.kv.has(RESTORE_PENDING_KEY)).toBe(false)
+    expect(sampleOnBrain()).toEqual([])
+    expect([...onBrain()]).toEqual(expect.arrayContaining(OWN.map((e) => e.id)))
+    expect(dayPages()).toEqual(ownDays())
   })
 })
