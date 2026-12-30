@@ -370,6 +370,32 @@ function parsePlannerAsk(text: string, now: Date): ScheduleIntent | null {
     if (dayOffset != null)
       return { kind: 'proposeDay', proposeDay: { dayOffset, apply: !/^propose$/i.test(dayM[1]) } }
   }
+  /* "plan my day: paperwork 1h, call the bank, gym" sets the day, and the
+     braindump after the colon goes in on it: one place per task, each with
+     the length or time it was given, so every task the owner named lands */
+  const dumpM = t.match(
+    /^(?:plan(?:\s+out)?|shape|set\s+up|lay\s+out)\s+(?:my\s+|the\s+)?(today|tonight|tomorrow|day|[a-z]+day)\s*[:—–-]\s*(.+)$/i
+  )
+  if (dumpM) {
+    const dayOffset = dayWordOffset(/^day$/i.test(dumpM[1]) ? 'today' : dumpM[1], now)
+    const places = dumpM[2].split(/\s*[,;]\s*|\s+and\s+/i).flatMap((item) => {
+      const title = cleanTitle(stripTimeWords(item))
+      if (!title) return []
+      const time = parseTime(item)
+      const dur = parseDuration(item)
+      return [
+        {
+          title,
+          tag: inferTag(title),
+          ...(time != null ? { startMin: time } : {}),
+          ...(dur != null ? { durationMin: dur } : {}),
+          protected: true,
+        },
+      ]
+    })
+    if (dayOffset != null && places.length)
+      return { kind: 'proposeDay', proposeDay: { dayOffset, apply: true }, places }
+  }
   /* "how is personal time this week?" · "how am I doing on paperwork?" ·
      "how are my budgets?" */
   if (

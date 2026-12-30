@@ -107,6 +107,33 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
     expect(useMew.getState().blocks.map((b) => b.title)).toContain('Lunch')
   })
 
+  it('a planner chunk that fails to load leaves the day as it is, and the next ask loads it and sets the day', async () => {
+    let failures = 1
+    vi.doMock('../../domain/dayProposal', async (importOriginal) => {
+      if (failures-- > 0) throw new Error('chunk load failed')
+      return importOriginal()
+    })
+    try {
+      const { useMew } = await coldStore(TUE(8, 0), true)
+      const mewSaid = () =>
+        useMew
+          .getState()
+          .chat.filter((m) => m.role === 'mew')
+          .map((m) => m.body)
+      await useMew.getState().speak('plan my day')
+      expect(mewSaid().at(-1)).toBe(
+        'The day planner is still loading, so today stays as it is for now; ask again in a moment and MEW shapes it.'
+      )
+      expect(useMew.getState().blocks).toEqual([])
+      /* the failed load is forgotten, so this ask loads the planner afresh */
+      await useMew.getState().speak('plan my day')
+      expect(mewSaid().filter((b) => /^Today is set: lunch /.test(b))).toHaveLength(1)
+      expect(useMew.getState().blocks.map((b) => b.title)).toContain('Lunch')
+    } finally {
+      vi.doUnmock('../../domain/dayProposal')
+    }
+  })
+
   it('no source file binds a value from the planner: the store reaches it through import() alone', () => {
     const SRC = path.resolve(__dirname, '../..')
     const PLANNER = path.join(SRC, 'domain/dayProposal')

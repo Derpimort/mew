@@ -743,4 +743,25 @@ describe('the day proposal (PLANNER slice 6)', () => {
   it('"plan my week" stays the weekly ritual\'s ask', () => {
     expect(ask('plan my week').kind).not.toBe('proposeDay')
   })
+  it('"plan my day: paperwork 1h, call the bank, gym" sets the day and carries every task, none dropped', () => {
+    expect(ask('plan my day: paperwork 1h, call the bank, gym')).toEqual({
+      kind: 'proposeDay',
+      proposeDay: { dayOffset: 0, apply: true },
+      places: [
+        { title: 'paperwork', tag: 'work', durationMin: 60, protected: true },
+        { title: 'call the bank', tag: 'work', protected: true },
+        { title: 'gym', tag: 'private', protected: true },
+      ],
+    })
+    /* each task takes the tag the classifier gives it anywhere; a time,
+       "and", a dash and another day word read the same way */
+    expect(ask('shape tomorrow - deck review at 3pm and reading 30m')).toEqual({
+      kind: 'proposeDay',
+      proposeDay: { dayOffset: 1, apply: true },
+      places: [
+        { title: 'deck review', tag: 'work', startMin: 15 * 60, protected: true },
+        { title: 'reading', tag: 'private', durationMin: 30, protected: true },
+      ],
+    })
+  })
 })

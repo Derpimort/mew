@@ -2835,17 +2835,33 @@ export const useMew = create<MewState>((set, get) => {
   }
   const Cap = (t: string) => `${t.charAt(0).toUpperCase()}${t.slice(1)}`
 
-  /** Whether a day's ghosts still land as drawn: with its removes gone,
-      each add sits in free air, and today's are ahead of the clock. */
+  /** Whether a day's ghosts still land as drawn: each piece it takes back
+      still stands as drawn (same title, same place); with those gone, each add
+      sits in free air, a meal joins a day that has none of that meal yet, and
+      today's are ahead of the clock. */
   function dayLands(p: OptionPreview): boolean {
     const s = get()
     const now = new Date(s.nowMs)
     const todayKey = dayKey(now)
+    const live = new Map(s.blocks.map((b) => [b.id, b]))
     const gone = new Set(p.ghosts.filter((g) => g.kind === 'remove').map((g) => g.blockId))
     const rest = s.blocks.filter((b) => !gone.has(b.id))
     return p.ghosts.every((g) => {
+      if (g.kind === 'remove') {
+        const b = g.blockId ? live.get(g.blockId) : undefined
+        return (
+          b != null &&
+          b.title === g.title &&
+          b.dayKey === g.dayKey &&
+          b.startMin === g.startMin &&
+          b.endMin === g.endMin
+        )
+      }
       if (g.kind !== 'add') return true
       if (g.dayKey === todayKey && g.startMin < minOfDay(now)) return false
+      const meal = mealClassOf(g.title)
+      if (meal && rest.some((b) => b.dayKey === g.dayKey && mealClassOf(b.title) === meal))
+        return false
       const air = week.freeWindows(rest, g.dayKey, g.startMin, g.endMin)
       return air.length === 1 && air[0].startMin === g.startMin && air[0].endMin === g.endMin
     })
@@ -2875,6 +2891,10 @@ export const useMew = create<MewState>((set, get) => {
       if (made) blocks = [...blocks, made]
     }
     setBlocks(blocks)
+    /* setBlocks only writes what is there; the pieces taken back leave storage
+       too, so a relaunch shows the day as it was set */
+    const taken = [...gone].filter((id): id is string => id != null)
+    if (taken.length) storage.deleteBlocks(taken).catch(() => {})
     const key = adds[0]?.dayKey ?? todayKey
     return `${Cap(dayName(key, todayKey))} is set: ${piecesLine(adds)}. "undo that" takes it back in one step.`
   }
@@ -2914,6 +2934,35 @@ export const useMew = create<MewState>((set, get) => {
     return true
   }
 
+  /** The day a proposal's chips are about: their first added piece's day. */
+  const dayOfChoices = (choices: readonly ChatChoice[], todayKey: string): string =>
+    choices.flatMap((c) => c.preview?.ghosts ?? []).find((g) => g.kind === 'add')?.dayKey ??
+    todayKey
+
+  /** A day chip tapped after its day changed: MEW says so, and offers a fresh
+      shape from the day as it stands as its own message. The tap is the
+      owner's whole say, so nothing posts in their name. */
+  async function reofferDay(choices: readonly ChatChoice[]) {
+    const todayKey = dayKey(new Date(get().nowMs))
+    const key = dayOfChoices(choices, todayKey)
+    const word = dayName(key, todayKey)
+    await loadDayPlanner()
+    const changed = `${Cap(word)} changed since this shape was drawn, so everything stays as it is.`
+    if (!dayPlanner) {
+      post([mewMsg(`${changed} "propose ${word} again" shapes it afresh in a moment.`)])
+      return
+    }
+    const pr = proposalFor(key)
+    post(
+      pr
+        ? [
+            mewMsg(`${changed} Here is a fresh shape from the day as it stands.`),
+            dayProposalMsg(pr, todayKey),
+          ]
+        : [mewMsg(`${changed} It already holds what your rules and meals ask of it.`)]
+    )
+  }
+
   /** The proposal as one message with its chips. `applied` is the day just
       set (propose_day with apply): the chips then offer the other shapes, each
       taking that day's pieces back first. */
@@ -2937,19 +2986,18 @@ export const useMew = create<MewState>((set, get) => {
     const waits = pr.waits.length
       ? ` ${pr.waits.map((w) => `${w.charAt(0).toUpperCase()}${w.slice(1)}`).join('. ')}.`
       : ''
+    /* set at once: the receipt above already lists the other shapes, so the
+       chips follow with a short lead */
     if (applied)
-      return choicesMsg(
-        `The other ways to shape ${word}: ${pr.alternates.map((a) => `${a.label} (${piecesLine(a.pieces)})`).join('; ')}.`,
-        [
-          ...pr.alternates.map(chip),
-          {
-            id: 'day-keep',
-            label: 'keep this day',
-            reply: 'ok, keep it as it is',
-            preview: noChangePreview(todayKey),
-          },
-        ]
-      )
+      return choicesMsg(`Or shape ${word} another way:`, [
+        ...pr.alternates.map(chip),
+        {
+          id: 'day-keep',
+          label: 'keep the day as it is',
+          reply: 'ok, keep it as it is',
+          preview: noChangePreview(todayKey),
+        },
+      ])
     return choicesMsg(
       `${Word} ${pr.fit.line}. A shape for ${word}: ${piecesLine(pr.recommended.pieces)}.${notes ? ` ${notes.charAt(0).toUpperCase()}${notes.slice(1)}.` : ''}${waits} Pick one and it lands; the day stays as it is until then.`,
       [
@@ -2997,15 +3045,39 @@ export const useMew = create<MewState>((set, get) => {
     if (!dayPlanner)
       return `The day planner is still loading, so ${word} stays as it is for now; ask again in a moment and MEW shapes it.`
     const pr = proposalFor(key)
-    if (!pr)
-      return `${Cap(word)} already holds what your rules and meals ask of it, so the day stays as it is.`
+    /* the keyless braindump ("plan my day: paperwork 1h, …"): each task goes in
+       on the day once it is set, inside the same undo step; a task with no
+       time to be found goes to the inbox, so every task the owner named is kept */
+    const withTasks = (line: string) => {
+      const places = args.places ?? []
+      const was = new Map(get().blocks.map((b) => [b.id, b]))
+      const placed = execPlan({ places, frees: [] })
+      const landed = new Set(
+        get()
+          .blocks.filter((b) => was.get(b.id) !== b)
+          .map((b) => b.title.toLowerCase())
+      )
+      const waiting = places.filter((p) => !landed.has(p.title.toLowerCase()))
+      for (const p of waiting) execCapture(p.title)
+      const inbox = waiting.length
+        ? ` ${joinHuman(waiting.map((p) => `"${p.title}"`))} ${waiting.length === 1 ? 'is' : 'are'} in your inbox meanwhile.`
+        : ''
+      return `${line} ${placed.startsWith(CHOICES_POSTED) ? '' : placed}${inbox} "undo that" takes all of it back in one step.`
+    }
+    const tasks = args.apply === true && (args.places?.length ?? 0) > 0
+    if (!pr) {
+      const holds = `${Cap(word)} already holds what your rules and meals ask of it, so the day stays as it is.`
+      return tasks ? withTasks(holds) : holds
+    }
     if (!args.apply) {
       post([dayProposalMsg(pr, todayKey)])
       return `${CHOICES_POSTED}: the proposal for ${word} is on screen (${piecesLine(pr.recommended.pieces)}). END your turn here; the owner's tap sets the day.`
     }
     const before = new Set(get().blocks.map((b) => b.id))
-    if (setDay(pr.recommended.preview) == null)
-      return `${Cap(word)} moved while MEW was shaping it; ask again and MEW shapes it from the day as it stands.`
+    if (setDay(pr.recommended.preview) == null) {
+      const moved = `${Cap(word)} moved while MEW was shaping it; ask again and MEW shapes it from the day as it stands.`
+      return tasks ? withTasks(moved) : moved
+    }
     const applied = get().blocks.filter((b) => !before.has(b.id))
     if (pr.alternates.length) {
       const msg = dayProposalMsg(pr, todayKey, applied)
@@ -3013,7 +3085,8 @@ export const useMew = create<MewState>((set, get) => {
       else queueMicrotask(() => post([msg]))
     }
     const notes = notesText(pr.recommended.preview.notes)
-    return `${Cap(word)} is set: ${piecesLine(pr.recommended.pieces)}.${notes ? ` ${notes}.` : ''}${pr.alternates.length ? ` The other options, one tap away on screen: ${pr.alternates.map((a) => `${a.label} (${piecesLine(a.pieces)})`).join('; ')}.` : ''} "undo that" takes it back in one step.`
+    const line = `${Cap(word)} is set: ${piecesLine(pr.recommended.pieces)}.${notes ? ` ${notes}.` : ''}${pr.alternates.length ? ` The other options, one tap away on screen: ${pr.alternates.map((a) => `${a.label} (${piecesLine(a.pieces)})`).join('; ')}.` : ''}`
+    return tasks ? withTasks(line) : `${line} "undo that" takes it back in one step.`
   }
 
   /** Apply a picked alternative's preview through the executor (design 1.5):
@@ -8504,6 +8577,16 @@ export const useMew = create<MewState>((set, get) => {
           return
         }
       }
+      /* PLANNER slice 6: keeping the proposed day is MEW's to confirm, in words
+         that say the day stays as it is */
+      if (choice.id === 'day-keep') {
+        const todayKey = dayKey(new Date(s.nowMs))
+        const word = dayName(dayOfChoices(msg.choices ?? [], todayKey), todayKey)
+        post([
+          mewMsg(`${Cap(word)} stays as it is; "propose ${word} again" brings the shapes back.`),
+        ])
+        return
+      }
       /* PLANNER slice 1 (design 1.5): an alternative MEW offered beside what it
          just did applies its own preview — the same block moves, one undo step,
          keyless — while the preview still describes the live week. Otherwise
@@ -8515,6 +8598,15 @@ export const useMew = create<MewState>((set, get) => {
         applyPreview(choice.preview)
       )
         return
+      /* PLANNER slice 6: a day chip offered today whose day changed since */
+      if (
+        choice.appliesPreview &&
+        DAY_SHAPE_CHIPS.has(choice.id) &&
+        dayKey(new Date(msg.ts)) === dayKey(new Date(s.nowMs))
+      ) {
+        await reofferDay(msg.choices ?? [])
+        return
+      }
       /* PLANNER 1c: a way back that restores blocks exactly speaks for the week
          it was offered on; once those blocks have changed, the week stays as it
          is and "undo" steps back through the changes */
