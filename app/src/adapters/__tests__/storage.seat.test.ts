@@ -104,13 +104,16 @@ describe('the writer seat in storage', () => {
     b.s.createSeatStore().drop()
     const bStore = b.s.createDexieStorage()
     const read = await bStore.load()
-    /* B shows the table empty, as the writer's heal will leave it */
-    expect(read.blocks).toEqual([])
+    /* B shows the rows it can read, and keeps nothing aside */
+    expect(read.blocks.map((x) => x.id)).toEqual(['gym'])
+    expect(read.setAside).toBeUndefined()
     expect(await storedIds()).toEqual(['broken', 'gym'])
     await expect(bStore.putChat([{ id: 'm', role: 'user', body: 'hi', ts: 1 }])).rejects.toThrow()
-    /* the writer's load heals it */
-    expect((await a.s.createDexieStorage().load()).blocks).toEqual([])
-    expect(await storedIds()).toEqual([])
+    /* the writer's load keeps the bad row aside */
+    const healed = await a.s.createDexieStorage().load()
+    expect(healed.blocks.map((x) => x.id)).toEqual(['gym'])
+    expect(healed.setAside).toBe(1)
+    expect(await storedIds()).toEqual(['gym'])
   })
 
   it('a seat held from before the row was cleared never matches the next claim', async () => {

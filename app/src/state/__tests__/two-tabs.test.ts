@@ -286,17 +286,12 @@ async function profile(
   blocks: Block[] = WEEK,
   memory: MemoryEvent[] = []
 ) {
-  await (
-    await storage()
-  ).importJson(
-    JSON.stringify({
-      blocks,
-      captures: [],
-      chat: [],
-      memory,
-      settings: { ...DEFAULT_SETTINGS, sustenance: 'off', ...settings },
-    })
-  )
+  const s = await storage()
+  const all = { ...DEFAULT_SETTINGS, sustenance: 'off' as const, ...settings }
+  await s.importJson(JSON.stringify({ blocks, captures: [], chat: [], memory, settings: all }))
+  /* a restore keeps this device's own connections (SEC 2), so the profile's
+     brain switch and address are this device's settings, put as they are */
+  await s.putSettings(all)
 }
 const stored = async () => (await storage()).load()
 /** the block rows as storage holds them, read past any seat or check */
