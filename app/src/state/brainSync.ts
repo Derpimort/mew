@@ -141,6 +141,9 @@ export interface BrainSyncDeps {
   safetyBackup?: () => Promise<boolean | null>
   /** MEMORY S6: the move is done; mew/meta is written */
   movedIn?: (move: BrainMove) => void
+  /** DS-1: this device is about to read a brain moved in elsewhere for the
+      first time; what it lets go of here is never sent there */
+  joining?: () => Promise<void>
   /** MEMORY S6: what Settings shows, after every change to it */
   status?: (status: BrainRecordsStatus) => void
 }
