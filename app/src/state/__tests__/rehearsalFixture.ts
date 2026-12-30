@@ -42,8 +42,11 @@ let n = 0
 /** the next marker, as a word to put in front of a text */
 const mark = (text: string) => `${MARKER}${pad(++n)} ${text}`
 
-/** The backup, fresh each call (the markers restart at 01). */
-export function rehearsalBackup(): RehearsalBackup {
+/** The backup, fresh each call (the markers restart at 01). `prefs` adds
+    that many more told preferences (the listing of preference pages the
+    brain gives back stops at 30; a profile past it is a case of its own),
+    every fourth of them let go again. */
+export function rehearsalBackup(opts: { prefs?: number } = {}): RehearsalBackup {
   n = 0
   const pref = (id: string, day: string, pref: PrefPayload): MemoryEvent => ({
     id,
@@ -100,6 +103,26 @@ export function rehearsalBackup(): RehearsalBackup {
     }),
     rule('r-lunch', 'dismissed_rule', '2026-10-11', { match: mark('lunch') }),
   ]
+  for (let i = 0; i < (opts.prefs ?? 0); i++) {
+    const day = `2026-09-${pad(1 + (i % 28))}`
+    const match = mark(`errand ${i}`)
+    memory.push(
+      pref(`p-errand-${i}`, day, {
+        kind: 'duration-default',
+        match,
+        value: `${15 + (i % 4) * 15} min`,
+        stated: mark(`errand ${i} takes a while`),
+      })
+    )
+    if (i % 4 === 3)
+      memory.push({
+        id: `p-errand-${i}-let-go`,
+        ts: at(day, 20),
+        kind: 'forgotten_pref',
+        dayKey: day,
+        pref: { kind: 'duration-default', match, value: '', stated: '' },
+      })
+  }
   /* the ordering an offer kept (PLANNER 8's shape), then a rule let go */
   const email = mark('email')
   const standupAgain = mark('standup notes')

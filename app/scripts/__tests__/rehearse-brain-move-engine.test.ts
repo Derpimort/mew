@@ -60,14 +60,15 @@ beforeEach(async () => {
   })
 })
 
-const run = (fault = '') =>
+const run = (fault = '', prefs = 0) =>
   rehearse(
-    JSON.stringify(rehearsalBackup()),
+    JSON.stringify(rehearsalBackup({ prefs })),
     world(),
     brain().port(() => true),
     {
       timing: FAST,
       fault,
+      losePage: (slug) => brain().drop(slug),
     }
   )
 
@@ -116,4 +117,36 @@ describe('the rehearsal engine, on the in-memory brain', () => {
     expect(vetReport(report)).not.toBeNull()
     expect(renderReport(report)).toContain('failed: ' + report.failed.join(', '))
   }, 120_000)
+
+  it('a day page lost in the brain after the move fails the brain check, naming the day', async () => {
+    const report = await run('lose-one-page')
+    expect(report.verdict).toBe('FAIL')
+    expect(report.fault).toBe('lose-one-page')
+    expect(report.failed).toContain('brain-pages-match')
+    const two = report.checks.find((c) => c.name === 'brain-pages-match')!
+    expect(Object.values(two.days ?? {}).some((d) => (d.missing ?? 0) > 0)).toBe(true)
+    /* the local copy still holds every row */
+    expect(report.checks[0].verdict).toBe('PASS')
+    expect(vetReport(report)).not.toBeNull()
+  }, 120_000)
+
+  /* Found by this case: an S6 fault (notes 3366, 3340). With more than 30
+     preference pages and the switch off, the older replay rewrites rule
+     pages the listing leaves out in the rc1 format, and on again leaves them
+     unreadable (check 4: pagesChangedWhileOff 8; check 5: brainUnread 8).
+     It runs with MEW_S6_PREF_CAP=1 until the manager rules how it lands on
+     CI (plain once S6 is fixed, or expected-fail with the fix's task). */
+  it.runIf(process.env.MEW_S6_PREF_CAP === '1')(
+    'a profile with more than 30 preference pages passes every check',
+    async () => {
+      /* the brain lists at most 30 preference pages (let-go ones too); with the
+       switch off the older replay reads that list */
+      const report = await run('', 36)
+      const failed = report.checks.filter((c) => c.verdict !== 'PASS')
+      expect(failed.map((c) => ({ name: c.name, counts: c.counts }))).toEqual([])
+      expect(report.verdict).toBe('PASS')
+      expect(report.backupKinds.preference).toBeGreaterThan(30)
+    },
+    120_000
+  )
 })

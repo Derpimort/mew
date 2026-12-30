@@ -189,6 +189,7 @@ const WORDS = new Set([
   'PASS',
   'FAIL',
   'lose-one-record',
+  'lose-one-page',
 ])
 const DAY = /^\d{4}-\d{2}-\d{2}$/
 const WEEK = /^\d{4}-w\d{2}$/

@@ -19,8 +19,8 @@
       run is stopped, then check the backup's hash again.
 
    Exit 0 only when every check passes, the backup is unchanged and both are
-   removed; 1 when anything failed; 2 when the command could not run (usage,
-   an unreadable backup, no Docker). */
+   removed; 1 when a check failed; 2 when the command could not run (usage,
+   an unreadable backup, no Docker, a brain that would not start). */
 
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
@@ -31,12 +31,13 @@ import {
   existsSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { failedReport, renderReport, vetReport } from './lib/rehearsalReport.mjs'
 
@@ -59,6 +60,21 @@ Needs Docker. Prints counts, kinds, dates and verdicts only.`
 
 const say = (line) => process.stdout.write(`${line}\n`)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+/** Whether `report` would write over `backup`: the same file by any path,
+    a symlink or a hard link included. */
+export function sameFile(backup, report) {
+  try {
+    const a = statSync(backup)
+    if (existsSync(report)) {
+      const b = statSync(report)
+      return a.dev === b.dev && a.ino === b.ino
+    }
+    return join(realpathSync(dirname(report)), basename(report)) === realpathSync(backup)
+  } catch {
+    return false
+  }
+}
 
 /** --flag value pairs; anything else is a usage error */
 export function parseArgs(argv) {
@@ -88,8 +104,10 @@ function docker(args, { input, timeout = 120_000 } = {}) {
   return { ok: r.status === 0, out: (r.stdout ?? '').trim() }
 }
 
-/** Docker Desktop sometimes times out on a busy machine: a call that
-    changes nothing is tried a few times */
+/** Docker Desktop sometimes times out on a busy machine, so a call is tried
+    a few times. `docker run` goes through here too: a retry after a run that
+    did start fails on the container's name, and the cleanup removes that
+    container either way. */
 async function dockerRetry(args, opts, tries = 3) {
   for (let i = 0; i < tries; i++) {
     const r = docker(args, opts)
@@ -212,7 +230,7 @@ export async function main(argv) {
   }
   const backup = resolve(args.backup)
   const reportPath = resolve(args.report)
-  if (reportPath === backup) {
+  if (reportPath === backup || sameFile(backup, reportPath)) {
     say('The report goes to its own file: --report must name a different file from --backup.')
     return 2
   }
@@ -349,7 +367,9 @@ export async function main(argv) {
 
   writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`)
   for (const line of renderReport(report)) say(line)
-  return report.verdict === 'PASS' ? 0 : 1
+  if (report.verdict === 'PASS') return 0
+  /* a brain that would not start is a run that could not happen, not a failed check */
+  return report.stoppedAt === 'start-brain' ? 2 : 1
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

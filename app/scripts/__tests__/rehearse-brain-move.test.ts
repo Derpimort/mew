@@ -5,7 +5,15 @@
 
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  linkSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -20,6 +28,7 @@ import {
   renderReport,
   vetReport,
 } from '../lib/rehearsalReport.mjs'
+import { sameFile } from '../rehearse-brain-move.mjs'
 
 const SCRIPT = fileURLToPath(new URL('../rehearse-brain-move.mjs', import.meta.url))
 
@@ -174,5 +183,30 @@ describe('the command stops before it touches anything when it cannot run', () =
     expect(createHash('sha256').update(readFileSync(backup)).digest('hex')).toBe(hash)
     expect(readdirSync(dir).sort()).toEqual(['backup.json', 'notes.json'])
     expect(before()).toEqual(temps)
+  })
+
+  it('a report path that leads to the backup, by a link or another spelling, is refused', () => {
+    const own = mkdtempSync(join(tmpdir(), 'mew-rehearsal-links-'))
+    try {
+      const backup = join(own, 'backup.json')
+      writeFileSync(backup, JSON.stringify(rehearsalBackup()))
+      const hash = createHash('sha256').update(readFileSync(backup)).digest('hex')
+      symlinkSync(backup, join(own, 'soft.json'))
+      linkSync(backup, join(own, 'hard.json'))
+      for (const report of [
+        join(own, 'soft.json'),
+        join(own, 'hard.json'),
+        join(own, '.', 'x', '..', 'backup.json'),
+      ]) {
+        expect(sameFile(backup, report), report).toBe(true)
+        const r = run('--backup', backup, '--report', report)
+        expect(r.status, report).toBe(2)
+        expect(r.stdout).toContain('different file')
+      }
+      expect(sameFile(backup, join(own, 'report.json'))).toBe(false)
+      expect(createHash('sha256').update(readFileSync(backup)).digest('hex')).toBe(hash)
+    } finally {
+      rmSync(own, { recursive: true, force: true })
+    }
   })
 })

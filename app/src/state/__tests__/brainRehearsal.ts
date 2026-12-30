@@ -35,7 +35,7 @@ import {
   prefFromBody,
   type MemRecord,
 } from '../../adapters/brain/records'
-import { canonicalJson } from '../../adapters/brain/recordRender'
+import { canonicalJson, dayLogSlug } from '../../adapters/brain/recordRender'
 import { PAGE_OF, isStateRef, isoWeekKey, refsOf, rowsFor } from '../../domain/memorySync'
 import type { ChatMessage, MemoryEvent } from '../../domain/types'
 import { dayKey } from '../../domain/time'
@@ -230,7 +230,12 @@ export function memoryBrain() {
       },
     }
   }
-  return { port, pages }
+  /** a page deleted in the brain, the way gbrain deletes one (kept, marked) */
+  const drop = async (slug: string) => {
+    const p = pages.get(slug)
+    if (p) p.deletedAt = now()
+  }
+  return { port, pages, drop }
 }
 
 /* ── the report's words ──────────────────────────────────────────────── */
@@ -262,7 +267,7 @@ export interface Report {
   verdict: Verdict
   ranOn: string
   stoppedAt?: Phase
-  fault?: 'lose-one-record'
+  fault?: 'lose-one-record' | 'lose-one-page'
   backup: Counts
   backupKinds: Counts
   load: { verdict: Verdict; counts: Counts }
@@ -686,7 +691,13 @@ export async function rehearse(
   json: string,
   h: World,
   reader: Reader,
-  opts: { timing?: Timing; fault?: string } = {}
+  opts: {
+    timing?: Timing
+    fault?: string
+    /** deletes a page in the brain, for the 'lose-one-page' stand-in fault
+        (the in-memory brain has one; the shipping port deletes nothing) */
+    losePage?: (slug: string) => Promise<void>
+  } = {}
 ): Promise<Report> {
   const t = opts.timing ?? LIVE_TIMING
   const report = newReport()
@@ -701,7 +712,7 @@ export async function rehearse(
     return realFetch(input, init)
   }) as typeof fetch
   try {
-    await steps(report, json, h, reader, t, opts.fault ?? '')
+    await steps(report, json, h, reader, t, opts.fault ?? '', opts.losePage)
   } catch {
     /* stoppedAt says where */
   } finally {
@@ -727,7 +738,8 @@ async function steps(
   h: World,
   reader: Reader,
   t: Timing,
-  fault: string
+  fault: string,
+  losePage?: (slug: string) => Promise<void>
 ): Promise<void> {
   const backup = JSON.parse(json) as Partial<Profile>
   const rows = backup.memory ?? []
@@ -758,6 +770,9 @@ async function steps(
     brainToken: '',
     brainRecords: undefined,
     overnightConsolidation: false,
+    /* the day-start pass (meals, the morning proposal) waits past midnight,
+       so no launch of the run posts or places anything of its own */
+    briefMin: 1440,
     calendars: s.calendars.filter((c) => c.kind !== 'live'),
   })
   await sleep(Math.min(500, t.quietMs))
@@ -788,6 +803,14 @@ async function steps(
       await db.memory.delete(victim.id)
       db.close()
     }
+  }
+  if (fault === 'lose-one-page' && losePage) {
+    /* the stand-in fault on the brain's side: one day's page gone after the move */
+    report.fault = 'lose-one-page'
+    const held = await profileOf(second)
+    const day = held.memory.find(isDayRow)
+    const by = held.memory.find((e) => e.by !== undefined)?.by
+    if (day && by) await losePage(dayLogSlug(day.dayKey, by))
   }
   const moved = await profileOf(second)
   /* the id the move stamped on every row (check 1 counts that it is one) */
