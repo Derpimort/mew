@@ -250,6 +250,22 @@ export function indexDays(memory: readonly MemoryEvent[]): DayIndex {
   }
 }
 
+/** PERF 9: a long pass gives the page a turn every so many days, so a year
+    of days is no one long task. The turn is a message, not a timer: a hidden
+    window's timers are slowed, its messages are not. */
+const DAYS_PER_TURN = 32
+function aTurn(): Promise<void> {
+  if (typeof MessageChannel !== 'function') return new Promise((resolve) => setTimeout(resolve, 0))
+  return new Promise((resolve) => {
+    const channel = new MessageChannel()
+    channel.port1.onmessage = () => {
+      channel.port1.close()
+      resolve()
+    }
+    channel.port2.postMessage(null)
+  })
+}
+
 /** What one pass merges for the day pages (MERGED DAY RULES). */
 export interface DayPass {
   /** the store's memory, read again at each day: a merge changes it */
@@ -270,8 +286,10 @@ export interface DayPass {
     store, and a day whose own page lacks a row of this device's is marked to
     send. PERF 9: marks, pages and memory are grouped by day once per pass
     (memory again only when the store's changed under it), so a day costs
-    its own rows, not the whole year's. Same days, same order, same merges
-    and marks as reading everything per day (brain-day-index.test.ts). */
+    its own rows, not the whole year's, and the page gets a turn every
+    DAYS_PER_TURN days (the outbox's lane holds every other pass back
+    meanwhile). Same days, same order, same merges and marks as reading
+    everything per day (brain-day-index.test.ts). */
 export async function mergeDays(pass: DayPass): Promise<boolean> {
   const { remote, marks, device, queued } = pass
   let changed = false
@@ -301,7 +319,10 @@ export async function mergeDays(pass: DayPass): Promise<boolean> {
     if (record.rec === 'events' && record.by === device && !ownOf.has(record.period))
       ownOf.set(record.period, record)
   let index: DayIndex | undefined
+  let done = 0
   for (const day of days) {
+    if (done > 0 && done % DAYS_PER_TURN === 0) await aTurn()
+    done++
     const memory = pass.memory()
     if (index?.of !== memory) index = indexDays(memory)
     const slice = index.slice(day)

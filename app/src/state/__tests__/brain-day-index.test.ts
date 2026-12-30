@@ -366,6 +366,27 @@ describe('PERF 9: the day loop reads memory, marks and pages by day once per pas
     expect(JSON.stringify(is.memory) === JSON.stringify(was.memory)).toBe(true)
   }, 60_000)
 
+  it('a pass over a year is no one long task: the page gets a turn between days', async () => {
+    const y = year('raw')
+    /* nothing to merge and nothing to mark: only the loop's own work */
+    const quiet = (loop: (pass: DayPass) => Promise<boolean>) => {
+      let turned = false
+      setTimeout(() => (turned = true), 0)
+      return loop({
+        memory: () => y.memory,
+        remote: y.remote,
+        readable: y.remote,
+        marks: y.marks,
+        device: ME,
+        queued: new Set(),
+        merge: async () => false,
+        mark: async () => {},
+      }).then(() => turned)
+    }
+    expect(await quiet(daysAsTheyWere)).toBe(false)
+    expect(await quiet(mergeDays)).toBe(true)
+  }, 60_000)
+
   it('a slice is read only while the store holds the memory it was made from', () => {
     const memory: MemoryEvent[] = [
       { id: 'a', ts: 1, kind: 'completed', dayKey: '2026-12-28', by: ME },
