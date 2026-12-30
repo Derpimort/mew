@@ -179,6 +179,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   ring outside that one, so a focused choice shows both. The Focus/Week switch tells a screen
   reader which view is chosen, and the time under each label on a hovered dial reads at 6.4:1 or
   better in Carbon.
+- Every line of text reads at 4.5:1 or better in both themes and is 10 px or larger: the
+  "threads" label, "companion · vector", the Week's hour labels and its dock hint, the "#" science
+  line under a nudge, and the day list's past rows, which stay quieter than the coming ones by
+  colour in place of fading. Re-importing a calendar that is already in the week now says "its 2
+  events in this window are already in the week, up to date".
 
 ### Fixed
 
