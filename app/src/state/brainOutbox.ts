@@ -65,7 +65,7 @@ import { dayKey } from '../domain/time'
 import type { LearnedRule } from '../domain/prefs'
 import type { MemoryEvent, PrefPayload } from '../domain/types'
 import { isSeedRow } from '../domain/seedRow'
-import { BrainRejected } from '../adapters/brain/types'
+import { BrainRejected, BrainToolError } from '../adapters/brain/types'
 import { logger } from '../adapters/logger'
 import { brainRecordsOn, type BrainSync, type BrainSyncDeps } from './brainSync'
 
@@ -1781,7 +1781,12 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       for (const ref of refs) {
         const page = renderRecord(recordFor(ref, device, deps.now(), retired, memory))
         if (opts.ifChanged) {
-          const there = await deps.brain.getPage(page.slug)
+          /* task 108 (4548): a brain that answers, with neither a page nor
+             page_not_found, never reads as holding the page, so it goes;
+             one that does not answer keeps the rule here, as before */
+          const there = await deps.brain
+            .getPage(page.slug)
+            .catch((err: unknown) => (err instanceof BrainToolError ? null : Promise.reject(err)))
           if (there?.body && recordHash(there.body) === page.hash) continue
         }
         await deps.brain.putRecord(page)
