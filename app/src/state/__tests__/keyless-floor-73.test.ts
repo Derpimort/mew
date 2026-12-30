@@ -234,7 +234,10 @@ describe('task 73 (5): "next <weekday>" said on that weekday is a week on (rulin
     const offer = chat()
       .filter((m) => m.choices?.length)
       .at(-1)!
-    expect(offer.body).toMatch(/and today 14:00–15:00 is the other option\.$/)
+    /* task 105: the other option names what it moves out of its way */
+    expect(offer.body).toMatch(
+      /and today 14:00–15:00 is the other option \(moves Reply to Sam to 15:00\)\.$/
+    )
     const today = offer.choices!.find((c) => c.id === 'alt')!
     expect(today.label).toBe('today 14:00 instead')
     await useMew.getState().pickChoice(offer.id, today.id)
@@ -361,7 +364,8 @@ describe('ruling 3988: a bare hour is a guess, and the other half of the day is 
 describe('round of #287 (round-287.md, items 2, 3 and 5)', () => {
   const receipt = () => mewSaid().find((m) => m.body.startsWith('Done — '))!.body
 
-  /* fitness is health since #298 (ruling 4309, round-299 R1); the other two are life */
+  /* fitness is health at the root (ruling 4309, round-299 R1): one tag whether
+     or not a rule names it; the other two are life */
   it.each([
     ['block fitness 2pm to 3:30pm friday', 'fitness', 'health'],
     ['block partner time on june 15 at 18:00 for 1h', 'partner time', 'private'],
@@ -435,8 +439,15 @@ describe('ruling 5116: three rows from the browser check, typed exactly', () => 
     await boot(TUE(8))
     await say('block focus 9-11, 1-3')
     expect(fresh().map((b) => [b.title, b.startMin, b.endMin])).toEqual([['focus', 540, 660]])
-    expect(mewSaid().at(-1)!.body).toMatch(/ "1-3" is one tap away on screen\.$/)
-    const offer = chat().findLast((m) => m.choices?.length)!
+    /* task 105: the receipt, then the way back for the Q3 deck it moved */
+    const receipt = mewSaid().find((m) => m.body.startsWith('Done — '))!
+    expect(receipt.body).toMatch(/ "1-3" is one tap away on screen\.$/)
+    expect(
+      mewSaid()
+        .at(-1)!
+        .choices?.map((c) => c.label)
+    ).toEqual(['put Q3 deck back'])
+    const offer = chat().findLast((m) => m.choices?.some((c) => c.reply === 'add focus 1-3'))!
     expect(offer.body).toBe('The rest of that line, one tap away:')
     expect(offer.choices!.map((c) => [c.label, c.reply])).toEqual([['focus 1-3', 'add focus 1-3']])
     await useMew.getState().pickChoice(offer.id, offer.choices![0].id)

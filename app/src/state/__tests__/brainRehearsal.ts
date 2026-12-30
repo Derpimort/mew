@@ -169,7 +169,9 @@ export function memoryBrain() {
     }
     return {
       async ingest(page: BrainPage) {
-        if (enabled() && page.body) write(page.slug, page.body, page.tags ?? [])
+        if (!enabled()) return false
+        if (page.body) write(page.slug, page.body, page.tags ?? [])
+        return true
       },
       async putRecord(page: BrainRecordPage) {
         on()

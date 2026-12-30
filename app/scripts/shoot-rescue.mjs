@@ -10,6 +10,7 @@ import { mkdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { findChromium } from './lib/chromium.mjs'
 import { clockUrl } from './lib/shootClock.mjs'
+import { configure } from './lib/configure.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5199'
 const exe = findChromium()
@@ -66,7 +67,7 @@ console.log('build identity:', wantSrc)
 /* 1 · a deterministic stage: skip onboarding, clear today, plan one block */
 phase = 'stage'
 await page.waitForSelector('.nx-stage', { timeout: 15000 })
-await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+await configure(page, { hasSeenOnboarding: true })
 await page.waitForSelector('.ob-scrim', { state: 'detached', timeout: 5000 }).catch(() => {})
 const composer =
   '.prompt-row [aria-label="compose message to MEW"], .prompt-row input, .prompt-row textarea'

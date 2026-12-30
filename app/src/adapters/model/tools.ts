@@ -1086,7 +1086,7 @@ export async function runTool(name: string, input: unknown, exec: ToolExecutor):
       const tag = (['work', 'private', 'health', 'rest'] as const).includes(o.tag as never)
         ? (o.tag as 'work')
         : undefined
-      return exec.listBlocks({ day: parseListDay(o.day), tag })
+      return exec.listBlocks({ day: parseListDay(o.day), tag, forModel: true })
     }
     case 'resize_block': {
       const durationMin = optInt(o.durationMin, 5, 720)

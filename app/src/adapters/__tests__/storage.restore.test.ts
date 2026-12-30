@@ -11,6 +11,8 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS, type Settings } from '../../domain/types'
 import { MewDb, createDexieStorage } from '../storage'
 import {
+  MACHINE_KEYS,
+  type MachineKey,
   RESTORE_PENDING_KEY,
   SET_ASIDE_KEY,
   backupOf as readBackup,
@@ -52,6 +54,209 @@ const restore = async (settings: Partial<Settings>) => {
 beforeEach(async () => {
   store = createDexieStorage()
   await store.wipe()
+})
+
+describe("task 113 — this device's machine keys stay its own through a restore", () => {
+  /* what this device's disk and brain say, and what an older backup says */
+  const HERE: Pick<Settings, MachineKey> = {
+    seedPrint: 'print-of-this-device',
+    backupHold: 'keep',
+    backupOffer: 'mew-backup-kept-2026-06-10.json',
+    backupKept: 'mew-backup-kept-2026-06-11.json',
+    backupDated: 'mew-backup-2026-06-11.json',
+    brainDebriefOwed: [{ key: 'sidecar', day: '2026-06-10', body: 'the debrief this device owes' }],
+  }
+  const THEIRS: Pick<Settings, MachineKey> = {
+    seedPrint: 'print-of-the-backup',
+    backupHold: 'offer',
+    backupOffer: 'mew-backup.json',
+    backupKept: 'mew-backup-kept-2026-05-01.json',
+    backupDated: 'mew-backup-2026-05-01-2.json',
+    brainDebriefOwed: [{ key: 'sidecar', day: '2026-05-01', body: 'a debrief the backup owed' }],
+  }
+
+  it("the one list names each key that describes this device's disk and what it owes its brains", () => {
+    expect([...MACHINE_KEYS].sort()).toEqual([
+      'backupDated',
+      'backupHold',
+      'backupKept',
+      'backupOffer',
+      'brainDebriefOwed',
+      'seedPrint',
+    ])
+  })
+
+  it.each([...MACHINE_KEYS])("%s: this device's value, whatever the backup holds", async (key) => {
+    await store.putSettings(device({ [key]: HERE[key] }))
+    expect((await restore({ [key]: THEIRS[key] }))[key]).toEqual(HERE[key])
+    expect((await restore({}))[key]).toEqual(HERE[key])
+    /* a device that holds none keeps none */
+    await store.putSettings(device({ [key]: undefined }))
+    expect((await restore({ [key]: THEIRS[key] }))[key]).toBeUndefined()
+  })
+})
+
+describe("task 113, the ruling on R1 — a put-back brings back this device's own hold and offer where the disk still matches them", () => {
+  const KEPT = 'mew-backup-kept-2026-06-10.json'
+  const LATER = 'mew-backup-kept-2026-06-11.json'
+  type Disk = Pick<Settings, 'seedPrint' | 'backupHold' | 'backupOffer' | 'backupKept'>
+  /* this device now, and its copy from before the restore, put back */
+  const putBack = async (now: Partial<Disk>, then: Partial<Disk>) => {
+    await store.putSettings(device({ ...now }))
+    await store.importJson(backupOf({ ...then }), { putBack: 'r-1' })
+    const s = (await store.load()).settings!
+    return {
+      seedPrint: s.seedPrint,
+      backupHold: s.backupHold,
+      backupOffer: s.backupOffer,
+      backupKept: s.backupKept,
+    }
+  }
+
+  it('a copy still owed (this device holds it) comes back with the offer it had: nothing was written over mew-backup.json since', async () => {
+    expect(
+      await putBack(
+        { backupHold: 'keep' },
+        { backupHold: 'keep', backupOffer: 'mew-backup.json', seedPrint: 'seed' }
+      )
+    ).toEqual({
+      backupHold: 'keep',
+      backupOffer: 'mew-backup.json',
+      seedPrint: 'seed',
+      backupKept: undefined,
+    })
+    /* an offer that was open then is owed now, as a copy kept first */
+    expect(
+      await putBack({ backupHold: 'keep' }, { backupHold: 'offer', backupOffer: 'mew-backup.json' })
+    ).toMatchObject({ backupHold: 'keep', backupOffer: 'mew-backup.json' })
+  })
+
+  it('a copy kept since: the offer points at the kept copy, and the hold stays lifted', async () => {
+    expect(
+      await putBack(
+        { backupKept: KEPT },
+        { backupHold: 'keep', backupOffer: 'mew-backup.json', seedPrint: 'seed' }
+      )
+    ).toEqual({ backupHold: undefined, backupOffer: KEPT, seedPrint: 'seed', backupKept: KEPT })
+  })
+
+  it('an offer on a kept copy comes back as it was: no backup writes over a dated copy', async () => {
+    expect(await putBack({}, { backupOffer: KEPT })).toMatchObject({
+      backupHold: undefined,
+      backupOffer: KEPT,
+    })
+    /* a hold this device has on now stays on */
+    expect(await putBack({ backupHold: 'keep' }, { backupOffer: KEPT })).toMatchObject({
+      backupHold: 'keep',
+      backupOffer: KEPT,
+    })
+  })
+
+  it("mew-backup.json written since: this device's own stay, as a restore leaves them", async () => {
+    /* the restore lifted the open offer's hold, so backups wrote the file */
+    expect(
+      await putBack({}, { backupHold: 'offer', backupOffer: 'mew-backup.json', seedPrint: 'seed' })
+    ).toEqual({
+      backupHold: undefined,
+      backupOffer: undefined,
+      seedPrint: 'seed',
+      backupKept: undefined,
+    })
+    /* a declined offer's copy, kept since: no offer was open then */
+    expect(await putBack({ backupKept: LATER }, { backupHold: 'keep' })).toMatchObject({
+      backupHold: undefined,
+      backupOffer: undefined,
+    })
+    /* a copy owed now, with no offer then, stays owed */
+    expect(await putBack({ backupHold: 'keep' }, {})).toMatchObject({
+      backupHold: 'keep',
+      backupOffer: undefined,
+    })
+  })
+
+  /* the join of #291's ruling 7 into R1: the dated copy written while a
+     copy is owed goes with the hold */
+  it("the dated copy this device writes while a copy is owed stays this device's while the hold does, and goes once it is lifted", async () => {
+    const MINE = 'mew-backup-2026-06-11.json'
+    const dated = async (now: Partial<Settings>, then: Partial<Settings>) => {
+      await store.putSettings(device({ ...now }))
+      await store.importJson(backupOf({ ...then }), { putBack: 'r-1' })
+      return (await store.load()).settings!.backupDated
+    }
+    const then = { backupHold: 'keep', backupOffer: 'mew-backup.json' } as const
+    expect(
+      await dated(
+        { backupHold: 'keep', backupDated: MINE },
+        { ...then, backupDated: 'mew-backup-2026-06-10.json' }
+      )
+    ).toBe(MINE)
+    expect(await dated({ backupHold: 'keep' }, { ...then, backupDated: MINE })).toBeUndefined()
+    /* kept since: the hold stays lifted, and its dated copy with it */
+    expect(
+      await dated({ backupKept: KEPT, backupDated: MINE }, { ...then, backupDated: MINE })
+    ).toBeUndefined()
+  })
+
+  it("the seed's print comes back with the copy it describes, also when this device let it go", async () => {
+    expect(await putBack({}, { seedPrint: 'seed' })).toMatchObject({ seedPrint: 'seed' })
+    expect(await putBack({ seedPrint: 'seed' }, {})).toMatchObject({ seedPrint: undefined })
+  })
+
+  it("a restore takes none of it: this device's own, always", async () => {
+    await store.putSettings(device({ backupKept: KEPT }))
+    const s = await restore({
+      backupHold: 'keep',
+      backupOffer: 'mew-backup.json',
+      seedPrint: 'seed',
+    })
+    expect([s.backupHold, s.backupOffer, s.seedPrint, s.backupKept]).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      KEPT,
+    ])
+  })
+})
+
+describe('task 113, the ruling on M1 — the backfill marks follow the brain they name', () => {
+  const ENDPOINT = 'endpoint:http://127.0.0.1:3131'
+  const OTHER = 'endpoint:http://brain.example.test:3131'
+  const marks = async (
+    here: Record<string, number> | undefined,
+    theirs: Record<string, number> | undefined
+  ) => {
+    await store.putSettings(device({ brainBackfillAt: here }))
+    return (await restore({ brainBackfillAt: theirs })).brainBackfillAt
+  }
+
+  it('an older backup on the same profile never rewinds a mark', async () => {
+    expect(
+      await marks({ [ENDPOINT]: 200, sidecar: 200 }, { [ENDPOINT]: 100, sidecar: 100 })
+    ).toEqual({
+      [ENDPOINT]: 200,
+      sidecar: 200,
+    })
+    expect(await marks({ [ENDPOINT]: 200, sidecar: 200 }, undefined)).toEqual({
+      [ENDPOINT]: 200,
+      sidecar: 200,
+    })
+  })
+
+  it("an endpoint is the same brain from any profile: a new profile keeps the backup's mark, and a newer one comes in", async () => {
+    expect(await marks(undefined, { [ENDPOINT]: 200, [OTHER]: 50 })).toEqual({
+      [ENDPOINT]: 200,
+      [OTHER]: 50,
+    })
+    expect(await marks({ [ENDPOINT]: 100 }, { [ENDPOINT]: 200 })).toEqual({ [ENDPOINT]: 200 })
+  })
+
+  it("'sidecar' is this machine's own brain: a backup's mark never comes in, so an empty sidecar is offered its window", async () => {
+    expect(await marks(undefined, { sidecar: 200 })).toBeUndefined()
+    expect(await marks({ sidecar: 100 }, { sidecar: 200 })).toEqual({ sidecar: 100 })
+    expect(await marks({ [ENDPOINT]: 100 }, { sidecar: 200, [ENDPOINT]: 50 })).toEqual({
+      [ENDPOINT]: 100,
+    })
+  })
 })
 
 describe("SEC 2 — a restore leaves this device's connections alone", () => {
