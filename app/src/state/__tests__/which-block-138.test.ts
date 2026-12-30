@@ -95,7 +95,8 @@ async function stretchWeek() {
     rrule: DAILY,
     stated: 'stretch every day',
   })
-  await say('block stretch at 7 tomorrow')
+  // "7am": a bare "at 7" is the afternoon once #292 is in (ruling 3988)
+  await say('block stretch at 7am tomorrow')
   expect(named('stretch').filter((b) => b.recurringBlockId)).toHaveLength(365)
 }
 
