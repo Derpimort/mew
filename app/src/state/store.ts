@@ -315,8 +315,50 @@ import { icsToRemoteEvents } from '../adapters/calendar/ics'
 import type { RemoteCalendar } from '../adapters/calendar/types'
 import { ReauthRequiredError } from '../adapters/calendar/types'
 import { seed } from './seed'
+import { claimSeat, type WriterSeat } from './writer'
 
-const storage: StoragePort & BrainSyncStore = createDexieStorage()
+/* Task 77: one writer per profile. A tab that finds the profile open in
+   another follows it (writer.ts): `following` holds every write door shut,
+   the tick, sync, backup and brain passes stand still, and the page shows
+   the week as storage holds it until the owner says "use MEW here". */
+let following = false
+let seat: WriterSeat | null = null
+const WRITES = [
+  'putBlocks',
+  'deleteBlocks',
+  'putCaptures',
+  'deleteCaptures',
+  'putChat',
+  'deleteChat',
+  'foldMemory',
+  'putMemory',
+  'deleteMemory',
+  'putSettings',
+  'saveSyncMap',
+  'deleteSyncForCalendar',
+  'importJson',
+  'wipe',
+  'putChatDigest',
+  'putSyncValue',
+] as const
+/** Every write door of the storage, shut while this tab follows, so no
+    path (a timer, a listener, a promise from before a takeover) writes past
+    it; the writer's writes tell the followers to read storage again. */
+function writerOnly<T extends object>(port: T): T {
+  const out = { ...port } as Record<string, unknown>
+  for (const key of WRITES) {
+    const write = out[key]
+    if (typeof write !== 'function') continue
+    out[key] = async (...args: unknown[]) => {
+      if (following) return
+      await (write as (...a: unknown[]) => Promise<unknown>).apply(port, args)
+      seat?.changed()
+    }
+  }
+  return out as T
+}
+
+const storage: StoragePort & BrainSyncStore = writerOnly(createDexieStorage())
 const notifier = createNotifier() // native on the desktop shell, browser API on web (#168)
 const log = logger.withContext('store')
 
@@ -445,6 +487,7 @@ function setBrainPrefs(prefs: PrefPayload[] | null): void {
 /** `connected`: the brain just came on (boot, a reconnect, a restore's
     hydrate), the one time the legacy chat-digest import looks for pages */
 function refreshBrainPrefs(connected = false): void {
+  if (following) return // the writer's tab keeps the brain (task 77)
   if (connected) pullLegacyChatDigests()
   /* MEMORY S4: with brain records on, what the brain holds becomes local rows
      through the reconcile, and this cache stays empty */
@@ -538,7 +581,7 @@ function pullLegacyChatDigests(): void {
 const replayedPrefs = new Set<string>()
 function replayLocalPrefs(fromBrain: PrefPayload[]): void {
   const s = useMew.getState()
-  if (!s.hydrated || !brainOn()) return
+  if (following || !s.hydrated || !brainOn()) return
   const plan = prefReplayPlan(s.memory, fromBrain)
   if (!plan.remember.length && !plan.forget.length) return
   const brainKey = effectiveBrainKey(s.settings)
@@ -643,6 +686,8 @@ export const clockNow = nowFn
 
 export interface MewState {
   hydrated: boolean
+  /** Task 77: whether this tab writes the profile or follows another */
+  writerSeat: 'writer' | 'follower'
   blocks: Block[]
   captures: Capture[]
   /** The hydrated chat window (#250 phase 2): boot loads only the newest
@@ -747,6 +792,11 @@ export interface MewState {
   applyCaptureHotkey(accel: string | null): Promise<boolean>
 
   hydrate(): Promise<void>
+  /** Task 77: claim this profile's writer seat, then hydrate as its writer,
+      or show the week as storage holds it while another tab writes. */
+  startProfile(): Promise<void>
+  /** "use MEW here": this tab takes the profile; the other follows */
+  takeOverHere(): Promise<void>
   /** Prepend the previous page of chat from storage onto the window (#250
       phase 2) — the session log calls this once its in-memory head is
       exhausted. Returns how many messages arrived (0 = history fully loaded);
@@ -1785,7 +1835,7 @@ export const useMew = create<MewState>((set, get) => {
   let backupTimer: ReturnType<typeof setTimeout> | null = null
   let backupDirty = false
   const flushBackup = async () => {
-    if (!backupDirty) return
+    if (!backupDirty || following) return
     backupDirty = false
     if (backupTimer) {
       clearTimeout(backupTimer)
@@ -1798,7 +1848,7 @@ export const useMew = create<MewState>((set, get) => {
     }
   }
   const queueBackup = () => {
-    if (!isTauri()) return
+    if (!isTauri() || following) return
     backupDirty = true
     if (backupTimer) return // coalesce: one write per quiet 30s window
     backupTimer = setTimeout(() => {
@@ -1807,6 +1857,48 @@ export const useMew = create<MewState>((set, get) => {
     }, 30_000)
   }
   registerCloseFlush(() => backupDirty, flushBackup)
+
+  /* Task 77: the two sides of one writer per profile (writer.ts). */
+  let reread: ReturnType<typeof setTimeout> | null = null
+  let leading: Promise<void> | null = null
+  /** The week as storage holds it, for a tab that follows: no heal and no
+      pass, which are the writer's. */
+  async function readStored() {
+    const loaded = await storage.load()
+    const chatTotal = await storage.countChat().catch(() => loaded.chat.length)
+    const settings = { ...DEFAULT_SETTINGS, ...(loaded.settings ?? {}) }
+    set({
+      blocks: loaded.blocks,
+      captures: loaded.captures,
+      chat: loaded.chat,
+      chatHasEarlier: chatTotal > loaded.chat.length,
+      memory: loaded.memory,
+      settings,
+      engine: { lastFired: { ...(settings.nudgeLastFired ?? {}) }, lastDriftBlockId: null },
+      hydrated: true,
+      nowMs: nowFn(),
+    })
+  }
+  /** Another tab writes the profile: this one stops writing, drops what it
+      had waiting, and shows what storage holds. */
+  function follow(): Promise<void> {
+    following = true
+    backupDirty = false
+    if (backupTimer) clearTimeout(backupTimer)
+    backupTimer = null
+    preMutationSnapshot = null
+    set({ writerSeat: 'follower' })
+    return readStored()
+  }
+  /** This tab writes the profile now: it reads storage as a launch does. */
+  function lead(): Promise<void> {
+    following = false
+    if (reread) clearTimeout(reread)
+    reread = null
+    preMutationSnapshot = null
+    set({ writerSeat: 'writer' })
+    return (leading = get().hydrate())
+  }
 
   /* persistence helpers (fire-and-forget; IndexedDB failures must never block the week) */
   const persistBlocks = (blocks: Block[]) => {
@@ -1970,6 +2062,9 @@ export const useMew = create<MewState>((set, get) => {
     shellTraySubscribed = true
     onShellTick(() => get().tick())
     onTrayAction((action) => {
+      /* a following window raises (the shell did) and leaves the week to
+         the window that writes it (task 77) */
+      if (following) return
       const s = get()
       const now = new Date(s.nowMs)
       const live = liveNow(s.blocks, dayKey(now), minOfDay(now))
@@ -2074,7 +2169,7 @@ export const useMew = create<MewState>((set, get) => {
 
   function maybeAskBrainRecords() {
     const s = get()
-    if (!s.hydrated || !s.settings.brainEnabled) return
+    if (following || !s.hydrated || !s.settings.brainEnabled) return
     if (s.settings.brainRecords !== undefined || s.settings.brainRecordsAsked) return
     get().updateSettings({ brainRecordsAsked: true })
     post([
@@ -2103,7 +2198,7 @@ export const useMew = create<MewState>((set, get) => {
       a page can't be honest about a block it can't describe. */
   function maybeBackfillBrain() {
     const s = get()
-    if (!s.hydrated || !effectiveBrain(s.settings).on) return
+    if (following || !s.hydrated || !effectiveBrain(s.settings).on) return
     const key = effectiveBrainKey(s.settings)
     const mark = s.settings.brainBackfillAt?.[key]
     const since = Math.max(mark ?? 0, nowFn() - BACKFILL_WINDOW_MS)
@@ -7709,6 +7804,7 @@ export const useMew = create<MewState>((set, get) => {
 
   return {
     hydrated: false,
+    writerSeat: 'writer',
     blocks: [],
     captures: [],
     chat: [],
@@ -7753,6 +7849,36 @@ export const useMew = create<MewState>((set, get) => {
 
     queryBrain(question: string) {
       return execQueryBrain(question)
+    },
+
+    async startProfile() {
+      try {
+        /* the lock's name is tied to the profile's storage (MewDb 'mew') */
+        seat = await claimSeat('mew-writer:mew', {
+          writer: () => void lead(),
+          follower: () => void follow(),
+          stale: () => {
+            if (reread) clearTimeout(reread)
+            reread = setTimeout(() => {
+              reread = null
+              if (following) void readStored()
+            }, 400)
+          },
+        })
+      } catch (err) {
+        log.warn('writer/claim', { note: 'this tab writes, as before' }, err)
+      }
+      if (typeof window !== 'undefined')
+        window.addEventListener('pagehide', (e) => {
+          if (!e.persisted) seat?.release()
+        })
+      if (seat?.seat === 'follower') return follow()
+      return get().hydrate()
+    },
+
+    async takeOverHere() {
+      await seat?.takeOver()
+      await leading
     },
 
     async hydrate() {
@@ -7929,6 +8055,12 @@ export const useMew = create<MewState>((set, get) => {
     },
 
     tick() {
+      /* Task 77: a follower keeps its clock and runs no pass (the writer
+         elsewhere runs them once for the profile) */
+      if (following) {
+        set({ nowMs: nowFn() })
+        return
+      }
       const prevDay = get().lastTickDay
       const nowMs = nowFn()
       const todayKey = dayKey(new Date(nowMs))
@@ -8015,6 +8147,7 @@ export const useMew = create<MewState>((set, get) => {
     },
 
     interruption() {
+      if (following) return
       const s = get()
       const now = new Date(s.nowMs)
       const live = liveNow(s.blocks, dayKey(now), minOfDay(now))
@@ -10201,7 +10334,8 @@ export const useMew = create<MewState>((set, get) => {
     async syncNow() {
       const s = get()
       const live = s.settings.calendars.filter((c) => c.kind === 'live' && c.provider === 'google')
-      if (!live.length || s.syncing || !s.settings.googleClientId.trim()) return
+      /* Task 77: the calendar is the writer's to sync */
+      if (following || !live.length || s.syncing || !s.settings.googleClientId.trim()) return
       set({ syncing: true })
       /* the pull's before-snapshot for rescue detection (#286) — captured the
          moment the pull commits (runSync's one setBlocks), so a user turn that
@@ -10471,7 +10605,7 @@ export const useMew = create<MewState>((set, get) => {
 useMew.subscribe(() => {
   /* MEMORY S6: the switch follows its setting */
   setBrainRecords(brainRecordsWanted(useMew.getState().settings, isTauri()))
-  records.observe()
+  if (!following) records.observe()
 })
 
 /** The store's tool executor, the same one every chat turn uses: every tool

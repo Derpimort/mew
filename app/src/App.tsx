@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef } from 'react'
 import { useMew } from './state/store'
 import { MainPage } from './ui/pages/MainPage'
 import { ErrorBoundary } from './ui/components/ErrorBoundary'
+import { FollowerLine } from './ui/components/FollowerLine'
 import Preloader from './ui/react-bits/preloader'
 
 /* Settings is a first-paint-optional route (#340): the app always lands on the
@@ -30,7 +31,8 @@ export default function App() {
   const pet = useMew((s) => s.settings.pet)
   const themeMode = useMew((s) => s.settings.themeMode)
   const uiFont = useMew((s) => s.settings.uiFont)
-  const hydrate = useMew((s) => s.hydrate)
+  const startProfile = useMew((s) => s.startProfile)
+  const following = useMew((s) => s.writerSeat === 'follower')
   const tick = useMew((s) => s.tick)
   const activity = useMew((s) => s.activity)
   const interruption = useMew((s) => s.interruption)
@@ -39,8 +41,9 @@ export default function App() {
   useEffect(() => {
     if (started.current) return // StrictMode double-mount guard
     started.current = true
-    void hydrate()
-  }, [hydrate])
+    /* one writer per profile (task 77): hydrate as its writer, or follow */
+    void startProfile()
+  }, [startProfile])
 
   /* the clock — liveNow, drift, end-of-day and quiet-hour flushes all hang off this */
   useEffect(() => {
@@ -100,22 +103,27 @@ export default function App() {
             <div className="sys-wash" />
             {/* outermost last-resort catch: a render error nothing else caught
                 still lands on a calm fallback, never a white screen */}
+            {following && <FollowerLine />}
             <ErrorBoundary variant="full" label="mew">
-              {page === 'week' ? (
-                <MainPage />
-              ) : page === 'inbox' ? (
-                <ErrorBoundary label="inbox">
-                  <Suspense fallback={null}>
-                    <InboxPage />
-                  </Suspense>
-                </ErrorBoundary>
-              ) : (
-                <ErrorBoundary label="settings">
-                  <Suspense fallback={null}>
-                    <SettingsPage />
-                  </Suspense>
-                </ErrorBoundary>
-              )}
+              {/* a following tab shows the week and leaves it to the tab
+                  that writes it: nothing here takes a tap or a key */}
+              <div inert={following} style={{ display: 'contents' }}>
+                {page === 'week' ? (
+                  <MainPage />
+                ) : page === 'inbox' ? (
+                  <ErrorBoundary label="inbox">
+                    <Suspense fallback={null}>
+                      <InboxPage />
+                    </Suspense>
+                  </ErrorBoundary>
+                ) : (
+                  <ErrorBoundary label="settings">
+                    <Suspense fallback={null}>
+                      <SettingsPage />
+                    </Suspense>
+                  </ErrorBoundary>
+                )}
+              </div>
             </ErrorBoundary>
           </>
         )}
