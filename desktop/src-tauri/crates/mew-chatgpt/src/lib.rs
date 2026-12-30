@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
     sync::{Arc, RwLock},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 pub use store::{CredentialStore, Credentials, FileCredentialStore};
 use tokio::sync::Mutex;
@@ -38,6 +38,13 @@ impl Default for Endpoints {
             allow_insecure: false,
         }
     }
+}
+
+/// Tests-first shim (task 116, round 2): the limits the tests name, applied nowhere yet.
+#[derive(Clone, Copy, Debug)]
+pub struct HttpLimits {
+    pub connect: Duration,
+    pub total: Duration,
 }
 
 #[derive(Clone, Serialize)]
@@ -104,6 +111,7 @@ impl std::fmt::Display for ServiceError {
     }
 }
 
+#[derive(Default)]
 struct Session {
     access: Option<AccessToken>,
 }
@@ -173,6 +181,16 @@ impl ChatGptService {
             session: Mutex::new(Session { access: None }),
             keys: RwLock::new(HashMap::new()),
         }
+    }
+
+    /// Tests-first shim (task 116, round 2): today's client, the limits ignored.
+    pub fn with_limits(
+        store: Arc<dyn CredentialStore>,
+        host_id: String,
+        endpoints: Endpoints,
+        _limits: HttpLimits,
+    ) -> Self {
+        Self::with_endpoints(store, host_id, endpoints)
     }
 
     fn client(&self) -> Result<&reqwest::Client, ServiceError> {
