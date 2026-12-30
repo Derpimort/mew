@@ -638,6 +638,8 @@ async function wayBackRoundTrip(open: () => Promise<Store>) {
   ).toBeDefined()
 }
 
+/* task 236 (scratch): each row that went red, 30 times over */
+const ROUNDS = Array.from({ length: 30 }, (_, i) => i + 1)
 /* tabs are numbered across the file, so a tab left from an earlier test
    never counts as one of this test's */
 let opened = 0
@@ -2824,45 +2826,51 @@ describe('two-tabs: an import’s landing window closes where the seat cuts it (
     expect(await briefIn(), 'the change A made while it followed').toBe(8 * 60 + 30)
   })
 
-  it("hydrate: the seat moves while the landing reads the tables: A's change in the window is let go, and said", async () => {
-    await profile()
-    const a = await openTab()
-    const b = await openTab()
-    let read = () => {}
-    slow.tab = tabNo.get(a)!
-    slow.next = new Promise<void>((r) => (read = r))
-    const restoring = a.getState().importData(BACKUP)
-    await until(() => slow.next === null, "A's landing reads the tables")
-    /* the owner changes a setting while it lands: held for the imported row */
-    a.getState().updateSettings({ briefMin: 7 * 60 })
-    await b.getState().takeOverHere()
-    await until(() => a.getState().writerSeat === 'follower', 'A follows')
-    read()
-    await restoring
-    await landed()
-    expect(a.getState().seatLostWrite, 'the line: a change here is not in the week').toBe(true)
-    await backInA(a)
-    expect(await briefIn(), 'the change held in the window').toBe(8 * 60 + 30)
-  })
+  it.each(ROUNDS)(
+    "(round %i) hydrate: the seat moves while the landing reads the tables: A's change in the window is let go, and said",
+    async () => {
+      await profile()
+      const a = await openTab()
+      const b = await openTab()
+      let read = () => {}
+      slow.tab = tabNo.get(a)!
+      slow.next = new Promise<void>((r) => (read = r))
+      const restoring = a.getState().importData(BACKUP)
+      await until(() => slow.next === null, "A's landing reads the tables")
+      /* the owner changes a setting while it lands: held for the imported row */
+      a.getState().updateSettings({ briefMin: 7 * 60 })
+      await b.getState().takeOverHere()
+      await until(() => a.getState().writerSeat === 'follower', 'A follows')
+      read()
+      await restoring
+      await landed()
+      expect(a.getState().seatLostWrite, 'the line: a change here is not in the week').toBe(true)
+      await backInA(a)
+      expect(await briefIn(), 'the change held in the window').toBe(8 * 60 + 30)
+    }
+  )
 
-  it("the landing's read fails, and the seat moves before it is read again: a change made while A follows is never laid", async () => {
-    await profile()
-    const a = await openTab()
-    const b = await openTab()
-    slow.failRead = tabNo.get(a)!
-    await a
-      .getState()
-      .importData(BACKUP)
-      .catch(() => {})
-    /* the window stays open for the read that shows the import (holdLaid) */
-    expect(a.getState().openFailed, "A's read-back did not open").toBe(true)
-    await b.getState().takeOverHere()
-    await until(() => a.getState().writerSeat === 'follower', 'A follows')
-    a.getState().updateSettings({ briefMin: 7 * 60 })
-    await landed()
-    await backInA(a)
-    expect(await briefIn(), 'the change A made while it followed').toBe(8 * 60 + 30)
-  })
+  it.each(ROUNDS)(
+    "(round %i) the landing's read fails, and the seat moves before it is read again: a change made while A follows is never laid",
+    async () => {
+      await profile()
+      const a = await openTab()
+      const b = await openTab()
+      slow.failRead = tabNo.get(a)!
+      await a
+        .getState()
+        .importData(BACKUP)
+        .catch(() => {})
+      /* the window stays open for the read that shows the import (holdLaid) */
+      expect(a.getState().openFailed, "A's read-back did not open").toBe(true)
+      await b.getState().takeOverHere()
+      await until(() => a.getState().writerSeat === 'follower', 'A follows')
+      a.getState().updateSettings({ briefMin: 7 * 60 })
+      await landed()
+      await backInA(a)
+      expect(await briefIn(), 'the change A made while it followed').toBe(8 * 60 + 30)
+    }
+  )
 })
 
 /* ── task 139 x task 171 x task 77: a start that follows after its journal pass ──
@@ -2881,46 +2889,49 @@ describe("two-tabs: a start that follows after its journal pass closes an import
     vi.stubGlobal('localStorage', memStorage())
   })
 
-  it("the landing's read fails, and the seat moves while the next start lays a journal: a change made while A follows is never laid, and one made once A writes again is written at once", async () => {
-    await profile()
-    const a = await openTab()
-    const b = await openTab()
-    slow.failRead = tabNo.get(a)!
-    await a
-      .getState()
-      .importData(BACKUP)
-      .catch(() => {})
-    expect(a.getState().openFailed, "A's read-back did not open").toBe(true)
-    /* a close's journal waits: the gym, done */
-    const gymDone = { ...WEEK.find((x) => x.id === 'gym')!, status: 'done' }
-    localStorage.setItem(
-      JOURNAL,
-      JSON.stringify({ v: SCHEMA_VERSION, rows: { blocks: { gym: gymDone } } })
-    )
-    /* A's next start (the line's tap) lays it, and its first write meets
+  it.each(ROUNDS)(
+    "(round %i) the landing's read fails, and the seat moves while the next start lays a journal: a change made while A follows is never laid, and one made once A writes again is written at once",
+    async () => {
+      await profile()
+      const a = await openTab()
+      const b = await openTab()
+      slow.failRead = tabNo.get(a)!
+      await a
+        .getState()
+        .importData(BACKUP)
+        .catch(() => {})
+      expect(a.getState().openFailed, "A's read-back did not open").toBe(true)
+      /* a close's journal waits: the gym, done */
+      const gymDone = { ...WEEK.find((x) => x.id === 'gym')!, status: 'done' }
+      localStorage.setItem(
+        JOURNAL,
+        JSON.stringify({ v: SCHEMA_VERSION, rows: { blocks: { gym: gymDone } } })
+      )
+      /* A's next start (the line's tap) lays it, and its first write meets
        B's take-over */
-    slow.beforeWrite = {
-      tab: tabNo.get(a)!,
-      key: 'putBlocks',
-      when: () => true,
-      run: async () => {
-        void b.getState().takeOverHere()
-        await until(() => a.getState().writerSeat === 'follower', 'A follows')
-      },
+      slow.beforeWrite = {
+        tab: tabNo.get(a)!,
+        key: 'putBlocks',
+        when: () => true,
+        run: async () => {
+          void b.getState().takeOverHere()
+          await until(() => a.getState().writerSeat === 'follower', 'A follows')
+        },
+      }
+      await a.getState().hydrate()
+      expect(slow.beforeWrite, "A's start laid the journal").toBeNull()
+      expect(a.getState().writerSeat, 'A follows').toBe('follower')
+      a.getState().updateSettings({ briefMin: 7 * 60 })
+      await landed()
+      /* A takes the seat back: a change is written at once */
+      await a.getState().takeOverHere()
+      await until(() => a.getState().writerSeat === 'writer', 'A writes again')
+      a.getState().updateSettings({ wrapMin: 18 * 60 })
+      await landed()
+      expect(a.getState().writerSeat, 'A still writes when storage is read').toBe('writer')
+      const settings = (await stored()).settings
+      expect(settings?.wrapMin, 'the change made once A writes again').toBe(18 * 60)
+      expect(settings?.briefMin, 'the change A made while it followed').toBe(8 * 60 + 30)
     }
-    await a.getState().hydrate()
-    expect(slow.beforeWrite, "A's start laid the journal").toBeNull()
-    expect(a.getState().writerSeat, 'A follows').toBe('follower')
-    a.getState().updateSettings({ briefMin: 7 * 60 })
-    await landed()
-    /* A takes the seat back: a change is written at once */
-    await a.getState().takeOverHere()
-    await until(() => a.getState().writerSeat === 'writer', 'A writes again')
-    a.getState().updateSettings({ wrapMin: 18 * 60 })
-    await landed()
-    expect(a.getState().writerSeat, 'A still writes when storage is read').toBe('writer')
-    const settings = (await stored()).settings
-    expect(settings?.wrapMin, 'the change made once A writes again').toBe(18 * 60)
-    expect(settings?.briefMin, 'the change A made while it followed').toBe(8 * 60 + 30)
-  })
+  )
 })
