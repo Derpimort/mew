@@ -397,3 +397,24 @@ describe('get_planning_context tool (PLANNER slice 3)', () => {
     expect(planningContext).toHaveBeenLastCalledWith({ dayOffset: 13, span: 1 })
   })
 })
+
+/* task 161 round 2 (B2): a keyed move carries the recurring scope, as #343's
+   edit, remove, resize, split and batch do */
+describe('move_task tool: the recurring scope', () => {
+  it('has the scope in its schema, and dispatches it to the executor', async () => {
+    const tool = MEW_TOOLS.find((t) => t.name === 'move_task')!
+    expect(
+      (tool.parameters as { properties: Record<string, unknown> }).properties.scope
+    ).toMatchObject({
+      enum: ['this', 'following', 'series'],
+    })
+    const move = vi.fn(() => 'ok')
+    const exec = { move } as unknown as ToolExecutor
+    await runTool('move_task', { query: 'gym', toStartMin: 1200, scope: 'following' }, exec)
+    expect(move).toHaveBeenCalledWith(
+      expect.objectContaining({ query: 'gym', toStartMin: 1200, scope: 'following' })
+    )
+    await runTool('move_task', { query: 'gym', toStartMin: 1200, scope: 'everything' }, exec)
+    expect(move).toHaveBeenLastCalledWith(expect.not.objectContaining({ scope: expect.anything() }))
+  })
+})
