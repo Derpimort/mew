@@ -74,7 +74,8 @@ The capture is flushed on the earliest of: `reasoning-end`, the first `text-delt
 
 - **Keys never leave the device** — the call is the same in-browser BYO-key request; `thinking` is just another request param. Nothing new leaves the tab.
 - **Tools are the only mutation path** — reasoning is read-only narration; it routes to a message field, never to the executor. The plan is _shown_, the tool still _acts_.
-- **Works keyless, and works while the brain is away** — off by default; off for every provider that can't stream reasoning; off on the rules floor and local Ollama. A keyless turn is byte-identical to before.
+- **Graceful keyless/brainless degradation** — off by default; off for every provider that can't stream reasoning; off on the rules floor and local Ollama. A keyless turn is byte-identical to before.
+  - *2026-12-29: this law now reads "Works keyless, and works while the brain is away"; see [CONTRIBUTING.md §6](../../CONTRIBUTING.md#6-product-laws-non-negotiable).*
 - **Positive-only voice** — the note is labelled "planned before acting" and rendered muted/collapsed; it informs, it doesn't scold.
 - **No performance regression** — the AC's load-bearing line. When the toggle is **off** (the default for everyone), no `thinking` is requested, so there is **no** extra latency or token cost. The cost is paid only by a user who explicitly opts in.
 

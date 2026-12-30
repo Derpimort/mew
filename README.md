@@ -131,9 +131,10 @@ so reword them as you like.
 - **A page MEW cannot read**, such as one with broken JSON, is left exactly as it is, and MEW names
   it once.
 
-The built-in brain lives in the `brain` folder in MEW's app data folder. A gbrain pointed at that
-folder (`GBRAIN_HOME`) reads it while MEW is closed. A brain you run yourself is open to any
-gbrain client, and to any agent that shares it.
+The built-in brain lives in the `brain` folder in MEW's app data folder. While MEW is closed, a
+gbrain pointed at that folder (`GBRAIN_HOME`) reads it: `gbrain list --tag mew-record` lists MEW's
+pages and `gbrain get <slug>` shows one. While MEW runs, its brain holds the folder's lock. A brain
+you run yourself is open to any gbrain client, and to any agent that shares it.
 
 ## One brain across devices (Supabase, opt-in)
 
