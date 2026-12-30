@@ -145,6 +145,7 @@ import {
   condensedChatSlug,
   debriefPage,
   forgottenPrefPage,
+  forgottenRulePage,
   knownProjectsFrom,
   learnedRulePage,
   makeChatBatcher,
@@ -6225,51 +6226,86 @@ export const useMew = create<MewState>((set, get) => {
       the brain lists that nothing here decides stays in force. So each rule
       the undo touched goes back on the brain as it stood before the step:
       as this device holds it; let go where it is let go here; the brain's
-      own earlier copy where only the brain held it (as an older page, which
-      a switch-on reads as the rule's older copy); and let go where nothing
+      own earlier copy where only the brain held it; and let go where nothing
       held it. That last kind also leaves a tombstone here, as a forget does,
       so the rule stays out while the brain does not answer and the next
       replay lets the brain's copy go. The rulebook reads the same at once,
-      and the brain is read again once the pages are sent. */
+      and the brain is read again once the pages are sent.
+      A learned rule the step confirmed goes back the same way: as this
+      device held it before the step, or let go where it held none (only a
+      confirm writes a learned rule to the brain while off, so a rule only the
+      brain held is not one the step touched). The brain's learned rules are
+      not read while off, so a let-go needs no tombstone here unless the brain
+      does not answer: then a dismissal keeps the rule out at the switch-on,
+      newer than the step's copy.
+      A brain MEW has moved into takes each as its record, the brain's own
+      copy too (written as this device's, as the move writes an older copy it
+      takes); a brain never moved takes the older pages. */
   function undoOffMirror(
     snap: { memory: MemoryEvent[]; brainPrefs: PrefPayload[] | null },
-    touched: Map<string, Pick<PrefPayload, 'kind' | 'match'>>
+    touched: Map<string, Pick<PrefPayload, 'kind' | 'match'>>,
+    rules: ReadonlySet<string> = new Set()
   ): void {
     const { live, tombstoned } = localPrefState(snap.memory)
     const here = new Map(live.map((p) => [prefKey(p), p]))
     const before = new Map((snap.brainPrefs ?? []).map((p) => [prefKey(p), p]))
+    const now = get().nowMs
+    const today = dayKey(new Date(now))
     const refs: StateRef[] = []
+    /* for a brain never moved: the older pages */
     const pages: BrainPage[] = []
-    const olderCopies: BrainPage[] = []
+    /* the brain's own earlier copies, for their records */
+    const theirs: MemoryEvent[] = []
     let cache = brainPrefs
     for (const [key, ref] of touched) {
       const mine = here.get(key)
-      const theirs = tombstoned.has(key) ? undefined : before.get(key)
-      if (cache) cache = [...cache.filter((p) => prefKey(p) !== key), ...(theirs ? [theirs] : [])]
+      const copy = tombstoned.has(key) ? undefined : before.get(key)
+      if (cache) cache = [...cache.filter((p) => prefKey(p) !== key), ...(copy ? [copy] : [])]
       if (mine) {
         refs.push(prefRef(mine))
         pages.push(prefPage(mine))
-      } else if (theirs) olderCopies.push(prefPage(theirs))
-      else {
+      } else if (copy) {
+        refs.push(prefRef(copy))
+        theirs.push({
+          id: `${key}@${now.toString(36)}`,
+          ts: now,
+          kind: 'preference',
+          dayKey: today,
+          pref: copy,
+        })
+        pages.push(prefPage(copy))
+      } else {
         if (!tombstoned.has(key))
           logMemory({
             kind: 'forgotten_pref',
-            dayKey: dayKey(new Date(get().nowMs)),
+            dayKey: today,
             pref: { kind: ref.kind, match: ref.match, value: '', stated: '' },
           })
         refs.push(prefRef(ref))
         pages.push(forgottenPrefPage(ref))
       }
     }
+    const unheld: string[] = []
+    for (const match of rules) {
+      const was = snap.memory.findLast(
+        (e) => (e.kind === 'learned_rule' || e.kind === 'dismissed_rule') && e.rule?.match === match
+      )
+      refs.push({ rec: 'learned_rule', key: match })
+      if (was?.kind === 'learned_rule' && was.rule) pages.push(learnedRulePage(was.rule))
+      else {
+        pages.push(forgottenRulePage(match))
+        if (!was) unheld.push(match)
+      }
+    }
     setBrainPrefs(cache)
     void records
-      .offWrite(refs)
+      .offWrite(refs, { rows: theirs })
       .then(async (sent) => {
-        await Promise.all(
-          [...(sent === null ? pages : []), ...olderCopies].map((p) => brain.ingest(p))
-        )
+        if (sent === null) await Promise.all(pages.map((p) => brain.ingest(p)))
       })
       .catch((err: unknown) => {
+        for (const match of unheld)
+          logMemory({ kind: 'dismissed_rule', dayKey: today, rule: { match } })
         log.warn('brain/off-write', { note: 'the undo is kept on this device' }, err)
       })
       .then(() => refreshBrainPrefs())
@@ -7201,10 +7237,17 @@ export const useMew = create<MewState>((set, get) => {
        outbox carries that to the brain; with the switch off, the brain holds
        the mirror's copy, so the undo puts it back too (undoOffMirror). */
     const touched = new Map<string, Pick<PrefPayload, 'kind' | 'match'>>()
-    for (const e of [...s.memory.filter((x) => !snapMemIds.has(x.id)), ...restoredMem])
+    const stepRows = s.memory.filter((x) => !snapMemIds.has(x.id))
+    for (const e of [...stepRows, ...restoredMem])
       if ((e.kind === 'preference' || e.kind === 'forgotten_pref') && e.pref)
         touched.set(prefKey(e.pref), e.pref)
-    if (touched.size && brainOn() && !brainRecordsOn()) undoOffMirror(snap, touched)
+    /* the learned rules the step confirmed: the only learned-rule change
+       that reaches the brain with the switch off */
+    const rules = new Set(
+      stepRows.flatMap((e) => (e.kind === 'learned_rule' && e.rule ? [e.rule.match] : []))
+    )
+    if ((touched.size || rules.size) && brainOn() && !brainRecordsOn())
+      undoOffMirror(snap, touched, rules)
     else if (droppedMemIds.length) refreshBrainPrefs()
 
     preMutationSnapshot = null // one step back; a second undo finds nothing new

@@ -223,11 +223,15 @@ export interface BrainSync {
       brain they changed with. A brain MEW has moved into (it holds mew/meta)
       takes each rule's record, rendered as the outbox renders it, at its
       record's page; with `ifChanged`, only where that page does not already
-      read as it. Resolves to how many pages went (0 when a newer MEW keeps
-      the brain), or null for a brain MEW has not moved into: the caller
-      writes the older pages there, as before. Rejects when the brain does not
-      answer. */
-  offWrite(refs: StateRef[], opts?: { ifChanged?: boolean }): Promise<number | null>
+      read as it. `rows` are rules this device writes back for the brain
+      (an undo's copy of what only the brain held), rendered as this device's.
+      Resolves to how many pages went (0 when a newer MEW keeps the brain), or
+      null for a brain MEW has not moved into: the caller writes the older
+      pages there, as before. Rejects when the brain does not answer. */
+  offWrite(
+    refs: StateRef[],
+    opts?: { ifChanged?: boolean; rows?: readonly MemoryEvent[] }
+  ): Promise<number | null>
 }
 
 /* MEMORY S6: where memory stands, for Settings; null until the outbox has

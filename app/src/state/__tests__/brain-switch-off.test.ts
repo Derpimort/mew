@@ -30,10 +30,15 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import type { BrainPage, BrainRecordPage } from '../../adapters/brain/types'
 import { META_SLUG, RECORD_V, parseRecord, type MemRecord } from '../../adapters/brain/records'
 import { renderRecord, slugOfRef, stateKey } from '../../adapters/brain/recordRender'
-import { forgottenPrefPage, prefPage } from '../../adapters/brain/senses'
+import {
+  forgottenPrefPage,
+  forgottenRulePage,
+  learnedRulePage,
+  prefPage,
+} from '../../adapters/brain/senses'
 import type { BaseRow, DirtyRow } from '../../adapters/brain/syncStore'
 import { RECONCILE_EVERY_MS } from '../../domain/memorySync'
-import type { MemoryEvent, PrefPayload } from '../../domain/types'
+import type { ChatMessage, LearnedRule, MemoryEvent, PrefPayload } from '../../domain/types'
 import {
   aiAdapterMock,
   desktopMock,
@@ -273,6 +278,31 @@ const tags = (kind: string) => ['mew', 'preference', kind, 'mew-record']
 const rulebook = () =>
   activePrefsFrom(memory(), useMew.getState().brainPrefs).map((p) => `${p.match} ${p.value}`)
 
+/* the learn chip's "yes, always", on the offer as MEW posts it */
+async function learnYes(rule: LearnedRule) {
+  const offer: ChatMessage = {
+    id: `offer-${rule.match}`,
+    role: 'nudge',
+    ts: Date.now(),
+    nudgeType: 'learn-offer',
+    body: 'want me to always do that?',
+    actions: [
+      { id: 'confirm', label: 'yes, always', kind: 'primary' },
+      { id: 'dismiss', label: 'not a rule', kind: 'secondary' },
+    ],
+    payload: { match: rule.match, rule: JSON.stringify(rule) },
+  }
+  useMew.setState((s) => ({ chat: [...s.chat, offer] }))
+  useMew.getState().nudgeAction(offer.id, 'confirm')
+  await run(0)
+}
+/* the learned rules this device plans with */
+const learned = () =>
+  memory()
+    .filter((e) => e.kind === 'learned_rule')
+    .map((e) => e.rule!.match)
+const STANDUP: LearnedRule = { match: 'standup', durationMin: 15 }
+
 /* a standing rule told in chat, landed on the brain as its record */
 async function gymAtSeven() {
   await boot()
@@ -398,6 +428,111 @@ describe('MEMORY S6 fix (task 72): the switch off and on again', () => {
     expect(held()).toEqual([])
     expect(activePrefsFrom(memory(), null).map((p) => p.match)).toEqual(['gym'])
     expect(onBrain(slug)).toMatchObject({ rec: 'preference', status: 'retired' })
+  })
+
+  for (const [how, confirm] of [
+    ['the learn chip', () => learnYes(STANDUP)],
+    [
+      'a confirm in the memory console',
+      async () => {
+        useMew.getState().confirmTaskRule(STANDUP)
+        await run(0)
+      },
+    ],
+  ] as const)
+    it(`M11: moved, switch off, ${how} yes, undo, switch on: the rule stays out, no receipt, the page reads let go`, async () => {
+      await gymAtSeven()
+      await switchTo(false)
+      await confirm()
+      const slug = slugOf(newest('learned_rule'))
+      expect(onBrain(slug)).toMatchObject({ rec: 'learned_rule', status: 'active' })
+
+      await say('undo that')
+      await run(2_000)
+      expect(learned()).toEqual([])
+      expect(onBrain(slug)).toMatchObject({ rec: 'learned_rule', status: 'retired' })
+      /* the brain's own learned rules are not read while off: no tombstone */
+      expect(memory().filter((e) => e.kind === 'dismissed_rule')).toEqual([])
+
+      await switchTo(true)
+      await nextSync()
+      expect(held()).toEqual([])
+      expect(learned()).toEqual([])
+      expect(mewSaid(/From your brain/)).toEqual([])
+      expect(onBrain(slug)).toMatchObject({ rec: 'learned_rule', status: 'retired' })
+    })
+
+  it('M11: a learned rule whose undo the brain does not take stays out at the switch-on', async () => {
+    await gymAtSeven()
+    await switchTo(false)
+    await learnYes(STANDUP)
+    const slug = slugOf(newest('learned_rule'))
+
+    h.down = true
+    await say('undo that')
+    await run(2_000)
+    expect(learned()).toEqual([])
+    /* the step's copy is still on the brain; a dismissal here is newer */
+    expect(onBrain(slug)).toMatchObject({ rec: 'learned_rule', status: 'active' })
+    expect(newest('dismissed_rule').rule).toEqual({ match: 'standup' })
+
+    h.down = false
+    await switchTo(true)
+    await nextSync()
+    expect(held()).toEqual([])
+    expect(learned()).toEqual([])
+    expect(mewSaid(/From your brain/)).toEqual([])
+    expect(onBrain(slug)?.status).not.toBe('active')
+  })
+
+  it("M11: moved, undo of a remember that changed a rule only the brain held puts the brain's copy back as its record", async () => {
+    await gymAtSeven()
+    await switchTo(false)
+    /* another device's rule, on the brain only */
+    const earlier: PrefPayload = {
+      kind: 'time-default',
+      match: 'cycling',
+      value: 'starts 07:00',
+      stated: '',
+    }
+    const theirs = renderRecord({
+      rec: 'preference',
+      status: 'active',
+      key: 'time-default:cycling',
+      ts: WED.getTime() - 60_000,
+      by: 'other-device',
+      event: {
+        id: 'p-cycling',
+        ts: WED.getTime() - 60_000,
+        kind: 'preference',
+        dayKey: DAY,
+        by: 'other-device',
+        pref: earlier,
+      },
+    })
+    brainSide.put(theirs.slug, theirs.body, theirs.tags)
+    await relaunch()
+    await run(2_000)
+    expect(rulebook()).toContain('cycling starts 07:00')
+
+    await say('remember that cycling is always at 6am')
+    await run(2_000)
+    const slug = slugOf(newest('preference'))
+    expect(slug).toBe(theirs.slug)
+    expect(rulebook()).toContain('cycling starts 06:00')
+
+    h.writes.length = 0
+    await say('undo that')
+    await run(2_000)
+    expect(rulebook().filter((r) => r.startsWith('cycling'))).toEqual(['cycling starts 07:00'])
+    /* one format on a moved brain: the record, as this device writes it */
+    expect(h.writes.filter((w) => w.startsWith('ingest'))).toEqual([])
+    expect(onBrain(slug)).toMatchObject({
+      rec: 'preference',
+      status: 'active',
+      by: device(),
+      event: { pref: { value: 'starts 07:00' } },
+    })
   })
 
   it('a launch replay that reads the switch off (a restore, then a reload: #263 check E) sends a rule let go here as its let-go record, never an older page', async () => {
@@ -690,6 +825,25 @@ describe('MEMORY S6 fix (task 72): a brain MEW has not moved into, switch off', 
     await run(2_000)
     expect(rulebook().filter((r) => r.startsWith('climbing'))).toEqual(['climbing starts 07:00'])
     expect(h.pages.get('pref/time-default-climbing')?.body).toBe(prefPage(was).body)
+  })
+
+  it('M11: learn chip yes, undo, switch on: the rule stays out, no receipt, the page reads let go', async () => {
+    await bootOff()
+    await learnYes(STANDUP)
+    expect(h.pages.get('rule/standup')?.body).toBe(learnedRulePage(STANDUP).body)
+
+    await say('undo that')
+    await run(2_000)
+    expect(learned()).toEqual([])
+    expect(h.pages.get('rule/standup')?.body).toBe(forgottenRulePage('standup').body)
+
+    /* the first switch-on moves MEW in */
+    await switchTo(true)
+    await nextSync()
+    expect(held()).toEqual([])
+    expect(learned()).toEqual([])
+    expect(mewSaid(/From your brain/)).toEqual([])
+    expect(h.pages.get('rule/standup')?.body).not.toBe(learnedRulePage(STANDUP).body)
   })
 
   it('with more than 30 preference pages, a launch with nothing changed writes nothing', async () => {

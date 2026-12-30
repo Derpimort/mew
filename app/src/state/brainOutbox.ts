@@ -138,7 +138,8 @@ const withoutHeld = ({ held: _held, ...rest }: BaseRow): BaseRow => rest
 
 /* ── the move (MEMORY S6) ──────────────────────────────────────────── */
 
-/** The line an older MEW wrote on a rule it let go (senses' forgottenPrefPage). */
+/** The line an older MEW wrote on a rule it let go (senses' forgottenPrefPage,
+    and forgottenRulePage for a learned rule). */
 const LET_GO = /^(.+?) — let go of this rule; MEW no longer applies it\.$/
 
 /** A page an older MEW wrote, read as the row it means, dated `at` (when the
@@ -167,6 +168,13 @@ function olderPage(
     return { ref: { rec: 'preference', key: prefKey({ kind, match: name }) }, event: null }
   }
   if (!slug.startsWith('rule/')) return null
+  /* the "let go" page an undo with the switch off writes (forgottenRulePage):
+     the rule it names, let go */
+  const name = LET_GO.exec(body.trim())?.[1]
+  if (name !== undefined)
+    return slug === `rule/${slugify(name)}`
+      ? { ref: { rec: 'learned_rule', key: name }, event: null }
+      : null
   const f = readFence(body)
   const v = f.ok ? (f.value as Record<string, unknown> | null) : null
   if (!v || typeof v !== 'object' || v._mew !== undefined || typeof v.match !== 'string')
@@ -1666,7 +1674,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       if (meta?.rec !== 'meta' || meta.format > RECORD_V) return 0
       const device = await by()
       const retired = await st().retiredAt()
-      const memory = deps.memory()
+      const memory = opts.rows?.length ? [...deps.memory(), ...opts.rows] : deps.memory()
       let sent = 0
       for (const ref of refs) {
         const page = renderRecord(recordFor(ref, device, deps.now(), retired, memory))
