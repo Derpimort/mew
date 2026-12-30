@@ -567,7 +567,8 @@ describe('MEMORY S6 — the move into a brain with no mew/meta', () => {
     await run(5_000)
     const moved = holdings()
 
-    /* off: the copy on this device is the record, and nothing in the brain goes */
+    /* off: the copy on this device is the record, and nothing in the brain is
+       deleted */
     useMew.getState().updateSettings({ brainRecords: false })
     await run(0)
     expect(brainRecordsStatus()).toBeNull()
@@ -576,8 +577,16 @@ describe('MEMORY S6 — the move into a brain with no mew/meta', () => {
     useMew.getState().forgetStandingPref(GYM)
     await run(0)
     await run(RECONCILE_EVERY_MS)
-    expect(writes().slice(before)).toEqual([])
-    expect(holdings().pages).toEqual(moved.pages)
+    /* the brain still hears of each rule changed here, as its record (task
+       72): the one told goes active and the one let go retired; nothing else
+       in it changes */
+    expect(writes().slice(before)).toEqual(['put pref/time-default-yoga', `put ${prefSlug(GYM)}`])
+    const { 'pref/time-default-yoga': told, ...pages } = holdings().pages
+    expect(told).toMatch(/^preference active time-default:yoga /)
+    expect(pages).toEqual({
+      ...moved.pages,
+      [prefSlug(GYM)]: expect.stringMatching(/^preference retired time-default:gym /),
+    })
     /* every rule still plans, from this device */
     await say('add piano tomorrow')
     expect(placed(/piano/i)?.startMin).toBe(18 * 60)

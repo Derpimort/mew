@@ -80,3 +80,11 @@ export function nearestRowScroll(
   if (rowTop + rowHeight > scrollTop + viewportHeight) return rowTop + rowHeight - viewportHeight
   return scrollTop
 }
+
+/** The dial's grammar for a row's keys: Enter brings a background block to
+    focus (and opens nothing), Enter on any other row and Space open its card. */
+export function rowKeyAction(key: string, background: boolean): 'promote' | 'open' | null {
+  if (key === 'Enter') return background ? 'promote' : 'open'
+  if (key === ' ') return 'open'
+  return null
+}
