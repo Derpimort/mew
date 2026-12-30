@@ -10713,7 +10713,7 @@ export const useMew = create<MewState>((set, get) => {
         /* SEC 5b: MEW's lines as the model reads them, from their saved copy, or made
            now for a line saved without one; the owner's words as written */
         const body =
-          m.role === 'user' ? m.body : (m.modelBody ?? (outside && m.body))
+          m.role === 'user' ? m.body : (m.modelBody ?? threadCopy(m.body, outside, aboutOf(m)))
         return {
           role: m.role === 'user' ? ('user' as const) : ('assistant' as const),
           text: m.role === 'nudge' ? `[nudge · ${m.nudgeLabel ?? m.nudgeType}] ${body}` : body,
