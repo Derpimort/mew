@@ -279,8 +279,10 @@ import {
   type SplitArgs,
   type ScenarioTaskSpec,
   type ToolExecutor,
+  type ToolOffer,
   type WeekContext,
 } from '../adapters/model'
+import type { OfferHost } from '../adapters/model/offerTap'
 import {
   generateScenarios,
   validateScenario,
@@ -305,6 +307,7 @@ import {
   REMOVE_NAMED,
   choicePicked,
   choicesActive,
+  lastUserIndex,
   scenariosActive,
   typedChipLabel,
   typedRemoveAnswer,
@@ -371,6 +374,10 @@ import type { OfferDoor } from './backupCare'
 const calendarLive = firstUse(() => import('./calendarChunk'), 'runSync')
 type CalendarChunk = typeof import('./calendarChunk')
 const firstRunSeed = firstUse(() => import('./seed'), 'seed')
+/* SEC 3 (task 115): MEW's tools, for the tap on a change a turn that read the
+   web offered. A turn that searched loaded them already; an offer kept from an
+   earlier session loads them on its tap. */
+const offerTools = firstUse(() => import('../adapters/model/tools'), 'runTool')
 /* the backup chunk (state/backupCare): what MEW says about this device's
    copy and its backups, Settings' restore picker, a held backup's dated copy
    (#291 J7) and DS-1's answers to the restore offer (PERF 16). hydrate
@@ -2181,6 +2188,69 @@ function choicesMsg(body: string, choices: ChatChoice[]): ChatMessage {
   return { id: uid(), role: 'mew', body, ts: nowFn(), choices: withPreviews(choices) }
 }
 
+/* SEC 3 (task 115): the changes a turn that read the web offers instead of making,
+   in ONE message under its reply (B2): each change on its own line (the session
+   log draws a side chip's line beside it) with its own "do it", then "do all N"
+   and "keep things as they are". One change reads as its own sentence with "do
+   it". The chips last until taken (B3), and a line's tap leaves the others live. */
+const OFFER_DO = 'offer-do-'
+const OFFER_ALL = 'offer-all-'
+const OFFER_KEEP = 'offer-keep-'
+/* T2: "do all" counts the lines not yet taken; with one left it names that one */
+const doAllLabel = (left: number) => (left === 1 ? 'do the last one' : `do all ${left}`)
+/** one chip of an offer as a tap leaves it: taken, or a "do all" still live that
+    counts the `left` lines not yet taken (T2) */
+function offerPicked(c: ChatChoice, ids: Set<string>, left: number): ChatChoice {
+  if (ids.has(c.id)) return { ...c, picked: true }
+  if (c.id.startsWith(OFFER_ALL) && !c.picked)
+    return { ...c, label: doAllLabel(left), reply: doAllLabel(left) }
+  return c
+}
+function offerMsg(offers: ToolOffer[]): ChatMessage {
+  const n = uid()
+  const today = dayKey(new Date(useMew.getState().nowMs))
+  const one = offers.length === 1
+  /* "do it" holds nothing a reply reader can draw: its preview says so, and the
+     line above names the change */
+  const unread = () => previewOf(today, [], [], { unresolved: true })
+  const msg = choicesMsg(
+    one
+      ? offers[0].body
+      : `This turn read the web, so these ${offers.length} changes wait for your tap, each on its own or all at once:`,
+    [
+      ...offers.map((o, i) => ({
+        id: `${OFFER_DO}${n}-${i}`,
+        label: 'do it',
+        reply: 'do it',
+        appliesTool: { name: o.name, input: o.input, line: o.line },
+        lasting: true,
+        side: !one,
+        preview: unread(),
+      })),
+      ...(one
+        ? []
+        : [
+            {
+              id: `${OFFER_ALL}${n}`,
+              label: doAllLabel(offers.length),
+              reply: doAllLabel(offers.length),
+              lasting: true,
+              preview: unread(),
+            },
+          ]),
+      {
+        id: `${OFFER_KEEP}${n}`,
+        label: 'keep things as they are',
+        reply: 'keep things as they are',
+        lasting: true,
+        preview: previewOf(today, []),
+      },
+    ]
+  )
+  /* the lines quote the model's words: they show as written (R2) */
+  return { ...msg, plain: true }
+}
+
 /* The chip reply reader (domain/replyPreview.ts) is code first paint can do
    without, so it loads in its own chunk once the week is on screen (hydrate
    starts it). A chip posted before it lands carries an `unresolved` preview
@@ -2468,10 +2538,19 @@ function streamedReply() {
   let buffer = ''
   let reasoning: string | undefined // the model's pre-tool plan (#166)
   let sources: SourceRef[] | undefined // the pages the reply drew on (PLANNER 4)
-  const extras = () => ({ ...(reasoning ? { reasoning } : {}), ...(sources ? { sources } : {}) })
+  /* SEC 3: the pages this turn's search returned; it outlives closeRow, so every
+     row of the turn carries it, and the rows opened so far are patched */
+  let linkable: string[] | undefined
+  const rows: string[] = []
+  const extras = () => ({
+    ...(reasoning ? { reasoning } : {}),
+    ...(sources ? { sources } : {}),
+    ...(linkable ? { linkable } : {}),
+  })
   const flush = () => {
     if (msgId == null) {
       msgId = uid()
+      rows.push(msgId)
       const msg: ChatMessage = {
         id: msgId,
         role: 'mew',
@@ -2512,6 +2591,20 @@ function streamedReply() {
     attachSources(refs: SourceRef[]) {
       sources = refs
       if (msgId) flush()
+    },
+    /** SEC 3: the turn searched; a link in any of its rows opens only to these
+        pages. Pins them to the open row, to every row this reply already
+        closed, and to the rows it opens next. Returns the closed rows it
+        changed, for the caller to save again. */
+    attachLinkable(urls: string[]): ChatMessage[] {
+      linkable = urls
+      const closed = rows.filter((id) => id !== msgId)
+      if (closed.length)
+        useMew.setState((s) => ({
+          chat: s.chat.map((m) => (closed.includes(m.id) ? { ...m, linkable: urls } : m)),
+        }))
+      if (msgId) flush()
+      return useMew.getState().chat.filter((m) => closed.includes(m.id))
     },
     /** A tool card is about to land after reply text began (#282): detach the
         live row where it stands so post-tool deltas open a NEW mew row and the
@@ -3708,7 +3801,8 @@ export const useMew = create<MewState>((set, get) => {
     ts: number,
     /* task 88 review Y1: an event memory keeps no row of (a reopen, and an
        undo's own line), which the replay therefore cannot offer: while the
-       brain may not hear, it waits in the owed list for the brain that missed it */
+       brain may not hear, or when its page does not land, it waits in the
+       owed list for the brain that missed it */
     owed = false
   ) {
     /* the port sends nothing while no brain is on, so the page waits for one */
@@ -3723,9 +3817,13 @@ export const useMew = create<MewState>((set, get) => {
        review Y3: the day it happened, named when it is another day's page */
     void claimed.then((mine) => {
       if (mine)
-        void brainChunk.ingestClaimed((k) =>
-          k.blockEventPage(b, kind, b.dayKey, atMin, known, dayKey(new Date(ts)))
-        )
+        void brainChunk
+          .ingestClaimed((k) =>
+            k.blockEventPage(b, kind, b.dayKey, atMin, known, dayKey(new Date(ts)))
+          )
+          .then((sent) => {
+            if (!sent && owed) oweBlockEvent(b, kind, ts)
+          })
     })
   }
 
@@ -4915,6 +5013,12 @@ export const useMew = create<MewState>((set, get) => {
        lands the click on a card that carries them — parity, never an error. */
     const quick = opts?.mirror && last.role === 'nudge' ? blockQuickActions(last) : null
     if (quick) last.actions = [...(last.actions ?? []), ...quick]
+    if (turnLinks)
+      for (const m of msgs)
+        if (m.role === 'mew') {
+          m.linkable = turnLinks.urls
+          turnLinks.rows.push(m.id)
+        }
     /* task 108: MEW's lines on the untouched sample week are marked, so no
        later digest carries them to the brain */
     if (!msgs.some((m) => m.role === 'user') && untouchedSeed(get().settings.seedPrint, get()))
@@ -7806,6 +7910,95 @@ export const useMew = create<MewState>((set, get) => {
   /* task 144: a rest-of-line chip's tap is running */
   let restTap = false
 
+  /** task 88: the completion event a done block logged. The block's
+      `completedAt` is the event's own `ts` (toggleComplete reads the clock
+      once for both), so a block renamed, retimed or dragged since still finds
+      its own (review B1); where two share that instant, its title and start
+      decide. A row with no such join keeps the older keys: its title and
+      start on its day (its title alone where it kept no start), and a row
+      with no title, its day and planned length.
+      `skip`: the rows another block of the same removal already took. */
+  function completionOf(
+    memory: MemoryEvent[],
+    b: Block,
+    skip: ReadonlySet<string> = new Set()
+  ): MemoryEvent | undefined {
+    const rev = [...memory].reverse().filter((e) => e.kind === 'completed' && !skip.has(e.id))
+    const own = (e: MemoryEvent) =>
+      e.dayKey === b.dayKey &&
+      e.title === b.title &&
+      (e.startMin == null || e.startMin === b.startMin)
+    const at = rev.filter((e) => b.completedAt != null && e.ts === b.completedAt)
+    return (
+      (at.length === 1 ? at[0] : at.find(own)) ??
+      rev.find(own) ??
+      rev.find((e) => e.title == null && e.dayKey === b.dayKey && e.plannedMin === week.duration(b))
+    )
+  }
+
+  /** task 88: a done block opens again, one door for the checkbox, the dock
+      and the floor: its completion leaves memory, on the device and in the
+      brain's records alike, and the brain's day page gets "reopened" after its
+      "completed", so the timeline reads as the day went */
+  function reopenDone(target: Block): void {
+    const s = get()
+    const ev = completionOf(s.memory, target)
+    const nowMs = nowFn()
+    setBlocks(week.uncomplete(s.blocks, target.id))
+    retireDoneOffers(target)
+    if (ev) {
+      set((st) => ({ memory: st.memory.filter((e) => e.id !== ev.id) }))
+      persistDeleteMemory([ev.id])
+    }
+    ingestBlockEvent(target, 'reopened', minOfDay(new Date(nowMs)), nowMs, brainOffered(ev))
+  }
+
+  /** task 88, finding B: several done blocks answer a reopen; the chips name
+      each one's day when they sit on more than one, the most recent first,
+      and each chip's line pins its day and time */
+  function askWhichReopen(query: string, cands: Block[], todayKey: string): string {
+    const base = baseOf(query)
+    const oneDay = cands.every((b) => b.dayKey === cands[0].dayKey)
+    const shown = oneDay ? [...cands].sort((a, b) => a.startMin - b.startMin) : cands
+    const dayOf = (b: Block) =>
+      b.dayKey === todayKey
+        ? 'today'
+        : dayWord(b.dayKey, todayKey) === 'tomorrow'
+          ? 'tomorrow'
+          : fmtDowLong(b.dayKey)
+    const name = (b: Block) => (oneDay ? fmtTime(b.startMin) : `${dayOf(b)} ${fmtTime(b.startMin)}`)
+    const names = shown.map(name)
+    const tail =
+      names.length === 2
+        ? `${names[0]} or ${names[1]}`
+        : `${names.slice(0, -1).join(', ')}, or ${names[names.length - 1]}`
+    const pin = (b: Block) => {
+      const d = dayOf(b)
+      return d === 'today' ? (oneDay ? '' : ' today') : d === 'tomorrow' ? ' tomorrow' : ` on ${d}`
+    }
+    return postChoices(
+      `${spell(cands.length)} "${base}" blocks${oneDay ? '' : ' are done this week'} — ${tail}? Which one?`,
+      shown.slice(0, 5).map((b) => ({
+        label: oneDay
+          ? `the ${fmtTime(b.startMin)}${b.dayKey === todayKey ? '' : ` (${fmtDowLong(b.dayKey)})`}`
+          : name(b),
+        reply: `reopen ${base}${pin(b)} at ${fmtTime(b.startMin)}`,
+      }))
+    )
+  }
+
+  /** task 88: the receipt for a block opened again, counting its own day */
+  function reopenedLine(b: Block): string {
+    const s = get()
+    const now = new Date(s.nowMs)
+    const todayKey = dayKey(now)
+    const base = baseOf(b.title)
+    if (b.dayKey !== todayKey)
+      return `${base} (${fmtDowLong(b.dayKey)} ${fmtTime(b.startMin)}) is open again, and its mew is off ${fmtDowLong(b.dayKey)}'s count; say "undo that" and it's done again.`
+    const n = liveNow(s.blocks, todayKey, minOfDay(now)).mewsToday
+    return `${base} (today ${fmtTime(b.startMin)}) is open again: ${spell(n)} mew${n === 1 ? '' : 's'} today; say "undo that" and it's done again.`
+  }
+
   /* a nudge is reflection, not an interrupt (#115): while a turn is in flight
      the executors' nudges park here instead of splicing into the live stream;
      speak's finally flushes them once the reply is done. turnInFlight (not
@@ -7813,6 +8006,12 @@ export const useMew = create<MewState>((set, get) => {
      but the turn keeps mutating after that, so an executor firing post-stream
      must still defer. Idle ticks/timers leave it false and post at once. */
   let turnInFlight = false
+  /* SEC 3: once this turn has read the web, every MEW row it posts links only to the
+     pages its search returned: none until they arrive, then those (review R2) */
+  type TurnLinks = { urls: string[]; rows: string[] }
+  let turnLinks: TurnLinks | null = null
+  /* SEC 3: the turn's offers, posted as one message once it ends, under its reply */
+  let heldOffers: ToolOffer[] = []
   /* whenTurnSettles' waiters: each re-checks the gate when a turn settles, so a
      message queued behind the turn (#280) keeps it waiting */
   let settleWaiters: (() => void)[] = []
@@ -7841,7 +8040,7 @@ export const useMew = create<MewState>((set, get) => {
      same immutability the rest of the store leans on. Chat is deliberately NOT
      snapshotted: the reply about the undone action stays as context (the spec's
      "undo does not touch chat history"). */
-  let preMutationSnapshot: {
+  type UndoSnapshot = {
     blocks: Block[]
     captures: Capture[]
     memory: MewState['memory']
@@ -7855,7 +8054,8 @@ export const useMew = create<MewState>((set, get) => {
     /** the life lines this change made (task 78, 5824 a): its undo takes
         their way back with it */
     lifeLines?: string[]
-  } | null = null
+  }
+  let preMutationSnapshot: UndoSnapshot | null = null
   /* the owner's very next message reaches MEW's last change (#120): a change
      made in a turn (typed, keyed or a picked chip) or by a tap outside any turn
      (#293: a scenario pick, a drag, a confirmed remove) keeps its snapshot across
@@ -7888,11 +8088,22 @@ export const useMew = create<MewState>((set, get) => {
     refreshBrainPrefs()
     return 'Kept what I had: I plan with it again, and your brain gets it back as the newest edit.'
   }
+  /* SEC 3 (B1): offer taps in a row each stay undoable, newest first. A tap that
+     follows another while the week stands as that one left it keeps the earlier
+     tap's snapshot here; execUndo takes it up once the newer tap is undone. */
+  type UndoStep = { snap: UndoSnapshot; left: WeekMark }
+  let offerUndo: UndoStep[] = []
+  let offerTapping = false
+  let snapFromOffer = false
   function snapshotForUndo() {
     /* task 78 (5824 c): a rule that came while the last undo was pending
        moves its blocks now, ahead of this change, with its own line and way
        back, so this change's undo leaves them */
     relabelLifeNow()
+    if (!offerTapping) {
+      offerUndo = []
+      snapFromOffer = false
+    }
     const s = get()
     preMutationSnapshot = {
       blocks: s.blocks,
@@ -8058,6 +8269,89 @@ export const useMew = create<MewState>((set, get) => {
       markUndoLeft()
       return out
     })
+  }
+  /* the week as each offer message found it, so a tap the week has moved past
+     can say what moved (B3); this session's offers only */
+  const offeredOn = new Map<string, WeekMark>()
+  /** SEC 3 (task 115): what the tap on an offer (adapters/model/offerTap.ts, in the
+      tools chunk) borrows from the store: its chat, an executor, the week's mark,
+      and the undo step around each call. Offer taps in a row each stay undoable,
+      newest first (B1); a tap that changes nothing leaves the way back as it was. */
+  const offerHost: OfferHost = {
+    chat: () => get().chat,
+    pick(msgId, ids) {
+      const left = (m: ChatMessage) =>
+        m.choices!.filter((c) => c.appliesTool && !c.picked && !ids.has(c.id)).length
+      set((st) => ({
+        chat: st.chat.map((m) =>
+          m.id === msgId
+            ? { ...m, choices: m.choices!.map((c) => offerPicked(c, ids, left(m))) }
+            : m
+        ),
+      }))
+      const updated = get().chat.find((m) => m.id === msgId)
+      if (updated) persistChat([updated])
+    },
+    settle(msgId, results) {
+      set((st) => ({
+        chat: st.chat.map((m) =>
+          m.id === msgId
+            ? {
+                ...m,
+                choices: m.choices!.map((c) => {
+                  const result = results.get(c.id)
+                  return result ? { ...c, result } : c
+                }),
+              }
+            : m
+        ),
+      }))
+      const updated = get().chat.find((m) => m.id === msgId)
+      if (updated) persistChat([updated])
+    },
+    drop(ids) {
+      set((st) => ({ chat: st.chat.filter((m) => !ids.includes(m.id)) }))
+      void storage.deleteChat(ids).catch(() => {})
+    },
+    say: (line) => post([mewMsg(line)]),
+    executor: () => makeExecutor(),
+    mark: () => weekMark(),
+    since: (mark) => changedSince(mark as WeekMark),
+    offeredOn: (msgId) => offeredOn.get(msgId),
+    async step(run) {
+      const was = get()
+      const mark = weekMark()
+      const held = { snap: preMutationSnapshot, left: undoLeft, holds: snapshotHolds }
+      const prior: UndoStep | null =
+        snapFromOffer && undoWouldAct() && preMutationSnapshot && undoLeft
+          ? { snap: preMutationSnapshot, left: undoLeft }
+          : null
+      offerTapping = true
+      let out
+      try {
+        out = await run()
+      } finally {
+        offerTapping = false
+      }
+      const took = !!preMutationSnapshot && preMutationSnapshot !== held.snap
+      const now = get()
+      const undoable =
+        took &&
+        (changedSince(mark).length > 0 ||
+          now.memory !== was.memory ||
+          now.settings !== was.settings)
+      if (undoable) {
+        if (prior) offerUndo.push(prior)
+        else offerUndo = []
+        snapFromOffer = true
+      } else if (took) {
+        preMutationSnapshot = held.snap
+        undoLeft = held.left
+        snapshotHolds = held.holds
+      }
+      return { out, undoable }
+    },
+    undoWouldAct: () => undoWouldAct(),
   }
   /** what changed the week since `mark`, as the owner would name it (empty: nothing) */
   function changedSince(mark: WeekMark): string[] {
@@ -11551,7 +11845,15 @@ export const useMew = create<MewState>((set, get) => {
       undoOffMirror(snap, touched, rules)
     else if (droppedMemIds.length) refreshBrainPrefs()
 
-    preMutationSnapshot = null // one step back; a second undo finds nothing new
+    /* one step back; a second undo finds nothing new, except after offer taps
+       in a row, whose earlier taps come back newest first (SEC 3, B1) */
+    const earlier = offerUndo.pop()
+    preMutationSnapshot = earlier?.snap ?? null
+    undoLeft = earlier?.left ?? null
+    if (earlier) snapshotHolds = true
+    else snapFromOffer = false
+    /* the change undone came from a proposal's side chip: its chips come back,
+       whichever earlier offer tap the pop above brought back */
     if (snap.chipsFrom) chipsBack(snap.chipsFrom)
     /* the life lines the step made are taken back with it (5824 a): their way
        back lasts no longer, so this "undo that" leaves it at rest */
@@ -11758,7 +12060,14 @@ export const useMew = create<MewState>((set, get) => {
       .slice(-16)
       .map((m) => ({
         role: m.role === 'user' ? ('user' as const) : ('assistant' as const),
-        text: m.role === 'nudge' ? `[nudge · ${m.nudgeLabel ?? m.nudgeType}] ${m.body}` : m.body,
+        /* a row of a turn that read the web may carry a page's words: it comes back as
+           quoted material, on both routes (SEC 3) */
+        text:
+          m.role === 'nudge'
+            ? `[nudge · ${m.nudgeLabel ?? m.nudgeType}] ${m.body}`
+            : m.linkable
+              ? quoted('an earlier reply that drew on web pages', m.body)
+              : m.body,
       }))
   }
 
@@ -11771,6 +12080,8 @@ export const useMew = create<MewState>((set, get) => {
      its read-only dedup (#325). Everything else, the undo snapshot, the cards,
      the #165 forwarding law, lives here once. */
   executorFactory = ({ onAct, working, beforeCard: closeStreamRow, dedupReadOnly }) => {
+    /* SEC 3: whether this executor's turn has read a web result */
+    let searchedTurn = false
     /* every tool below (offerChoices excepted — its chips message IS the
        visible artifact) also leaves one activity card in the log (#282):
        closeStreamRow keeps the chronology, runToolWithCard owns the card's
@@ -12053,6 +12364,27 @@ export const useMew = create<MewState>((set, get) => {
         working('giving them room…')
         closeStreamRow()
         return runChange('giveRoom', { focusClass }, () => execGiveRoom(focusClass))
+      },
+      /* SEC 3 (task 115): once this turn has read a web result, runTool offers
+         each change instead of making it. The offer is on screen, so a fallback
+         replay would post it twice: the turn counts as acted. Nothing changes,
+         so no snapshot and no card; the tap makes the change with both. */
+      markSearched: () => {
+        searchedTurn = true
+        turnLinks ??= { urls: [], rows: [] }
+      },
+      searched: () => searchedTurn,
+      today: () => dayKey(new Date(get().nowMs)),
+      offer: (offer) => {
+        onAct()
+        /* a turn posts its offers once it ends, under its reply; outside a
+           turn an offer posts at once, as a nudge does */
+        if (turnInFlight) heldOffers.push(offer)
+        else {
+          const msg = offerMsg([offer])
+          offeredOn.set(msg.id, weekMark())
+          post([msg])
+        }
       },
     }
     return exec
@@ -12670,6 +13002,8 @@ export const useMew = create<MewState>((set, get) => {
       set({ thinking: true })
       turnInFlight = true // executors' nudges park until this turn finishes (#115)
       if (adoptionBack) adoptionBack.age++
+      turnLinks = null
+      heldOffers = []
       /* PERF 8 (lazy-load rule 3): a send waits for the keyless floor's one
          loader, which hydrate started, so what reads the grammar in this turn
          (the floor, the drift offer's chips) finds it in or knows it is out */
@@ -12810,6 +13144,24 @@ export const useMew = create<MewState>((set, get) => {
                   live.attachSources(chunk.sources)
                   continue
                 }
+                /* SEC 3: the turn searched — every row of it links only to the
+                   pages its search returned */
+                if ('linkable' in chunk) {
+                  const patched = live.attachLinkable(chunk.linkable)
+                  /* set by the executor's markSearched, mid-turn */
+                  const links = turnLinks as TurnLinks | null
+                  const posted = links?.rows ?? []
+                  if (links) links.urls = chunk.linkable
+                  if (posted.length)
+                    set((st) => ({
+                      chat: st.chat.map((m) =>
+                        posted.includes(m.id) ? { ...m, linkable: chunk.linkable } : m
+                      ),
+                    }))
+                  const rows = [...patched, ...get().chat.filter((m) => posted.includes(m.id))]
+                  if (rows.length) persistChat(rows)
+                  continue
+                }
                 /* a reasoning chunk is the pre-action plan, not reply text — pin
                    it to the message (it renders as a collapsible note) and keep
                    going. It arrives BEFORE the first tool/text, so the snapshot
@@ -12941,7 +13293,18 @@ export const useMew = create<MewState>((set, get) => {
            stopSpeaking() can't abort the next turn (#117). */
         set({ thinking: false, workingStatus: null })
         turnInFlight = false
+        const links = turnLinks as TurnLinks | null // set by the executor, mid-turn
+        turnLinks = null
         if (turnAbort === abort) turnAbort = null
+        /* SEC 3 (B2): the turn's offers, one message straight under its reply,
+           ahead of any nudge it held, and scrolled into view */
+        if (heldOffers.length) {
+          const offers = offerMsg(heldOffers)
+          offeredOn.set(offers.id, weekMark())
+          heldOffers = []
+          post([links ? { ...offers, linkable: links.urls } : offers])
+          set({ scrollToMsgId: offers.id })
+        }
         flushPendingNudges()
         /* callers waiting on whenTurnSettles re-check after this tick's queued
            send (#280, below) has had its chance to start the next turn */
@@ -13069,7 +13432,17 @@ export const useMew = create<MewState>((set, get) => {
          authority (same gate send() queues on, #280): `thinking` alone is too
          narrow — it flips off at the first streamed token while the turn
          keeps running. */
-      if (turnInFlight) return
+      if (turnInFlight) {
+        /* SEC 3 (review 7): an offer tapped while a reply runs says so, and is
+           made once that reply is done */
+        const c = get()
+          .chat.find((m) => m.id === msgId)
+          ?.choices?.find((x) => x.id === choiceId)
+        if (!c || !/^offer-(do|all|keep)-/.test(c.id)) return
+        const wait = 'This reply is still going; your tap takes effect once it ends.'
+        if (get().chat.at(-1)?.body !== wait) post([mewMsg(wait)])
+        return whenTurnSettles().then(() => get().pickChoice(msgId, choiceId))
+      }
       /* #96: a pick starts a turn, so its pick-time checks (#89) read the same
          synced clock the spoken reply will — right after midnight, before a
          tick, the check and the executor both say Wednesday */
@@ -13122,6 +13495,26 @@ export const useMew = create<MewState>((set, get) => {
         return bringBack(msgId, choice.id.slice(BRING_BACK.length)).catch((err) =>
           log.warn('restore/bring-back', { note: 'the next tap tries again' }, err)
         )
+      /* SEC 3 (task 115): a change a turn that read the web offered runs through
+         MEW's tools. They arrive before the chip settles, so a tap whose load
+         failed leaves the chip live, beside the line that a reload brings them */
+      if (choice.appliesTool || choice.id.startsWith(OFFER_ALL)) {
+        const tools = offerTools.ready() ?? (await offerTools.load())
+        if (!tools) {
+          /* B7: the line a refused tap already brought since the owner last
+             wrote is still the answer: it comes back into view */
+          const chat = get().chat
+          const from = Math.max(
+            chat.findIndex((m) => m.id === msgId),
+            lastUserIndex(chat)
+          )
+          const said = chat.findLast((m, i) => i > from && m.body === NOT_LOADED.offer)
+          if (said) return set({ scrollToMsgId: said.id })
+          return get().noteNotLoaded(NOT_LOADED.offer)
+        }
+        if (turnInFlight) return get().pickChoice(msgId, choiceId)
+        return tools.tapOffer(offerHost, msgId, choiceId)
+      }
       /* PERF 8 (lazy-load rule 3): a drop chip's guard and the recheck of a
          chip picked on a later day read the reply with the keyless floor's
          grammar, so the tap waits for the floor's one loader, which hydrate
@@ -13146,6 +13539,17 @@ export const useMew = create<MewState>((set, get) => {
       }))
       const updated = get().chat.find((m) => m.id === msgId)
       if (updated) persistChat([updated]) // delta putChat, same as resolveNudge
+      /* SEC 3 (task 115): keeping things as they are changes nothing */
+      if (choice.id.startsWith(OFFER_KEEP)) {
+        post([
+          mewMsg(
+            msg.choices!.some((c) => c.appliesTool && c.picked)
+              ? 'The rest stays as it is.'
+              : 'Everything stays as it is.'
+          ),
+        ])
+        return
+      }
       if (choice.id.startsWith(SERIES_CLASH)) {
         post([mewMsg(moveSeriesClash(choice.id.slice(SERIES_CLASH.length)))])
         return

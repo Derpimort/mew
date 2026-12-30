@@ -29,6 +29,9 @@ vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 const spy = vi.hoisted(() => ({
   pages: [] as { slug: string; tags: string[]; text: string }[],
   waiting: [] as (() => void)[],
+  /* how many of the next pages do not land (the brain answers false), and those pages */
+  drop: 0,
+  dropped: [] as string[],
 }))
 vi.mock('../../adapters/brain/gbrainHttp', () => ({
   createGbrainHttp: () => ({
@@ -42,9 +45,14 @@ vi.mock('../../adapters/brain/gbrainHttp', () => ({
         page.body ?? '',
         ...(page.timeline ?? []).map((t) => `${t.slug}: ${t.summary}`),
       ].join('\n')
-      spy.pages.push({ slug: page.slug, tags: page.tags ?? [], text })
+      const lands = spy.drop === 0
+      if (lands) spy.pages.push({ slug: page.slug, tags: page.tags ?? [], text })
+      else {
+        spy.drop -= 1
+        spy.dropped.push(text)
+      }
       for (const told of spy.waiting.splice(0)) told()
-      return true
+      return lands
     },
     recall: async () => [],
     health: async () => true,
@@ -108,6 +116,8 @@ const boot = async (brain = false, extra: Block[] = []) => {
   vi.setSystemTime(WED)
   spy.pages = []
   spy.waiting.length = 0
+  spy.drop = 0
+  spy.dropped = []
   await freshStore(useMew, {
     at: WED,
     blocks: [spec, monday, ...extra],
@@ -322,6 +332,40 @@ describe("(T6) the brain's day page, round 1", () => {
       `week/${TODAY}: 9:40 completed — Spec review (60m, deep)`,
       `week/${TODAY}: 9:40 reopened — Spec review (60m, deep)`,
     ])
+    /* sent once: the next time the brain comes back, it stays sent */
+    useMew.setState((s) => ({ settings: { ...s.settings, backupHold: 'offer' } }))
+    await tick()
+    useMew.setState((s) => ({ settings: { ...s.settings, backupHold: undefined } }))
+    await tick()
+    expect(dayLines(TODAY)).toHaveLength(2)
+  })
+
+  /* task 88, ruled on the forward's read: a reopen sent while the brain hears,
+     whose page does not land, is owed like one sent while it is away, so the
+     brain's timeline takes the completion back too */
+  it('a reopen whose page does not land is owed, and the next time the brain hears it goes once', async () => {
+    await boot(true)
+    st().toggleComplete('spec')
+    await tick()
+    await heard(() => dayLines(TODAY), 1)
+    spy.drop = 1
+    st().reopenBlock('spec')
+    await heard(() => spy.dropped, 1)
+    await vi.waitFor(() =>
+      expect((st().settings.brainEventsOwed ?? []).map((o) => o.kind)).toEqual(['reopened'])
+    )
+    expect(dayLines(TODAY)).toEqual([`week/${TODAY}: 9:40 completed — Spec review (60m, deep)`])
+    /* the next time the brain hears: the gate shuts and opens again */
+    useMew.setState((s) => ({ settings: { ...s.settings, backupHold: 'offer' } }))
+    await tick()
+    useMew.setState((s) => ({ settings: { ...s.settings, backupHold: undefined } }))
+    await tick()
+    await heard(() => dayLines(TODAY), 2)
+    expect(dayLines(TODAY)).toEqual([
+      `week/${TODAY}: 9:40 completed — Spec review (60m, deep)`,
+      `week/${TODAY}: 9:40 reopened — Spec review (60m, deep)`,
+    ])
+    await vi.waitFor(() => expect(st().settings.brainEventsOwed ?? []).toEqual([]))
     /* sent once: the next time the brain comes back, it stays sent */
     useMew.setState((s) => ({ settings: { ...s.settings, backupHold: 'offer' } }))
     await tick()
