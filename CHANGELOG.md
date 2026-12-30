@@ -142,6 +142,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   names it and "undo that", so a rule you let go stays let go. An event that another device's page
   lists under this device's name stays that page's, and lines recalled from the brain reach the
   model as plain text, at most 120 characters each.
+- On desktop, a link in a reply or in the sources under it opens in your default browser. MEW
+  opens only http and https links this way. The desktop's content policy names one Google
+  address, the Calendar API, since sign-in runs in your browser, and the file holding your ChatGPT
+  sign-in is set to owner-only access each time MEW writes it.
 - Settings rows are set apart by spacing, and the chat column by tinted, rounded surfaces, in
   place of divider lines. A nudge's choices are tinted chips 24 px tall, the main one solid and
   the others a quieter tint, and every chip under a question is 24 px tall too. A chosen option
@@ -239,6 +243,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   them was held a step back by the age pin from the last advisory sweep, and that pin moves up to the
   version the fix asks for. These releases are less than a week old, which the security fix
   justifies; nothing else in either lockfile changed version.
+- Pull requests get their UI proofs back sooner. The proofs now run in three groups side by side,
+  all against one shared build, and the check that gates a merge keeps its name. The Lighthouse
+  job now keeps its reports, and its command-line tool is pinned to an exact release, with
+  everything it installs held to releases at least a week old. The desktop check on a release pull
+  request now refuses a Rust lockfile that does not already match what builds.
 
 ## [2026.12.0] — 2026-12-29
 
