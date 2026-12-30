@@ -261,6 +261,7 @@ import {
   type SplitArgs,
   type ScenarioTaskSpec,
   type ToolExecutor,
+  type ToolOffer,
   type WeekContext,
 } from '../adapters/model'
 import {
@@ -1503,6 +1504,29 @@ function choicesMsg(body: string, choices: ChatChoice[]): ChatMessage {
   return { id: uid(), role: 'mew', body, ts: nowFn(), choices: withPreviews(choices) }
 }
 
+/* SEC 3 (task 115): a change a turn that read the web offers instead of making */
+const OFFER_DO = 'offer-do-'
+const OFFER_KEEP = 'offer-keep-'
+function offerMsg(offer: ToolOffer): ChatMessage {
+  const n = uid()
+  return choicesMsg(
+    `I can ${offer.line}. This turn read the web, so the change waits for your tap.`,
+    [
+      {
+        id: `${OFFER_DO}${n}`,
+        label: 'do it',
+        reply: 'do it',
+        appliesTool: { name: offer.name, input: offer.input, line: offer.line },
+      },
+      {
+        id: `${OFFER_KEEP}${n}`,
+        label: 'keep things as they are',
+        reply: 'keep things as they are',
+      },
+    ]
+  )
+}
+
 /* The chip reply reader (domain/replyPreview.ts) is code first paint can do
    without, so it loads in its own chunk once the week is on screen (hydrate
    starts it). A chip posted before it lands carries an `unresolved` preview
@@ -1739,10 +1763,19 @@ function streamedReply() {
   let buffer = ''
   let reasoning: string | undefined // the model's pre-tool plan (#166)
   let sources: SourceRef[] | undefined // the pages the reply drew on (PLANNER 4)
-  const extras = () => ({ ...(reasoning ? { reasoning } : {}), ...(sources ? { sources } : {}) })
+  /* SEC 3: the pages this turn's search returned; it outlives closeRow, so every
+     row of the turn carries it, and the rows opened so far are patched */
+  let linkable: string[] | undefined
+  const rows: string[] = []
+  const extras = () => ({
+    ...(reasoning ? { reasoning } : {}),
+    ...(sources ? { sources } : {}),
+    ...(linkable ? { linkable } : {}),
+  })
   const flush = () => {
     if (msgId == null) {
       msgId = uid()
+      rows.push(msgId)
       const msg: ChatMessage = {
         id: msgId,
         role: 'mew',
@@ -1783,6 +1816,20 @@ function streamedReply() {
     attachSources(refs: SourceRef[]) {
       sources = refs
       if (msgId) flush()
+    },
+    /** SEC 3: the turn searched; a link in any of its rows opens only to these
+        pages. Pins them to the open row, to every row this reply already
+        closed, and to the rows it opens next. Returns the closed rows it
+        changed, for the caller to save again. */
+    attachLinkable(urls: string[]): ChatMessage[] {
+      linkable = urls
+      const closed = rows.filter((id) => id !== msgId)
+      if (closed.length)
+        useMew.setState((s) => ({
+          chat: s.chat.map((m) => (closed.includes(m.id) ? { ...m, linkable: urls } : m)),
+        }))
+      if (msgId) flush()
+      return useMew.getState().chat.filter((m) => closed.includes(m.id))
     },
     /** A tool card is about to land after reply text began (#282): detach the
         live row where it stands so post-tool deltas open a NEW mew row and the
@@ -5476,6 +5523,18 @@ export const useMew = create<MewState>((set, get) => {
       return out
     })
   }
+  /** SEC 3 (task 115): make a change a searched turn offered, on the owner's
+      tap: the same call through the same executor (its card, and the snapshot
+      "undo that" takes back), and a line that names what changed. A change
+      outside the week (a rule) answers in the executor's own words. */
+  async function runOffered(call: { name: string; input: unknown }) {
+    const { runTool } = await import('../adapters/model/tools')
+    const mark = weekMark()
+    const said = await runTool(call.name, call.input, makeExecutor())
+    const changed = changedSince(mark)
+    const undo = undoWouldAct() ? ' "undo that" takes it back.' : ''
+    post([mewMsg(changed.length ? `Done: ${joinHuman(changed)}.${undo}` : said)])
+  }
   /** what changed the week since `mark`, as the owner would name it (empty: nothing) */
   function changedSince(mark: WeekMark): string[] {
     const now = weekMark()
@@ -8773,6 +8832,8 @@ export const useMew = create<MewState>((set, get) => {
      its read-only dedup (#325). Everything else, the undo snapshot, the cards,
      the #165 forwarding law, lives here once. */
   executorFactory = ({ onAct, working, beforeCard: closeStreamRow, dedupReadOnly }) => {
+    /* SEC 3: whether this executor's turn has read a web result */
+    let searchedTurn = false
     /* every tool below (offerChoices excepted — its chips message IS the
        visible artifact) also leaves one activity card in the log (#282):
        closeStreamRow keeps the chronology, runToolWithCard owns the card's
@@ -9048,6 +9109,19 @@ export const useMew = create<MewState>((set, get) => {
         working('giving them room…')
         closeStreamRow()
         return runChange('giveRoom', { focusClass }, () => execGiveRoom(focusClass))
+      },
+      /* SEC 3 (task 115): once this turn has read a web result, runTool offers
+         each change instead of making it. The offer is on screen, so a fallback
+         replay would post it twice: the turn counts as acted. Nothing changes,
+         so no snapshot and no card; the tap makes the change with both. */
+      markSearched: () => {
+        searchedTurn = true
+      },
+      searched: () => searchedTurn,
+      offer: (offer) => {
+        onAct()
+        closeStreamRow()
+        post([offerMsg(offer)])
       },
     }
     return exec
@@ -9618,6 +9692,13 @@ export const useMew = create<MewState>((set, get) => {
                   live.attachSources(chunk.sources)
                   continue
                 }
+                /* SEC 3: the turn searched — every row of it links only to the
+                   pages its search returned */
+                if ('linkable' in chunk) {
+                  const patched = live.attachLinkable(chunk.linkable)
+                  if (patched.length) persistChat(patched)
+                  continue
+                }
                 /* a reasoning chunk is the pre-action plan, not reply text — pin
                    it to the message (it renders as a collapsible note) and keep
                    going. It arrives BEFORE the first tool/text, so the snapshot
@@ -9895,6 +9976,13 @@ export const useMew = create<MewState>((set, get) => {
       }))
       const updated = get().chat.find((m) => m.id === msgId)
       if (updated) persistChat([updated]) // delta putChat, same as resolveNudge
+      /* SEC 3 (task 115): a change a turn that read the web held back. The tap
+         makes exactly that call; keeping things as they are changes nothing */
+      if (choice.appliesTool) return runOffered(choice.appliesTool)
+      if (choice.id.startsWith(OFFER_KEEP)) {
+        post([mewMsg('Everything stays as it is.')])
+        return
+      }
       /* MEMORY S6: the answer to the once-only ask about your own gbrain */
       if (choice.id === BRAIN_RECORDS_YES || choice.id === BRAIN_RECORDS_HERE) {
         const yes = choice.id === BRAIN_RECORDS_YES

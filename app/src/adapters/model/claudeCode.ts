@@ -18,7 +18,7 @@ import {
   claudeStartNote,
   isClaudePlanModel,
 } from './claudeProbe'
-import { readClaudeStream } from './claudeStream'
+import { isSearchLine, readClaudeStream } from './claudeStream'
 import { evidenceCited, evidenceNote, RESEARCH_GUIDANCE } from './research'
 import { claudePlanSearchRefusal, recordClaudePlanSearchRefusal } from './searchRefusals'
 import {
@@ -50,6 +50,10 @@ let live: LiveSession | null = null
 let starting: Promise<{ session: LiveSession; fresh: boolean }> | null = null
 let listening = false
 const queues = new Map<string, QueueEvent[]>()
+/* SEC 3 (task 115): each running turn's executor, by child. A WebSearch call marks its
+   turn searched as its line arrives, ahead of the MEW tool calls that follow it, so the
+   bridge offers each change the turn would make after that */
+const turnExecs = new Map<string, ToolExecutor>()
 const waiters = new Map<string, ((event: QueueEvent) => void)[]>()
 
 function enqueue(id: string, event: QueueEvent) {
@@ -66,7 +70,10 @@ function enqueue(id: string, event: QueueEvent) {
 function listen(): void {
   if (listening) return
   listening = true
-  onClaudeLine(({ id, line }) => enqueue(id, { line }))
+  onClaudeLine(({ id, line }) => {
+    if (isSearchLine(line)) turnExecs.get(id)?.markSearched?.()
+    enqueue(id, { line })
+  })
   onClaudeExit((event) => {
     if (live?.caller.id === event.id) live = null
     enqueue(event.id, { exit: event })
@@ -179,6 +186,7 @@ export function createClaudeCodeAdapter(options: ClaudeAdapterOptions): ModelPor
       const { session, fresh } = await ensureSession(options)
       const id = session.caller.id
       const unregister = registerMcpExecutor(session.caller, exec)
+      turnExecs.set(id, exec)
       const stop = () => void stopSession(id)
       signal?.addEventListener('abort', stop, { once: true })
       try {
@@ -204,6 +212,7 @@ export function createClaudeCodeAdapter(options: ClaudeAdapterOptions): ModelPor
         throw error
       } finally {
         signal?.removeEventListener('abort', stop)
+        if (turnExecs.get(id) === exec) turnExecs.delete(id)
         unregister()
       }
     },

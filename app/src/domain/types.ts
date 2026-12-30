@@ -193,6 +193,10 @@ export interface ChatChoice {
       what follows it): live until it is picked or withdrawn, whatever is said
       in between */
   lasting?: boolean
+  /** SEC 3 (task 115): the change a turn that read the web offered instead of
+      making it: the tool call as the model sent it, and its line. The pick makes
+      exactly this call through the executor, with its receipt and undo. */
+  appliesTool?: { name: string; input: unknown; line: string }
 }
 
 /** A plan scenario as chat carries it (#293 · propose_scenarios): the engine's
@@ -251,6 +255,10 @@ export interface ChatMessage {
      read, or the papers behind a keyless evidence answer. Data only; the row
      under the reply is the VIEW lane's to style. */
   sources?: SourceRef[]
+  /* mew messages of a turn that searched the web (SEC 3): every page that search
+     returned. A link in the message opens only to one of these; any other shows
+     as plain text with its address. Absent on a turn that did not search. */
+  linkable?: string[]
   /* nudge messages */
   nudgeType?: NudgeId
   nudgeLabel?: string

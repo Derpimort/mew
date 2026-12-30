@@ -5,19 +5,35 @@
    primitives.css): tight spacing, mono code, list indents on the `mew ❯`
    gutter. Parsing is memoized per-body so streaming re-renders stay cheap. */
 
-import { useMemo } from 'react'
+import { createContext, useContext, useMemo } from 'react'
+import { linkOpens } from '../../domain/links'
 import { parseMarkdown, type MdBlock, type MdInline } from './markdownParser'
 
-export function Markdown({ source }: { source: string }) {
+/* SEC 3: the pages a searched turn returned; absent for every other text */
+const Linkable = createContext<readonly string[] | undefined>(undefined)
+
+export function Markdown({
+  source,
+  linkable,
+}: {
+  source: string
+  /** a reply from a turn that read the web: its links open only to these pages */
+  linkable?: readonly string[]
+}) {
   const blocks = useMemo(() => parseMarkdown(source), [source])
   return (
-    <div className="md">
-      {blocks.map((b, i) => (
-        <Block key={i} block={b} />
-      ))}
-    </div>
+    <Linkable.Provider value={linkable}>
+      <div className="md">
+        {blocks.map((b, i) => (
+          <Block key={i} block={b} />
+        ))}
+      </div>
+    </Linkable.Provider>
   )
 }
+
+const spanText = (spans: MdInline[]): string =>
+  spans.map((s) => ('children' in s ? spanText(s.children) : s.text)).join('')
 
 function Block({ block }: { block: MdBlock }) {
   switch (block.kind) {
@@ -90,10 +106,26 @@ function Inline({ span }: { span: MdInline }) {
     case 'code':
       return <code className="md-code">{span.text}</code>
     case 'link':
-      return (
-        <a className="md-link" href={span.href} target="_blank" rel="noopener noreferrer">
-          <Inlines spans={span.children} />
-        </a>
-      )
+      return <Link href={span.href} spans={span.children} />
   }
+}
+
+/** A link that opens, or, in a searched turn's reply, one to a page its search
+    did not return: plain text that shows where it points. */
+function Link({ href, spans }: { href: string; spans: MdInline[] }) {
+  const linkable = useContext(Linkable)
+  if (linkOpens(href, linkable))
+    return (
+      <a className="md-link" href={href} target="_blank" rel="noopener noreferrer">
+        <Inlines spans={spans} />
+      </a>
+    )
+  const label = spanText(spans).trim()
+  const shown = label === href || `${label}/` === href
+  return (
+    <span className="md-addr">
+      <Inlines spans={spans} />
+      {shown ? '' : ` (${href})`}
+    </span>
+  )
 }

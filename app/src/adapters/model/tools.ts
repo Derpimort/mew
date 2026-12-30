@@ -3,6 +3,7 @@
    through runTool — one schema, one executor path, identical behavior. */
 
 import type { ToolExecutor } from './types'
+import { gate } from './webGate'
 import { normalizeRrule, type Rrule } from '../../domain/recurrence'
 import { PREF_KINDS, type PlanMode, type PrefKind } from '../../domain/types'
 import { normalizeSpec, PLANNER_KINDS, specValueText } from '../../domain/planPrefs'
@@ -886,7 +887,11 @@ export function mewTools(planMode: PlanMode = 'auto'): NeutralTool[] {
 }
 
 export async function runTool(name: string, input: unknown, exec: ToolExecutor): Promise<string> {
-  const o = (input ?? {}) as Record<string, unknown>
+  /* SEC 3 (task 115): after a web result in this turn, a change is offered to the
+     owner (webGate.ts); a read runs as usual */
+  const gated = gate(name, input, exec)
+  if (gated && 'offered' in gated) return gated.offered
+  const o = ((gated ? gated.input : input) ?? {}) as Record<string, unknown>
   switch (name) {
     case 'plan_blocks': {
       const places = (Array.isArray(o.places) ? o.places : [])

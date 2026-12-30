@@ -21,6 +21,7 @@ export type {
   ModelPort,
   MoveArgs,
   ToolExecutor,
+  ToolOffer,
   WeekContext,
   OfferChoicesArgs,
   PlaceSpec,
