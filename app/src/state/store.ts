@@ -12144,14 +12144,14 @@ export const useMew = create<MewState>((set, get) => {
       /* the same remember path a typed rule takes (append + mirror to brain);
          the console re-renders from memory, so no chat confirmation is posted.
          PERF 25 (task 204): that path is in the executors' chunk; a save
-         before it is in waits for that one load and comes back through here,
-         and when it does not arrive, the console's reload line says what
-         brings it */
-      if (!exReady())
-        return tapOnceIn(async () => {
-          await get().saveStandingPref(pref)
-        }, true)
-      ex().execRemember(pref)
+         before it is in waits for that one load and comes back through `save`
+         (past the door, which has read this text once already), and when it
+         does not arrive, the console's reload line says what brings it */
+      const save = (): void | Promise<void> => {
+        if (!exReady()) return tapOnceIn(save, true)
+        ex().execRemember(pref)
+      }
+      return save()
     },
     forgetStandingPref(pref) {
       if (!prefHeld(pref)) return
