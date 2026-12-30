@@ -374,7 +374,9 @@ let importing = false
 /* task 141: an import committed that no hydrate has shown yet. Only then
    does landing it load the tables: a start has just loaded them, and a
    live session's minute retry would load the disk over the owner's edits
-   whose writes are still waiting */
+   whose writes are still waiting. It is set once the commit is known (the
+   import answered, or the put-back's mark says landed), so an import that
+   stopped short leaves it as it was */
 let importUnshown = false
 const LATEST_FILE = 'mew-backup.json'
 const fileOf = (where: string) => where.slice(where.lastIndexOf('/') + 1)
@@ -2750,8 +2752,8 @@ export const useMew = create<MewState>((set, get) => {
     puttingBack ??= (async () => {
       let landed = false
       try {
-        const snap = await snapshotFor(id, get().restoreSnapshot).catch((err: unknown): typeof UNREAD =>
-          keptUnread(err, { id, which: 'restore' })
+        const snap = await snapshotFor(id, get().restoreSnapshot).catch(
+          (err: unknown): typeof UNREAD => keptUnread(err, { id, which: 'restore' })
         )
         if (snap === UNREAD) return
         if (!snap) return dropPutBackChip(msgId)
@@ -2770,7 +2772,6 @@ export const useMew = create<MewState>((set, get) => {
         if (!copy) return
         if (kept) await records.planPutBack(id, snap.memory, snap.times!)
         try {
-          importUnshown = true
           await storage.importJson(snap.json, { putBack: id })
         } catch (err) {
           /* a cut can come after the import's commit: its mark tells */
@@ -2782,10 +2783,12 @@ export const useMew = create<MewState>((set, get) => {
             throw err
           }
           landed = true
+          importUnshown = true
           await landImport(keepOwed)
           throw err
         }
         landed = true
+        importUnshown = true
         await landImport(keepOwed, kept ? () => records.putBackImported() : undefined)
         await endPutBack(id, kept)
       } catch (err) {
@@ -2864,8 +2867,8 @@ export const useMew = create<MewState>((set, get) => {
   /** A tap on "bring it back": what a put-back set aside comes back as a
       restore of that copy, with its own line and its own way back. */
   async function bringBack(msgId: string, id: string) {
-    const snap = await snapshotFor(id, get().putBackSnapshot, 'put-back').catch((err: unknown): typeof UNREAD =>
-      keptUnread(err, { id, which: 'put-back' })
+    const snap = await snapshotFor(id, get().putBackSnapshot, 'put-back').catch(
+      (err: unknown): typeof UNREAD => keptUnread(err, { id, which: 'put-back' })
     )
     if (snap === UNREAD) return
     if (!snap) return dropPutBackChip(msgId)
@@ -2919,8 +2922,8 @@ export const useMew = create<MewState>((set, get) => {
     /* PERF 3: a restore replaces every table whole, a full write; the
        hydrate after it makes the restored rows the base persistBlocks
        compares with */
-    importUnshown = true
     const report = await storage.importJson(json, opts.restore ? { restore: true } : undefined)
+    importUnshown = true
     await landImport(keepOwed)
     return report
   }
@@ -3061,8 +3064,8 @@ export const useMew = create<MewState>((set, get) => {
     /* PERF 6: a snapshot that did not read keeps the chips as they are,
        whether the desktop side is out or (task 141) the copy is there and
        does not open: the next start reads it again */
-    const snap = await snapshotFor(id, get().restoreSnapshot).catch(
-      (err: unknown): typeof UNREAD => keptUnread(err)
+    const snap = await snapshotFor(id, get().restoreSnapshot).catch((err: unknown): typeof UNREAD =>
+      keptUnread(err)
     )
     if (snap === UNREAD) return
     for (const m of get().chat)

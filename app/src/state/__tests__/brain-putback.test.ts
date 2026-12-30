@@ -2094,7 +2094,7 @@ describe('task 141 — a way back that does not open stays, and the minute retry
       return `${id}@${startMin}`
     })
 
-  it("F1: a start keeps the chip of a way back that is there and does not open; its tap says so and keeps it; once it opens, the tap puts back", async () => {
+  it('F1: a start keeps the chip of a way back that is there and does not open; its tap says so and keeps it; once it opens, the tap puts back', async () => {
     const before = await restored()
     const offered = chip()!
     h.viaShell = true
@@ -2219,6 +2219,32 @@ describe('task 141 — a way back that does not open stays, and the minute retry
     const vet = useMew.getState().blocks.find((b) => b.id !== 'b1')!
     expect(onDisk().sort()).toEqual([`${vet.id}@${vet.startMin}`, 'b1@960'].sort())
     expect(fakeDb.blocks.has(placed.id)).toBe(false)
+  })
+
+  it('F2: a restore whose import stops short between the minute retries leaves them as they were: a move made while block writes fail stays on screen, with no table load', async () => {
+    await restored()
+    h.failAt = 'apply'
+    h.also = ['apply']
+    await putBack()
+    expect(mewSaid(WAITING)).toHaveLength(1)
+    /* a restore whose import stops short: the tables stay as they are */
+    h.failAt = 'import'
+    await expect(useMew.getState().importData(BACKUP)).rejects.toThrow('cut off at import')
+    /* the block writes fail: the review moves to 16:00 */
+    h.blockWritesFail = true
+    useMew.getState().dragMove('b1', '2026-06-10', 16 * 60, 60)
+    await run(5_000)
+    expect(onScreen()).toEqual(['b1@960'])
+    const loads = h.loads
+    /* a minute later the step is tried again and waits again; the next
+       minute it is done, and the move is on screen throughout */
+    await run(60_000)
+    expect(h.also).toEqual([])
+    expect(onScreen()).toEqual(['b1@960'])
+    await run(60_000)
+    expect(mewSaid(/^Put back:/)).toHaveLength(1)
+    expect(onScreen()).toEqual(['b1@960'])
+    expect(h.loads).toBe(loads)
   })
 
   it('F2: a start with a landed put-back reads the tables once, and finishes it', async () => {
