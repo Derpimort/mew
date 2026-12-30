@@ -11,6 +11,7 @@
 
 import 'fake-indexeddb/auto'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { MemoryEvent } from '../../src/domain/types'
 import { aiAdapterMock, desktopMock, notifyMock } from '../../src/state/__tests__/storeHarness'
 import {
   desktopFakes,
@@ -21,6 +22,7 @@ import {
   type Timing,
 } from '../../src/state/__tests__/brainRehearsal'
 import { MARKER, rehearsalBackup } from '../../src/state/__tests__/rehearsalFixture'
+import { seed } from '../../src/domain/__tests__/seed2026_9'
 import { renderReport, vetReport } from '../lib/rehearsalReport.mjs'
 
 const h = vi.hoisted(() => ({
@@ -60,9 +62,11 @@ beforeEach(async () => {
   })
 })
 
-const run = (fault = '', prefs = 0) =>
-  rehearse(
-    JSON.stringify(rehearsalBackup({ prefs })),
+const run = (fault = '', prefs = 0, more: MemoryEvent[] = []) => {
+  const backup = rehearsalBackup({ prefs })
+  backup.memory.push(...more)
+  return rehearse(
+    JSON.stringify(backup),
     world(),
     brain().port(() => true),
     {
@@ -71,6 +75,7 @@ const run = (fault = '', prefs = 0) =>
       losePage: (slug) => brain().drop(slug),
     }
   )
+}
 
 describe('the rehearsal engine, on the in-memory brain', () => {
   it('every check passes on a sound move, in the vocabulary, with no record text', async () => {
@@ -143,5 +148,28 @@ describe('the rehearsal engine, on the in-memory brain', () => {
     const failed = report.checks.filter((c) => c.verdict !== 'PASS')
     expect(failed.map((c) => ({ name: c.name, counts: c.counts }))).toEqual([])
     expect(report.verdict).toBe('PASS')
+  }, 120_000)
+
+  /* Task 185: the owner's copy run reads a profile 2026.9.0 made, which
+     holds the sample history that build's seed wrote (plain ids, so DS-1's
+     mark misses it). Every check passes with it held here: the backup's
+     rows come back marked, the brain holds none of them, and the move says
+     so in its own line. */
+  it("task 185: a backup holding 2026.9.0's sample history passes every check, that history kept here", async () => {
+    const sample = seed(new Date(2026, 8, 18, 14, 10)).memory
+    const report = await run('', 0, sample)
+    const failed = report.checks.filter((c) => c.verdict !== 'PASS')
+    expect(failed.map((c) => ({ name: c.name, counts: c.counts }))).toEqual([])
+    expect(report.verdict).toBe('PASS')
+    expect(report.load.verdict).toBe('PASS')
+    const [one, two, , , five, six] = report.checks
+    /* marked once, by the restore's own start pass or, when that had not
+       ended as the load was read, by the move's start */
+    expect(report.load.counts.sampleMarked + one.counts.sampleMarked).toBe(sample.length)
+    expect(one.counts.changed).toBe(0)
+    expect(two.counts.onDevice).toBe(sample.length)
+    expect(five.counts.backupRowsChanged).toBe(0)
+    expect(six.receipts).toEqual({ 'moved-in': 1, 'sample-kept': 1 })
+    expect(vetReport(report)).not.toBeNull()
   }, 120_000)
 })

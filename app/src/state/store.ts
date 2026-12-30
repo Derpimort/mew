@@ -363,9 +363,13 @@ const backupCare = firstUse(() => import('./backupCare'), 'answerOffer')
 /* task 185: the pass that knows 2026.9.0's sample history by its shape; a
    start loads it only when a row may be one (sampleOwed) */
 const sampleChunk = firstUse(() => import('../domain/sampleHistory'), 'sampleRows')
-/** task 185: the start's sample pass is under way; the brain waits for it
-    (brainSyncReady), so nothing goes from a row it is about to keep here */
-let samplePass = false
+/** task 185: the start's sample pass under way (its number, 0 when none);
+    the brain waits for it (brainSyncReady), so nothing goes from a row it is
+    about to keep here. Each start numbers its own: a pass a later start
+    replaced (a restore's hydrate meanwhile) ends without a word, and that
+    start's own pass lifts the hold. */
+let samplePass = 0
+let samplePasses = 0
 /** A row the sample pass may know: a rest row or a weekly summary stamped
     21:00 sharp on its day, as 2026.9.0's seed and its fold stamped them. */
 const sampleOwed = (memory: readonly MemoryEvent[], settings: Settings) =>
@@ -374,10 +378,8 @@ const sampleOwed = (memory: readonly MemoryEvent[], settings: Settings) =>
     (e) =>
       !onNoPage(e) && /^(rest_|weekly_s)/.test(e.kind) && e.ts === fromDayKey(e.dayKey).setHours(21)
   )
-/** the line at the move: the sample history stays here, one tap sends it */
+/** the tap on the move's line (its words and chip: domain/sampleHistory) */
 const SAMPLE_SEND = 'sample-send'
-const sampleLine = (n: number) =>
-  `${n} sample entr${n === 1 ? 'y' : 'ies'} an earlier MEW started you with stay${n === 1 ? 's' : ''} on this device, so your brain holds your own history.`
 
 /** The settings an owner moved off their defaults: a late seed fills only the
     rest, so a choice made on a start without the seed is kept. */
@@ -7106,23 +7108,29 @@ export const useMew = create<MewState>((set, get) => {
   /** Task 185: the start's pass over the sample history 2026.9.0's seed
       wrote (domain/sampleHistory, its own chunk): those rows stay on this
       device, marked, before the brain reads memory. A chunk that did not
-      arrive keeps the hold, so they wait here for the next start. A pass
-      marks the memory on screen when it ends, so a restore's pass meanwhile
-      finds the same rows. */
-  async function markSample(): Promise<void> {
+      arrive keeps the hold, so they wait here for the next start. `pass` is
+      the start's number: a pass a later start replaced (a restore landing
+      meanwhile) ends as it is, and the later start's own pass marks the
+      memory on screen then. */
+  async function markSample(pass: number): Promise<void> {
     const chunk = await sampleChunk.load()
-    if (!chunk) return log.warn('sample/pass', { note: 'brain records wait for the next start' })
     const audit = await Promise.resolve()
       .then(() => storage.getAuditLog())
       .catch(() => [])
-    const first = audit[audit.length - 1]?.timestamp // newest first
-    const ids = new Set(first == null ? [] : chunk.sampleRows(get().memory, first))
-    const mark = (e: MemoryEvent) => (ids.has(e.id) ? { ...e, sample: true as const } : e)
-    samplePass = false
-    set((st) => ({ memory: st.memory.map(mark) }))
+    if (pass !== samplePass) return
+    if (!chunk) return log.warn('sample/pass', { note: 'brain records wait for the next start' })
+    samplePass = 0
+    const rows = chunk.markedRows(get().memory, audit)
+    swapRows(rows) // the hold lifts with the marks on screen, in one change
     /* straight to the device: these rows mark no page, as they never had
        one (the outbox's save would mark their days from the rows before) */
-    if (ids.size) storage.putMemory(get().memory.filter((e) => ids.has(e.id))).catch(() => {})
+    if (rows.length) storage.putMemory(rows).catch(() => {})
+  }
+  /** task 185: rows the sample pass marked, or "send them too" let go, on
+      screen in place of the rows they were */
+  function swapRows(rows: MemoryEvent[]) {
+    const by = new Map(rows.map((e) => [e.id, e]))
+    set((st) => ({ memory: st.memory.map((e) => by.get(e.id) ?? e) }))
   }
   /** The life pass's line (round-299 R3): what it counts apart from work now
       and the titles that moved (task 145), with "put them back" (the blocks it
@@ -11099,6 +11107,7 @@ export const useMew = create<MewState>((set, get) => {
           .filter((m) => m.nudgeType === 'reload' && m.body === NOT_LOADED.seed && !m.resolved)
           .map((m) => ({ ...m, resolved: SEED_LANDED }))
         const ownChat = loaded.chat.map((m) => settled.find((o) => o.id === m.id) ?? m)
+        samplePass = 0 // task 185: the seed's rows carry DS-1's mark
         set({
           blocks: s.blocks,
           memory: s.memory,
@@ -11179,7 +11188,7 @@ export const useMew = create<MewState>((set, get) => {
         const cards = interruptStoredToolCards(loaded.chat)
         /* task 185: held before the store says it has loaded, so brain
            records wait for the pass from their first look */
-        samplePass = sampleOwed(loaded.memory, settings)
+        samplePass = sampleOwed(loaded.memory, settings) ? ++samplePasses : 0
         set({
           blocks: filled.blocks,
           captures: loaded.captures,
@@ -11197,7 +11206,7 @@ export const useMew = create<MewState>((set, get) => {
         /* task 103: the week as stored meets the rulebook (no undo reaches
            across a start) */
         relabelLifeNow()
-        if (samplePass) void markSample()
+        if (samplePass) void markSample(samplePass)
         if (cards.flipped.length) persistChat(cards.flipped)
         /* restore safety (M3): a saved row MEW cannot read was kept aside,
            and every other row loaded; said once, on the load that did it */
@@ -11950,16 +11959,16 @@ export const useMew = create<MewState>((set, get) => {
       if (choice.id === REMOVE_NAMED) return removeNamed(choice)
       /* task 185: the sample history goes to the brain too, as the owner's */
       if (choice.id === SAMPLE_SEND) {
-        const sent = new Map(
-          get()
-            .memory.filter((e) => e.sample)
-            .map(({ sample: _, ...e }): [string, MemoryEvent] => [e.id, e])
-        )
-        const settings = { ...get().settings, sampleSent: true as const }
-        set((st) => ({ memory: st.memory.map((e) => sent.get(e.id) ?? e), settings }))
-        persistMemory([...sent.values()])
-        persistSettings(settings)
-        post([mewMsg(`Done: the ${sent.size} sample entries go to your brain too.`)])
+        void sampleChunk.load().then((chunk) => {
+          if (!chunk) return
+          const rows = chunk.unmarked(get().memory)
+          const settings = { ...get().settings, sampleSent: true as const }
+          swapRows(rows)
+          set({ settings })
+          persistMemory(rows)
+          persistSettings(settings)
+          post([mewMsg(chunk.sentLine(rows.length))])
+        })
         return
       }
       /* task 103 R3: the life pass's way back */
@@ -13440,11 +13449,9 @@ export const useMew = create<MewState>((set, get) => {
     sayKeptSample() {
       const n = get().memory.filter((e) => e.sample).length
       if (n)
-        post([
-          choicesMsg(sampleLine(n), [
-            { id: SAMPLE_SEND, label: 'send them too', reply: 'send them too', lasting: true },
-          ]),
-        ])
+        void sampleChunk
+          .load()
+          .then((chunk) => chunk && post([choicesMsg(chunk.keptLine(n), [chunk.sendChoice])]))
     },
 
     /* ── weekly review (#346) ──────────────────────────────────────────

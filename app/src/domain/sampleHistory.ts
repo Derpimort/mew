@@ -13,12 +13,12 @@
    nothing: a restored profile's real rows older than the profile keep their
    own times, so they match no seed row.
 
-   This module loads on its own (the start's pass, state/store.ts), so main
-   carries none of it. */
+   This module loads on its own (the start's pass, the move's line and its
+   tap, state/store.ts), so main carries none of it. */
 
 import { addDaysKey, dayKey, fromDayKey, isoWeek, weekKeys } from './time'
 import { isSeedRow } from './seedRow'
-import type { MemoryEvent, Tag } from './types'
+import type { ChatChoice, MemoryEvent, Tag } from './types'
 
 interface DayPlan {
   tag: Tag
@@ -216,3 +216,32 @@ export function sampleRows(memory: readonly MemoryEvent[], firstAudit: number): 
   }
   return best
 }
+
+/** The start's pass: the sample rows in `memory`, marked to stay here.
+    `audit` is the audit log, newest first, so its last row is the
+    profile's first; a profile with none marks nothing. */
+export function markedRows(
+  memory: readonly MemoryEvent[],
+  audit: readonly { timestamp: number }[]
+): MemoryEvent[] {
+  const first = audit[audit.length - 1]?.timestamp
+  const ids = new Set(first == null ? [] : sampleRows(memory, first))
+  return memory.filter((e) => ids.has(e.id)).map((e) => ({ ...e, sample: true as const }))
+}
+
+/** "send them too": every marked row, its mark let go */
+export const unmarked = (memory: readonly MemoryEvent[]): MemoryEvent[] =>
+  memory.filter((e) => e.sample).map(({ sample: _sample, ...e }) => e)
+
+/** the move's line: the sample history stays here, one tap sends it */
+export const keptLine = (n: number) =>
+  `${n} sample entr${n === 1 ? 'y' : 'ies'} an earlier MEW started you with stay${n === 1 ? 's' : ''} on this device, so your brain holds your own history.`
+export const sendChoice: ChatChoice = {
+  id: 'sample-send', // the tap's id, store.ts SAMPLE_SEND
+  label: 'send them too',
+  reply: 'send them too',
+  /* a way to send them, live whatever is said after it, until it is picked */
+  lasting: true,
+}
+export const sentLine = (n: number) =>
+  `Done: the ${n} sample entr${n === 1 ? 'y goes' : 'ies go'} to your brain too.`
