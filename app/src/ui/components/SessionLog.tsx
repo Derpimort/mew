@@ -37,6 +37,8 @@ import { TOOL_ERROR_NOTE, TOOL_INTERRUPTED_NOTE } from '../../domain/toolCard'
 import { blocksForDay } from '../../domain/week'
 import { safeHref } from './markdownParser'
 import { streamAnnouncement } from './sessionAnnounce'
+import { cardCase } from './cardCase'
+import { focusAfterTap } from './focusAfterTap'
 import {
   PAGE,
   historyCount,
@@ -748,14 +750,12 @@ export const LogLine = memo(function LogLine({
       <div className="h">
         ▸ nudge/{msg.nudgeType} — {time}
       </div>
-      <Markdown source={msg.body.toLowerCase()} />
-      {showScience && msg.footnote && (
-        <div className="research"># {msg.footnote.toLowerCase()}</div>
-      )}
+      <Markdown source={cardCase(msg.body)} />
+      {showScience && msg.footnote && <div className="research"># {cardCase(msg.footnote)}</div>}
       {(msg.actions?.length ?? 0) > 0 && !msg.resolved && (
         <NudgeActions msg={msg} onAction={(id) => nudgeAction(msg.id, id)} />
       )}
-      {msg.resolved && <div className="ok">✓ {msg.resolved.toLowerCase()}</div>}
+      {msg.resolved && <div className="ok">✓ {cardCase(msg.resolved)}</div>}
     </div>
   )
 })
@@ -775,12 +775,15 @@ function NudgeActions({ msg, onAction }: { msg: ChatMessage; onAction: (id: stri
           type="button"
           className={'tui-btn' + (a.kind === 'primary' ? ' pri' : '')}
           {...optionPreviewHandlers(optionKey(msg.id, a.id), msg.resolved ? undefined : a.preview)}
-          onClick={() => {
+          onClick={(e) => {
+            const tapped = e.currentTarget
             clearOptionPreview(optionKey(msg.id, a.id))
             onAction(a.id)
+            /* the answered card drops its taps: focus goes to the input */
+            focusAfterTap(tapped)
           }}
         >
-          {a.label.toLowerCase()}
+          {cardCase(a.label)}
         </button>
       ))}
     </div>
