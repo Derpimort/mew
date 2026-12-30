@@ -267,4 +267,90 @@ export const s = simulateReadableStream`
       ])
     })
   })
+
+  /* Each slip below is made in the adapter's own file, beside its
+     `const model = await buildModel(spec)`, so the reader has to tell which
+     declaration a name at a call means, not only that the name is one a
+     buildModel const holds. Lines are found in the mutant's text, so the rows
+     follow the adapter as it changes. */
+  describe("the reader names each slip made in the adapter's own file", () => {
+    const REL = 'adapters/model/aiAdapter.ts'
+    const adapter = readFileSync(path.join(SRC, REL), 'utf8')
+    const mutant = (extra: string) => `${adapter.trimEnd()}\n${extra}\n`
+    /** the 1-based line of the first line holding `needle` (0 when none does) */
+    const lineOf = (text: string, needle: string) =>
+      text.split('\n').findIndex((line) => line.includes(needle)) + 1
+    const BUILT = 'const model = await buildModel(spec)'
+    const CALL = 'const result = streamText({'
+    const takesBuilt = (text: string, needle: string) =>
+      `${REL}:${lineOf(text, needle)} streamText: its model is model, where it takes one buildModel made`
+    const declaredAgain = (text: string, needle: string) =>
+      `${REL}:${lineOf(text, needle)} model is declared again here, where a const holds what buildModel made: give one of them another name`
+
+    it('the adapter as it ships holds, and has the shape these rows mutate', () => {
+      expect(bareModelIds(REL, adapter)).toEqual([])
+      expect(lineOf(adapter, BUILT)).toBeGreaterThan(0)
+      expect(lineOf(adapter, CALL)).toBeGreaterThan(lineOf(adapter, BUILT))
+    })
+
+    it('a second const named model, holding a string, fails, and so does each call it shadows', () => {
+      const text = mutant(`export function slip() {
+  const model = 'gpt-4o'
+  return streamText({ model, prompt: 'hi' })
+}`)
+      expect(bareModelIds(REL, text)).toEqual([
+        declaredAgain(text, "const model = 'gpt-4o'"),
+        takesBuilt(text, CALL),
+        takesBuilt(text, "return streamText({ model, prompt: 'hi' })"),
+      ])
+    })
+
+    it('a let named model, holding a string, fails', () => {
+      const text = mutant(`export function slip() {
+  let model = 'gpt-4o'
+  return streamText({ model, prompt: 'hi' })
+}`)
+      expect(bareModelIds(REL, text)).toEqual([
+        declaredAgain(text, "let model = 'gpt-4o'"),
+        takesBuilt(text, CALL),
+        takesBuilt(text, "return streamText({ model, prompt: 'hi' })"),
+      ])
+    })
+
+    it('a parameter named model fails', () => {
+      const text = mutant(`export function slip(model: string) {
+  return streamText({ model, prompt: 'hi' })
+}`)
+      expect(bareModelIds(REL, text)).toEqual([
+        declaredAgain(text, 'export function slip(model: string)'),
+        takesBuilt(text, CALL),
+        takesBuilt(text, "return streamText({ model, prompt: 'hi' })"),
+      ])
+    })
+
+    it('a destructured binding named model fails', () => {
+      const text = mutant(`export function slip(spec: { model: string }) {
+  const { model } = spec
+  return streamText({ model, prompt: 'hi' })
+}`)
+      expect(bareModelIds(REL, text)).toEqual([
+        declaredAgain(text, 'const { model } = spec'),
+        takesBuilt(text, CALL),
+        takesBuilt(text, "return streamText({ model, prompt: 'hi' })"),
+      ])
+    })
+
+    it("the adapter's own const made a let fails at its call", () => {
+      const text = adapter.replace(BUILT, 'let model = await buildModel(spec)')
+      expect(text).not.toBe(adapter)
+      expect(bareModelIds(REL, text)).toEqual([takesBuilt(text, CALL)])
+    })
+
+    it('a dynamic import of the SDK fails, as it escapes the import scan', () => {
+      const text = mutant(`export const slip = () => import('ai')`)
+      expect(bareModelIds(REL, text)).toEqual([
+        `${REL}:${lineOf(text, "export const slip = () => import('ai')")} imports the SDK through import(): import each value by name, so this guard reads it`,
+      ])
+    })
+  })
 })

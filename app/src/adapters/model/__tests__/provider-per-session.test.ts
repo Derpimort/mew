@@ -173,4 +173,38 @@ describe('a keyed session downloads its own provider and no other (PERF 4)', () 
     await turn(spec, () => anthropicReply('Then the review at 11:00.'))
     expect(requested).toEqual(['@ai-sdk/anthropic'])
   })
+
+  /* A provider's chunk that does not arrive (offline, or a chunk gone after
+     an update) fails the turn at its first step: no hang, no half a reply,
+     no request to the provider. The store's chain then hands the turn to the
+     next adapter, as it does when the adapter's own chunk fails. */
+  it("a provider package that fails to load fails the turn's first step, with nothing said or sent", async () => {
+    vi.doMock('@ai-sdk/anthropic', () => {
+      throw new Error('the provider chunk did not load')
+    })
+    const fetchSpy = vi.fn(async () => anthropicReply('Paperwork is at 9:00.'))
+    vi.stubGlobal('fetch', fetchSpy)
+    const { createAiAdapter } = await import('../aiAdapter')
+    const adapter = createAiAdapter({
+      provider: 'anthropic',
+      apiKey: 'sk-ant-test',
+      model: 'claude-sonnet-5',
+      webResearch: true,
+    })
+    const turnOf = adapter.converse([{ role: 'user', text: 'what is on today?' }], ctx, exec)
+    const steps = turnOf[Symbol.asyncIterator]()
+    /* a reply would resolve the first step, and a hang would time the row out */
+    const failure = await steps.next().then(
+      (step) => ({ step }),
+      (error: unknown) => ({ error })
+    )
+    expect(failure).toHaveProperty('error')
+    const error = (failure as { error: unknown }).error
+    expect(error).toBeInstanceOf(Error)
+    /* vitest may wrap a mock factory's throw; the provider's own error is its cause then */
+    const said = `${(error as Error).message} ${String((error as Error).cause ?? '')}`
+    expect(said).toContain('the provider chunk did not load')
+    expect(fetchSpy).not.toHaveBeenCalled()
+    expect(requested).toEqual([])
+  })
 })
