@@ -25,6 +25,10 @@ const motionEagerShell =
 export const motionOnDemand = (id: string) =>
   motionOnDemandPath.test(id) && !motionEagerShell.test(id)
 
+/** The app's own source files (src/), which the `app` group may hold. */
+const appSrc = path.resolve(__dirname, 'src') + path.sep
+const appSource = (id: string) => id.startsWith(appSrc)
+
 const vendorPackages = pkg(
   'react',
   'react-dom',
@@ -105,6 +109,18 @@ export default defineConfig({
     // and removes them from lower ones, so the catch-all `vendor` never swallows
     // the AI SDK. The chunk NAMES (vendor/ai) are load-bearing — check-bundle-size.mjs
     // categorizes each chunk by name against its budget (see CONTRIBUTING.md).
+    //
+    //   app    → (PERF 17, task 140) the app's own code that the entry reaches by
+    //            static imports, in ONE chunk. Without it, each new lazy chunk
+    //            that shares eager code with the entry made rolldown split that
+    //            code into many small eager chunks (main went from 9 to 19 when
+    //            the Week's columns went lazy, #312), and every seam cost
+    //            import/export bytes: about 4.6 KB there. `$initial` is
+    //            rolldown's own mark for a module on an entry's static chain,
+    //            so a module reached only through import() is never captured
+    //            and stays in its lazy chunk. The entry module itself keeps the
+    //            entry chunk. check-bundle-size.mjs counts `app` in main, as
+    //            it counts every chunk the entry statically imports.
     rolldownOptions: {
       output: {
         codeSplitting: {
@@ -117,6 +133,7 @@ export default defineConfig({
               test: (id) => vendorPackages.test(id) && !motionOnDemand(id),
               priority: 10,
             },
+            { name: 'app', test: appSource, tags: ['$initial'], priority: 5 },
           ],
         },
       },
