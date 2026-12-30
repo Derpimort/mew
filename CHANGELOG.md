@@ -194,6 +194,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- Dates hold at the day's edges. A copy downloaded from Settings carries your own day in its name.
+  An overnight event from your calendar holds the next morning until it ends, the way a range you
+  type past midnight does. An hour asked for at 23:30 reads 23:30–0:30 in both of MEW's lines. On a
+  Sunday night before the clocks change, "the coming week" is the one that starts the next morning.
+  A clock set back a day leaves MEW's day as it is, and the dial's date line reads in one language.
 - Disconnecting a Google calendar removes each event MEW put there in one request: a sync that runs
   at the same moment leaves that calendar to the disconnect, which cleans it up and then forgets it.
 - When MEW moves a block to make room for a new one, the block lands where its own rules hold:

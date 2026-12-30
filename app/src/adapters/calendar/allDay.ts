@@ -4,8 +4,9 @@
    endDayKey for a multi-day span) with a zero clock span. Exactly two shapes
    qualify — a date-only event, and a timed span from local midnight to a
    LATER day's local midnight (the corporate/imported OOO shape the old
-   first-day clamp minted into 0:00–23:59). Any other timed multi-day span
-   keeps the clamp. */
+   first-day clamp minted into 0:00–23:59). A timed span that runs into the
+   next day holds that morning too (timedDays); a longer one keeps the
+   first-day clamp. */
 
 import { addDaysKey } from '../../domain/time'
 
@@ -38,4 +39,28 @@ export function midnightSpan(
 ): { firstKey: string; lastKey: string } | null {
   if (start.min !== 0 || end.min !== 0 || end.dayKey <= start.dayKey) return null
   return { firstKey: start.dayKey, lastKey: addDaysKey(end.dayKey, -1) }
+}
+
+/** The id a timed span's next-morning piece takes: its event's own, marked,
+    so each pull finds the same piece again and the two never fold together. */
+export const MORNING_PIECE = '~morning'
+
+/** The days a timed span holds, as wire pieces (task 82). Its own day from its
+    start; a span that runs into the next day holds its evening to 24:00 and
+    that morning from 0:00 until it ends, the way a typed range past midnight
+    lands (an overnight flight leaves the next morning busy). One that ends at
+    the next midnight holds its own day alone. A longer span keeps its first
+    day alone, to 23:59, as before. */
+export function timedDays(
+  start: LocalPoint,
+  end: LocalPoint
+): { dayKey: string; startMin: number; endMin: number; morning?: true }[] {
+  if (end.dayKey === start.dayKey)
+    return [{ dayKey: start.dayKey, startMin: start.min, endMin: end.min }]
+  if (end.dayKey !== addDaysKey(start.dayKey, 1))
+    return [{ dayKey: start.dayKey, startMin: start.min, endMin: 23 * 60 + 59 }]
+  const evening = { dayKey: start.dayKey, startMin: start.min, endMin: 24 * 60 }
+  return end.min === 0
+    ? [evening]
+    : [evening, { dayKey: end.dayKey, startMin: 0, endMin: end.min, morning: true }]
 }

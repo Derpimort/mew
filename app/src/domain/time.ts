@@ -1,5 +1,9 @@
 /* Local-time helpers. The week is Mon–Sun (PRD §2). All day math uses local
-   YYYY-MM-DD keys and minutes-of-day so DST shifts can't corrupt the plan. */
+   YYYY-MM-DD keys and minutes-of-day so DST shifts can't corrupt the plan.
+   The same holds for a countdown, by design: time left is wall-clock minutes,
+   so across the DST hour it reads the nominal span. A 01:00–03:00 block at
+   01:30 shows 1h 30m left on a spring-forward night (30 min real) and on a
+   fall-back night both times 01:30 comes (pinned in date-edges.test.ts). */
 
 export function dayKey(d: Date): string {
   const y = d.getFullYear()
@@ -50,6 +54,14 @@ export function weekKeys(d: Date, offsetWeeks = 0): string[] {
     survives month and year boundaries without a week-number ambiguity. */
 export function weekKey(d: Date): string {
   return dayKey(mondayOf(d))
+}
+
+/** "The coming week": the week of the next Monday, by calendar days. Seven
+    days of hours (now + 168 h) is a day late or an hour short across a DST
+    change: late on a spring-forward Sunday night, this same week on a
+    fall-back Monday's first hour. */
+export function comingWeekKey(d: Date): string {
+  return weekKeys(d, 1)[0]
 }
 
 export function isoWeek(d: Date): number {

@@ -35,6 +35,7 @@ import {
 import { parseCommand } from '../domain/parse'
 import {
   addDaysKey,
+  comingWeekKey,
   dayKey,
   dayInWords,
   dayWord,
@@ -5851,7 +5852,7 @@ export const useMew = create<MewState>((set, get) => {
     const s = get()
     if (!s.hydrated) return
     const now = new Date(s.nowMs)
-    const target = weekKey(new Date(s.nowMs + 7 * 24 * 60 * 60 * 1000)) // the coming week
+    const target = comingWeekKey(now) // the coming week, by calendar days
     if (s.engine.lastFired['scaffold-week']?.key === target) return // one offer per coming week
     /* an owner-planned week is already shaped — leave it, and DON'T burn: if they
        clear it later, the empty week can still be offered. Recurrences and synced
@@ -11131,7 +11132,10 @@ export const useMew = create<MewState>((set, get) => {
       const todayKey = dayKey(new Date(nowMs))
       set({ nowMs })
 
-      if (todayKey !== prevDay) {
+      /* the day rolls over forwards only: a clock set back (or a flight west
+         across midnight) leaves the day MEW has reached as it is, so no rest is
+         logged for a day still ahead and no fold runs early (task 82) */
+      if (todayKey > prevDay) {
         /* day rollover: log whether yesterday's rest was honored */
         const s = get()
         const yRest = week.blocksForDay(s.blocks, prevDay).find((b) => b.tag === 'rest')
@@ -11972,7 +11976,7 @@ export const useMew = create<MewState>((set, get) => {
       const todayKey = dayKey(now)
       /* default target = the coming week: "rough out NEXT week the way your weeks
          usually go." A caller may name any week. */
-      const target = targetWeekKey ?? weekKey(new Date(s.nowMs + 7 * 24 * 60 * 60 * 1000))
+      const target = targetWeekKey ?? comingWeekKey(now)
       /* the whole draft is one pure, keyless call — confirmed rules + their
          recurrences + learned bands, laid around what already sits in the week
          (external events included). Nothing here mutates the week. */
