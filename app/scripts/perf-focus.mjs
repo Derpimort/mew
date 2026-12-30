@@ -471,6 +471,54 @@ result.resize = {
     1000
   ).toFixed(1),
 }
+/* VIEW 5 (task 70): a hover on a chat chip draws the day its pick would make
+   (the dial's ghost layer, the list's ghost rows, the panel's line). Eight
+   enters and leaves on the morning proposal's "use this day" at 4x: the
+   elements restyled and the style time from the trace, layouts, long tasks,
+   and no commit of the dial and no write into its own svg. Beside the row and
+   arc sweep above. */
+const proposalChip = page.locator('.chip-choices button', { hasText: 'use this day' }).last()
+await proposalChip.scrollIntoViewIfNeeded()
+const chipBox = await proposalChip.boundingBox()
+await page.mouse.move(2, 2)
+await page.waitForTimeout(400)
+await page.evaluate(() => {
+  const metrics = window.__mewFocusPerf
+  metrics.longTasks = []
+  metrics.dialCommits = 0
+  metrics.svgMutations = 0
+})
+const chipBefore = await cdp.send('Performance.getMetrics')
+await browser.startTracing(page, { categories: ['devtools.timeline'] })
+for (let index = 0; index < 8; index++) {
+  await page.mouse.move(chipBox.x + chipBox.width / 2, chipBox.y + chipBox.height / 2)
+  await page.waitForSelector('[data-ghost]')
+  await page.mouse.move(2, 2)
+  await page.waitForFunction(() => !document.querySelector('[data-ghost]'))
+}
+const chipTrace = JSON.parse((await browser.stopTracing()).toString())
+const chipAfter = await cdp.send('Performance.getMetrics')
+const chipMeasured = await page.evaluate(() => window.__mewFocusPerf)
+const styleEvents = chipTrace.traceEvents.filter(
+  (event) => event.name === 'UpdateLayoutTree' && event.ph === 'X'
+)
+result.chipHover = {
+  hovers: 8,
+  elementsRestyled: styleEvents.reduce(
+    (sum, event) => sum + (event.args?.elementCount ?? event.args?.data?.elementCount ?? 0),
+    0
+  ),
+  styleMs: (styleEvents.reduce((sum, event) => sum + (event.dur ?? 0), 0) / 1000).toFixed(1),
+  layouts: metric(chipAfter, 'LayoutCount') - metric(chipBefore, 'LayoutCount'),
+  scriptMs: (
+    (metric(chipAfter, 'ScriptDuration') - metric(chipBefore, 'ScriptDuration')) *
+    1000
+  ).toFixed(1),
+  tasksOver50Ms: chipMeasured.longTasks.length,
+  longestTaskMs: Math.max(0, ...chipMeasured.longTasks).toFixed(1),
+  dialCommits: chipMeasured.dialCommits,
+  mainSvgMutations: chipMeasured.svgMutations,
+}
 console.log(JSON.stringify(result, null, 2))
 await csp.assertNone('the hover sweep')
 if (controlDialCommits === 0) throw new Error('dial-commit positive control did not register')
@@ -504,6 +552,14 @@ for (const sweep of [gapAtPace, gapAt4x]) {
 if (Number(gapAtPace.longestFrameMsInShortCrossings) > FRAME_LIMIT_MS)
   throw new Error(
     `1x: a frame inside a gap crossed within the let-go took ${gapAtPace.longestFrameMsInShortCrossings} ms, over two frames' time`
+  )
+if (result.chipHover.tasksOver50Ms !== 0)
+  throw new Error(`${result.chipHover.tasksOver50Ms} tasks of 50 ms or more on a chip hover`)
+if (result.chipHover.dialCommits !== 0)
+  throw new Error(`a chip hover committed FocusOrbit ${result.chipHover.dialCommits} times`)
+if (result.chipHover.mainSvgMutations !== 0)
+  throw new Error(
+    `a chip hover wrote into the dial's own svg ${result.chipHover.mainSvgMutations} times`
   )
 if (errors.length) throw new Error(errors.join('\n'))
 await browser.close()

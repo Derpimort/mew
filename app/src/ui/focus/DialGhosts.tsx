@@ -38,40 +38,38 @@ export function DialGhosts({
 export function DialGhostLayer({ ghosts }: { ghosts: DialGhost[] }) {
   if (!ghosts.length) return null
   return (
-    <svg
-      className="focus-dial-ghosts"
-      width="100%"
-      height="100%"
-      viewBox={`-${OG.ox} 0 ${OG.w} ${OG.h}`}
-      aria-hidden="true"
-    >
-      {ghosts.map((ghost) => (
-        <path
-          key={ghost.key}
-          className={`focus-ghost-arc ${ghost.kind} ${ghost.shape} ${ghost.tag === 'work' ? 'work' : 'life'}`}
-          data-ghost={ghost.kind}
-          data-ghost-shape={ghost.shape}
-          d={rArc(OG.cx, OG.cy, ghost.r, ghost.d0, ghost.d1)}
-        />
-      ))}
-      {ghosts
-        .filter((ghost) => ghost.label)
-        .map((ghost) => {
-          const [x, y] = labelAt(ghost)
-          return (
-            <text
-              key={`label:${ghost.key}`}
-              className="focus-ghost-label"
-              data-ghost-label={ghost.label}
-              x={x}
-              y={y}
-              textAnchor={x < OG.cx ? 'end' : 'start'}
-              dominantBaseline="central"
-            >
-              {`${ghost.title}: ${ghost.label}`}
-            </text>
-          )
-        })}
-    </svg>
+    /* a wrapper, so `.nx-stage > svg` stays the dial's own svg for the
+       scripts and the styles that read the dial */
+    <div className="focus-dial-ghosts" aria-hidden="true">
+      <svg width="100%" height="100%" viewBox={`-${OG.ox} 0 ${OG.w} ${OG.h}`}>
+        {ghosts.map((ghost) => (
+          <path
+            key={ghost.key}
+            className={`focus-ghost-arc ${ghost.kind} ${ghost.shape} ${ghost.tag === 'work' ? 'work' : 'life'}`}
+            data-ghost={ghost.kind}
+            data-ghost-shape={ghost.shape}
+            d={rArc(OG.cx, OG.cy, ghost.r, ghost.d0, ghost.d1)}
+          />
+        ))}
+        {ghosts
+          .filter((ghost) => ghost.label)
+          .map((ghost) => {
+            const [x, y] = labelAt(ghost)
+            return (
+              <text
+                key={`label:${ghost.key}`}
+                className="focus-ghost-label"
+                data-ghost-label={ghost.label}
+                x={x}
+                y={y}
+                textAnchor={x < OG.cx ? 'end' : 'start'}
+                dominantBaseline="central"
+              >
+                {`${ghost.title}: ${ghost.label}`}
+              </text>
+            )
+          })}
+      </svg>
+    </div>
   )
 }

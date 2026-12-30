@@ -24,6 +24,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Added
 
+- Point at an option and see the day it would make. Hover or focus a chip in the chat, a nudge's
+  action or a plan card, and the Focus view draws what it adds and moves on the dial and in the
+  day list, the Week grid shows it on its day, and a line under the panel says it in words
+  ("tomorrow: Lunch 12:00–13:00" for a change on another day). The picture goes as the pointer or
+  focus leaves, and a tap lands the blocks right where they were drawn.
 - Tell MEW what matters most and it keeps the order: "priorities: fitness, paperwork, work",
   "put paperwork first", "what are my priorities?" and "forget paperwork" all work without a model
   key, and one undo brings back the last change. Weekly budgets ("at least 21h of personal time a

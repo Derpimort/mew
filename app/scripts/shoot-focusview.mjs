@@ -4,7 +4,7 @@ import path from 'node:path'
 import { findChromium } from './lib/chromium.mjs'
 import { clockUrl, SHOOT_DATE } from './lib/shootClock.mjs'
 import { watchCsp } from './lib/cspWatch.mjs'
-import { useTheDay } from './lib/dayProposal.mjs'
+import { PROPOSAL_CHIPS, useTheDay } from './lib/dayProposal.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5199'
 const outDir = path.resolve('shots/latest')
@@ -1312,6 +1312,250 @@ await legacy.waitForFunction(
 )
 await legacyCsp.assertNone('the insertRule fallback')
 await legacy.close()
+
+/* VIEW 5 (task 70): hover or focus an option and see the day it would make.
+   The morning proposal's "use this day" chip carries the day's meals and
+   breather as its preview, and its tap applies exactly that preview: the
+   ghosts drawn on hover are checked against the blocks the tap lands. A
+   scenario with a place tomorrow checks the other-day naming. Text a ghost
+   carries is read for contrast from pixels, in carbon and white. */
+const ghostPage = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+const ghostCsp = await watchCsp(ghostPage, base)
+const decoder = await browser.newPage()
+/* the strongest contrast in a clip against its most common colour: the
+   text's core pixels against the surface it sits on (WCAG 2 ratio) */
+const contrastIn = async (clip) => {
+  const png = await ghostPage.screenshot({ clip })
+  return decoder.evaluate(async (b64) => {
+    const image = new Image()
+    image.src = `data:image/png;base64,${b64}`
+    await image.decode()
+    const canvas = document.createElement('canvas')
+    canvas.width = image.width
+    canvas.height = image.height
+    const context = canvas.getContext('2d')
+    context.drawImage(image, 0, 0)
+    const data = context.getImageData(0, 0, canvas.width, canvas.height).data
+    const channel = (value) => {
+      const v = value / 255
+      return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4
+    }
+    const luminance = (rgb) =>
+      0.2126 * channel(rgb >> 16) + 0.7152 * channel((rgb >> 8) & 255) + 0.0722 * channel(rgb & 255)
+    const counts = new Map()
+    for (let i = 0; i < data.length; i += 4) {
+      const rgb = (data[i] << 16) | (data[i + 1] << 8) | data[i + 2]
+      counts.set(rgb, (counts.get(rgb) ?? 0) + 1)
+    }
+    const surface = luminance([...counts].sort((a, b) => b[1] - a[1])[0][0])
+    let best = 1
+    for (const rgb of counts.keys()) {
+      const l = luminance(rgb)
+      best = Math.max(best, (Math.max(l, surface) + 0.05) / (Math.min(l, surface) + 0.05))
+    }
+    return Math.round(best * 100) / 100
+  }, png.toString('base64'))
+}
+/* the text boxes a ghost carries, inset past any outline */
+const textBoxes = (selector) =>
+  ghostPage.$$eval(selector, (elements) =>
+    elements
+      .map((element) => element.getBoundingClientRect())
+      .filter(
+        (rect) => rect.width > 6 && rect.height > 6 && rect.top >= 0 && rect.bottom <= innerHeight
+      )
+      .map((rect) => ({
+        x: rect.x + 2,
+        y: rect.y + 2,
+        width: rect.width - 4,
+        height: rect.height - 4,
+      }))
+  )
+const checkGhostText = async (selector, where) => {
+  const boxes = await textBoxes(selector)
+  assert(boxes.length > 0, `${where}: a ghost carries text (${selector})`)
+  const ratios = []
+  for (const box of boxes) ratios.push(await contrastIn(box))
+  const least = Math.min(...ratios)
+  assert(least >= 4.5, `${where}: ghost text contrast ${least}:1 is under 4.5:1 (${selector})`)
+  return least
+}
+
+await ghostPage.goto(clockUrl(base, '9:40'))
+await ghostPage.waitForSelector('.nx-stage')
+await ghostPage.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+await ghostPage.waitForSelector('.ob-scrim', { state: 'detached', timeout: 5000 }).catch(() => {})
+const useDay = ghostPage.locator(`${PROPOSAL_CHIPS} button`, { hasText: 'use this day' }).last()
+await useDay.waitFor({ timeout: 5000 })
+const noGhosts = () =>
+  ghostPage.waitForFunction(() => !document.querySelector('[data-ghost]'), null, { timeout: 3000 })
+const away = async () => {
+  await ghostPage.mouse.move(2, 2)
+  await noGhosts()
+}
+const hoverDay = async (selector) => {
+  await useDay.hover()
+  await ghostPage.waitForSelector(selector, { timeout: 3000 })
+}
+const listAdds = () =>
+  ghostPage.$$eval('.focus-row.ghost-add', (rows) =>
+    rows.map((row) => ({
+      title: row.querySelector('.focus-row-title').textContent,
+      range: row.querySelector('.focus-row-chip').textContent,
+    }))
+  )
+const lineAdds = '.focus-preview-item[data-ghost="add"]:not([data-ghost-day])'
+const ghostCount = (selector) => ghostPage.locator(selector).count()
+
+/* dial mode (1440x900 auto): the dial, the list and the panel's line */
+await ghostPage.waitForSelector('.focus-view[data-mode="dial"]')
+await hoverDay('.focus-dial-ghosts path[data-ghost="add"]')
+const adds = await ghostCount('.focus-dial-ghosts path[data-ghost="add"]')
+const drawnRows = await listAdds()
+assert(adds > 0, 'the proposal chip draws its adds on the dial')
+assert(drawnRows.length === adds, `the list shows ${drawnRows.length} ghost rows for ${adds} adds`)
+assert((await ghostCount(lineAdds)) === adds, 'the panel line names each add')
+assert(
+  (await ghostPage.locator('.nx-stage > svg [data-ghost]').count()) === 0,
+  "the ghosts ride their own svg: the dial's own takes none"
+)
+await away()
+/* keyboard focus shows the same picture, and blur clears it */
+await useDay.focus()
+await ghostPage.waitForSelector('.focus-dial-ghosts path[data-ghost="add"]', { timeout: 3000 })
+assert(
+  (await ghostCount('.focus-dial-ghosts path[data-ghost="add"]')) === adds,
+  'focus on the chip draws the same adds'
+)
+await useDay.evaluate((chip) => chip.blur())
+await noGhosts()
+
+/* carbon and white, with the text a ghost carries read from pixels */
+const contrast = {}
+for (const theme of ['carbon', 'white']) {
+  await ghostPage.evaluate((t) => window.__mewConfigure?.({ themeMode: t }), theme)
+  await hoverDay('.focus-dial-ghosts path[data-ghost="add"]')
+  await ghostPage.waitForTimeout(400)
+  await ghostPage.screenshot({ path: path.join(outDir, `focusview-ghosts-${theme}.png`) })
+  contrast[`${theme} line`] = await checkGhostText(lineAdds, `${theme} panel line`)
+  await ghostPage.locator('.focus-row.ghost-add').first().scrollIntoViewIfNeeded()
+  contrast[`${theme} rows`] = await checkGhostText(
+    '.focus-row.ghost-add .focus-row-title',
+    `${theme} ghost rows`
+  )
+  await away()
+}
+await ghostPage.evaluate(() => window.__mewConfigure?.({ themeMode: 'carbon' }))
+
+/* list and panel modes */
+await ghostPage.getByRole('button', { name: 'list', exact: true }).click()
+await ghostPage.waitForSelector('.focus-view[data-mode="list"]')
+await hoverDay('.focus-row.ghost-add')
+assert((await listAdds()).length === adds, 'list mode shows each add as a ghost row')
+assert((await ghostCount(lineAdds)) === adds, 'list mode: the panel line names each add')
+await away()
+await ghostPage.getByRole('button', { name: 'panel', exact: true }).click()
+await ghostPage.waitForSelector('.focus-view[data-mode="panel"]')
+await hoverDay(lineAdds)
+assert((await ghostCount(lineAdds)) === adds, 'panel mode: the line names each add')
+await ghostPage.screenshot({ path: path.join(outDir, 'focusview-ghosts-panel.png') })
+await away()
+await ghostPage.getByRole('button', { name: 'auto', exact: true }).click()
+await ghostPage.waitForSelector('.focus-view[data-mode="dial"]')
+
+/* the Week grid: the adds on today's column */
+const todayColumn = `.wk-grid [data-daykey="${SHOOT_DATE}"]`
+await ghostPage.getByRole('button', { name: 'Week', exact: true }).click()
+await ghostPage.waitForSelector(todayColumn)
+for (const theme of ['carbon', 'white']) {
+  await ghostPage.evaluate((t) => window.__mewConfigure?.({ themeMode: t }), theme)
+  await hoverDay(`${todayColumn} .wk-preview-ghost[data-ghost="add"]`)
+  assert(
+    (await ghostCount(`${todayColumn} .wk-preview-ghost[data-ghost="add"]`)) === adds,
+    `${theme}: the Week grid draws each add on today's column`
+  )
+  await ghostPage.waitForTimeout(400)
+  await ghostPage.screenshot({ path: path.join(outDir, `weekview-ghosts-${theme}.png`) })
+  contrast[`${theme} week`] = await checkGhostText(
+    '.wk-preview-ghost[data-ghost="add"] .wk-preview-title',
+    `${theme} Week ghosts`
+  )
+  await away()
+}
+await ghostPage.evaluate(() => window.__mewConfigure?.({ themeMode: 'carbon' }))
+await ghostPage.getByRole('button', { name: 'Focus', exact: true }).click()
+await ghostPage.waitForSelector('.focus-view[data-mode="dial"]')
+
+/* the tap lands the blocks exactly where the ghosts were drawn */
+await useDay.click()
+await ghostPage.waitForFunction(
+  () => [...document.querySelectorAll('.log')].some((e) => /is set: /.test(e.textContent ?? '')),
+  null,
+  { timeout: 5000 }
+)
+await noGhosts()
+const liveRows = await ghostPage.$$eval('.focus-row:not(.ghost)', (rows) =>
+  rows.map((row) => ({
+    title: row.querySelector('.focus-row-title').textContent,
+    range: row.querySelector('.focus-row-chip').textContent,
+  }))
+)
+for (const ghost of drawnRows)
+  assert(
+    liveRows.some((row) => row.title === ghost.title && row.range === ghost.range),
+    `the tap lands ${ghost.title} at ${ghost.range}, where its ghost was drawn`
+  )
+
+/* an option with a place tomorrow: named on the line, drawn on tomorrow's
+   Week column, and nothing on today's dial */
+await ghostPage.evaluate(() =>
+  window.__mewSayScenarios?.([
+    {
+      name: 'lunch tomorrow',
+      line: 'a lunch out tomorrow at noon',
+      places: [
+        { title: 'Lunch out', tag: 'private', dayOffset: 1, startMin: 720, durationMin: 60 },
+      ],
+    },
+  ])
+)
+const card = ghostPage.locator('.scn-card', { hasText: 'lunch tomorrow' }).last()
+await card.hover()
+await ghostPage.waitForSelector('.focus-preview-item[data-ghost-day]', { timeout: 3000 })
+assert(
+  (await ghostPage.locator('.focus-preview-item[data-ghost-day]').textContent()) ===
+    'tomorrow: Lunch out 12:00–13:00',
+  'a ghost on another day is named on the line'
+)
+assert(
+  (await ghostCount('.focus-dial-ghosts [data-ghost="add"]')) === 0,
+  "a ghost on another day draws nothing on today's dial"
+)
+await ghostPage.mouse.move(2, 2)
+await ghostPage.getByRole('button', { name: 'Week', exact: true }).click()
+await card.hover()
+const tomorrowKey = await ghostPage.$eval(
+  `${todayColumn} + [data-daykey]`,
+  (column) => column.dataset.daykey
+)
+await ghostPage.waitForSelector(
+  `[data-daykey="${tomorrowKey}"] .wk-preview-ghost[data-ghost="add"]`
+)
+assert(
+  (await ghostCount('.wk-preview-ghost[data-ghost="add"]')) === 1,
+  "the Week grid draws tomorrow's ghost on tomorrow's column alone"
+)
+await away()
+await ghostCsp.assertNone('the ghost previews')
+await decoder.close()
+await ghostPage.close()
+console.log(
+  `ghost previews: ${adds} adds drawn on the dial, the list, the panel line and the Week grid, ` +
+    `focus as hover; the tap landed them where drawn; contrast ` +
+    Object.entries(contrast)
+      .map(([where, ratio]) => `${where} ${ratio}:1`)
+      .join(', ')
+)
 console.log(
   `focus view: ${arcCount} arcs clickable · panel name/range/time left · NOW visible · ` +
     `${keyboard.length} keyboard rows · short windows + side nav + initial scroll + text size · ` +

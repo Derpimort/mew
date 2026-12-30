@@ -602,8 +602,11 @@
   position: absolute;
   inset: 0;
   z-index: 2;
-  overflow: visible;
   pointer-events: none;
+}
+.focus-dial-ghosts svg {
+  display: block;
+  overflow: visible;
 }
 .focus-ghost-arc {
   fill: none;
