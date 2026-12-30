@@ -576,6 +576,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - A restore or a "put it back" tapped while your brain is syncing holds as you chose it. The sync
   that was running stops at its next day or page, and the restore or put-back begins once it has
   stopped, so what the put-back set aside stays aside and what the restore left out stays out.
+- A backup whose week and history are empty restores as it is: the week stays empty, and the inbox
+  on screen is the one the backup holds. "Put it back" after a restore does the same for a week you
+  had cleared. A first start still brings the sample week, with an inbox kept from before it in view.
 
 ### Under the hood
 
