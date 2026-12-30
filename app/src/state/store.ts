@@ -3584,9 +3584,15 @@ export const useMew = create<MewState>((set, get) => {
     /* SEC 2: what of the backup's this device keeps its own of, for the line */
     const theirs = (JSON.parse(json) as { settings?: Settings | null }).settings
     const aside = theirs ? restoredSettings(theirs, get().settings).aside : {}
+    /* task 151: the brain's pass running stops before the import, and none
+       starts until the restore is told to the outbox (or let go) */
+    if (kept) await records.quiesce().catch(() => {})
     /* the import forgets what landed on the brain in its own transaction,
        and leaves the rest of the restore to the outbox (M1) */
-    const report = await importTables(json, { restore: true })
+    const report = await importTables(json, { restore: true }).catch(async (err: unknown) => {
+      if (kept) await records.resume().catch(() => {})
+      throw err
+    })
     /* MEMORY S3: the brain gets the restored copy as new; nothing is
        retired. With the switch off, it happens when the switch is on. */
     if (kept) await records.restored().catch(() => {})
