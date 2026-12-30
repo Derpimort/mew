@@ -307,14 +307,19 @@ function stripRemoveDayPhrases(text: string): string {
 
 /** Task 136: the day an edit names for its block ("rename stretch on friday to
     yoga"), read with the move path's reader (#160): the offset, and the
-    target's words with the day phrase lifted out. A weekday at the front of a
-    title stays the title's. */
+    target's words with the day phrase lifted out, a possessive today's or
+    tomorrow's whole. A weekday at the front of a title stays the title's.
+    The words lose a day phrase only when it pins: "next <weekday>" stays
+    unpinned (#72), and an edit or a move takes the soonest block of a name,
+    so lifting it would change a block the owner never named (review R1).
+    Remove lifts it because remove asks among every match. */
 function editDayPin(text: string, now: Date): { day?: number; text: string } {
   const day = removeDayPin(text, now)
-  const lifted = stripRemoveDayPhrases(text)
-  return day == null
-    ? { text: lifted }
-    : { day, text: lifted.replace(/\b(?:today|tomorrow)\b/gi, ' ') }
+  if (day == null) return { text }
+  return {
+    day,
+    text: stripRemoveDayPhrases(text).replace(/\b(?:today|tomorrow)(?:['’]s)?\b/gi, ' '),
+  }
 }
 
 /** #72 peer review: "next <weekday>" names a day MEW never pins (this week's or

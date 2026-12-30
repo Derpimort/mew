@@ -92,7 +92,7 @@ export type ScopeKind = 'title' | 'start' | 'span' | 'length'
     series". Each chip's id carries the occurrence as the change left it
     (`prefix` + scope, kind, id, day, start, end, title, joined by "|"), so its
     tap can read whether that still stands; `reissue` gives the typed ask it
-    stands for, and the preview draws the first week of what it reaches.
+    stands for, and the preview draws up to the first seven blocks it reaches.
     Null when no other occurrence is open. */
 export function scopeOffer(
   blocks: Block[],
