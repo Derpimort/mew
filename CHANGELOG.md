@@ -73,6 +73,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   on a day with partner time, paperwork goes into the first free time after it ("after partner
   time, as you prefer"); a time you name stays where you put it, and if that is before partner time
   MEW says so and offers the slot after it as one tap. All of it works without a model key.
+- Day-list rows and dial arcs light each other in both directions, including keyboard focus and off-screen rows,
+  while the dial avoids extra renders and layout work. A lit arc shows its full title in a tinted chip that stays
+  clear of the hour numerals and the clock, and a keyboard-focused item keeps its readout while the mouse
+  passes over another. Moving from one arc to the next keeps the item lit across the gap between them, so
+  the dial goes straight from one readout to the next, and the list waits a moment before it scrolls back.
 
 ### Changed
 
