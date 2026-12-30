@@ -14,6 +14,9 @@ import {
 import { numeralBoxes, placeReveal, REVEAL_PAD_X } from './revealPlacement'
 import { ownCalloutRule, setRevealRule } from './revealSheet'
 
+/** About the callouts' own fade: long enough to cross the gap between two arcs. */
+const REVEAL_LET_GO_MS = 160
+
 type DialLabels = ReadonlyMap<string, { x: number; y: number; right: boolean }>
 
 function readoutText(item: Block, viewDayKey: string) {
@@ -70,23 +73,41 @@ function DialTextOverlay({
     })
   }, [dialScale, labels, textMode, timeNoteFor, vis])
   const litReveal = lit && reveals.some(({ block }) => block.id === lit.id) ? lit.id : null
+  const revealing = litReveal !== null
   const revealRef = useRef<HTMLDivElement>(null)
+  const letGo = useRef<number | undefined>(undefined)
   /* while a reveal shows, the lit block's resting callout hides and the callouts
      a pointer over the dial brings up step back, so no fragment of a neighbour
      peeks out beside the chip (at rest they stay hidden). An attribute on the
      stage for focus.css's step-back and one CSSOM rule for the own callout: the
      shipped CSP refuses a <style> element, and a hover writes nothing into the
-     dial's svg. A layout effect, so both land in the frame the chip shows. */
+     dial's svg. Layout effects, so both land in the frame the chip shows. */
   useLayoutEffect(() => {
-    if (!litReveal) return
-    const stage = revealRef.current?.closest<HTMLElement>('.nx-stage') ?? null
-    if (stage) stage.dataset.revealLit = 'true'
-    setRevealRule(ownCalloutRule(litReveal))
-    return () => {
-      if (stage) stage.dataset.revealLit = 'false'
-      setRevealRule(null)
+    const stage = revealRef.current?.closest<HTMLElement>('.nx-stage')
+    if (!stage) return
+    window.clearTimeout(letGo.current)
+    if (revealing) {
+      stage.dataset.revealLit = 'true'
+      return
     }
+    if (stage.dataset.revealLit !== 'true') return
+    /* a pointer going arc to arc crosses the gaps between them: letting go a
+       beat late keeps the other callouts from rising and stepping back again
+       (and every callout from restyling) at each gap */
+    letGo.current = window.setTimeout(() => {
+      stage.dataset.revealLit = 'false'
+    }, REVEAL_LET_GO_MS)
+  }, [revealing])
+  useLayoutEffect(() => {
+    setRevealRule(litReveal ? ownCalloutRule(litReveal) : null)
   }, [litReveal])
+  useEffect(
+    () => () => {
+      window.clearTimeout(letGo.current)
+      setRevealRule(null)
+    },
+    []
+  )
 
   return (
     <>
@@ -134,6 +155,8 @@ function DialTextOverlay({
                 left: `calc(${place.anchor + OG.ox}px * var(--dial-s, 1))`,
                 top: `calc(${place.centerY}px * var(--dial-s, 1))`,
                 opacity: lit?.id === block.id ? 1 : 0,
+                /* fades in, leaves at once: one fade per hover, not two */
+                transition: lit?.id === block.id ? 'opacity 0.14s ease' : 'none',
                 textAlign: right ? 'left' : 'right',
                 transform: `translate(${right ? '0' : '-100%'}, -50%)`,
                 /* the padding grows the backdrop outward; the text stays on its anchor */

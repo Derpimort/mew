@@ -7,13 +7,18 @@
    into the dial's svg. The step-back of the other callouts is a static rule in
    focus.css keyed on the stage's data-reveal-lit. */
 
-/** A block id as a CSS string literal's content. */
-export const cssString = (value: string) =>
-  value.replace(/["\\\n]/g, (char) => `\\${char.charCodeAt(0).toString(16)} `)
+/** The resting callout's element id (FocusOrbit renders it on each .pri-lbl). */
+export const calloutId = (blockId: string) => `pri-lbl-${blockId}`
 
-/** (0,5,0): outranks focus.css's step-back (0,4,0) whatever the sheet order. */
-export const ownCalloutRule = (id: string) =>
-  `.nx-stage.nx-stage[data-reveal-lit='true'] .pri-lbl[data-block-id="${cssString(id)}"]` +
+/** An element id as a CSS identifier: anything outside [A-Za-z0-9_-] escaped. */
+export const cssIdent = (value: string) =>
+  value.replace(/[^A-Za-z0-9_-]/gu, (char) => `\\${char.codePointAt(0)!.toString(16)} `)
+
+/** Keyed on the callout's id, so a change restyles that one element: a rule on
+    .pri-lbl[data-block-id] made the engine restyle every callout on each hover.
+    (1,3,0): outranks focus.css's step-back (0,4,0) whatever the sheet order. */
+export const ownCalloutRule = (blockId: string) =>
+  `.nx-stage.nx-stage[data-reveal-lit='true'] #${cssIdent(calloutId(blockId))}` +
   '{opacity:0!important}'
 
 interface RuleSheet {

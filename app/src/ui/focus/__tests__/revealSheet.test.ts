@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { createRevealSheet, cssString, ownCalloutRule, type SheetDocument } from '../revealSheet'
+import {
+  calloutId,
+  createRevealSheet,
+  cssIdent,
+  ownCalloutRule,
+  type SheetDocument,
+} from '../revealSheet'
 
 class FakeConstructed {
   text = ''
@@ -25,10 +31,12 @@ class FakeRuleSheet {
 }
 
 describe('reveal sheet: the own-callout rule without a <style> element', () => {
-  it('escapes the block id inside the attribute string', () => {
-    expect(cssString('a"b\\c\nd')).toBe('a\\22 b\\5c c\\a d')
+  it('keys the rule on the callout’s own id, escaped as an identifier', () => {
+    expect(calloutId('blk-1')).toBe('pri-lbl-blk-1')
+    expect(cssIdent('pri-lbl-a"b\\c d.e:f')).toBe('pri-lbl-a\\22 b\\5c c\\20 d\\2e e\\3a f')
+    expect(cssIdent('pri-lbl-日')).toBe('pri-lbl-\\65e5 ')
     expect(ownCalloutRule('blk-1')).toBe(
-      `.nx-stage.nx-stage[data-reveal-lit='true'] .pri-lbl[data-block-id="blk-1"]{opacity:0!important}`
+      `.nx-stage.nx-stage[data-reveal-lit='true'] #pri-lbl-blk-1{opacity:0!important}`
     )
   })
 
@@ -38,10 +46,10 @@ describe('reveal sheet: the own-callout rule without a <style> element', () => {
     expect(doc.adoptedStyleSheets).toHaveLength(1)
     const sheet = doc.adoptedStyleSheets![0] as FakeConstructed
     set(ownCalloutRule('a'))
-    expect(sheet.text).toContain('"a"')
+    expect(sheet.text).toContain('#pri-lbl-a{')
     set(ownCalloutRule('b'))
-    expect(sheet.text).toContain('"b"')
-    expect(sheet.text).not.toContain('"a"')
+    expect(sheet.text).toContain('#pri-lbl-b{')
+    expect(sheet.text).not.toContain('#pri-lbl-a{')
     set(null)
     expect(sheet.text).toBe('')
   })

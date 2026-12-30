@@ -352,13 +352,15 @@
   font-weight: 760;
   line-height: 1.35;
   white-space: nowrap;
-  transition: opacity 0.14s ease;
 }
 .focus-reveal-line {
   display: block;
 }
 .focus-reveal-time {
-  color: var(--muted);
+  /* a step darker than --muted (lighter in carbon): the 10 px line sat right on
+     4.5:1 over the white theme's tinted chip. Where color-mix is missing the
+     line inherits the chip's ink, which only raises it */
+  color: color-mix(in srgb, var(--muted) 80%, var(--ink));
   font-family: 'JetBrains Mono', monospace;
   font-size: 10px;
   line-height: 1.5;

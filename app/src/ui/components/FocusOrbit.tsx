@@ -46,6 +46,7 @@ import StaggeredText from '../react-bits/staggered-text'
 import type { DialTextMode } from '../focus/focusLayout'
 import { DialOverlay } from '../focus/DialOverlay'
 import { clearFocusLit, setFocusLit } from '../focus/focusLink'
+import { calloutId } from '../focus/revealSheet'
 import {
   dayLine,
   dayRelation,
@@ -831,6 +832,7 @@ export function FocusOrbit({
               {lbl && (
                 <text
                   className="pri-lbl"
+                  id={calloutId(b.id)}
                   data-block-id={b.id}
                   aria-hidden="true"
                   x={lbl.x}
