@@ -8,8 +8,9 @@ import { WeekColumns } from '../components/WeekColumns'
 import { CompanionStage } from '../components/CompanionStage'
 import { SessionLog } from '../components/SessionLog'
 import { ErrorBoundary } from '../components/ErrorBoundary'
-import { CommandPalette } from '../components/CommandPalette'
-import { WeeklyReviewFromStore } from '../components/WeeklyReview'
+import { CommandPaletteHost } from '../components/CommandPaletteHost'
+import { firstUse, NOT_LOADED } from '../../state/firstUse'
+import { useFirstUse } from '../useFirstUse'
 
 /* First-run onboarding is lazy (#340): the tour + guided steps (and their
    key-probe field) are first-run-only, gated below by hasSeenOnboarding, so the
@@ -20,6 +21,25 @@ import { WeeklyReviewFromStore } from '../components/WeeklyReview'
 const OnboardingModal = lazy(() =>
   import('../components/OnboardingModal').then((m) => ({ default: m.OnboardingModal }))
 )
+
+/* The weekly review (#346) loads on first open (PERF 1): it renders nothing
+   until openWeeklyReview flips it on. One that can't load closes, and MEW says
+   in one line that a reload brings it, with a chip that saves first and
+   reloads (lazy-load rule 7). */
+const review = firstUse(() => import('../components/WeeklyReview'), 'WeeklyReviewFromStore')
+
+function reviewMissing() {
+  const s = useMew.getState()
+  s.closeWeeklyReview()
+  s.noteNotLoaded(NOT_LOADED.review)
+}
+
+function WeeklyReviewHost() {
+  const open = useMew((s) => s.weeklyReviewOpen)
+  const mod = useFirstUse(review, open, reviewMissing)
+  if (!open || !mod) return null
+  return <mod.WeeklyReviewFromStore />
+}
 
 export function MainPage() {
   const view = useMew((s) => s.view)
@@ -108,15 +128,15 @@ export function MainPage() {
         </ErrorBoundary>
       </div>
       {/* power-user surface (#169/#170/#171): one Cmd/Ctrl-K overlay hosting
-          search + quick-capture. Mounted once, renders nothing until opened —
-          it owns its own hotkeys and never touches the resting layout. */}
-      <CommandPalette />
+          search + quick-capture. The host owns the hotkeys and renders nothing
+          until opened; the palette itself loads on first open. */}
+      <CommandPaletteHost />
       {/* weekly review (#346): a calm end-of-week overlay. Mounted once, renders
           nothing until openWeeklyReview flips it on (the offer chip, the command
           palette, or a dev seam). Its own boundary so a render fault never takes
           the week down. */}
       <ErrorBoundary label="the weekly review">
-        <WeeklyReviewFromStore />
+        <WeeklyReviewHost />
       </ErrorBoundary>
     </div>
   )
