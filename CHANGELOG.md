@@ -261,7 +261,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - The web's first load is about 6 KB lighter: the desktop app's own calls (backups, the tray,
   updates, sign-in, Claude Code) now load only inside the desktop app, at its start. If they
   are cut off there, MEW says a reload brings them, with the "reload MEW" chip, and keeps an
-  existing backup on disk as it is until a start that reads it.
+  existing backup on disk as it is until a start that reads it. On the desktop a restore starts
+  only once its way back is on disk; until then the week stays as it is, and the place you
+  restored from says what the restore waits for.
 - Every option MEW offers in chat now carries a picture of what picking it would do to the week:
   the blocks it adds, moves, resizes or removes, the blocks it renames, retags or marks done, or a
   plain flag when MEW works the change out only once the option is picked, ready for the dial and
