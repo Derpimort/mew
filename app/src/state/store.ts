@@ -9258,7 +9258,13 @@ export const useMew = create<MewState>((set, get) => {
            tries again (App.tsx, OpenFailed) */
         log.warn('storage/open', { note: 'nothing is written until it opens' }, err)
         storage.keeper.close(true)
-        set({ openFailed: true })
+        /* a read-back (a restore's, a put-back's) that fails leaves the
+           screen holding the week from before it: that goes too, so the line
+           shows instead of a screen whose changes reach no disk, and the
+           error reaches the restore, which stops there as it always has */
+        const again = get().hydrated
+        set({ openFailed: true, hydrated: false })
+        if (again) throw err
         return
       }
       storage.keeper.close(false)
@@ -11770,6 +11776,9 @@ export const useMew = create<MewState>((set, get) => {
            and the picker says so where the tap was */
         return (await restoreBackup(text)) === 'not-a-backup' ? RESTORE_UNREAD : null
       } catch (err) {
+        /* the restore landed and its read-back failed: the screen's line says
+           the copy is out of reach (hydrate) */
+        if (get().openFailed) return null
         log.warn('restore/file', { note: 'the week stays as it is' }, err)
         return RESTORE_FAILED
       }

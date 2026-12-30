@@ -203,7 +203,10 @@ vi.mock('../../adapters/storage', () => ({
     importJson: async (json: string) => {
       refused('import') // a restore is one transaction: refused whole
       const state = JSON.parse(json)
+      /* the tables are replaced; the disk's faults stay the disk's */
+      const faults = [...fakeDb.refuse]
       fakeDb.reset()
+      for (const f of faults) fakeDb.refuse.add(f)
       for (const b of state.blocks ?? []) fakeDb.blocks.set(b.id, b)
       for (const c of state.captures ?? []) fakeDb.captures.set(c.id, c)
       for (const m of state.chat ?? []) fakeDb.chat.set(m.id, m)
@@ -3391,6 +3394,37 @@ describe('DATA-SAFETY: storage trouble is seen and survived (M5, M6, m2, m5)', (
       )
     ).toBe(JSON.stringify([...fakeDb.blocks.keys()].sort()))
     expect(useMew.getState().settings.mewName).not.toBe('Default')
+  })
+
+  it('a restore whose read-back fails: the screen says the copy is out of reach, nothing is written over it, and the tap opens the restored week (forward join)', async () => {
+    await fresh(TUE(9, 40))
+    const backup = await useMew.getState().exportData()
+    const backupIds = (JSON.parse(backup) as { blocks: Block[] }).blocks.map((b) => b.id).sort()
+    await say('block 1h for spec review today at 15')
+    await vi.advanceTimersByTimeAsync(31_000)
+    /* the restore lands, and reading the copy back fails */
+    fakeDb.refuse.add('load')
+    expect(await useMew.getState().restoreFile(backup)).toBeNull()
+    /* the week from before the restore is off the screen: the line shows */
+    expect(useMew.getState().openFailed).toBe(true)
+    expect(useMew.getState().hydrated).toBe(false)
+    const onDisk = () => JSON.stringify([[...fakeDb.blocks.keys()].sort(), fakeDb.settings])
+    const was = onDisk()
+    expect([...fakeDb.blocks.keys()].sort()).toEqual(backupIds)
+    useMew.getState().tick()
+    useMew.getState().updateSettings({ mewName: 'Default' })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(onDisk()).toBe(was)
+    /* "try again now": the restored week */
+    fakeDb.refuse.delete('load')
+    await useMew.getState().hydrate()
+    expect(useMew.getState().hydrated).toBe(true)
+    expect(
+      useMew
+        .getState()
+        .blocks.map((b) => b.id)
+        .sort()
+    ).toEqual(backupIds)
   })
 
   it('IndexedDB deleted while running: everything in memory is persisted again, and MEW says so', async () => {
