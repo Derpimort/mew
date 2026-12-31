@@ -286,6 +286,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- Passing remarks such as "back at 3" and "I have a check-up at 10" stay captures for later; only
+  an actual move ask changes a block's time.
 - A time or a length you said for something ("gym is always at 9am", "deck review takes 90 min")
   holds when you capture it for later, as it does when you add it by name. The Inbox offers it at
   that time, on the first day it is free, for that length, and says it is your standing rule; "place

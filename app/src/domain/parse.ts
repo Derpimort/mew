@@ -1470,7 +1470,8 @@ const UNDO_ASK = new RegExp(
 /** A relative TIME shift for move — signed minutes, needing both an amount
     ("30 min", "an hour", "half an hour") and a direction (earlier/later, push
     back, move up). Returns null when either is missing, so a plain duration
-    ("90m") or a directionless mention ("in an hour") never reads as a shift. */
+    ("90m") or a directionless mention ("in an hour") never reads as a shift.
+    A bare at/to number without a move lead is a clock in a passing remark. */
 function parseTimeShift(text: string): number | null {
   const t = text.toLowerCase()
   const earlier = /\b(earlier|sooner)\b/.test(t) || /\bup\b/.test(t)
@@ -1478,6 +1479,14 @@ function parseTimeShift(text: string): number | null {
   if (!earlier && !later) return null
   let amount: number | null = null
   const num = t.match(/(\d+(?:\.\d+)?)\s*(h(?:ours?|r)?|m(?:in(?:utes?)?)?)?\b/)
+  if (
+    num &&
+    !num[2] &&
+    num.index != null &&
+    /\b(?:at|to)\s+$/.test(t.slice(0, num.index)) &&
+    !/^(?:move|push|shift|bring|pull|nudge)\b/.test(t)
+  )
+    return null
   if (num) {
     const unit = num[2] ?? 'm'
     amount = /^h/.test(unit) ? Math.round(parseFloat(num[1]) * 60) : Math.round(parseFloat(num[1]))
