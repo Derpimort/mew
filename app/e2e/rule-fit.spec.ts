@@ -599,12 +599,14 @@ async function restoreWeek(page: Page, sustenance: 'on' | 'off', seed = LUNCH_WE
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(file)),
   })
+  /* the rules read: a meal's, or one the seed brings (the note cases' fitness rule) */
+  const ruled = [...MEALS, ...seed.memory.map((m) => m.pref.match)]
   await expect
     .poll(
       async () => [
         (await table<Stored>(page, 'blocks')).map((b) => b.id).sort(),
         (await table<{ id: string; kind?: string; pref?: { match?: string } }>(page, 'memory'))
-          .filter((m) => m.kind === 'preference' && MEALS.includes(m.pref?.match ?? ''))
+          .filter((m) => m.kind === 'preference' && ruled.includes(m.pref?.match ?? ''))
           .map((m) => m.id)
           .sort(),
         (await chat(page)).some((m) => /^Restored/.test(m.body ?? '')),
@@ -612,7 +614,7 @@ async function restoreWeek(page: Page, sustenance: 'on' | 'off', seed = LUNCH_WE
       ],
       {
         message:
-          'SPEC: the fixture is the week: its blocks, its one meal rule, the Restored line, the switch',
+          'SPEC: the fixture is the week: its blocks, its one rule, the Restored line, the switch',
       }
     )
     .toEqual([
