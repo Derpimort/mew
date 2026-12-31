@@ -229,3 +229,25 @@ describe('task 94 B3: corrections offer a way forward and capture nothing', () =
     expect(inbox()).toEqual([])
   })
 })
+
+describe('a command typed after its chip was picked still runs', () => {
+  it('the correction offer: "move it to tomorrow" tapped, then "undo that" typed', async () => {
+    await boot()
+    await say('fitness at 6pm')
+    await say('wrong day')
+    await choose('move it to tomorrow')
+    expect(useMew.getState().blocks.find((b) => b.title === 'fitness')?.dayKey).toBe(TOMORROW)
+    await say('undo that')
+    expect(useMew.getState().blocks.find((b) => b.title === 'fitness')?.dayKey).toBe(TODAY)
+    expect(lastMew()).toContain('Undone')
+  })
+
+  it('the help offer: "plan my day" tapped, then typed again', async () => {
+    await boot()
+    await say('help')
+    await choose('plan my day')
+    await say('plan my day')
+    expect(lastMew()).toContain('Today is set:')
+    expect(inbox()).toEqual([])
+  })
+})

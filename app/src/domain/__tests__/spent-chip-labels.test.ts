@@ -126,4 +126,32 @@ describe('the spent answer is classified by family and current state', () => {
       )
     }
   )
+
+  it.each([
+    ['correction', 'c2'],
+    ['receipt undo', 'undo'],
+    ['help', 'c1'],
+    ['model', 'c1'],
+  ])('an unknown %s chip on a picked offer lets ordinary words through', (_kind, id) => {
+    for (const label of [
+      'undo that',
+      'plan my day',
+      'what are my rules?',
+      'yes',
+      'keep both',
+      'make it a to-do',
+      'not now',
+    ])
+      expect.soft(answer(label, { id }, true), label).toBeNull()
+  })
+
+  it.each([
+    ['keep what I had', 'adopt-back', 'Your rules hold that answer.'],
+    ['send them too', 'sample-send', 'Your brain holds that answer.'],
+  ])('a picked %s chip names where its answer lives', (label, id, where) => {
+    expect(answer(label, { id }, true)).toBe('answered')
+    expect(spentLine(choice(label, { id }))).toBe(
+      `"${label}" was for an offer already answered. ${where}`
+    )
+  })
 })
