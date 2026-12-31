@@ -800,9 +800,10 @@ const DAY_TAIL =
 
 /** the words of a standing rule ("lunch is 45 minutes, any time between
     11:00 and 13:30", "fitness 40 min, three times a week", "paperwork comes
-    after partner time"): a list that says one is the rule's, never tasks */
+    after partner time"): a list that says one is the rule's, never tasks.
+    "times", since "time" alone names a task ("tonight: partner time") */
 const RULE_WORDS =
-  /\b(?:is|are|every|always|each|between|before|after|times?|weeks?|weekly|daily|per|priorit(?:y|ies))\b/i
+  /\b(?:is|are|every|always|each|between|before|after|times|weeks?|weekly|daily|per|priorit(?:y|ies))\b/i
 
 /** Task 90: a list said without "plan my day:" is that braindump, on the day
     the line ends with, today when it names none: two or more tasks, the
