@@ -132,6 +132,9 @@ function pinnedLog() {
       useMew.setState((s) => ({ chat: s.chat.slice(0, -1) }))
       layout()
     },
+    /** the ResizeObserver calls with the log's height unchanged (a width-only
+        change): the follow's scroll to the end does not move the view */
+    resized: () => grow(),
     /** the owner scrolls the view by `by` px (up is negative) */
     ownerScrolls: (by: number) => {
       view.scrollTop = top + by
@@ -269,5 +272,24 @@ describe('task 231: the log stays pinned to its end when rows land within a fram
     log.land('mew', 'a new line')
     log.frame()
     expect(log.atEnd(), 'the log follows again').toBe(true)
+  })
+})
+
+describe('task 220, review round 2 (n1): a scroll to the end that moved nothing leaves no mark', () => {
+  it('after a width-only resize, the owner’s small scroll up under a held preview lets the end go', () => {
+    log.frame() // the setup's last scroll event is read: nothing is owed
+    /* the observer calls on a width-only change: the follow's scroll to the
+       end moves nothing, so no scroll event comes to read it */
+    log.resized()
+    showOptionPreview(log.chipKey, preview, 'pointer')
+    /* MEW posts under the held preview: the log grows, the view stays */
+    log.post('nudge', 'a tick’s nudge')
+    /* the owner scrolls up 40 px, inside the 80 px band of where the view was */
+    log.ownerScrolls(-40)
+    const top = log.view.scrollTop
+    log.frame()
+    expect(log.pinned(), 'the owner’s scroll up lets the end go').toBe(false)
+    clearOptionPreview(log.chipKey, 'pointer')
+    expect(log.view.scrollTop, 'the preview’s end yanks nothing').toBe(top)
   })
 })
