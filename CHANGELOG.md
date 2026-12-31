@@ -285,7 +285,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   3pm?" name the block and the free time around it; "help" offers four working asks, one tap each,
   plus "undo that" when a change can be taken back. "That's wrong" and "wrong day" keep your words
   out of the inbox and offer undo only when it can act, with tomorrow and a day pick for the wrong
-  day.
+  day. "Split deep work in half", "clear my afternoon" and "swap fitness and paperwork" act in one
+  undoable step, and the day readout names what is done and counts what's left. "Stop suggesting
+  that" quiets the last suggestion's kind; "undo that" on the next message opens it again.
 - A work stop you say in plain words ("I stop work at 16:45") holds wherever MEW moves work for
   you, as the same stop taught through a model does: a move to another day, a block moved aside to
   make room, and the plans MEW offers end your work by it, and a drop past it asks before it stays

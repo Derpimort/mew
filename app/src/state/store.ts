@@ -226,7 +226,6 @@ import {
   classifyFailure,
   selectAdapters,
   type ChatTurn,
-  type MoveArgs,
   type PlaceSpec,
   type ToolExecutor,
   type ToolOffer,
@@ -5889,6 +5888,11 @@ export const useMew = create<MewState>((set, get) => {
         resolveNudge(m.id, `${DONE_OFFER_SETTLED}${baseOf(b.title)} was done`)
   }
 
+  /* task 94, B9: a declined kind stays quiet until undo drops that event */
+  function nudgeMuted(type: NudgeId): boolean {
+    return get().memory.some((e) => e.kind === 'nudge_mute' && e.nudgeType === type)
+  }
+
   function markFired(n: NudgeInstance, nowMs: number) {
     set((s) => {
       const lastFired = recordFired(s.engine.lastFired, n, nowMs, dayKey(new Date(nowMs)))
@@ -7688,6 +7692,7 @@ export const useMew = create<MewState>((set, get) => {
     const fired = evaluateTick(ctx)
     for (const n of fired) {
       markFired(n, s.nowMs)
+      if (nudgeMuted(n.type)) continue
       const msg = nudgeMsg(n)
       if (inQuietHours(nowMin, s.settings.quietHours)) {
         set((st) => ({ queuedNudges: [...st.queuedNudges, msg] }))
@@ -7735,6 +7740,7 @@ export const useMew = create<MewState>((set, get) => {
          celebrate line too would say the same thing twice in a row */
       if (n.type === 'celebrate' && chatCompletion) continue
       markFired(n, s.nowMs)
+      if (nudgeMuted(n.type)) continue
       /* mid-turn (#115): park the nudge so it lands after the reply, not spliced
          into the stream. The flush in speak's finally drains the queue. */
       if (turnInFlight) {
@@ -7768,7 +7774,7 @@ export const useMew = create<MewState>((set, get) => {
     if (pendingNudgeQueue.length) {
       const drained = pendingNudgeQueue
       pendingNudgeQueue = []
-      post(coalesceNudges(drained).map(eventNudgeMsg))
+      post(coalesceNudges(drained.filter((n) => !nudgeMuted(n.type))).map(eventNudgeMsg))
     }
     /* the day-load guard's parked chips (#301) ride the same beat — after the
        reply, after the nudges, so the meter reads as reflection on the turn.
@@ -8451,7 +8457,7 @@ export const useMew = create<MewState>((set, get) => {
      signature refactor and nothing inside it moved. */
   /** the keyless "put paperwork at 22:00" names no block: its words, for the
       inbox (null when a block answers to the name, or the ask is a plain move) */
-  function captureInstead(args: MoveArgs): string | null {
+  function captureInstead(args: { query: string; orCapture?: string }): string | null {
     const s = get()
     return args.orCapture &&
       week.findTarget(s.blocks, args.query, dayKey(new Date(s.nowMs))).status === 'none'
@@ -9577,6 +9583,22 @@ export const useMew = create<MewState>((set, get) => {
         closeStreamRow()
         /* forwarded whole — never rebuilt (#165) */
         return runChange('split', { query: args.query }, () => ex().execSplit(args))
+      },
+      swap: (args) => {
+        onAct()
+        snapshotForUndo()
+        working('swapping their times…')
+        closeStreamRow()
+        return runChange('swap', { query: `${args.first} and ${args.second}` }, () =>
+          ex().execSwap(args)
+        )
+      },
+      silence: () => {
+        onAct()
+        snapshotForUndo()
+        working('quieting that kind…')
+        closeStreamRow()
+        return runChange('silence', {}, () => ex().execSilence())
       },
       giveRoom: (focusClass) => {
         onAct()
