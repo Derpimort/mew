@@ -581,6 +581,10 @@ export interface Settings {
       While the profile is still that untouched seed, a backup already on disk
       stays as it is. Absent ⇒ not seeded here, or the owner's now. */
   seedPrint?: string
+  /** Task 87: the demo week went here ("later — an empty week" ended
+      onboarding on it), so a later start that finds the week empty never
+      seeds it back. */
+  sampleLetGo?: true
   /** DS-1: a seeded boot's restore offer holds the disk. 'offer': the offer
       is open and the profile is still the untouched seed, so no backup is
       written and the brain waits; 'keep': mew-backup.json is kept under a
