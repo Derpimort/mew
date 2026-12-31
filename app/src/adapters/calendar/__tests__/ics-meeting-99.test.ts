@@ -301,12 +301,18 @@ describe('task 99, round 2 — two blocks for one meeting fold into one', () => 
 
   /* a known limit, pinned so a change to the rule shows here: a block from
      Google stores no UID, so a file's event at its span with its title joins
-     it whatever the file's UID says; in the other order the UIDs are compared */
+     it whatever the file's UID says. File first, the pull compares the UIDs
+     and keeps two, and the file's next import folds them by title and span */
   it('the limit, pinned: a Google block takes a file event of another UID by title and span', () => {
     const elsewhere = { iCalUID: 'other@home' }
     const g = alone([sync(GOOGLE.id, elsewhere)], [GOOGLE])
     expect(alone([sync(WORK.id)], [WORK], g.blocks).blocks).toHaveLength(1)
     const w = alone([sync(WORK.id)], [WORK])
-    expect(alone([sync(GOOGLE.id, elsewhere)], [GOOGLE], w.blocks).blocks).toHaveLength(2)
+    const two = alone([sync(GOOGLE.id, elsewhere)], [GOOGLE], w.blocks)
+    expect(two.blocks).toHaveLength(2)
+    /* the file again, unchanged: the fold reads the Google block by title */
+    const again = alone([sync(WORK.id)], [WORK], two.blocks)
+    expect(again.blocks).toHaveLength(1)
+    expect(again).toMatchObject({ added: 0, removed: 0, joined: 1 })
   })
 })

@@ -10,10 +10,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Block, ConnectedCalendar } from '../../domain/types'
 import type { RemoteEvent } from '../../adapters/calendar/types'
 import { carriedBy } from '../../domain/calendarLinks'
+import { NEW_CALENDAR_DEFAULTS } from '../../domain/project'
 import {
   aiAdapterMock,
   brainMock,
   desktopMock,
+  fakeDb,
   freshStore,
   notifyMock,
   storageMock,
@@ -344,6 +346,81 @@ describe('task 99, round 2 — a moved meeting, and what the import says', () =>
     expect(line()).toMatch(
       /^Imported Family — 1 event in this window landed in the week; its copy on Work stays at 10:00\./
     )
+  })
+
+  it('a copy moved to another day: the receipt names the day the other copy stays on', async () => {
+    const friday = (name: string) => file(name).replace(/20260611T/g, '20260612T')
+    for (const moved of ['Work', 'Family']) {
+      await boot()
+      await imp('Work', file('Work'))
+      await imp('Family', file('Family'))
+      await imp(moved, friday(moved))
+      expect(
+        syncs()
+          .map((b) => b.dayKey)
+          .sort()
+      ).toEqual([THU, '2026-06-12'])
+      const other = moved === 'Work' ? 'Family' : 'Work'
+      expect(line()).toMatch(
+        new RegExp(`; its copy on ${other} stays at 10:00 on Thursday, Jun 11\\.`)
+      )
+    }
+  })
+
+  /* the scene the bug was found in: a week that holds the pair an import
+     made before this fix, one block per file for the same meeting */
+  it('a pair saved before this fix is one block after the next import of either file', async () => {
+    const cal = (name: string): ConnectedCalendar => ({
+      id: `ics:${name}`,
+      name: `ICS · ${name}`,
+      who: 'imported · snapshot',
+      provider: 'ics',
+      kind: 'import',
+      defaultTag: 'work',
+      readOnly: true,
+    })
+    const copyOn = (name: string): Block => ({
+      ...call,
+      id: `old-${name}`,
+      title: 'Team sync',
+      startMin: 10 * 60,
+      endMin: 10 * 60 + 30,
+      calendarRefs: [`ics:${name}`],
+      external: { calId: `ics:${name}`, eventId: UID },
+    })
+    for (const name of ['Work', 'Family']) {
+      const { calendars, matrix } = pristine.settings
+      await freshStore(useMew, {
+        at: WED,
+        blocks: [call, copyOn('Work'), copyOn('Family')],
+        pristine,
+        settings: {
+          sustenance: 'off',
+          calendars: [...calendars, cal('Work'), cal('Family')],
+          matrix: {
+            ...matrix,
+            'ics:Work': { ...NEW_CALENDAR_DEFAULTS },
+            'ics:Family': { ...NEW_CALENDAR_DEFAULTS },
+          },
+        },
+      })
+      /* the premise: the saved pair is two blocks on screen */
+      expect(syncs()).toHaveLength(2)
+      await imp(name, file(name))
+      expect(syncs()).toHaveLength(1)
+      expect([...syncs()[0].calendarRefs].sort()).toEqual(['ics:Family', 'ics:Work'])
+      expect(carriedBy(syncs()[0], st().settings.calendars)).toBe('on Work and Family')
+      expect(line()).toMatch(
+        new RegExp(
+          `^Imported ${name} — its 1 event in this window joined a meeting already in the week\\.`
+        )
+      )
+      /* and the save holds the one block */
+      const saved = [...fakeDb.blocks.values()] as Block[]
+      expect(saved.filter((b) => /team sync/i.test(b.title)).map((b) => b.id)).toEqual([
+        syncs()[0].id,
+      ])
+    }
   })
 
   it('a meeting moved on the file and on Google is one block again, in either order', async () => {
