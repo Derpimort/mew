@@ -453,7 +453,9 @@ describe('task 273: a quit while this device refuses writes keeps the held copy'
     clockMoves()
     moveRefused(a)
     await troubleLine(a)
-    vi.setSystemTime(new Date(AT.getTime() + 10 * 60_000)) // 9:10
+    /* a change after the trouble line's copy, before the next backup (a
+       clock moved past 9:00:30 would run the backup, which writes the copy
+       over with the change) */
     a.getState().updateSettings({ mewName: 'Pixie Three' })
     await vi.advanceTimersByTimeAsync(0)
     ls.refuse = true
@@ -464,7 +466,10 @@ describe('task 273: a quit while this device refuses writes keeps the held copy'
     const b = await start()
     expect(offersIn(b).map((m) => m.body)).toEqual([OFFER(HELD, 'today 9:00')])
     bothMoved(sh.disk.get(HELD_PATH))
-    expect(nameIn(sh.disk.get(HELD_PATH)), 'the copy as it was written at 9:00').toBe('Pixie Two')
+    expect(
+      nameIn(sh.disk.get(HELD_PATH)),
+      "the copy as it was written at 9:00: the change after it was the window's alone"
+    ).toBe('Pixie Two')
   })
 })
 
