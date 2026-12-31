@@ -545,6 +545,66 @@ describe('a planner spec read back from the words the console edits', () => {
       changedValue: 'at most 5h a week, at least 7h each weekday',
       changedSpec: { t: 'budget', unit: 'min', cap: 300, dailyFloorMin: 420 },
     },
+    {
+      name: 'flex with a trailing note',
+      spec: { t: 'flex', minMin: 30, maxMin: 30, earliestStartMin: 720, latestStartMin: 780 },
+      changedValue: '45 min, starting between 14:00 and 15:00, away from my desk',
+      changedSpec: {
+        t: 'flex',
+        minMin: 45,
+        maxMin: 45,
+        earliestStartMin: 840,
+        latestStartMin: 900,
+      },
+    },
+    {
+      name: 'flex with free words before its length',
+      spec: { t: 'flex', minMin: 30, maxMin: 30, earliestStartMin: 720, latestStartMin: 780 },
+      changedValue: 'away from my desk, 45 min, starting between 14:00 and 15:00',
+      changedSpec: {
+        t: 'flex',
+        minMin: 45,
+        maxMin: 45,
+        earliestStartMin: 840,
+        latestStartMin: 900,
+      },
+    },
+    {
+      name: 'flex with its length after the window',
+      spec: { t: 'flex', minMin: 30, maxMin: 30, earliestStartMin: 720, latestStartMin: 780 },
+      changedValue: 'starting between 14:00 and 15:00 for 45 min',
+      changedSpec: {
+        t: 'flex',
+        minMin: 45,
+        maxMin: 45,
+        earliestStartMin: 840,
+        latestStartMin: 900,
+      },
+    },
+    {
+      name: 'budget with a trailing note',
+      spec: { t: 'budget', unit: 'count', target: 3 },
+      changedValue: 'about 4 sessions a week, away from my desk',
+      changedSpec: { t: 'budget', unit: 'count', target: 4 },
+    },
+    {
+      name: 'anchor with a trailing note',
+      spec: {
+        t: 'anchor',
+        atMin: 1050,
+        durationMin: 60,
+        toleranceMin: 10,
+        weekendToleranceMin: 60,
+      },
+      changedValue: 'at 18:00 for 2h, give or take 15 min, away from my desk',
+      changedSpec: {
+        t: 'anchor',
+        atMin: 1080,
+        durationMin: 120,
+        toleranceMin: 15,
+        weekendToleranceMin: 60,
+      },
+    },
   ]
 
   it.each(cases)('$name: reads back whole and follows an edit', (row) => {
