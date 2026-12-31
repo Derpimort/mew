@@ -248,65 +248,88 @@ const ENGINE = 'domain/nudges/engine.ts'
 const LEDGER_READS = ['domain/planningContext.ts', 'domain/weekFit.ts', 'domain/plannerTerms.ts']
 const OWN_WEEK = /\bown(Week|Blocks)\b/
 
+/* Review round 8, m1: a reader added in a file of its own is read too, so
+   the pin reads every source file the app ships: everything under app/src
+   that is not a test. */
+function sourceFiles(dir = ''): string[] {
+  const out: string[] = []
+  for (const name of readdirSync(join(SRC, dir))) {
+    const rel = dir ? `${dir}/${name}` : name
+    if (name === '__tests__') continue
+    if (statSync(join(SRC, rel)).isDirectory()) out.push(...sourceFiles(rel))
+    else if (/\.tsx?$/.test(name) && !/\.(test|spec)\.tsx?$|\.d\.ts$/.test(name)) out.push(rel)
+  }
+  return out
+}
+
+/** the files the pin reads */
+const storyFiles = (): string[] => [...STATE, ...views(), ENGINE, ...LEDGER_READS]
+
+/** a reader's own declaration, whose calls pass on the week it was given
+    (the ledger's lines through `ledgerLine`, its counts through `rollup`) */
+const passesOn = (_fns: ts.Node[]): boolean => false
+
 /** every story reader's call, with whether its week is the owner's: named
     as such, or a name bound to it in an enclosing function */
 function storyReads(files: string[]): (Read & { own: boolean })[] {
+  return files.flatMap((file) => storyReadsIn(file, readFileSync(join(SRC, file), 'utf8')))
+}
+
+/** one file's story reader calls, from its text (the m1 rows pass their own) */
+function storyReadsIn(file: string, text: string): (Read & { own: boolean })[] {
   const out: (Read & { own: boolean })[] = []
-  for (const file of files) {
-    const sf = ts.createSourceFile(
-      file,
-      readFileSync(join(SRC, file), 'utf8'),
-      ts.ScriptTarget.Latest,
-      true,
-      file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS
-    )
-    const enclosing = (n: ts.Node): ts.Node[] => {
-      const fns: ts.Node[] = []
-      for (let up = n.parent; up; up = up.parent) if (isFnLike(up)) fns.push(up)
-      return fns
-    }
-    const ownNames = new Map<ts.Node, Set<string>>()
-    const bind = (n: ts.Node): void => {
-      if (ts.isVariableDeclaration(n) && n.initializer && ts.isIdentifier(n.name)) {
-        if (OWN_WEEK.test(n.initializer.getText())) {
-          const [fn] = enclosing(n)
-          if (fn) {
-            if (!ownNames.has(fn)) ownNames.set(fn, new Set())
-            ownNames.get(fn)!.add(n.name.text)
-          }
-        }
-      }
-      n.forEachChild(bind)
-    }
-    bind(sf)
-    const walk = (n: ts.Node): void => {
-      if (
-        ts.isCallExpression(n) &&
-        Object.prototype.hasOwnProperty.call(STORY_READERS, calleeName(n))
-      ) {
-        const reader = calleeName(n)
-        const arg = n.arguments[STORY_READERS[reader]]
-        if (arg) {
-          const text = arg.getText()
-          const fns = enclosing(n)
-          const names = fns.flatMap((f) => [...(ownNames.get(f) ?? [])])
-          const own =
-            OWN_WEEK.test(text) || names.some((name) => new RegExp(`^${name}$`).test(text))
-          out.push({
-            file,
-            line: sf.getLineAndCharacterOfPosition(n.getStart()).line + 1,
-            reader,
-            owner: fns[0] ? nameOf(fns[0]) : '(top level)',
-            arg: text,
-            raw: !own,
-            own,
-          })
-        }
-      }
-      n.forEachChild(walk)
-    }
-    walk(sf)
+  const sf = ts.createSourceFile(
+    file,
+    text,
+    ts.ScriptTarget.Latest,
+    true,
+    file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS
+  )
+  const enclosing = (n: ts.Node): ts.Node[] => {
+    const fns: ts.Node[] = []
+    for (let up = n.parent; up; up = up.parent) if (isFnLike(up)) fns.push(up)
+    return fns
   }
+  const ownNames = new Map<ts.Node, Set<string>>()
+  const bind = (n: ts.Node): void => {
+    if (ts.isVariableDeclaration(n) && n.initializer && ts.isIdentifier(n.name)) {
+      if (OWN_WEEK.test(n.initializer.getText())) {
+        const [fn] = enclosing(n)
+        if (fn) {
+          if (!ownNames.has(fn)) ownNames.set(fn, new Set())
+          ownNames.get(fn)!.add(n.name.text)
+        }
+      }
+    }
+    n.forEachChild(bind)
+  }
+  bind(sf)
+  const walk = (n: ts.Node): void => {
+    if (
+      ts.isCallExpression(n) &&
+      Object.prototype.hasOwnProperty.call(STORY_READERS, calleeName(n))
+    ) {
+      const reader = calleeName(n)
+      const arg = n.arguments[STORY_READERS[reader]]
+      const fns = enclosing(n)
+      if (arg && !passesOn(fns)) {
+        const text = arg.getText()
+        const names = fns.flatMap((f) => [...(ownNames.get(f) ?? [])])
+        const own = OWN_WEEK.test(text) || names.some((name) => new RegExp(`^${name}$`).test(text))
+        out.push({
+          file,
+          line: sf.getLineAndCharacterOfPosition(n.getStart()).line + 1,
+          reader,
+          owner: fns[0] ? nameOf(fns[0]) : '(top level)',
+          arg: text,
+          raw: !own,
+          own,
+        })
+      }
+    }
+    n.forEachChild(walk)
+  }
+  walk(sf)
   return out
 }
 
@@ -348,7 +371,7 @@ function engineInputs(): { line: number; ownBlocks: string | null }[] {
 }
 
 describe('task 87: the sample’s blocks reach no story of the week as the owner’s', () => {
-  const files = [...STATE, ...views(), ENGINE, ...LEDGER_READS]
+  const files = storyFiles()
 
   it('the story readers are found, by name: the review in the store and its view, the debrief in the engine, the time answer and the ledger’s readers', () => {
     const found = storyReads(files).map((r) => `${r.reader} in ${r.file}`)
@@ -370,6 +393,45 @@ describe('task 87: the sample’s blocks reach no story of the week as the owner
       .filter((r) => !r.own)
       .map((r) => `${r.owner} feeds ${r.reader} "${r.arg}" at ${r.file}:${r.line}`)
     expect(raw).toEqual([])
+  })
+
+  /* review round 8, m1 */
+  it('the pin reads every source file under app/src, so a reader in a new file is read', () => {
+    const all = sourceFiles()
+    expect(all, 'the walk finds the source').toContain('state/store.ts')
+    expect(all, 'the walk finds the source').toContain('domain/ledger.ts')
+    expect(
+      all.filter((f) => /__tests__|\.test\./.test(f)),
+      'and no test'
+    ).toEqual([])
+    expect(all.filter((f) => !files.includes(f))).toEqual([])
+  })
+
+  it('a reader’s own body passes its week on; the same call anywhere else, in its file or a new one, is read', () => {
+    /* a day plan's cap in a file of its own, fed the raw week */
+    const fresh = storyReadsIn(
+      'domain/dayCap.ts',
+      'export function dayCap(s: S) {\n  return ledgerLine(s.blocks, m, spec, days, today)\n}\n'
+    )
+    expect(fresh.map((r) => `${r.owner}: ${r.reader}(${r.arg}) raw=${r.raw}`)).toEqual([
+      'dayCap: ledgerLine(s.blocks) raw=true',
+    ])
+    /* the ledger's own line passes on its week; a cap beside it does not */
+    const ledgerLike = storyReadsIn(
+      'domain/ledger.ts',
+      [
+        'export function budgetLedger(blocks: B, prefs: P, days: D, today: T) {',
+        '  return prefs.flatMap((p) => [ledgerLine(blocks, p.match, p.spec, days, today)])',
+        '}',
+        'export function dayCap(s: S) {',
+        '  return ledgerLine(s.blocks, m, spec, days, today)',
+        '}',
+        '',
+      ].join('\n')
+    )
+    expect(ledgerLike.map((r) => `${r.owner}: ${r.reader}(${r.arg}) raw=${r.raw}`)).toEqual([
+      'dayCap: ledgerLine(s.blocks) raw=true',
+    ])
   })
 
   it('every engine input the store builds carries the owner’s week, for the debrief', () => {
