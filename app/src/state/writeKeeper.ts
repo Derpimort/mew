@@ -19,14 +19,21 @@
    Task 111: a write that awaits before it reaches the store (the brain
    ledger's save, and the plain save the store falls back to) reads which
    copy it belongs to first (replaced) and asks before it writes whether
-   that copy is still the one here (same). A restore, a put-back or a wipe
-   that landed meanwhile, or a start that read the copy again, means no, and
-   the write is dropped with the copy it belonged to. */
+   that copy is still the one here (writeIn). A restore, a put-back or a
+   wipe that landed meanwhile, or a start that read the copy again, means
+   no, and the write is dropped with the copy it belonged to. Task 277: a
+   yes starts the write in the same turn, so its transaction opens before
+   any later replace's, and a replace that begins while it runs lets it land
+   first (up to ADMITTED_WAIT_MS from its start). */
 
 import { RETRY_EVERY_MS, RETRY_MS, stripSecrets, type StoragePort } from '../adapters/storage-port'
 import type { Settings } from '../domain/types'
 
 export { RETRY_EVERY_MS, RETRY_MS }
+
+/** Task 277: the longest a replace waits for a write past its copy check,
+    from the write's start (as an import waits for the outbox, task 137) */
+const ADMITTED_WAIT_MS = 3_000
 
 export type KeptTable = 'blocks' | 'captures' | 'chat' | 'memory' | 'settings'
 const TABLES: readonly KeptTable[] = ['blocks', 'captures', 'chat', 'memory', 'settings']
@@ -86,10 +93,12 @@ export interface WriteKeeper {
       a put-back or a wipe landed) or read again (a start). A write that
       awaits before it lands reads this first. */
   replaced(): number
-  /** Task 111: whether the copy is still the one `replaced()` counted, as
-      `copy`. While a replace runs the answer waits for it: one that fails
-      leaves the copy as it was. */
-  same(copy: number): Promise<boolean>
+  /** Task 111: `write`, if the copy is still the one `replaced()` counted
+      as `copy`; false, and nothing written, when it is not. While a replace
+      runs the answer waits for it: one that fails leaves the copy as it
+      was. Task 277: the write starts in the turn of the answer, and a
+      replace that begins while it runs lets it land first. */
+  writeIn(copy: number, write: () => Promise<void>): Promise<boolean>
 }
 
 type Row = { id: string; ts?: number }
@@ -127,6 +136,9 @@ export function keepWrites<S extends StoragePort>(
      settles once the replace has, either way) */
   let copies = 0
   let underway: Promise<void> | null = null
+  /* task 277: writes past their copy check, until each settles, with when
+     each started */
+  const admitted = new Map<Promise<void>, number>()
   let lastErr: unknown = null
 
   const heldCount = () => TABLES.reduce((n, t) => n + held[t].size, 0)
@@ -265,6 +277,7 @@ export function keepWrites<S extends StoragePort>(
     replacing = true
     const landing = (async () => {
       try {
+        if (admitted.size) await admittedLanded()
         const out = await op()
         forget()
         copies++
@@ -292,10 +305,36 @@ export function keepWrites<S extends StoragePort>(
     copies++
   }
 
-  /** Task 111: once no replace runs, whether the copy is still `copy`. */
-  async function same(copy: number): Promise<boolean> {
+  /** Task 111: once no replace runs, `write` if the copy is still `copy`.
+      Task 277: started in the turn the answer is read. */
+  async function writeIn(copy: number, write: () => Promise<void>): Promise<boolean> {
     while (underway) await underway
-    return copies === copy
+    if (copies !== copy) return false
+    const going = write()
+    const settled = going.then(
+      () => {},
+      () => {}
+    )
+    admitted.set(settled, Date.now())
+    void settled.then(() => admitted.delete(settled))
+    await going
+    return true
+  }
+
+  /** Task 277: a replace's wait for the writes past their copy check: until
+      they land, or ADMITTED_WAIT_MS from the last one's start. Past that it
+      goes on; on IndexedDB such a write's transaction, opened in the turn
+      of its check, still runs before the replace's. None is admitted while
+      a replace runs (writeIn waits for it). */
+  async function admittedLanded() {
+    const ms = Math.max(...admitted.values()) + ADMITTED_WAIT_MS - Date.now()
+    if (ms <= 0) return
+    let t: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([
+      Promise.all(admitted.keys()),
+      new Promise((done) => (t = setTimeout(done, ms))),
+    ])
+    clearTimeout(t)
   }
 
   /** The export with what is on its way laid over it: each row's one
@@ -353,7 +392,7 @@ export function keepWrites<S extends StoragePort>(
       },
       pending,
       replaced: () => copies,
-      same,
+      writeIn,
     },
   }
   /* every row table's puts and deletes go through send */

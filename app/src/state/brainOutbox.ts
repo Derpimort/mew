@@ -1990,11 +1990,16 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
   }
 
   /* Task 111: whether the copy the rows were read from is still this
-     device's, asked after the write's awaits and right before it: a
-     restore, a put-back, a wipe or a start that landed meanwhile took that
-     copy, and the rows go with it */
-  const sameCopy = async (copy: number | undefined) =>
-    copy === undefined || !deps.sameCopy || (await deps.sameCopy(copy))
+     device's, asked after the write's awaits: a restore, a put-back, a wipe
+     or a start that landed meanwhile took that copy, and the rows go with
+     it. Task 277: the write starts in the turn of the answer, and a replace
+     that begins while it runs waits for it (deps.writeInCopy). true: the
+     rows were written */
+  const inCopy = async (copy: number | undefined, write: () => Promise<void>) => {
+    if (copy !== undefined && deps.writeInCopy) return deps.writeInCopy(copy, write)
+    await write()
+    return true
+  }
 
   return {
     origin: () => (device ? { by: device } : {}),
@@ -2017,8 +2022,9 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
           event,
         })
       }
-      if (!(await sameCopy(copy))) return
-      await st().putMemory(stampedEvents, marksFor(deps.brainKey(), device, now), restored)
+      const write = () =>
+        st().putMemory(stampedEvents, marksFor(deps.brainKey(), device, now), restored)
+      if (!(await inCopy(copy, write))) return
       landed?.()
       await schedule()
       await report().catch(() => {})
@@ -2038,8 +2044,8 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
           revision: nextRevision(known, event.id),
           state: 'removed',
         }))
-      if (!(await sameCopy(copy))) return
-      await st().deleteMemory(ids, marksFor(deps.brainKey(), device, now), removed)
+      const write = () => st().deleteMemory(ids, marksFor(deps.brainKey(), device, now), removed)
+      if (!(await inCopy(copy, write))) return
       landed?.()
       await schedule()
       await report().catch(() => {})
@@ -2059,8 +2065,9 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
           revision: nextRevision(known, event.id),
           state: 'removed',
         }))
-      if (!(await sameCopy(copy))) return
-      await st().foldMemory(events, ids, marksFor(deps.brainKey(), device, now), removed)
+      const write = () =>
+        st().foldMemory(events, ids, marksFor(deps.brainKey(), device, now), removed)
+      if (!(await inCopy(copy, write))) return
       landed?.()
       await schedule()
     },

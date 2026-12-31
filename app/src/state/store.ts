@@ -1377,8 +1377,9 @@ export const records = createBrainSync({
   now: () => Date.now(),
   onClose: registerCloseFlush,
   adopt: (batch) => useMew.getState().adoptBrainRecords(batch),
-  /* task 111: a memory write read before the copy was replaced lands nothing */
-  sameCopy: (copy) => storage.keeper.same(copy),
+  /* task 111: a memory write read before the copy was replaced lands
+     nothing; task 277: one past its check lands before a replace begins */
+  writeInCopy: (copy, write) => storage.keeper.writeIn(copy, write),
   /* MEMORY S6: the way back, kept before the move sends anything. DS-1: the
      brain waits while a seeded boot's offer is open (ready above), so the
      move never starts there; this answer is the same rule at the copy */
@@ -4685,9 +4686,12 @@ export const useMew = create<MewState>((set, get) => {
       const copy = storage.keeper.replaced()
       records.save(evs, copy).catch(async (err) => {
         if (seatMovedError(err)) return seatMovedUnder(owners)
-        if (!(await storage.keeper.same(copy))) return
-        log.warn('brain-outbox/save', { note: 'saved on the device without a mark' }, err)
-        storage.putMemory(evs).catch(() => {})
+        await storage.keeper
+          .writeIn(copy, () => {
+            log.warn('brain-outbox/save', { note: 'saved on the device without a mark' }, err)
+            return storage.putMemory(evs)
+          })
+          .catch(() => {})
       })
       queueBackup() // the outbox writes the rows itself, past the keeper's hook
     } else storage.putMemory(evs).catch(() => {})
@@ -4702,9 +4706,12 @@ export const useMew = create<MewState>((set, get) => {
       const copy = storage.keeper.replaced()
       records.remove(ids, copy).catch(async (err) => {
         if (seatMovedError(err)) return seatMovedUnder(owners)
-        if (!(await storage.keeper.same(copy))) return
-        log.warn('brain-outbox/remove', { note: 'removed on the device without a mark' }, err)
-        storage.deleteMemory(ids).catch(() => {})
+        await storage.keeper
+          .writeIn(copy, () => {
+            log.warn('brain-outbox/remove', { note: 'removed on the device without a mark' }, err)
+            return storage.deleteMemory(ids)
+          })
+          .catch(() => {})
       })
       queueBackup() // the outbox writes the rows itself, past the keeper's hook
     } else storage.deleteMemory(ids).catch(() => {})
