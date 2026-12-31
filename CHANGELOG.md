@@ -328,10 +328,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   change it, the key stays with MEW, and Settings names it, with the switch to release it again.
 - A rule MEW keeps in your own words now shapes your plans: a weekly budget in words ("fitness 3
   sessions a week"), an ordering with a verb ("paperwork comes after the walk"), and a priority in
-  words with no number, as a model or a memory console edit keeps one. Gym kept as "above all" goes
-  first, in your plans, in "what are my priorities" and in the memory console; beside a priority
-  you numbered 1 the two tie in your plans, and the newer is listed first. "Gym is not my top
-  priority" or "gym matters least" places gym after your numbered
+  words with no number, as a model or a memory console edit can keep one. Gym kept as "above all"
+  goes first, in your plans, in "what are my priorities" and in the memory console; beside a
+  priority you numbered 1 the two tie in your plans, and the newer is listed first. "Gym is not my
+  top priority" or "gym matters least" places gym after your numbered
   priorities, and with none numbered it stays a note, unranked. "What are my rules" and "what do you
   know about me?" name a weekly series made in plain talk ("team sync tuesdays 10:00") as a
   repeating block, with "each weekday" or "every day" when it covers them.
