@@ -422,10 +422,18 @@ const lateSaid = (chip: string) =>
         ` A change you made just before this was still being saved after 3 seconds, so the copy kept for "${chip}" lacks it, and so does your data here.`
       )
     )
+/** the gates a row shut and has not opened: its end opens them (task 277),
+    so a row that fails leaves nothing waiting for the next one */
+const shut = new Set<() => void>()
 /** a gate the next held call waits at, and its key */
 const gate = () => {
-  let open!: () => void
-  const at = new Promise<void>((r) => (open = r))
+  let release!: () => void
+  const at = new Promise<void>((r) => (release = r))
+  const open = () => {
+    shut.delete(open)
+    release()
+  }
+  shut.add(open)
   return { at, open }
 }
 /** a held call is reached through a few awaits: let them run */
@@ -502,7 +510,11 @@ beforeEach(() => {
   const meta = renderRecord({ rec: 'meta', format: RECORD_V, brainId: 'brain-one', migratedAt: 0 })
   h.pages.set(META_SLUG, { body: meta.body, updatedAt: 1, deletedAt: null })
 })
-afterEach(() => {
+afterEach(async () => {
+  if (shut.size) {
+    for (const open of [...shut]) open()
+    await run(10_000)
+  }
   setBrainRecords(false)
   vi.clearAllTimers()
   vi.useRealTimers()
@@ -800,8 +812,7 @@ describe('task 277: a write past its copy check when a replace begins never land
     await settle((ms) => vi.advanceTimersByTime(ms))
     await run(3_000)
     await run(1_000)
-    expect(lateSaid('put it back'), 'SPEC: task 137: it went on after 3 s, and says so').toBe(true)
-    expect(h.order, 'SPEC: the import was called').toEqual(['import'])
+    expect(h.order, 'SPEC: the import went on after 3 s, and was called').toEqual(['import'])
     expect(
       blocksOnDisk(),
       'GUARD: the stand-in runs the open transaction first, as IndexedDB does'
@@ -812,6 +823,7 @@ describe('task 277: a write past its copy check when a replace begins never land
     await settle((ms) => vi.advanceTimersByTime(ms))
     await run(5_000)
     expect(h.at, 'SPEC: nothing waits').toEqual([])
+    expect(lateSaid('put it back'), 'SPEC: task 137: it went on after 3 s, and says so').toBe(true)
     expect(onDisk(), "SPEC: the restore landed: the backup's rows").toContain('e-old')
     expect(blocksOnDisk(), "SPEC: the week on the device is the backup's").toEqual(['b-old'])
     expect(

@@ -536,12 +536,24 @@ describe('task 139: what is on its way, for the journal a close writes', () => {
    first, and asks before it writes whether that copy is still the one here.
    A restore, a put-back or a wipe that landed meanwhile, or a start that read
    the copy again, means no: the copy it belonged to is gone. The rows read
-   the keeper through a cast, so the release fails them at their claims. */
-type Copies = { replaced?: () => number; same?: (copy: number) => Promise<boolean> }
+   the keeper through a cast, so the release fails them at their claims.
+   Task 277: the check is writeIn's (the write it starts, here one that
+   writes nothing, runs only on a yes); before it, same's. */
+type Copies = {
+  replaced?: () => number
+  same?: (copy: number) => Promise<boolean>
+  writeIn?: (copy: number, write: () => Promise<void>) => Promise<boolean>
+}
 type Kept = ReturnType<typeof keepWrites<StoragePort>>
 const copyNow = (s: Kept) => (s.keeper as unknown as Copies).replaced?.()
-const stillOn = (s: Kept, copy: number | undefined) =>
-  (s.keeper as unknown as Copies).same?.(copy as number) ?? Promise.resolve(undefined)
+const writeIn = (s: Kept, copy: number | undefined, write: () => Promise<void>) =>
+  (s.keeper as unknown as Copies).writeIn?.(copy as number, write) ?? Promise.resolve(undefined)
+const stillOn = (s: Kept, copy: number | undefined) => {
+  const k = s.keeper as unknown as Copies
+  return k.writeIn
+    ? writeIn(s, copy, async () => {})
+    : (k.same?.(copy as number) ?? Promise.resolve(undefined))
+}
 const REPLACES: [string, (s: Kept) => Promise<unknown>][] = [
   ['a restore', (s) => s.importJson('{}', { restore: true })],
   ['a put-back', (s) => s.importJson('{}', { putBack: 'restore-1' })],
@@ -609,5 +621,98 @@ describe('task 111: a write read before the copy was replaced is told so', () =>
     await restoring
     await wait(0)
     expect(answer, 'the restore landed: the copy is gone').toBe(false)
+  })
+})
+
+/* Task 277: the copy check and the write are one step for a replace. A yes
+   starts the write in the turn of the answer, so its transaction opens
+   before any later replace's; the write counts as admitted until it settles,
+   and a replace that begins meanwhile lets it land first, for up to 3 s from
+   its start. No write is admitted while a replace runs, so the two waits
+   never meet: a write asked then waits for the replace and is told the copy
+   moved. */
+describe('task 277: a write past its copy check lands before a replace that begins while it runs', () => {
+  /** a write that waits until `land()` */
+  const heldWrite = () => {
+    let land!: () => void
+    const at = new Promise<void>((done) => (land = done))
+    return { write: () => at, land }
+  }
+  /** the keeper over a store whose import and wipe say when they run */
+  const watched = () => {
+    const { port } = fakeStore()
+    const ran: string[] = []
+    port.importJson = async (_json: string, opts?: { putBack?: string }) => {
+      ran.push(opts?.putBack ? 'put-back' : 'restore')
+    }
+    return { s: keepWrites(port, hooks()), ran }
+  }
+
+  it('a yes starts the write in the turn of the answer', () => {
+    const { s } = watched()
+    const calls: string[] = []
+    void writeIn(s, copyNow(s), async () => {
+      calls.push('write')
+    })
+    expect(calls, 'the write started before the answer returned').toEqual(['write'])
+  })
+
+  it('a restore that begins while the write runs waits for it, then lands', async () => {
+    const { s, ran } = watched()
+    const w = heldWrite()
+    const writing = writeIn(s, copyNow(s), w.write)
+    const restoring = s.importJson('{}', { restore: true })
+    await wait(1_000)
+    expect(ran, 'the import waits while the write runs').toEqual([])
+    w.land()
+    expect(await writing, 'the write was in its copy').toBe(true)
+    await restoring
+    expect(ran, 'then the import lands').toEqual(['restore'])
+  })
+
+  it("past 3 s from the write's start, the replace goes on", async () => {
+    const { s, ran } = watched()
+    const w = heldWrite()
+    void writeIn(s, copyNow(s), w.write)
+    const restoring = s.importJson('{}', { restore: true })
+    await wait(2_900)
+    expect(ran, 'within 3 s the import waits').toEqual([])
+    await wait(200)
+    await restoring
+    expect(ran, 'past 3 s it goes on').toEqual(['restore'])
+    w.land()
+  })
+
+  it('a write asked while a replace waits for one admitted waits for the replace, and is told the copy moved: no cycle', async () => {
+    const { s, ran } = watched()
+    const w = heldWrite()
+    const before = copyNow(s)
+    void writeIn(s, before, w.write)
+    const restoring = s.importJson('{}', { restore: true })
+    let answer: boolean | undefined | 'waiting' = 'waiting'
+    const late = vi.fn(async () => {})
+    void writeIn(s, before, late).then((a) => (answer = a))
+    await wait(0)
+    expect(answer, 'it waits for the replace').toBe('waiting')
+    w.land()
+    await restoring
+    await wait(0)
+    expect(ran).toEqual(['restore'])
+    expect(answer, 'the replace landed: the copy moved').toBe(false)
+    expect(late, 'and it wrote nothing').not.toHaveBeenCalled()
+  })
+
+  it('two replaces that begin while the write runs both wait for it, then land in order', async () => {
+    const { s, ran } = watched()
+    const w = heldWrite()
+    void writeIn(s, copyNow(s), w.write)
+    const restoring = s.importJson('{}', { restore: true })
+    const puttingBack = s.importJson('{}', { putBack: 'restore-1' })
+    await wait(1_000)
+    expect(ran, 'neither runs while the write does').toEqual([])
+    w.land()
+    await restoring
+    await puttingBack
+    expect(ran, 'then both land, in order').toEqual(['restore', 'put-back'])
   })
 })
