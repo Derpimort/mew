@@ -149,7 +149,7 @@ describe('the verb keeps its meaning in either case', () => {
       .getState()
       .chat.filter((m) => m.role === 'mew')
       .find((m) => m.body.startsWith('Done —'))
-    expect(receipt?.body).toContain('gym already sits tomorrow at 7:00')
+    expect(receipt?.body).toContain('gym already sits tomorrow 7:00–8:00')
   })
 
   it.each(['add', 'Add'])('%s paperwork this afternoon keeps its usual length', async (verb) => {
