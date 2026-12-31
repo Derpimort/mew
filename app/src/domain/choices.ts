@@ -226,6 +226,9 @@ export function typedRemoveAnswer(
   return null
 }
 
+/** a line that ends in a question mark asks; it answers no card */
+const ASKS = /\?\s*$/
+
 /** Task 258: an open nudge's button, typed. A nudge's card shows its buttons
     until one is tapped, so while a card is open, a line that reads as one of
     its buttons (case, surrounding space and one end mark aside, as a chip's
@@ -234,13 +237,17 @@ export function typedRemoveAnswer(
     reads the same, so the receipt can say which card it answered. Two buttons
     of one card that read the same answer for neither.
 
+    Review of task 258: only a button that acts now reads (`acts`, the store's
+    word: a reminder's Done whose block is done acts no more), and a line that
+    asks ("done?") is a question, never a tap, as #426 reads it.
+
     Pure: the store routes the answer through nudgeAction, the tap's own path. */
 export function typedNudgeAction(
   chat: ChatMessage[],
   text: string,
-  /* review of task 258: the store's word on whether a button acts now (red stub) */
-  _acts: (m: ChatMessage, a: NudgeAction) => boolean = () => true
+  acts: (m: ChatMessage, a: NudgeAction) => boolean = () => true
 ): { msgId: string; actionId: string; others: number } | null {
+  if (ASKS.test(text)) return null
   const said = norm(text)
   if (!said) return null
   let hit: { msgId: string; actionId: string } | null = null
@@ -248,7 +255,7 @@ export function typedNudgeAction(
   for (let i = chat.length - 1; i >= 0; i--) {
     const m = chat[i]
     if (!m.nudgeType || m.resolved || !m.actions?.length) continue
-    const same = m.actions.filter((a) => norm(a.label) === said)
+    const same = m.actions.filter((a) => norm(a.label) === said && acts(m, a))
     if (!same.length) continue
     if (hit) others++
     else if (same.length > 1) return null
@@ -259,12 +266,14 @@ export function typedNudgeAction(
 
 /** Task 258: a shown scenario's name, typed. While the scenario cards are
     shown and none is picked, a line that reads as one card's name is its
-    pick ("front-loaded", or "front loaded" as it is often typed). Pure: the
-    store routes it through pickScenario, the tap's own path. */
+    pick ("front-loaded", or "front loaded" as it is often typed). A line
+    that asks ("front-loaded?") names none. Pure: the store routes it
+    through pickScenario, the tap's own path. */
 export function typedScenarioName(
   chat: ChatMessage[],
   text: string
 ): { msgId: string; scenarioId: string } | null {
+  if (ASKS.test(text)) return null
   const said = norm(text).replace(/-/g, ' ')
   if (!said) return null
   const shown = chat.findLast((m) => (m.scenarios?.length ?? 0) > 0)
