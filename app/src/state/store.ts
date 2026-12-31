@@ -12449,7 +12449,7 @@ export const useMew = create<MewState>((set, get) => {
           (p) => prefKey(p) === prefKey(pref) && p.value !== pref.value
         )
         if (edited) snapshotForUndo()
-        ex().execRemember(pref, [], true)
+        ex().execRemember(pref, [], edited)
         if (edited) markUndoLeft()
       }
       return save()

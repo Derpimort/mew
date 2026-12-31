@@ -3493,7 +3493,13 @@ export function createExecutors(ctx: ExecCtx) {
       const marks = marksFor(p.match)
       return marks.takenFrom == null && !marks.fromBrain ? p : { ...p, ...marks }
     }
-    const pref = marked(edited ? { ...said, spec: editedSpec(said) } : said)
+    const next = { ...said }
+    if (edited) {
+      const spec = editedSpec(said)
+      if (spec) next.spec = spec
+      else delete next.spec
+    }
+    const pref = marked(next)
     /* the standing times before the change, for its receipt (task 100) */
     const before = standingNow()
     /* a priority at a rank is a move: the others shift around it in the same
