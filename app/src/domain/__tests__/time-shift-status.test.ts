@@ -117,6 +117,10 @@ describe('a bare move hour beside a day', () => {
       'move standup to friday at 11',
       { kind: 'move', query: 'standup', toDayKey: '3', toStartMin: 11 * 60, bareHour: true },
     ],
+    [
+      'move lunch to this friday at 3',
+      { kind: 'move', query: 'lunch', toDayKey: '3', toStartMin: 15 * 60, bareHour: true },
+    ],
   ] as const)('%s reads the day and hour by the same rule', (line, want) => {
     expect(parseCommand(line, NOW)).toEqual(want)
   })

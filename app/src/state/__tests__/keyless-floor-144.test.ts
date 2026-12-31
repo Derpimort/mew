@@ -138,7 +138,15 @@ describe('(1) two things in one line: both are acted on, or the part left is nam
       .getState()
       .updateSettings({ plannableHours: { startMin: 8 * 60, endMin: 17 * 60 } })
     await say('move standup and lunch to 7')
-    expect(mewSaid().filter((m) => /outside your hours/i.test(m.body))).not.toEqual([])
+    const asks = mewSaid().filter((m) => /outside your hours/i.test(m.body))
+    expect(asks.map((m) => m.body)).toEqual([
+      'standup at 19:00 is outside your hours (8:00–17:00). If you meant 7pm, tap 19:00 to move it there.',
+      'lunch at 19:00 is outside your hours (8:00–17:00). If you meant 7pm, tap 19:00 to move it there.',
+    ])
+    expect(asks.map((m) => m.choices?.map((c) => [c.label, c.reply]))).toEqual([
+      [['19:00', 'move standup to 19:00']],
+      [['19:00', 'move lunch to 19:00']],
+    ])
     expect(fresh()).toEqual(before)
   })
 

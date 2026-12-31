@@ -408,7 +408,10 @@ describe("a bare move hour outside the owner's hours", () => {
     await settle()
     const offer = chat().findLast((m) => m.choices?.some((c) => c.label === '19:00'))!
     expect(offer).toBeDefined()
-    expect(offer.body).toContain('7pm')
+    expect(offer.body).toBe(
+      'deck at 19:00 is outside your hours (8:00–17:00). If you meant 7pm, tap 19:00 to move it there.'
+    )
+    expect(offer.choices?.map((c) => [c.label, c.reply])).toEqual([['19:00', 'move deck to 19:00']])
     await useMew.getState().pickChoice(offer.id, offer.choices![0].id)
     await settle()
     expect(byId('deck')).toMatchObject({ startMin: 19 * 60, endMin: 20 * 60 })
@@ -429,5 +432,98 @@ describe("a bare move hour outside the owner's hours", () => {
     expect(lastMew().choices?.map((c) => c.label)).toEqual(['19:00'])
     expect(byId('deck-9')!.startMin).toBe(9 * 60)
     expect(byId('deck-11')!.startMin).toBe(11 * 60)
+  })
+
+  it('names the resolved block, never the referent token, in the ask and chip', async () => {
+    await fresh([])
+    await useMew
+      .getState()
+      .updateSettings({ plannableHours: { startMin: 8 * 60, endMin: 17 * 60 } })
+    await say('add deck at 9')
+    await say('move it to 7')
+    await settle()
+    const offer = lastMew()
+    expect(offer.body).toBe(
+      'deck at 19:00 is outside your hours (8:00–17:00). If you meant 7pm, tap 19:00 to move it there.'
+    )
+    expect(offer.choices?.map((c) => [c.label, c.reply])).toEqual([
+      ['19:00', 'move deck at 9:00 to 19:00'],
+    ])
+    expect(JSON.stringify(offer)).not.toContain('@')
+    await useMew.getState().pickChoice(offer.id, offer.choices![0].id)
+    await settle()
+    expect(blocks().find((b) => b.title === 'deck')).toMatchObject({ startMin: 19 * 60 })
+  })
+
+  it.each([
+    ['move the next one to 7', [block({ id: 'deck', startMin: 9 * 60, endMin: 10 * 60 })]],
+    ['move the 9 to 7', [block({ id: 'deck', startMin: 9 * 60, endMin: 10 * 60 })]],
+    [
+      'move the one after lunch to 7',
+      [
+        block({
+          id: 'lunch',
+          title: 'Lunch',
+          startMin: 8 * 60,
+          endMin: 8 * 60 + 30,
+        }),
+        block({ id: 'deck', startMin: 9 * 60, endMin: 10 * 60 }),
+      ],
+    ],
+  ])('%s names the resolved block in every owner-facing line', async (line, fixture) => {
+    await fresh(fixture)
+    await useMew
+      .getState()
+      .updateSettings({ plannableHours: { startMin: 8 * 60, endMin: 17 * 60 } })
+    await say(line)
+    await settle()
+    const offer = lastMew()
+    expect(offer.body).toBe(
+      'Deck at 19:00 is outside your hours (8:00–17:00). If you meant 7pm, tap 19:00 to move it there.'
+    )
+    expect(offer.choices?.map((c) => [c.label, c.reply])).toEqual([
+      ['19:00', 'move Deck at 9:00 to 19:00'],
+    ])
+    expect(JSON.stringify(offer)).not.toContain('@')
+  })
+
+  it('keeps next in a week-on chip', async () => {
+    await fresh([block({ id: 'gym', title: 'Gym', startMin: 9 * 60, endMin: 10 * 60 })])
+    await useMew
+      .getState()
+      .updateSettings({ plannableHours: { startMin: 8 * 60, endMin: 14 * 60 } })
+    await say('move gym to next tuesday at 3')
+    await settle()
+    const offer = lastMew()
+    expect(offer.body).toBe(
+      'Gym at 15:00 is outside your hours (8:00–14:00). If you meant 3pm, tap 15:00 to move it there.'
+    )
+    expect(offer.choices?.map((c) => [c.label, c.reply])).toEqual([
+      ['15:00', 'move Gym at 9:00 to next Tuesday 15:00'],
+    ])
+    await useMew.getState().pickChoice(offer.id, offer.choices![0].id)
+    await settle()
+    expect(byId('gym')).toMatchObject({ dayKey: '2026-06-16', startMin: 15 * 60 })
+  })
+
+  it('offers the morning too when that reading is inside the hours', async () => {
+    await fresh([block({ id: 'run', title: 'Run', startMin: 9 * 60, endMin: 10 * 60 })])
+    await useMew
+      .getState()
+      .updateSettings({ plannableHours: { startMin: 6 * 60, endMin: 17 * 60 } })
+    await say('move run to 7')
+    await settle()
+    const offer = lastMew()
+    expect(offer.body).toBe(
+      'Run at 19:00 is outside your hours (6:00–17:00). If you meant 7pm, tap 19:00 to move it there.'
+    )
+    expect(offer.choices?.map((c) => [c.label, c.reply])).toEqual([
+      ['19:00', 'move Run at 9:00 to 19:00'],
+      ['7:00', 'move Run at 9:00 to 7:00'],
+    ])
+    const morning = offer.choices!.find((c) => c.label === '7:00')!
+    await useMew.getState().pickChoice(offer.id, morning.id)
+    await settle()
+    expect(byId('run')).toMatchObject({ startMin: 7 * 60, endMin: 8 * 60 })
   })
 })
