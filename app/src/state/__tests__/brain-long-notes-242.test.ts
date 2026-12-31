@@ -13,6 +13,11 @@
    - a page an older MEW wrote under the cut slug is found and kept: a second
      note takes a page of its own, and the first one, restated and then let
      go, lands on its old page (no second copy, none left behind);
+   - a read of that old page that goes wrong (it does not answer, or answers
+     with neither a page nor page_not_found) sends nothing, so no second
+     copy starts, and the forget after it lands on the old page (review M1);
+   - an earlier version's shared page keeps the note written last, and the
+     launch sends the other to its own page (review m1);
    - the move reads a long note's let-go page at that note's own slug.
    GUARD: a brain MEW has moved into keeps the two as two records, as before.
 
@@ -61,6 +66,9 @@ const h = vi.hoisted(() => ({
   /* pages whose read answers neither a page nor page_not_found (a '{}'),
      which the real port reads as an answer it cannot use (task 108, 4548) */
   garbled: new Set<string>(),
+  /* pages whose read does not answer (a 5xx, a dropped session) while
+     writes land (review M1) */
+  readsFail: new Set<string>(),
 }))
 
 vi.mock('../../adapters/storage', () => storageMock())
@@ -110,6 +118,7 @@ vi.mock('../../adapters/brain/gbrainHttp', async () => {
       },
       async getPage(slug: string): Promise<BrainPage | null> {
         if (!cfg.enabled() || h.down) throw new Error('brain is not answering')
+        if (h.readsFail.has(slug)) throw new Error('the brain did not answer this read')
         if (h.garbled.has(slug))
           throw new BrainToolError('invalid_response', 'get_page returned no page body')
         const p = h.pages.get(slug)
@@ -222,6 +231,14 @@ const A = 'I always review the week on friday afternoons with a cup of tea and m
 const B = 'I always review the week on friday afternoons with a cup of tea and my green notebook'
 /** the page rc1 named either one by: its words' slug, cut at 64 */
 const OLD = 'pref/fact-i-always-review-the-week-on-friday-afternoons-with-a-cup-of-tea'
+/* two more alike that far, for the rows of an earlier version's shared
+   page (each row's notes are its own: the launch's resend is claimed once
+   per note for the whole run) */
+const C =
+  'I always plan the next week on sunday evenings after dinner with the whole family and the big wall calendar'
+const D =
+  'I always plan the next week on sunday evenings after dinner with the whole family and the small desk calendar'
+const OLD_CD = 'pref/fact-i-always-plan-the-next-week-on-sunday-evenings-after-dinner-with'
 /** a note as MEW keeps it: in the owner's words */
 const noteOf = (said: string): PrefPayload => ({
   kind: 'fact',
@@ -324,11 +341,19 @@ beforeEach(() => {
   h.stamp = 0
   h.down = false
   h.garbled.clear()
+  h.readsFail.clear()
 })
 afterEach(() => {
   setBrainRecords(false)
   vi.useRealTimers()
 })
+
+/** the two ways a read of a page goes wrong: it does not answer, or it
+    answers with neither a page nor page_not_found */
+const READS_GO_WRONG: [string, (slug: string) => void][] = [
+  ['does not answer', (slug) => void h.readsFail.add(slug)],
+  ['answers neither a page nor page_not_found', (slug) => void h.garbled.add(slug)],
+]
 
 describe('task 242: a brain MEW has not moved into, switch off (the older pages)', () => {
   beforeEach(() => setBrainRecords(false))
@@ -390,6 +415,48 @@ describe('task 242: a brain MEW has not moved into, switch off (the older pages)
     expect(notes(), 'SPEC: the first note is let go here').toEqual([B])
     expect.soft(lettingGo(A), 'its let-go lands on its old page').toEqual([OLD])
     expect(holding(B), "the second note's page still holds it").toHaveLength(1)
+  })
+
+  it.each(READS_GO_WRONG)(
+    'a read of the old page that %s sends nothing: no second copy, and the forget lands on the old page (review M1)',
+    async (_, failReads) => {
+      /* an earlier version wrote the first note at the cut slug */
+      brainSide.put(OLD, prefPage(noteOf(A)).body!, OLDER_TAGS)
+      await bootOff([taught(A, 'note-a')])
+      expect(holding(A), 'SPEC: the page an older MEW wrote holds the first note').toEqual([OLD])
+
+      /* its reads go wrong while writes land; the note is taught again */
+      failReads(OLD)
+      h.writes.length = 0
+      await say(A)
+      expect(notes(), 'SPEC: the note is kept here').toEqual([A])
+      expect.soft(rulebookWrites(), 'the write waits: nothing is sent').toEqual([])
+      expect(holding(A), 'one page holds the note: the old one').toEqual([OLD])
+
+      /* reads answer again, and the note is let go */
+      h.readsFail.clear()
+      h.garbled.clear()
+      await forget(A)
+      expect(notes(), 'SPEC: the note is let go here').toEqual([])
+      expect.soft(lettingGo(A), 'its let-go lands on the old page').toEqual([OLD])
+      expect(holding(A), 'no page holds it').toEqual([])
+    }
+  )
+
+  it("an earlier version's shared page keeps the note written last; the launch sends the other to its own page (review m1)", async () => {
+    /* rc1 wrote both at the cut slug: the page holds the second, written last */
+    brainSide.put(OLD_CD, prefPage(noteOf(D)).body!, OLDER_TAGS)
+    await bootOff([taught(C, 'note-c'), taught(D, 'note-d')])
+    await run(2_000)
+    expect(notes(), 'SPEC: both are kept here').toEqual([C, D])
+    expect.soft(holding(D), 'the second keeps the shared page').toEqual([OLD_CD])
+    expect(holding(C), 'the launch sent the first to its own page').toEqual([recordSlug(C)])
+
+    /* letting the first go lets go of its own page alone */
+    await forget(C)
+    expect(notes(), 'SPEC: the first is let go here').toEqual([D])
+    expect.soft(lettingGo(C), 'its let-go lands on its own page').toEqual([recordSlug(C)])
+    expect(holding(D), 'the shared page still holds the second').toEqual([OLD_CD])
   })
 
   it("the move reads a long note's let-go page at its own slug: that note goes, the other stays", async () => {
