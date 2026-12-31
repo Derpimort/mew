@@ -244,9 +244,46 @@ describe('the reconnect pause (#25)', () => {
     expect(offer.actions?.map((a) => a.id)).toContain('retry-disconnect')
 
     account.deleteError = null
+    account.expired = true
     await st().nudgeAction(offer.id, 'retry-disconnect')
     await settle()
+    expect(account.authCalls.at(-1)).toBe(true)
     expect(account.deleted).toEqual(['stand-in-event'])
     expect(fakeDb.sync).toHaveLength(0)
+  })
+
+  it('an old retry chip does not disconnect a calendar connected again', async () => {
+    fakeDb.sync.set('block:work@acme', {
+      id: 'block:work@acme',
+      blockId: 'block',
+      calId: CAL,
+      eventId: 'stand-in-event',
+      hash: `Deep work|${dayKey(new Date(st().nowMs))}|540|600`,
+    })
+    account.deleteError = new TypeError('fetch failed')
+    await st().disconnectCalendar(CAL)
+    await settle()
+    const offer = st().chat.findLast((m) => m.nudgeType === 'storage')!
+    useMew.setState((s) => ({
+      settings: {
+        ...s.settings,
+        calendars: [
+          {
+            id: CAL,
+            name: 'Google · Work',
+            who: 'me',
+            provider: 'google',
+            kind: 'live',
+            defaultTag: 'work',
+          },
+        ],
+      },
+    }))
+    account.deleteError = null
+    await st().nudgeAction(offer.id, 'retry-disconnect')
+    await settle()
+    expect(st().settings.calendars.map((c) => c.id)).toEqual([CAL])
+    expect(fakeDb.sync).toHaveLength(1)
+    expect(account.deleted).toEqual([])
   })
 })

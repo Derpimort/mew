@@ -6,15 +6,16 @@ import type { MewState } from '../store'
 const account = {
   failure: null as Error | null,
   deleteFailure: null as Error | null,
-  authorized: 0,
+  authorized: [] as boolean[],
   deleted: [] as string[],
 }
 
 vi.mock('../../adapters/calendar/google', () => ({
   googleAccount: () => ({
-    authorize: async () => {
-      account.authorized++
-      if (account.failure) throw account.failure
+    authorize: async (interactive: boolean) => {
+      account.authorized.push(interactive)
+      if (account.failure && !interactive) throw account.failure
+      if (interactive) account.failure = null
     },
     listCalendars: async () => [],
     listEvents: async () => [],
@@ -58,16 +59,18 @@ let state: MewState
 let ledger: Map<string, SyncEntry>
 let said: string[]
 let offered: { body: string; calId: string }[]
+let forgot: string[]
 let deps: CalendarDeps
 
 beforeEach(() => {
   account.failure = null
   account.deleteFailure = null
-  account.authorized = 0
+  account.authorized = []
   account.deleted = []
   ledger = new Map([[EVENT_ID, ledgerRow()]])
   said = []
   offered = []
+  forgot = []
   state = {
     settings: settings(),
     blocks: [],
@@ -83,6 +86,7 @@ beforeEach(() => {
     storage: {
       loadSyncMap: async () => [...ledger.values()],
       deleteSyncForCalendar: async (calId: string) => {
+        forgot.push(calId)
         for (const [key, row] of ledger) if (row.calId === calId) ledger.delete(key)
       },
     },
@@ -118,7 +122,7 @@ describe('disconnect ledger safety (task 244)', () => {
     expect(ledger).toHaveLength(1)
     expect(offered).toHaveLength(1)
     expect(offered[0].body).toContain('1 event stays on the calendar')
-    expect(offered[0].body).toContain('"try again" removes it')
+    expect(offered[0].body).toContain('removal could not finish')
   })
 
   it('losing the writer seat keeps every row and offers the retry', async () => {
@@ -127,6 +131,7 @@ describe('disconnect ledger safety (task 244)', () => {
     await settle()
     expect(ledger).toHaveLength(1)
     expect(offered).toHaveLength(1)
+    expect(offered[0].body).toContain('another MEW window holds the writer seat')
     expect(account.deleted).toEqual([])
   })
 
@@ -135,9 +140,10 @@ describe('disconnect ledger safety (task 244)', () => {
     account.failure = new ReauthRequiredError()
     disconnectCalendar(deps, CAL_ID)
     await settle()
-    expect(account.authorized).toBe(0)
+    expect(account.authorized).toEqual([])
     expect(said).toEqual([])
     expect(offered).toEqual([])
+    expect(forgot).toEqual([CAL_ID])
   })
 
   it("a true signed-out answer keeps today's cleanup and names the events left behind", async () => {
