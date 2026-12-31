@@ -99,8 +99,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   on your tap.
 - "Propose today again" on a day MEW already set says what is set and offers the other shapes, as
   a tap on the morning proposal does; each one swaps out MEW's pieces and leaves what you placed
-  yourself, and one undo brings the first shape back. When the day planner is a reload away, its
-  line carries the "reload MEW" chip.
+  yourself, and any piece carried or moved there from another day, and one undo brings the first
+  shape back. When the day planner is a reload away, its line carries the "reload MEW" chip.
 - On the desktop, Settings can connect an eligible ChatGPT plan: you sign in with OpenAI in your
   browser, the renewal stays in protected storage on this device, and MEW's tools run through the
   plan.
@@ -268,6 +268,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- After MEW starts again, the chat reads in the order you saw it. An offer MEW made while it was
+  answering you comes back under the reply it followed, and lines said in the same moment keep
+  their order. Lines saved before this version stay in the order they were saved, and a line said
+  while your clock is behind the chat's last line (a clock set back, say) is placed by its own time.
 - The chat stays at its newest line through a whole reply. When lines landed within a moment of each
   other (your line, a step's card, a long reply and an offer after it), the chat could stop
   following and leave the newest lines below the view, with the "↓ new" button up. While you point
