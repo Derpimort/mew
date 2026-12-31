@@ -3648,7 +3648,7 @@ describe('DATA-SAFETY: storage trouble is seen and survived (M5, M6, m2, m5)', (
     expect(unsaved()).toEqual([])
   })
 
-  it('on the desktop the line names the held copy, which carries everything on screen', async () => {
+  it('on the desktop the line says the backup on disk carries everything on screen', async () => {
     desktopFake.tauri = true
     desktopFake.heldOn = true
     await fresh(TUE(9, 40))
@@ -3667,10 +3667,15 @@ describe('DATA-SAFETY: storage trouble is seen and survived (M5, M6, m2, m5)', (
       `${HELD} Everything from this window is safe in Documents/MEW/mew-backup-held-2026-06-09.json, written just now.`
     )
     expect(line[0].actions!.map((a) => a.label)).toEqual(['open the folder'])
-    /* the copy it names carries the lines this device refused (task 273) */
-    const onDisk = JSON.parse(desktopFake.held ?? '{"chat":[]}')
+    /* the backup carries the lines this device refused */
+    const onDisk = JSON.parse(desktopFake.backup!)
     const ids = onDisk.chat.map((m: { id: string }) => m.id)
     for (const m of refused) expect(ids).toContain(m.id)
+    /* task 273: so does the held copy the line names, which the next start
+       offers back and no backup writes over */
+    const held = JSON.parse(desktopFake.held ?? '{"chat":[]}')
+    const heldIds = held.chat.map((m: { id: string }) => m.id)
+    for (const m of refused) expect(heldIds).toContain(m.id)
     expect(refused.every((m) => !fakeDb.chat.has(m.id))).toBe(true)
   })
 
@@ -4125,16 +4130,16 @@ describe("DS-1: a seeded boot keeps the owner's backup", () => {
     expect(titles()).toContain(OWN)
   })
 
-  it('with mew-backup.json held unread, the storage line names the held copy, and mew-backup.json stays', async () => {
+  it("with mew-backup.json held unread, the storage line names the held copy, and today's dated copy holds the window too", async () => {
     const theirs = ownWeek()
     desktopFake.readFails = true
     desktopFake.heldOn = true
     await seededBoot(theirs)
     await say('block 1h for spec review today at 15')
     await vi.advanceTimersByTimeAsync(31_000)
-    /* this device refuses its writes from here: the line names the copy
-       that holds the window, the held copy (task 273: today's dated one is
-       written again by the next start), and mew-backup.json stays */
+    /* this device refuses its writes from here: today's dated copy holds
+       the week, and mew-backup.json stays as it is; the line names the held
+       copy (task 273: the next start writes today's dated copy again) */
     fakeDb.refuse.add('chat')
     await say('block 30m for inbox today at 16:30')
     await vi.advanceTimersByTimeAsync(1_000 + 5_000 + 15_000)
@@ -4144,6 +4149,7 @@ describe("DS-1: a seeded boot keeps the owner's backup", () => {
       `Your latest changes are held in this window, and I keep writing them to this device every half minute. Everything from this window is safe in Documents/MEW/mew-backup-held-2026-06-09.json, written just now.`
     )
     expect(desktopFake.backup).toBe(theirs)
+    expect(desktopFake.dated.at(-1)).toContain('inbox')
     expect(desktopFake.held).toContain('inbox')
   })
 
