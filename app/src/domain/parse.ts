@@ -15,7 +15,7 @@ import {
 } from './time'
 import { parseClockRange } from './split'
 import { parseBudget, parseFlex, parsePlannerPref, parsePriorityList } from './planPrefs'
-import { plainRule } from './plainRules'
+import { plainRule, TODO_VERB } from './plainRules'
 import { inferTag } from './parseWords'
 
 /* PERF 8 (task 119): the root tag and the onboarding box's ask stay in the
@@ -802,11 +802,19 @@ const NEED_TO = /^i\s+need\s+to\s+do\s+([\s\S]+)$/i
     thanks or a sign-off ("tomorrow: sounds good, thanks!"). Narrower than the
     line's own check (parseCommandInner), since a task may start "do …" */
 const CHAT_PART =
-  /\?|^(?:hi|hey|hello|yo|thanks?|thank\s+you|thx|ok(?:ay)?|cool|nice|great|good|bye|goodbye|cheers|sure|sorry|please|sounds\s+good|got\s+it|will\s+do|see\s+(?:you|ya)|later|lol|haha)\b/i
+  /\?|^(?:hi|hey|hello|yo|thanks?|thank\s+you|thx|ok(?:ay)?|cool|nice|great|good|bye|goodbye|cheers|sure|sorry|please|sounds\s+good|got\s+it|will\s+do|see\s+(?:you|ya)|talk\s+to\s+you|speak\s+soon|catch\s+you|later|lol|haha)\b/i
 /** a part that is a sentence, news or a reply ("tomorrow — I'm out all day",
     "today: I think so"): it starts with who it is about */
 const SENTENCE_PART = /^(?:i|we|you|he|she|they|it['’]s|that['’]s|there['’]s)\b/i
-const chatPart = (p: Places[number]) => CHAT_PART.test(p.title) || SENTENCE_PART.test(p.title)
+/** words that are chat or a sentence, never a block's name: a list's part,
+    and the name a completion or a block said with no verb leads with */
+const chatWords = (s: string) => CHAT_PART.test(s) || SENTENCE_PART.test(s)
+const chatPart = (p: Places[number]) => chatWords(p.title)
+/** conversation is conversation — greetings, acks, questions never become
+    tasks: the whole line's check (parseCommandInner), which a block said with
+    no verb reads too, since its clause is placed before that check runs */
+const CHAT_LINE =
+  /^(hi|hey|hello|yo|thanks?|thank you|ok(ay)?|cool|nice|great|good( morning| afternoon| evening| night)?|how|what|when|where|why|who|can you|could you|are you|is |do |does )/i
 
 /** the day a list ends with ("…, team sync tomorrow", "… on friday") */
 const DAY_TAIL =
@@ -1739,14 +1747,17 @@ function stripTails(s: string): string {
 }
 
 /* Task 93 (the day-one sentences). A name a completion or a stated time
-   leads with is a block's only when it reads as one: what leads a sentence
-   (a pronoun, a question word, a greeting) or a rule ("is", "are") names
-   none, and a to-do led by what to do ("call the bank at 5") is the inbox's */
-const NOT_A_NAME =
-  /^(?:i|i['’]m|we|we['’]re|you|he|she|they|it|it['’]s|there|what|how|when|where|why|who|which|hi|hey|hello|yo|thanks?|thank|ok(?:ay)?|cool|nice|great|good|well|nicely|job|half|almost|nearly|mostly|partly|already|finally|over|can|could|would|will|should|shall|may|might|do|does|did|is|are|am|was|were|have|has|had|need|needs|want|wants|got|gotta|let['’]?s|please|just|so|and|but|not)\b|\b(?:is|are|am|was|were|be|been)\b/i
-const TODO_VERB =
-  /^(?:repeat|call|ring|phone|text|e-?mail|message|ping|pay|buy|order|send|post|mail|pick|drop|return|book|cancel|renew|ask|tell|remind|check|reply|respond|follow|submit|file|sign|print|clean|fix|wash|water|feed|take|bring|get|grab|go|visit|write|finish|start|prepare|prep|make|do|try|update|fill|set|move|push|put|find|keep|free|cook|collect|deliver)\b/i
+   leads with is a block's only when it reads as one: chat or a sentence
+   (chatWords), a to-do led by what to do ("call the bank at 5", #406's
+   TODO_VERB) and a rule's words ("is", "are") name none */
+const SAYS_IS = /\b(?:is|are|am|was|were|be|been)\b/i
 const DONE_WORD = String.raw`(?:done|finished|complete(?:d)?)`
+/** what makes a "done" something other than done: praise ("well done", "good
+    job"), a part ("half done", "almost finished"), a "not" or a "yet", a
+    condition ("once paperwork is done") or a stretch ("finished for the
+    day"). The completion's alone */
+const NOT_DONE =
+  /^(?:well|nicely|job|already|finally|over|for)\b|\b(?:not|never|almost|nearly|half|partly|mostly|still|yet|when|once|until|if|unless)\b/i
 
 /** "done", "finished", "mark it done" (the block the conversation is about),
     "I finished paperwork", "paperwork is done", "paperwork done", "mark
@@ -1770,7 +1781,13 @@ function plainCompletion(text: string): ScheduleIntent | null {
   const phrase = named.replace(/^(that|it|this)['’]s$/, '$1')
   const refQ = referentQuery(phrase)
   if (refQ) return { kind: 'complete', query: refQ }
-  if (NOT_A_NAME.test(phrase) || TODO_VERB.test(phrase) || phrase.split(/\s+/).length > 5)
+  if (
+    chatWords(phrase) ||
+    TODO_VERB.test(phrase) ||
+    SAYS_IS.test(phrase) ||
+    NOT_DONE.test(phrase) ||
+    phrase.split(/\s+/).length > 5
+  )
     return null
   const { at, rest } = extractTargetAt(phrase)
   const query = cleanTitle(rest)
@@ -1781,25 +1798,40 @@ function plainCompletion(text: string): ScheduleIntent | null {
     appointment on friday at 10am", "personal time after dinner": a block said
     by its name and when, with no verb. The name is one to three words that
     read as one, outside a rule's words, and nothing follows the time but a
-    day ("call the bank at 5 about the loan" stays the inbox's) */
+    day ("call the bank at 5 about the loan" stays the inbox's). "I have"
+    leads a name with its article only ("I have to call mom at 5", "I have
+    time at 3" read as before) */
+const I_HAVE_A = /^\s*i\s+have\s+an?\s+/i
 const VERBLESS = new RegExp(
-  String.raw`^(?:i\s+have\s+(?:an?\s+)?)?(.+?)(?:\s+(?:on\s+)?(?:today|tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day))?\s+(?:at\s+\d{1,2}(?::\d\d)?\s*(?:am|pm)?|after\s+dinner|tonight|this\s+evening)(?:\s+(?:on\s+)?(?:today|tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day))?$`,
+  String.raw`^(i\s+have\s+an?\s+)?(.+?)(?:\s+(?:on\s+)?(?:today|tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day))?\s+(?:at\s+\d{1,2}(?::\d\d)?\s*(?:am|pm)?|after\s+dinner|tonight|this\s+evening)(?:\s+(?:on\s+)?(?:today|tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day))?$`,
   'i'
 )
+/** a name that says where the owner is ("home at 6", "busy tonight") */
+const STATUS_WORD = /^(?:home|out|in|busy|free|off|away|back|late|around|here|online|offline)$/i
+/** a name that ends in its own verb or a contracted "is" ("work starts at 9",
+    "the gym opens at 6", "dinner's at 7"): a time a thing keeps, said as news */
+const SAYS_WHEN = /['’]s$|\b(?:starts|ends|begins|opens|closes|leaves|arrives|lands|finishes)$/i
 function verblessBlock(clause: string, line: string): boolean {
-  if (/\?\s*$/.test(line)) return false
-  const name = clause
+  /* a line that is chat is chat, whichever clause says a time ("thanks, see
+     you at 5", "ok, lunch at 12:30") */
+  if (/\?\s*$/.test(line) || CHAT_LINE.test(line.trim())) return false
+  const m = clause
     .trim()
     .replace(/[.!]+$/, '')
-    .match(VERBLESS)?.[1]
+    .match(VERBLESS)
+  const name = m?.[2]
   /* a rule's words ("paperwork every day at 9") are the rule readers' */
   return (
     name != null &&
     name.split(/\s+/).length <= 3 &&
     /* numbers inside the words ("read chapters 2-3 tonight") are the inbox's */
     !/\d/.test(name) &&
-    !NOT_A_NAME.test(name) &&
-    !TODO_VERB.test(name) &&
+    !chatWords(name) &&
+    /* after "I have a", the name is a thing ("I have a call at 3") */
+    (m?.[1] != null || !TODO_VERB.test(name)) &&
+    !SAYS_IS.test(name) &&
+    !SAYS_WHEN.test(name) &&
+    !STATUS_WORD.test(name) &&
     !RULE_WORDS.test(name)
   )
 }
@@ -2363,7 +2395,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
     if (blockM || cueM) {
       let rest = blockM ? (blockM[2] ?? '') : st.rest
       /* "I have a dentist appointment on friday at 10am" (task 93) */
-      if (!blockM) rest = rest.replace(/^\s*i\s+have\s+(?:an?\s+)?/i, '')
+      if (!blockM) rest = rest.replace(I_HAVE_A, '')
       const every = everyRepeat(rest, now)
       if (every) for (const w of every.words) rest = rest.replace(w, ' ')
       let title: string
@@ -2494,10 +2526,8 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
     }
   }
 
-  /* conversation is conversation — greetings, acks, questions never become tasks */
-  const conversational =
-    /^(hi|hey|hello|yo|thanks?|thank you|ok(ay)?|cool|nice|great|good( morning| afternoon| evening| night)?|how|what|when|where|why|who|can you|could you|are you|is |do |does )/i
-  if (conversational.test(trimmed) || /\?$/.test(trimmed)) {
+  /* conversation is conversation (CHAT_LINE) */
+  if (CHAT_LINE.test(trimmed) || /\?$/.test(trimmed)) {
     return { kind: 'chat' }
   }
 

@@ -167,3 +167,17 @@ describe('task 93 round 1: a "done" that is not yet done completes nothing', () 
     expect(read(text).kind).not.toBe('complete')
   })
 })
+
+/* review round 1 (M2): the to-do reader is #406's, shared, so its plain
+   ordering reads the words this task added too */
+describe('task 93 round 1: the shared to-do reader in a plain ordering', () => {
+  it('"paperwork after partner time" is still the ordering rule', () => {
+    expect(read('paperwork after partner time')).toMatchObject({
+      kind: 'remember',
+      pref: { kind: 'ordering', match: 'paperwork' },
+    })
+  })
+  it('"update the deck after standup", a to-do led by what to do, is no rule', () => {
+    expect(read('update the deck after standup').kind).not.toBe('remember')
+  })
+})
