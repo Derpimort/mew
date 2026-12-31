@@ -35,6 +35,7 @@ import {
   writeRestoreSnapshot,
   writeSafetyBackup,
 } from '../desktop'
+import * as desktop from '../desktop'
 
 /* in-memory $DOCUMENT: path → contents, and each file's mode the way unix
    keeps it: set when the file is made, kept by a write over it, carried by a
@@ -799,6 +800,85 @@ describe('desktop adapter', () => {
       expect(shell.invokes.filter((i) => i.cmd === 'backup_flushed')).toHaveLength(1)
     )
     expect(flush).toHaveBeenCalledOnce()
+  })
+})
+
+/* Task 109 (review M1): the copy a reload's line keeps while this device
+   refuses its writes and the close journal too. It has a name of its own,
+   mew-backup-held-<day>.json, that no backup writes and no rotation prunes,
+   and a start lists it to offer it back. Its answer renames it to a kept
+   name, so no start offers it again. Reached by name: the calls are new. */
+describe('task 109: the held copy', () => {
+  type Call = (...a: unknown[]) => Promise<unknown>
+  const shellCall = (name: string) => (desktop as unknown as Record<string, Call>)[name]
+  const keepHeldCopy = (json: string, own?: string) => shellCall('keepHeldCopy')(json, own)
+  const heldCopies = () => shellCall('heldCopies')() as Promise<string[]>
+  const endHeldCopy = (file: string) => shellCall('endHeldCopy')(file)
+  const HELD = `mew-backup-held-${day()}.json`
+
+  it('is written under its own name, the next free one that day, the owner’s alone to read', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    expect(await keepHeldCopy('{"week":"held"}')).toBe(HELD)
+    expect(await keepHeldCopy('{"week":"later"}')).toBe(`mew-backup-held-${day()}-2.json`)
+    expect(shell.files.get(`MEW/${HELD}`)).toBe('{"week":"held"}')
+    expect(shell.modes.get(`MEW/${HELD}`)).toBe(0o600)
+    /* its own name, given again: that copy is written over, whole */
+    expect(await keepHeldCopy('{"week":"newer"}', HELD)).toBe(HELD)
+    expect(shell.files.get(`MEW/${HELD}`)).toBe('{"week":"newer"}')
+  })
+
+  it('outlives every backup: twenty days of them, and mew-backup.json written each time', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    const held = await keepHeldCopy('{"week":"held"}')
+    expect(held, 'SPEC: the held copy is written').toBe(HELD)
+    vi.useFakeTimers()
+    try {
+      for (let d = 1; d <= 20; d++) {
+        vi.setSystemTime(new Date(2026, 6, d, 12))
+        await writeBackup(`{"day":${d}}`)
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(shell.files.get(`MEW/${HELD}`)).toBe('{"week":"held"}')
+    expect(shell.removed).not.toContain(`MEW/${HELD}`)
+  })
+
+  it('a start lists the held copies, oldest first, and reads each by its name', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    shell.files.set('MEW/mew-backup-held-2026-07-02.json', '{"n":3}')
+    shell.files.set('MEW/mew-backup-held-2026-07-01-2.json', '{"n":2}')
+    shell.files.set('MEW/mew-backup-held-2026-07-01.json', '{"n":1}')
+    shell.files.set('MEW/mew-backup-kept-2026-07-01.json', '{"kept":1}')
+    shell.files.set('MEW/mew-backup.json', '{"latest":1}')
+    expect(await heldCopies()).toEqual([
+      'mew-backup-held-2026-07-01.json',
+      'mew-backup-held-2026-07-01-2.json',
+      'mew-backup-held-2026-07-02.json',
+    ])
+    expect(await readBackup('mew-backup-held-2026-07-02.json')).toBe('{"n":3}')
+  })
+
+  it('its answer renames it to a kept name, which a start no longer lists', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    shell.files.set(`MEW/mew-backup-kept-${day()}.json`, '{"kept":1}')
+    expect(await keepHeldCopy('{"week":"held"}'), 'SPEC: the held copy is written').toBe(HELD)
+    const kept = `mew-backup-kept-${day()}-2.json`
+    expect(await endHeldCopy(HELD)).toBe(kept)
+    expect(shell.files.get(`MEW/${kept}`)).toBe('{"week":"held"}')
+    expect(shell.files.has(`MEW/${HELD}`)).toBe(false)
+    expect(await heldCopies()).toEqual([])
+    expect(await readBackup(kept)).toBe('{"week":"held"}')
+  })
+
+  it('a plain browser keeps none and lists none', async () => {
+    vi.stubGlobal('window', {})
+    expect(await heldCopies()).toEqual([])
+    expect(await keepHeldCopy('{}')).toBeNull()
   })
 })
 

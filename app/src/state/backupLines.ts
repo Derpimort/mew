@@ -11,6 +11,14 @@
    main (heldLines.ts), so a copy in trouble never waits on a chunk to say so. */
 
 export const backupLines = {
+  /* ── task 109: the copy a reload's line kept, offered at each start ── */
+  heldOffer: (path: string, when: string) =>
+    `Your changes from ${when} are kept in ${path}. Bringing them back restores that copy, with a way back to this one.`,
+  /** "keep it in the folder": renamed, so no start offers it again */
+  heldKept: (path: string) => `Kept in the folder as ${path}.`,
+  /** a restore that did not land, or a rename that did not: the copy stays */
+  heldStays: (path: string) =>
+    `${path} stays in the folder as it is, and the next start offers it again.`,
   /* ── DS-1: the backup a reinstall finds, and the answers to its offer ── */
   offer: (when: string) =>
     `found a backup from ${when} in Documents/MEW — want me to bring it back?`,
