@@ -37,4 +37,13 @@ describe('a time said in passing is not a move', () => {
       relStartMin: 15,
     })
   })
+
+  it.each([
+    ['move the Q3 deck 15 min later', 'Q3 deck', 15],
+    ['push the Q3 deck back by 30', 'Q3 deck', 30],
+    ['push the 3 back 30 min', '@at:900', 30],
+    ['move the 1:1 with Dana 15 min later', '1:1 with Dana', 15],
+  ] as const)('%s keeps its whole target and amount', (line, query, relStartMin) => {
+    expect(parseCommand(line, NOW)).toEqual({ kind: 'move', query, relStartMin })
+  })
 })
