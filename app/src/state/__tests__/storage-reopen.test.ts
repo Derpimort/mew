@@ -13,7 +13,14 @@ import Dexie from 'dexie'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS, type Block, type Capture, type Settings } from '../../domain/types'
 import { dayKey } from '../../domain/time'
-import { aiAdapterMock, brainMock, desktopMock, notifyMock } from './storeHarness'
+import {
+  aiAdapterMock,
+  brainMock,
+  desktopMock,
+  fencePerTest,
+  fenceStorage,
+  notifyMock,
+} from './storeHarness'
 
 vi.mock('../../adapters/desktop', () => desktopMock())
 vi.mock('../../adapters/notify', () => notifyMock())
@@ -60,6 +67,7 @@ async function ownersWeek() {
 /** A start: the app's modules, fresh, over the same database. */
 async function launch() {
   vi.resetModules()
+  fenceStorage()
   const { useMew } = await import('../store')
   const { writesSettled } = await import('../pendingWrites')
   const at = Date.now()
@@ -111,6 +119,7 @@ async function clearSiteData() {
   return asked
 }
 
+fencePerTest()
 beforeEach(async () => {
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   for (const c of connections()) c.close()

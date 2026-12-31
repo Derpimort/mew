@@ -94,7 +94,11 @@ export function fencePerTest(): void {
 
 /** `port`, whose put-back runs only in the test that made it. */
 export function fenceLost<P extends Pick<StoragePort, 'onLost'>>(port: P): P {
-  return port
+  const mine = fence.test
+  return {
+    ...port,
+    onLost: (handler: () => void) => port.onLost?.(() => mine === fence.test && handler()),
+  }
 }
 
 /** After a start's vi.resetModules(): the store it imports next gets the

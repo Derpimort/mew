@@ -40,6 +40,7 @@ import { PAGE_OF, isStateRef, isoWeekKey, refsOf, rowsFor } from '../../domain/m
 import type { ChatMessage, MemoryEvent } from '../../domain/types'
 import { dayKey } from '../../domain/time'
 import { onNoPage } from '../../domain/seedRow'
+import { fenceStorage } from './storeHarness'
 
 /** What the fakes and the engine share; each test file makes one in vi.hoisted. */
 export interface World {
@@ -305,6 +306,7 @@ interface Launch {
 
 async function launch(h: World): Promise<Launch> {
   vi.resetModules()
+  fenceStorage()
   h.live = h.calls.length
   const { useMew } = await import('../store')
   const sync = await import('../brainSync')
