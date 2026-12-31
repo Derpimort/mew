@@ -175,6 +175,28 @@ describe("task 245: a shape's mark stays on the day the shape laid it", () => {
     expect(at('p')).toEqual([TODAY, 14 * 60, 'shape'])
   })
 
+  it('a resize over held time puts the piece back with its mark', async () => {
+    await boot([
+      piece('p', 'Paperwork', 14 * 60, 15 * 60),
+      { ...piece('meeting', 'Team sync', 14 * 60, 15 * 60), protected: true },
+    ])
+    expect(await useMew.getState().dragMove('p', TODAY, 14 * 60, 90)).toBe('resized')
+    await flush()
+    expect(byId('p')).toMatchObject({
+      dayKey: TODAY,
+      startMin: 14 * 60,
+      endMin: 15 * 60 + 30,
+      setBy: 'shape',
+    })
+    await pick('put it back')
+    expect(byId('p')).toMatchObject({
+      dayKey: TODAY,
+      startMin: 14 * 60,
+      endMin: 15 * 60,
+      setBy: 'shape',
+    })
+  })
+
   it('the chip adds no mark to a piece that never had one', async () => {
     await boot([
       { ...piece('p', 'Paperwork', 14 * 60, 15 * 60), setBy: undefined },
