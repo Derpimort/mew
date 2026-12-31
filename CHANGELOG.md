@@ -22,6 +22,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ## [Unreleased]
 
+### Fixed
+
+- A change you make just as a restore or "put it back" begins stays with the copy it was made for,
+  so the copy that comes in holds exactly what was kept: no row from before it, and none missing.
+
 ## [2026.12.1] — 2026-12-31
 
 ### Added
