@@ -1,18 +1,38 @@
 import { rArc, rPolar } from '../components/dialGeometry'
 import { OG } from '../components/orbitGeometry'
+import type { DialTextMode } from './focusLayout'
 import type { DialGhost, PreviewItem } from './ghostModel'
+import { numeralBoxes, placeReveal } from './revealPlacement'
 
 /* VIEW 5's drawing: the dial's ghost arcs and the panel's line. They ride the
    ghost chunk (ghostDrawing.ts). */
 
-/** The label a touched block wears, just outside its arc at the arc's middle. */
-function labelAt(ghost: DialGhost): [number, number] {
+/** The label a touched block wears, just outside its arc at the arc's middle,
+    placed by the same reader as the dial's own reveals: real numeral sizes,
+    the top bar and the readout all stay clear. */
+function labelAt(ghost: DialGhost, scale: number, textMode: DialTextMode): [number, number] {
   const end = ghost.d1 < ghost.d0 ? ghost.d1 + 360 : ghost.d1
-  return rPolar(OG.cx, OG.cy, ghost.r + 16, (ghost.d0 + end) / 2)
+  const [x, y] = rPolar(OG.cx, OG.cy, ghost.r + 16, (ghost.d0 + end) / 2)
+  const place = placeReveal(
+    { x, y, right: x >= OG.cx },
+    '',
+    `${ghost.title}: ${ghost.label ?? ''}`,
+    scale,
+    numeralBoxes(scale, textMode)
+  )
+  return [place.anchor, place.centerY]
 }
 
 /** The arcs and labels themselves (pure: the ghosts in, the svg out). */
-export function DialGhostLayer({ ghosts }: { ghosts: DialGhost[] }) {
+export function DialGhostLayer({
+  ghosts,
+  scale = 1,
+  textMode = 'all',
+}: {
+  ghosts: DialGhost[]
+  scale?: number
+  textMode?: DialTextMode
+}) {
   if (!ghosts.length) return null
   return (
     /* a wrapper, so `.nx-stage > svg` stays the dial's own svg for the
@@ -31,7 +51,7 @@ export function DialGhostLayer({ ghosts }: { ghosts: DialGhost[] }) {
         {ghosts
           .filter((ghost) => ghost.label)
           .map((ghost) => {
-            const [x, y] = labelAt(ghost)
+            const [x, y] = labelAt(ghost, scale, textMode)
             return (
               <text
                 key={`label:${ghost.key}`}
