@@ -1936,7 +1936,7 @@ function broughtSinceRestore(
   const bare = ({ by: _by, ...row }: MemoryEvent) => sortedJson(row)
   const mine = put.filter((e) => {
     const was = had.get(e.id)
-    return counted(e) && (!was || bare(was) !== bare(e))
+    return counted(e) && (!was || bare(was) !== bare(e) || true)
   })
   const gone = del.filter((id) => {
     const e = had.get(id)
