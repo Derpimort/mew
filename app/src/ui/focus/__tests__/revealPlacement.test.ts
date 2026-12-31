@@ -52,6 +52,18 @@ describe('reveal placement', () => {
     expect(gap(place.box, numerals[2])).toBeGreaterThanOrEqual(clear)
   })
 
+  it('keeps the whole reveal inside the SVG edge at 11 px', () => {
+    const place = placeReveal(
+      calloutAt(15 * 60),
+      'Paperwork',
+      'between 12:00 and 18:00',
+      scale,
+      numerals
+    )
+    expect(place.box.left).toBeGreaterThanOrEqual(-OG.ox + REVEAL_CLEAR_PX / scale - 1e-9)
+    expect(place.box.right).toBeLessThanOrEqual(-OG.ox + OG.w - REVEAL_CLEAR_PX / scale + 1e-9)
+  })
+
   it('draws nothing to avoid when the numerals are hidden', () => {
     expect(numeralBoxes(scale, 'none')).toEqual([])
     const label = calloutAt(15 * 60)

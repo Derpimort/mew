@@ -124,5 +124,12 @@ export function placeReveal(
       place.centerY >= numeralY ? numeral.bottom + clear + h / 2 : numeral.top - clear - h / 2
     place = layout(place.anchor, centerY)
   }
+  const pad = REVEAL_CLEAR_PX * unit
+  const leftEdge = -OG.ox + pad
+  const rightEdge = -OG.ox + OG.w - pad
+  if (place.box.left < leftEdge)
+    return layout(place.anchor + (leftEdge - place.box.left), place.centerY)
+  if (place.box.right > rightEdge)
+    return layout(place.anchor - (place.box.right - rightEdge), place.centerY)
   return place
 }

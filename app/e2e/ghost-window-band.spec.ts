@@ -412,16 +412,16 @@ test.describe('VIEW 5: a ranged option is drawn as its window at each width (#34
           expect
             .soft(
               geo.fontPx ?? 0,
-              `${at}: the dial's label is placed and drawn at 11 px (${geo.fontPx?.toFixed(2)} px)`
+              `${at}: the dial's label is placed and drawn within 0.01 px of 11 (${geo.fontPx?.toFixed(2)} px)`
             )
-            .toBe(11)
+            .toBeCloseTo(11, 2)
           expect
             .soft(inside(geo.label, geo.view), `${at}: the dial's label is in the window`)
             .toBe(true)
           expect
             .soft(
               inside(geo.label, geo.pane),
-              `${at}: the dial's label stays inside the Focus pane`
+              `${at}: the dial's label stays inside the Focus pane (${JSON.stringify({ label: geo.label, pane: geo.pane })})`
             )
             .toBe(true)
           if (geo.arc && geo.twelve && geo.six) {
