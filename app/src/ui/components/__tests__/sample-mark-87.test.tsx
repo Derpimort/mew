@@ -161,4 +161,15 @@ describe('task 87: the sample is marked where it shows', () => {
     expect(own).not.toContain(MARK)
     expect(own).toMatch(/from what you finished in the last four weeks/i)
   })
+
+  it('the console’s "about to ask" on the sample offers nothing to keep: no "yes, always", no "not a rule"', () => {
+    const html = consoleHtml(true)
+    expect(html, 'its row is shown').toContain('planning review as 45 min')
+    expect(html).not.toContain('yes, always')
+    expect(html).not.toContain('not a rule')
+
+    const own = consoleHtml()
+    expect(own, 'the owner’s own row keeps both acts').toContain('yes, always')
+    expect(own).toContain('not a rule')
+  })
 })

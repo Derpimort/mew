@@ -96,6 +96,21 @@ describe('task 87: while the sample week is shown, Settings states its history a
     expect(text).not.toMatch(/\byour realistic best\b/i)
   })
 
+  it('an "about to ask" row on the sample says the history is the sample’s, and offers nothing to keep', () => {
+    const text = textOf(shownPage())
+    expect(text, 'the row is shown').toMatch(/about to ask/)
+    expect(text).toMatch(/\bin the sample week, /i)
+    expect(text, 'never what the owner did').not.toMatch(/\byou(&#x27;|'|’)ve been blocking\b/i)
+    expect(text).not.toMatch(/yes, always|not a rule/)
+  })
+
+  it('guard: the owner’s own "about to ask" row says what they did, with both acts', () => {
+    const text = textOf(ownersPage())
+    expect(text).toMatch(/\byou(&#x27;|'|’)ve been blocking\b/i)
+    expect(text).toMatch(/yes, always/)
+    expect(text).toMatch(/not a rule/)
+  })
+
   it('guard: once the history is the owner’s, each reads as theirs, with no mark', () => {
     const html = ownersPage()
     const text = textOf(html)

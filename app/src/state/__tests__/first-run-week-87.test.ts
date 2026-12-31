@@ -469,6 +469,44 @@ describe('task 87: no line states the sample’s history as the owner’s', () =
       'and marks nothing it says as the sample’s, since it draws on none'
     ).toEqual([])
   })
+
+  it('while the sample week is shown, the day’s tick offers no rule from its history', async () => {
+    await seeded()
+    st().dismissOnboarding()
+    await flush()
+    await tap('show a sample week')
+    const from = st().chat.length
+    st().tick()
+    await flush()
+    expect(
+      st()
+        .chat.slice(from)
+        .filter((m) => m.nudgeType === 'learn-offer')
+        .map((m) => m.body),
+      'no offer to keep a rule built from the sample’s history'
+    ).toEqual([])
+  })
+
+  it('guard: the same weeks lived by the owner, the day’s tick offers a rule from them', async () => {
+    await seeded()
+    st().dismissOnboarding()
+    await flush()
+    await tap('show a sample week')
+    /* the sample's weeks, as if the owner had lived them: their blocks, their rows */
+    useMew.setState((s) => ({
+      blocks: s.blocks.map(({ sample: _print, ...b }) => b),
+      memory: s.memory.map((e) => ({ ...e, id: e.id.replace(/^seed-/, 'lived-') })),
+    }))
+    const from = st().chat.length
+    st().tick()
+    await flush()
+    expect(
+      st()
+        .chat.slice(from)
+        .filter((m) => m.nudgeType === 'learn-offer').length,
+      'the history holds a rule to offer'
+    ).toBeGreaterThan(0)
+  })
 })
 
 /* The sample mark is the week's (task 87, part A's review): MEW's lines are
