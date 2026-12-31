@@ -350,7 +350,7 @@ describe('#73 — split the deck around the 1pm call', () => {
       expect(offer.body).toBe(
         length === 45
           ? 'Walk runs 45 min, not two 30 min blocks. Split it 30 min, then the rest (15 min)?'
-          : 'Walk runs 2h, not two 30 min blocks. Split it 30 min, then the rest (1h)?'
+          : 'Walk runs 2h, not two 30 min blocks. Split it 30 min, then the rest (1.5h)?'
       )
       expect(offer.choices!.map((c) => c.label)).toEqual([
         'split 30 min, then the rest',
@@ -382,7 +382,7 @@ describe('#73 — split the deck around the 1pm call', () => {
     expect(snapshot(), 'no occurrence changes before the owner confirms the remainder').toBe(before)
     const offer = chipMsgs().at(-1)!
     expect(offer.body).toBe(
-      'Walk runs 2h, not two 30 min blocks. Split it 30 min, then the rest (1h)?'
+      'Walk runs 2h, not two 30 min blocks. Split it 30 min, then the rest (1.5h)?'
     )
     expect(offer.choices![0]).toMatchObject({
       label: 'split 30 min, then the rest',
