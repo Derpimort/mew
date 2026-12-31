@@ -242,11 +242,11 @@ function repeatOf(
       series: {
         label: e.say,
         reply: `repeat ${clause.replace(/^\s*(?:block|schedule|add|hold|plan)\b/i, '').trim()}`,
-        family: 'series',
+        family: 'series' as const,
       },
       once: {
         label: `just ${day}`,
-        family: 'series',
+        family: 'series' as const,
         reply: `add ${once} ${w === 'today' || w === 'tomorrow' ? w : `on ${day.toLowerCase()}`}`,
       },
     },
