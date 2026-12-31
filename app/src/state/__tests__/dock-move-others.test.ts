@@ -131,4 +131,19 @@ describe('task 92: the dock’s Move offers two other times', () => {
     expect(second.body).toMatch(/^Moved — Memo now lives today at 11:00\./)
     expect(second.choices?.map((c) => c.label)).toEqual(['today at 11:30', 'tomorrow at 9:00'])
   })
+
+  it('an alternative never offers the slot the block just left', async () => {
+    const at = new Date(2026, 5, 10, 15, 0)
+    vi.setSystemTime(at)
+    await freshStore(useMew, {
+      at,
+      blocks: [block('late', 'Late work', 16 * 60, 17 * 60)],
+      settings: { sustenance: 'off' },
+      pristine,
+    })
+    useMew.getState().moveToNextFree('late')
+    expect(byId('late').startMin).toBe(15 * 60 + 15)
+    const [receipt] = receipts() as [ChatMessage]
+    expect(receipt.choices?.map((c) => c.label)).not.toContain('today at 16:15')
+  })
 })
