@@ -2021,7 +2021,8 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
           event,
         })
       }
-      if (!(await sameCopy(copy))) return
+      /* MUTATION SCRATCH (task 111): the save's check taken out */
+      void copy
       await st().putMemory(stampedEvents, marksFor(deps.brainKey(), device, now), restored)
       await schedule()
       await report().catch(() => {})
