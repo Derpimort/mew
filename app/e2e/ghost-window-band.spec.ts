@@ -412,9 +412,9 @@ test.describe('VIEW 5: a ranged option is drawn as its window at each width (#34
           expect
             .soft(
               geo.fontPx ?? 0,
-              `${at}: the dial's label is at least 10 px as drawn (${geo.fontPx?.toFixed(2)} px)`
+              `${at}: the dial's label is placed and drawn at 11 px (${geo.fontPx?.toFixed(2)} px)`
             )
-            .toBeGreaterThanOrEqual(10 - 0.05)
+            .toBe(11)
           expect
             .soft(inside(geo.label, geo.view), `${at}: the dial's label is in the window`)
             .toBe(true)
