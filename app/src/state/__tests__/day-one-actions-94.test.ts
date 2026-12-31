@@ -143,6 +143,7 @@ describe('task 94 B6: clear my afternoon keeps everything else', () => {
       block({ id: 'done', title: 'Finished work', status: 'done' }),
     ])
     expect(blocks().map((b) => b.id)).toEqual(['afternoon', 'calendar', 'done', 'morning'])
+    expect(blocks().find((b) => b.id === 'calendar')?.external).toBeDefined()
     await say('clear my afternoon')
     expect(blocks().map((b) => b.id)).toEqual(['calendar', 'done', 'morning'])
     expect(lastMew()).toMatch(/Cleared — 1 open block this afternoon removed/)
