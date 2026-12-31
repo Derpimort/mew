@@ -463,3 +463,84 @@ describe('task 139: what is on its way, for the journal a close writes', () => {
     ])
   })
 })
+
+/* Task 111: a write that awaits before it lands (the brain ledger's save, and
+   the plain save the store falls back to) reads which copy it belongs to
+   first, and asks before it writes whether that copy is still the one here.
+   A restore, a put-back or a wipe that landed meanwhile, or a start that read
+   the copy again, means no: the copy it belonged to is gone. The rows read
+   the keeper through a cast, so the release fails them at their claims. */
+type Copies = { replaced?: () => number; same?: (copy: number) => Promise<boolean> }
+type Kept = ReturnType<typeof keepWrites<StoragePort>>
+const copyNow = (s: Kept) => (s.keeper as unknown as Copies).replaced?.()
+const stillOn = (s: Kept, copy: number | undefined) =>
+  (s.keeper as unknown as Copies).same?.(copy as number) ?? Promise.resolve(undefined)
+const REPLACES: [string, (s: Kept) => Promise<unknown>][] = [
+  ['a restore', (s) => s.importJson('{}', { restore: true })],
+  ['a put-back', (s) => s.importJson('{}', { putBack: 'restore-1' })],
+  ['a wipe', (s) => s.wipe()],
+]
+
+describe('task 111: a write read before the copy was replaced is told so', () => {
+  it.each(REPLACES)(
+    '%s that lands: a write read before it is told the copy is gone, one read after it goes on',
+    async (_, replace) => {
+      const { port } = fakeStore()
+      const s = keepWrites(port, hooks())
+      const before = copyNow(s)
+      expect(await stillOn(s, before), 'no replace yet: the copy is the same').toBe(true)
+      await replace(s)
+      expect(await stillOn(s, before), 'read before it').toBe(false)
+      expect(await stillOn(s, copyNow(s)), 'read after it').toBe(true)
+    }
+  )
+
+  it('a start reads the copy again: a write read before it is told the copy is gone', async () => {
+    const { port } = fakeStore()
+    const s = keepWrites(port, hooks())
+    const before = copyNow(s)
+    s.keeper.reset()
+    expect(await stillOn(s, before), 'read before the start').toBe(false)
+    expect(await stillOn(s, copyNow(s)), 'read after it').toBe(true)
+  })
+
+  it('while a restore runs, the answer waits for it: one that fails leaves the copy, so the write goes on', async () => {
+    const { port } = fakeStore()
+    const s = keepWrites(port, hooks())
+    let fail!: () => void
+    port.importJson = () =>
+      new Promise<void>((_, reject) => {
+        fail = () => reject(new Error('QuotaExceededError'))
+      })
+    const before = copyNow(s)
+    const restoring = quiet(s.importJson('{}', { restore: true }))
+    let answer: boolean | undefined | 'waiting' = 'waiting'
+    void stillOn(s, before).then((a) => (answer = a))
+    await wait(0)
+    expect(answer, 'no answer while the restore runs').toBe('waiting')
+    fail()
+    await restoring
+    await wait(0)
+    expect(answer, 'the restore failed: the copy is the same').toBe(true)
+  })
+
+  it('while a restore runs, the answer waits for it: one that lands means the copy is gone', async () => {
+    const { port } = fakeStore()
+    const s = keepWrites(port, hooks())
+    let land!: () => void
+    port.importJson = () =>
+      new Promise<void>((done) => {
+        land = done
+      })
+    const before = copyNow(s)
+    const restoring = s.importJson('{}', { restore: true })
+    let answer: boolean | undefined | 'waiting' = 'waiting'
+    void stillOn(s, before).then((a) => (answer = a))
+    await wait(0)
+    expect(answer, 'no answer while the restore runs').toBe('waiting')
+    land()
+    await restoring
+    await wait(0)
+    expect(answer, 'the restore landed: the copy is gone').toBe(false)
+  })
+})

@@ -13,8 +13,10 @@ import {
   stateSlug,
 } from '../adapters/brain/recordRender'
 import {
+  LET_GO,
   META_SLUG,
   RECORD_V,
+  letGoPref,
   mergedEvents,
   parseRecord,
   prefFromBody,
@@ -64,7 +66,7 @@ import { prefKey } from '../domain/prefMerge'
 import { isDayEvent } from '../domain/memory'
 import { dayKey } from '../domain/time'
 import type { LearnedRule } from '../domain/prefs'
-import type { MemoryEvent, PrefPayload } from '../domain/types'
+import type { MemoryEvent } from '../domain/types'
 import { isSeedRow, onNoPage } from '../domain/seedRow'
 import { BrainRejected, BrainToolError } from '../adapters/brain/types'
 import { logger } from '../adapters/logger'
@@ -158,10 +160,6 @@ const withoutHeld = ({ held: _held, ...rest }: BaseRow): BaseRow => rest
 
 /* ── the move (MEMORY S6) ──────────────────────────────────────────── */
 
-/** The line an older MEW wrote on a rule it let go (senses' forgottenPrefPage,
-    and forgottenRulePage for a learned rule). */
-const LET_GO = /^(.+?) — let go of this rule; MEW no longer applies it\.$/
-
 /** A page an older MEW wrote, read as the row it means, dated `at` (when the
     brain stored it): its rule, from the payload in its fence, or null for its
     "let go" page. Null when the page is neither. */
@@ -180,12 +178,10 @@ function olderPage(
         event: { ...row, kind: 'preference', pref },
       }
     /* the "let go" page names the rule; its kind is what the slug holds
-       before the match (pref/<kind>-<slug of the match>) */
-    const name = LET_GO.exec(body.trim())?.[1]
-    const tail = name === undefined ? '' : `-${slugify(name)}`
-    if (name === undefined || !slug.endsWith(tail) || slug.length <= 5 + tail.length) return null
-    const kind = slug.slice(5, -tail.length) as PrefPayload['kind']
-    return { ref: { rec: 'preference', key: prefKey({ kind, match: name }) }, event: null }
+       before the match (pref/<kind>-<slug of the match>, and for a match
+       whose slug is cut, the 6 hex of its key after it: task 242) */
+    const gone = letGoPref(slug, body)
+    return gone ? { ref: { rec: 'preference', key: prefKey(gone) }, event: null } : null
   }
   if (!slug.startsWith('rule/')) return null
   /* the "let go" page an undo with the switch off writes (forgottenRulePage):
@@ -1993,10 +1989,17 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     })
   }
 
+  /* Task 111: whether the copy the rows were read from is still this
+     device's, asked after the write's awaits and right before it: a
+     restore, a put-back, a wipe or a start that landed meanwhile took that
+     copy, and the rows go with it */
+  const sameCopy = async (copy: number | undefined) =>
+    copy === undefined || !deps.sameCopy || (await deps.sameCopy(copy))
+
   return {
     origin: () => (device ? { by: device } : {}),
     /* an event logged before the device id was known is stored with it */
-    async save(events) {
+    async save(events, copy) {
       if (!events.length) return
       const now = deps.now()
       const device = await by()
@@ -2014,11 +2017,12 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
           event,
         })
       }
+      if (!(await sameCopy(copy))) return
       await st().putMemory(stampedEvents, marksFor(deps.brainKey(), device, now), restored)
       await schedule()
       await report().catch(() => {})
     },
-    async remove(ids) {
+    async remove(ids, copy) {
       if (!ids.length) return
       const now = deps.now()
       const device = await by()
@@ -2033,11 +2037,12 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
           revision: nextRevision(known, event.id),
           state: 'removed',
         }))
+      if (!(await sameCopy(copy))) return
       await st().deleteMemory(ids, marksFor(deps.brainKey(), device, now), removed)
       await schedule()
       await report().catch(() => {})
     },
-    async fold(events, ids) {
+    async fold(events, ids, copy) {
       const now = deps.now()
       const device = await by()
       const known = await st().eventMarks()
@@ -2052,6 +2057,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
           revision: nextRevision(known, event.id),
           state: 'removed',
         }))
+      if (!(await sameCopy(copy))) return
       await st().foldMemory(events, ids, marksFor(deps.brainKey(), device, now), removed)
       await schedule()
     },

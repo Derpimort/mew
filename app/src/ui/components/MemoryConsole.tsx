@@ -12,8 +12,9 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import type { MemoryConsoleData, StandingRuleView, TaskRuleView } from '../../domain/console'
 import { ruleSource } from '../../domain/console'
-import { saysOnce } from '../../domain/planPrefs'
-import type { LearnedRule } from '../../domain/prefs'
+import { rankOf, saysOnce } from '../../domain/planPrefs'
+import { batchAdminRule, type LearnedRule } from '../../domain/prefs'
+import { orderFor } from '../../domain/plannerTerms'
 import type { ChatChoice, PrefPayload, TimeWindow } from '../../domain/types'
 import { neighbourOf, useLayer } from '../layers'
 import { Button, Tgl } from '../primitives'
@@ -35,6 +36,26 @@ const BTN: CSSProperties = { fontSize: 10.5, color: 'var(--muted)' }
 const PRIMARY: CSSProperties = { fontSize: 10.5, color: 'var(--gold)' }
 
 const WINDOWS: (TimeWindow | 'any')[] = ['morning', 'afternoon', 'evening', 'any']
+const NO_SPEC: Partial<Record<PrefPayload['kind'], string>> = {
+  priority: 'I read no priority rank in these words, so I keep them as a note.',
+  budget: 'I read no weekly budget in these words, so I keep them as a note.',
+  anchor: 'I read no anchor time in these words, so I keep them as a note.',
+  flex: 'I read no flexible window in these words, so I keep them as a note.',
+  float: 'I read no held time in these words, so I keep them as a note.',
+  'if-then': 'I read no if-then rule in these words, so I keep them as a note.',
+  ordering: 'I read no ordering in these words, so I keep them as a note.',
+}
+
+function noSpecNote(pref: PrefPayload): string | undefined {
+  if (pref.spec) return undefined
+  if (pref.kind === 'ordering') {
+    return orderFor(pref.match, [pref]) || batchAdminRule([pref]) ? undefined : NO_SPEC.ordering
+  }
+  if (pref.kind === 'priority') {
+    return rankOf({ ...pref, spec: undefined }) == null ? NO_SPEC.priority : undefined
+  }
+  return NO_SPEC[pref.kind]
+}
 
 /* the words on a tint read 4.5:1 in both themes (--mem-*, components.css) */
 const TINT: Record<'teal' | 'ice' | 'gold', CSSProperties> = {
@@ -99,20 +120,23 @@ export interface FitHereView {
     key comes back with (task 234, `held`) is said here too. A held save keeps
     no rule, so it brings no count; while an edit holds a line, that line is
     what the region says, and a count from an earlier save waits until the
-    edit ends. */
+    edit ends. A rule whose edited words give no planner spec says it stays as a
+    note in this same region, but only when it has no fit and its taps to show. */
 export function FitInPlace({
   fit,
   onPick,
   held,
+  note,
 }: {
   fit?: FitHereView | null
   onPick?: (choiceId: string) => void
   held?: string
+  note?: string
 }) {
-  if (held)
+  if (held || (note && !fit))
     return (
       <div role="status" style={SRC}>
-        {held}
+        {held || note}
       </div>
     )
   return (
@@ -539,6 +563,7 @@ function StandingRuleRow({
     r.stated && !(once && r.stated.trim().toLowerCase() === r.match.trim().toLowerCase())
       ? `: "${r.stated}"`
       : ''
+  const note = noSpecNote(r.pref)
 
   const save = () => {
     const v = value.trim()
@@ -605,11 +630,10 @@ function StandingRuleRow({
             </div>
           </>
         )}
-        {/* the row's one live region stands from the first paint, empty
-            until it speaks, so a screen reader is listening before it does:
-            the held line (task 234) or the count in place (task 106). The
-            same element either way, so it is never mounted afresh */}
-        <FitInPlace fit={fit} onPick={onFit} held={held} />
+        {/* the row's one live region stands from the first paint: the held line,
+            the count in place, or the note that the words give no planner spec.
+            The same element either way, so it is never mounted afresh */}
+        <FitInPlace fit={fit} onPick={onFit} held={held} note={note} />
       </div>
       {!editing && (
         <div className="rc" style={{ gap: 10 }}>
