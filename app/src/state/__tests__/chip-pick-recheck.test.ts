@@ -280,7 +280,7 @@ describe('#94 — a day-relative chip picked after midnight changes nothing, and
       'move the budget model to tomorrow at 9:00'
     )
     rollTo(WED_0005)
-    await expectStalePick(offer.id, 'trim', 'trim to my usual')
+    await expectStalePick(offer.id, 'trim', 'move budget model to thursday 9:00')
   })
 })
 

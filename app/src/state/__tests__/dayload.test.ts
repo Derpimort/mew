@@ -422,6 +422,7 @@ describe('placing past the throughput line (#301)', () => {
     )
     await useMew.getState().speak('block 30m for Design sync tomorrow at 18')
     await settle()
+    console.log('trim-debug-standing', JSON.stringify({ blocks: blocks(), offers: meterMsgs() }))
     const offers = meterMsgs()
     expect(offers).toHaveLength(1)
     expect(offers[0].choices?.some((c) => c.id === 'trim') ?? false).toBe(false)
