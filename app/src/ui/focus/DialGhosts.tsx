@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import { useLive, useMew } from '../../state/store'
 import { dayKey } from '../../domain/time'
+import type { DialTextMode } from './focusLayout'
 import { useDrawnPreview } from './drawnPreview'
 import { useGhostDrawing } from './ghostLoad'
 
@@ -11,9 +12,13 @@ import { useGhostDrawing } from './ghostLoad'
 export function DialGhosts({
   radii,
   viewDayKey,
+  dialScale,
+  textMode,
 }: {
   radii: ReadonlyMap<string, number>
   viewDayKey: string
+  dialScale: number
+  textMode: DialTextMode
 }) {
   const preview = useDrawnPreview()
   const drawing = useGhostDrawing()
@@ -26,5 +31,7 @@ export function DialGhosts({
       preview && drawing ? drawing.dialGhosts(blocks, preview, viewDayKey, radii, focusId) : [],
     [blocks, drawing, focusId, preview, radii, viewDayKey]
   )
-  return drawing ? <drawing.DialGhostLayer ghosts={ghosts} /> : null
+  return drawing ? (
+    <drawing.DialGhostLayer ghosts={ghosts} scale={dialScale} textMode={textMode} />
+  ) : null
 }
