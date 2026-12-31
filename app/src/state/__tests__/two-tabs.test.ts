@@ -3053,7 +3053,7 @@ describe("two-tabs: a start that follows after its journal pass closes an import
     slow.afterWrite = {
       tab: tabNo.get(a)!,
       key: 'putSettings',
-      when: () => true,
+      when: ([written]) => (written as Settings).wrapMin === 18 * 60,
       run: async () => {
         wrapWritten = true
       },
