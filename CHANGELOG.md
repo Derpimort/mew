@@ -151,6 +151,16 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Changed
 
+- With a year of history, MEW's 5-second clock stays light. The numbers your week reads (your
+  realistic best, the carry-over, the insights, and which of your rules the last two weeks run
+  against) are worked out once a day, and again when your history or your rules change, for the
+  clock, the Week, the dial and Settings alike. The look for a habit or a week shape to offer runs
+  again once something it reads has changed. The Inbox's offers are found once a minute, so each
+  keystroke in the Inbox reads the list already made, and the clock's Inbox offer looks for a slot
+  only while an item still waits for today's offer.
+- With a year of history, "plan my week" and the Inbox's offers read each day of the week once
+  as they look for a slot, so they stay quick however long your history grows. A start reads MEW's
+  tables in one round: whether older chat waits comes from the same read as the newest chat.
 - On a laptop-sized window the conversation keeps its room, and the companion's stage gives way
   first: a smaller picture, framed as at every other size with the whole face in view, clear of its
   tag, the live row and its name. On the Focus dial, the label an option draws while you point at
@@ -192,6 +202,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   rule saved from now on that repeats an event's title or a recalled line reads it quoted too, after
   the event or the line is gone. A short title of plain words such as "Lunch", or one your own
   blocks also carry, reads as written in MEW's own sentences. What you read on screen is unchanged.
+- A block placed or renamed under an invite's words keeps that quote as well, whoever chose the
+  words (the model, a chip, or you): a "Vendor review — prep notes" block beside the invite reads
+  to the model as the invite's for as long as the block stands, after the invite is gone too. It
+  still plans and gives way like any of your own pieces, and what you read on screen is the same.
+  A block an earlier version placed that way takes the quote at the next start, while its invite
+  is still in your week.
 - An ask now lands even when the day you named is full. "Block 1h for taxes today" at 22:00 holds
   tomorrow morning and puts 22:00–23:00 beside it as one tap, saying it runs 30 minutes past your
   usual end; that tap moves the same block, and one undo brings it back. Moves, copies, the inbox,
@@ -324,6 +340,25 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - Remembering a rule MEW already holds keeps one row and says so, with casing or spacing alone
   making no second rule and no second brain page. A keyless note gets the same true receipt, with
   no undo promise when nothing changed; a forgotten or changed rule can still be remembered anew.
+- With a model key, "reopen X" opens that done block again, as it does without a key, and
+  "undo that" marks it done again.
+- Typing a chip's own words after its offer is answered does the act that still applies: keep memory
+  in your brain, make a kept note a to-do, use the shown day, or keep what you had. Acknowledgments
+  get one line, and answered offers name where that answer sits. Series and
+  rescue offers quote the chip's own command to type next. The labels and one-weekday series shapes
+  in MEW's no-chip backstop read as conversation, never as Inbox items or standing rules.
+- With your memory kept in the brain, a restore made while the brain is away says that what the
+  brain holds beyond the backup comes back here as well, and "put it back" counts only what you
+  changed since the restore, also after MEW restarts, so with only the brain's entries and its
+  lines about them back, a tap puts back at once.
+- With your memory kept on this device and a brain connected, "put it back" after a restore also
+  takes back from the brain the rules the restore sent it, so a rule only the backup had stops
+  shaping your week. If the brain is away then, the rule stays out here, and the brain lets it go
+  once it answers.
+- On the desktop, two copies MEW keeps at the same moment each get their own file in Documents/MEW:
+  an earlier backup kept as you start fresh and your changes kept in the folder from the "changes
+  kept" card, or two such copies of your changes kept at once. Before, the second could take the
+  first one's name and replace it.
 - A priority that ranks nothing says so in the memory console: "I read no priority rank in these
   words, so I keep them as a note." Negated last-place phrases keep their ordinary rank, a later
   unnegated first-place phrase counts, and a keyless typed replacement list lets go of every
@@ -377,6 +412,14 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   copy of its own is written first and named (`Documents/MEW/mew-backup-held-<day>.json`); every
   backup leaves it as it is, and each start offers every such copy back, the newest first, each with
   the time it was written, until you bring it back or keep it in the folder.
+- On the desktop, while this device refuses writes, the copy kept for a reload holds the newest
+  window: each write of it takes its turn, and a change you make while it is written goes in too,
+  so "reload MEW" goes once your latest changes are in the file. When this device refuses the copy
+  too, the page stays and a line says so, with "download a copy". Closing the window or quitting
+  MEW keeps that copy as well, and the next start offers it back. The storage line names that
+  copy, which each backup brings up to date while changes wait; once everything is saved, the copy
+  moves to a kept name in the folder and its lines read "saved on this device". When a restore
+  lands or another tab takes over first, the copy stays in the folder, and the next start offers it.
 - With your memory kept in the brain, a change still being saved as a restore or a put-back starts
   (a block ticked done a moment before, say) no longer lands in the copy that comes in.
 - A shape's piece put back by its chip is a set piece on its own day again, after a drag or a
@@ -902,6 +945,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Under the hood
 
+- The type check in CI now reads the end-to-end tests as well. Playwright strips their types when
+  it runs them, so a wrong type in one passed unseen. The one there was, a test's copy of a stored
+  rule that required a detail MEW keeps optional, is fixed by its type alone.
 - The boot curtain moves in CSS: its letters and its wipe draw the same frames on the same
   curve, with prefers-reduced-motion as before, and nothing on the first screen waits for
   Motion. Its exit machinery (AnimatePresence) leaves the first load, the four curtain

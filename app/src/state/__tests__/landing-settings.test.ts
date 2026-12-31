@@ -19,8 +19,16 @@ import {
   type ConnectedCalendar,
   type Settings,
 } from '../../domain/types'
+import { sampleWeek } from '../../domain/sampleWeek'
 import { addDaysKey, dayKey } from '../../domain/time'
-import { aiAdapterMock, brainMock, desktopMock, notifyMock } from './storeHarness'
+import {
+  aiAdapterMock,
+  brainMock,
+  desktopMock,
+  fenceLost,
+  fencePerTest,
+  notifyMock,
+} from './storeHarness'
 
 /* the desktop side's answer to the way back's write: null in a plain
    browser (the store keeps the copy), false for a disk that took none */
@@ -137,7 +145,7 @@ async function launch() {
       ...mod,
       createDexieStorage: () => {
         const port = mod.createDexieStorage()
-        return {
+        return fenceLost({
           ...port,
           exportJson: async () => {
             const out = await port.exportJson()
@@ -158,7 +166,7 @@ async function launch() {
             if (hook.at === 'after') await hook.run?.()
             return out
           },
-        }
+        })
       },
     }
   })
@@ -181,6 +189,7 @@ async function stored(): Promise<{ settings: Settings; blocks: Block[] }> {
 }
 const ids = (blocks: Block[]) => blocks.map((b) => b.id).sort()
 
+fencePerTest()
 beforeEach(async () => {
   disk.wrote = null
   hook.at = null
@@ -705,8 +714,12 @@ describe('task 199: an empty profile, restored or put back, lands as it is', () 
   it('a first start on a profile that has brought nothing in: the sample week comes, on screen and on disk', async () => {
     const app = await launch()
     await app.writesSettled()
-    const week = shown(app).blocks
-    expect(week.length, 'the sample week').toBeGreaterThan(0)
-    expect((await held()).blocks).toEqual(week)
+    /* today's sample week exactly (27 blocks on a Thursday), so no other
+       test's rows can pass for it */
+    const titles = (blocks: { title: string }[]) => blocks.map((b) => b.title).sort()
+    expect(titles(app.useMew.getState().blocks), 'the sample week').toEqual(
+      titles(sampleWeek(TODAY, 0).map((s) => s.plan))
+    )
+    expect((await held()).blocks, 'on disk').toEqual(shown(app).blocks)
   })
 })

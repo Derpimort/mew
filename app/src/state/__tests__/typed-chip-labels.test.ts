@@ -8,7 +8,7 @@
    are not re-implemented. Adapters faked at their seams; no jsdom. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Block, ChatMessage, MemoryEvent, Settings } from '../../domain/types'
+import type { Block, ChatMessage, MemoryEvent, PrefSpec, Settings } from '../../domain/types'
 import { addDaysKey, dayKey } from '../../domain/time'
 import { chatOrder } from '../../adapters/storage-port'
 import { choicesActive, typedChipLabel } from '../../domain/choices'
@@ -127,6 +127,14 @@ function block(over: Partial<Block>): Block {
   }
 }
 
+const flexRule = (id: string, match: string, spec: PrefSpec): MemoryEvent => ({
+  id,
+  ts: TUE(7).getTime(),
+  kind: 'preference',
+  dayKey: TODAY,
+  pref: { kind: 'flex', match, value: match, stated: match, spec, source: 'stated' },
+})
+
 function livedMemory(): MemoryEvent[] {
   const out: MemoryEvent[] = []
   let n = 0
@@ -198,12 +206,14 @@ afterEach(() => {
 
 /* ── fixtures ─────────────────────────────────────────────────────── */
 
-/** #286: a meeting pulled onto today's Deck polish (9:00–11:00) at 9:30–10:15 */
-async function rescueOffer() {
-  await fresh([block({ id: 'deck' })])
+/** #286: a meeting pulled onto Deck polish (9:00–11:00) at 9:30–10:15 */
+async function rescueOffer(day = TODAY, extras: Block[] = []) {
+  await fresh([block({ id: 'deck', dayKey: day }), ...extras])
   useMew
     .getState()
-    .simulatePull([{ eventId: 'sim1', title: 'Product sync', startMin: 570, endMin: 615 }])
+    .simulatePull([
+      { eventId: 'sim1', title: 'Product sync', dayKey: day, startMin: 570, endMin: 615 },
+    ])
   await settle()
   return chipMsgs()[0]
 }
@@ -595,7 +605,7 @@ describe('#139 — the words a question offers are words the reader accepts', ()
 })
 
 describe('#139 — and only while the words really are a live chip', () => {
-  it('a label typed after the chips are spent is an ordinary message again', async () => {
+  it('a label typed after the chips are spent names the answered offer, not an inbox item', async () => {
     const offer = await rescueOffer()
     await useMew.getState().pickChoice(offer.id, offer.choices!.find((c) => c.id === 'roll')!.id)
     await settle()
@@ -603,15 +613,15 @@ describe('#139 — and only while the words really are a live chip', () => {
     const turns = chat().filter((m) => m.role === 'user').length
     await say('roll to tomorrow')
     await settle()
-    /* the chips are spent, so the second time those words are just words: the
-       week does not move again behind the owner's back — and, just as important,
-       the words are not swallowed either. They land as an ordinary turn and MEW
-       answers, which is what a resolver that ignored `choicesActive` would lose:
-       pickChoice would refuse the spent chip and the message would vanish. */
+    /* the chips are spent, so the second time those words name the answered
+       offer rather than moving the week again or becoming an inbox item */
     expect(at('deck')).toEqual(where)
     expect(chat().filter((m) => m.role === 'user').length).toBe(turns + 1)
     expect(lastMew().role).toBe('mew')
-    expect(lastBody()).not.toBe('')
+    expect(lastBody()).toBe(
+      '"roll to tomorrow" was for a rescue offer already answered. For those words, type "move the Deck polish to tomorrow".'
+    )
+    expect(captures()).toEqual([])
   })
 
   it('a label buried in a longer sentence is not a pick: the match is the whole message', async () => {
@@ -652,6 +662,171 @@ describe('#139 — and only while the words really are a live chip', () => {
     await settle()
     expect(lastBody()).toContain('offered on Tuesday')
     expect(at('deck')![0]).toBe(TODAY)
+    expect(captures()).toEqual([])
+  })
+
+  it('the brain ask after it is spent: the switch still answers, with no capture', async () => {
+    await fresh([])
+    useMew.getState().updateSettings({ brainEnabled: true })
+    expect(chipMsgs().some((m) => m.body.startsWith('Shall your gbrain'))).toBe(true)
+    await say('hi')
+    await say('keep it in my brain')
+    await settle()
+    expect(useMew.getState().settings.brainRecords).toBe(true)
+    expect(lastBody()).toBe(
+      'Done: your brain keeps my memory from now on, and every change is saved here first.'
+    )
+    expect(captures()).toEqual([])
+  })
+
+  it('a kept note after its chip is spent: "make it a to-do" takes the note, not those four words', async () => {
+    await fresh([])
+    const words = 'paperwork after partner time'
+    await say(words)
+    expect(
+      chipMsgs()
+        .at(-1)!
+        .choices!.map((c) => c.label)
+    ).toEqual(['make it a to-do'])
+    await say('hi')
+    await say('make it a to-do')
+    await settle()
+    expect(captures().map((c) => c.title)).toEqual([words])
+    expect(useMew.getState().memory.filter((e) => e.kind === 'preference')).toEqual([])
+  })
+
+  it('a day shape after its chip is spent: "use this day" lays the shape, with no capture', async () => {
+    await fresh(
+      [],
+      [
+        flexRule('lunch', 'lunch', {
+          t: 'flex',
+          minMin: 45,
+          maxMin: 60,
+          earliestStartMin: 11 * 60,
+          latestStartMin: 13 * 60 + 30,
+        }),
+        flexRule('personal', 'personal time', {
+          t: 'flex',
+          minMin: 30,
+          maxMin: 90,
+          earliestStartMin: 20 * 60,
+          latestStartMin: 21 * 60,
+        }),
+      ]
+    )
+    rollTo(TUE(8, 31))
+    await settle()
+    expect(
+      chipMsgs()
+        .at(-1)!
+        .choices!.map((c) => c.label)
+    ).toContain('use this day')
+    await say('hi')
+    await say('use this day')
+    await settle()
+    expect(blocks()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ title: 'Lunch', startMin: 11 * 60 }),
+        expect.objectContaining({ title: 'Personal time', startMin: 20 * 60 }),
+      ])
+    )
+    expect(captures()).toEqual([])
+  })
+
+  it('a brain chip already tapped still applies when its switch is off again', async () => {
+    await fresh([])
+    useMew.getState().updateSettings({ brainEnabled: true })
+    const ask = chipMsgs().at(-1)!
+    await useMew
+      .getState()
+      .pickChoice(ask.id, ask.choices!.find((c) => c.id === 'brain-records-yes')!.id)
+    useMew.getState().updateSettings({ brainRecords: false })
+    await say('keep it in my brain')
+    await settle()
+    expect(useMew.getState().settings.brainRecords).toBe(true)
+    expect(lastBody()).toBe(
+      'Done: your brain keeps my memory from now on, and every change is saved here first.'
+    )
+    expect(captures()).toEqual([])
+  })
+
+  it('a spent series label makes no standing note, whatever its weekday', async () => {
+    await fresh([])
+    await say('add yoga every second monday at 7am')
+    await settle()
+    const offer = chipMsgs().at(-1)!
+    expect(offer.choices!.map((c) => c.label)).toContain('every other Monday')
+    expect(offer.choices!.find((c) => c.label === 'every other Monday')?.family).toBe('series')
+    await say('hi')
+    await say('every other Monday')
+    await settle()
+    expect(lastBody()).toBe(
+      '"every other Monday" was for a series offer now closed. For those words, type "repeat yoga every second monday at 7am".'
+    )
+    expect(captures()).toEqual([])
+  })
+
+  it.each([
+    ['roll to thursday', WED, false],
+    ['shift to 15:00', TODAY, true],
+    ['split around it', TODAY, false],
+  ])('a spent rescue label gets the one line and no capture: %s', async (label, day, wall) => {
+    const offer = await rescueOffer(
+      day,
+      wall ? [block({ id: 'wall', dayKey: day, startMin: 615, endMin: 900 })] : []
+    )
+    const choice = offer.choices!.find((c) => c.label.toLowerCase() === label)!
+    expect(choice).toBeDefined()
+    await useMew.getState().pickChoice(offer.id, offer.choices!.find((c) => c.id === 'roll')!.id)
+    await settle()
+    await say(choice.label)
+    await settle()
+    expect(lastBody()).toBe(
+      `"${choice.label}" was for a rescue offer already answered. For those words, type "${choice.reply}".`
+    )
+    expect(captures()).toEqual([])
+  })
+
+  it('a spent acknowledgment gets one line and no capture', async () => {
+    await fresh([
+      block({ id: 'a', title: 'Deck', startMin: 17 * 60, endMin: 18 * 60 }),
+      block({ id: 'b', title: 'Inbox', startMin: 18 * 60, endMin: 18 * 60 + 30 }),
+      block({ id: 'c', title: 'Notes', startMin: 19 * 60, endMin: 19 * 60 + 30 }),
+    ])
+    await say('push everything after 4pm later by 30 min')
+    await settle()
+    await say('hi')
+    await say('keep them as they are')
+    await settle()
+    expect(chat().some((m) => m.role === 'user' && m.body === 'keep them as they are')).toBe(true)
+    expect(lastBody()).toBe('Good. Mewing away.')
+    expect(captures()).toEqual([])
+  })
+
+  it('a tapped acknowledgment typed again keeps the owner’s turn and gets no second act', async () => {
+    await fresh([
+      block({ id: 'a', title: 'Deck', startMin: 17 * 60, endMin: 18 * 60 }),
+      block({ id: 'b', title: 'Inbox', startMin: 18 * 60, endMin: 18 * 60 + 30 }),
+      block({ id: 'c', title: 'Notes', startMin: 19 * 60, endMin: 19 * 60 + 30 }),
+    ])
+    await say('push everything after 4pm later by 30 min')
+    await settle()
+    const offer = chipMsgs().at(-1)!
+    const keep = offer.choices!.find((c) => c.label === 'keep them as they are')!
+    await useMew.getState().pickChoice(offer.id, keep.id)
+    await settle()
+    await say('keep them as they are')
+    await settle()
+    expect(chat().some((m) => m.role === 'user' && m.body === 'ok, keep them as they are')).toBe(
+      true
+    )
+    expect(
+      chat().filter((m) => m.role === 'user' && m.body === 'keep them as they are')
+    ).toHaveLength(1)
+    expect(lastBody()).toBe(
+      '"keep them as they are" was for an offer already answered. The week shows that answer. "undo that" takes back the newest change.'
+    )
     expect(captures()).toEqual([])
   })
 })

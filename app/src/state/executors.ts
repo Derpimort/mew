@@ -69,7 +69,7 @@ import {
 } from '../domain/insights'
 import { dayShape } from '../domain/dayShape'
 import { listReadout, nextReadout, progressReadout } from '../domain/listing'
-import { modelTitle, ownCopy, wordsFrom } from '../domain/outsideText'
+import { keptMarks, modelTitle, ownCopy, wordsMark } from '../domain/outsideText'
 import { titled } from '../domain/modelCopy'
 import { quoted } from '../domain/quoted'
 import { type SlotQuery, type TimeWindow, moveBlockedBy, scoreSlots } from '../domain/scheduler'
@@ -2351,7 +2351,7 @@ export function createExecutors(ctx: ExecCtx) {
       for (const occ of occs) {
         const made = week.place(blocks, {
           title: target.title,
-          takenFrom: wordsFrom(target),
+          ...keptMarks(target),
           tag: target.tag,
           dayKey: occ.dayKey,
           startMin: occ.startMin,
@@ -2422,7 +2422,7 @@ export function createExecutors(ctx: ExecCtx) {
     }
     const made = week.place(s.blocks, {
       title: target.title,
-      takenFrom: wordsFrom(target),
+      ...keptMarks(target),
       tag: target.tag,
       dayKey: copyKey,
       startMin,
@@ -2824,7 +2824,7 @@ export function createExecutors(ctx: ExecCtx) {
         `${changed}${retag ? 'tag' : 'move'} ${n} block${n === 1 ? '' : 's'} ${change}? ${plan.moves.map(line).join(' · ')}.${staysLine}${sharesLine}${ownsLine}`,
         [
           { label: 'do it', reply },
-          { label: 'keep them as they are', reply: 'ok, keep them as they are' },
+          { label: 'keep them as they are', reply: 'ok, keep them as they are', family: 'ack' },
         ]
       )
     }
@@ -3130,7 +3130,7 @@ export function createExecutors(ctx: ExecCtx) {
       endMin: geo.tail.endMin,
       protected: t.protected,
       attention: t.attention,
-      takenFrom: wordsFrom(t),
+      ...keptMarks(t),
     })!
     blocks = [...blocks, tail]
     let driftNote = ''
@@ -3260,6 +3260,7 @@ export function createExecutors(ctx: ExecCtx) {
         endMin: geo.tail.endMin,
         protected: occ.protected,
         attention: occ.attention,
+        ...wordsMark(occ),
       })!
       blocks = [...blocks, tail]
       splitCount++
@@ -3602,7 +3603,7 @@ export function createExecutors(ctx: ExecCtx) {
       ...own,
       startMin,
       endMin,
-      ...(patch.title ? titled(own, patch.title) : {}),
+      ...(patch.title ? titled(own, patch.title, get().blocks) : {}),
       ...(patch.tag ? { tag: patch.tag, tagBy: 'owner' as const } : {}),
       ...(patch.attention ? { attention: patch.attention } : {}),
       ...(patch.due != null ? { due: patch.due } : {}),
@@ -4145,10 +4146,15 @@ export function createExecutors(ctx: ExecCtx) {
     return postChoices(args.prompt, args.options)
   }
   /** `own`: a last chip of MEW's own, with its id and preview (task 138: the
-      which-block ask's named chip); a model's options carry words only */
+      which-block ask's named chip); an option's family identifies its spent words */
   function postChoices(prompt: string, options: ChoiceOption[], own?: ChatChoice): string {
     const chips = [
-      ...options.map((o, i) => ({ id: `c${i + 1}`, label: o.label, reply: o.reply })),
+      ...options.map((o, i) => ({
+        id: `c${i + 1}`,
+        label: o.label,
+        reply: o.reply,
+        ...(o.family ? { family: o.family } : {}),
+      })),
       ...(own ? [own] : []),
     ]
     post([choicesMsg(prompt, chips)])

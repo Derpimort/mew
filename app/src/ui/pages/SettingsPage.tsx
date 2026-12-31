@@ -13,7 +13,9 @@ import {
   type ReactNode,
 } from 'react'
 import {
+  aggregatesOf,
   brainIsOn,
+  insightsOf,
   livedMemory,
   mewBrain,
   mewBrainMissed,
@@ -30,9 +32,8 @@ import {
   type VisibleTag,
 } from '../../domain/types'
 import { project } from '../../domain/project'
-import { dayKey, fmtTime, minOfDay } from '../../domain/time'
-import { aggregates } from '../../domain/memory'
-import { computeInsights, insightsCard } from '../../domain/insights'
+import { dayKey, fmtTime, fromDayKey, minOfDay } from '../../domain/time'
+import { insightsCard } from '../../domain/insights'
 import { energyProfile } from '../../domain/energy'
 import { Button, Segc, Tgl } from '../primitives'
 import { SwitchLabelContext } from '../primitives/switchLabel'
@@ -268,12 +269,10 @@ export function SettingsPage() {
    something honest to show. */
 function PatternsCard() {
   const memory = useMew(livedMemory) // task 103: the history read through the rules
-  const nowMs = useMew((s) => s.nowMs)
+  /* PERF 10: the insights read the day, not each tick's clock */
+  const todayKey = useMew((s) => dayKey(new Date(s.nowMs)))
   const pal = usePetPalette()
-  const insights = useMemo(() => {
-    const now = new Date(nowMs)
-    return computeInsights(memory, aggregates(memory, now), now)
-  }, [memory, nowMs])
+  const insights = useMemo(() => insightsOf(memory, fromDayKey(todayKey)), [memory, todayKey])
 
   const load = insights.weekdayLoad.filter((w) => w.avgPlannedH > 0)
   if (load.length < 3) return null
@@ -312,11 +311,11 @@ function PatternsCard() {
    is pure and headless-testable; this only feeds it the presenter output. */
 function NoticedFromStore() {
   const memory = useMew(livedMemory) // task 103: the history read through the rules
-  const nowMs = useMew((s) => s.nowMs)
-  const card = useMemo(() => {
-    const now = new Date(nowMs)
-    return insightsCard(computeInsights(memory, aggregates(memory, now), now))
-  }, [memory, nowMs])
+  const todayKey = useMew((s) => dayKey(new Date(s.nowMs)))
+  const card = useMemo(
+    () => insightsCard(insightsOf(memory, fromDayKey(todayKey))),
+    [memory, todayKey]
+  )
   return <NoticedCard card={card} />
 }
 
@@ -355,17 +354,18 @@ function MemoryConsoleFromStore() {
           onToggle: () => updateSettings({ brainRecords: !recordsOn }),
         }
       : undefined
+  /* PERF 10: the console's numbers read the day, not each tick's clock */
+  const todayKey = dayKey(new Date(nowMs))
   const data = useMemo(() => {
-    const now = new Date(nowMs)
-    const agg = aggregates(lived, now)
-    const insights = computeInsights(lived, agg, now)
+    const now = fromDayKey(todayKey)
+    const agg = aggregatesOf(lived, now)
     return memoryConsole({
       events: memory,
       ...standingRulebook({ memory, settings, brainPrefs }),
-      insights,
+      insights: insightsOf(lived, now),
       energy: energyProfile(lived, agg, now), // #15: the band × task-type rows
     })
-  }, [memory, lived, nowMs, settings, brainPrefs])
+  }, [memory, lived, todayKey, settings, brainPrefs])
   /* MEMORY S6: rules a delete in the brain let go in the last 30 days,
      offered back; read again whenever memory changes (a sync can add one) */
   const loadKept = useMew((s) => s.keptRules)
