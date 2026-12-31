@@ -503,6 +503,48 @@ describe('a planner spec read back from the words the console edits', () => {
       changedValue: 'when gym is done, paperwork',
       changedSpec: { t: 'if-then', when: 'gym is done', then: 'paperwork' },
     },
+    {
+      name: 'budget range with a different unit on each end',
+      spec: { t: 'budget', unit: 'min', floor: 30, cap: 120 },
+      changedValue: '45 min–3h a week',
+      changedSpec: { t: 'budget', unit: 'min', floor: 45, cap: 180 },
+    },
+    {
+      name: 'flex range with a different unit on each end',
+      spec: { t: 'flex', minMin: 45, maxMin: 120, earliestStartMin: 660, latestStartMin: 810 },
+      changedValue: '30 min–1.5h, starting between 12:00 and 13:00',
+      changedSpec: {
+        t: 'flex',
+        minMin: 30,
+        maxMin: 90,
+        earliestStartMin: 720,
+        latestStartMin: 780,
+      },
+    },
+    {
+      name: 'a target and a weekday floor do not make a weekly floor',
+      spec: { t: 'budget', unit: 'min', target: 180, dailyFloorMin: 30 },
+      changedValue: 'about 4h a week, at least 45 min each weekday',
+      changedSpec: { t: 'budget', unit: 'min', target: 240, dailyFloorMin: 45 },
+    },
+    {
+      name: 'a target and named daily days keep exactly those days',
+      spec: { t: 'budget', unit: 'min', target: 180, dailyFloorMin: 30, days: ['mon', 'wed'] },
+      changedValue: 'about 4h a week, at least 45 min each tue, thu',
+      changedSpec: {
+        t: 'budget',
+        unit: 'min',
+        target: 240,
+        dailyFloorMin: 45,
+        days: ['tue', 'thu'],
+      },
+    },
+    {
+      name: 'a weekly cap and a weekday floor do not make a weekly floor',
+      spec: { t: 'budget', unit: 'min', cap: 240, dailyFloorMin: 360 },
+      changedValue: 'at most 5h a week, at least 7h each weekday',
+      changedSpec: { t: 'budget', unit: 'min', cap: 300, dailyFloorMin: 420 },
+    },
   ]
 
   it.each(cases)('$name: reads back whole and follows an edit', (row) => {
