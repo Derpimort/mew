@@ -253,6 +253,7 @@ import {
   REMOVE_NAMED,
   choicesActive,
   lastUserIndex,
+  nudgeAskedAgain,
   scenariosActive,
   typedChipLabel,
   typedRemoveAnswer,
@@ -11565,6 +11566,9 @@ export const useMew = create<MewState>((set, get) => {
         return
       }
       if (!msg || msg.resolved || !msg.nudgeType) return
+      /* task 92: a newer card asks the same; that card is the live one, and
+         this one's actions are inert in the log too (domain/choices.ts) */
+      if (nudgeAskedAgain(s.chat, msgId)) return
       /* PERF 25 (task 204): "update it" on a rule that drifted and the
          hand-off's capture run an executor (state/executors.ts). A tap before
          their chunk is in waits for that one load and comes back through here,

@@ -32,7 +32,14 @@ import { sidePlacement, type Rect } from './hoverPreview'
 import { layoutLanes } from './lanes'
 import { useGridDrag } from './useGridDrag'
 import { rovingFocusId } from './orbitGeometry'
-import { applyWeekKey, blockAriaLabel, weekFocusOrder, weekKeyIntent } from './weekKeys'
+import {
+  applyWeekKey,
+  blockAriaLabel,
+  dockAnnouncement,
+  weekFocusOrder,
+  weekKeyIntent,
+  type DockAct,
+} from './weekKeys'
 import { BlockCard } from './BlockCard'
 import { neighbourOf, useLayer } from '../layers'
 import { WEEK_W } from './weekWidth'
@@ -256,8 +263,18 @@ export function WeekColumns() {
   const dragMove = useMew((s) => s.dragMove)
   const [kbFocus, setKbFocus] = useState<string | null>(null)
   /* what the polite live region reads after an attempt — a moved block says
-     where it landed; an immovable one says why it stays (never a silent no-op) */
-  const [announce, setAnnounce] = useState('')
+     where it landed; an immovable one says why it stays (never a silent no-op).
+     Task 92: a dock action says what it did too, and a line about a block
+     that is gone from the week (removed from the chat, say) is not kept */
+  const [announce, setAnnounce] = useState<{ id: string | null; line: string }>({
+    id: null,
+    line: '',
+  })
+  const announceGone = announce.id != null && !allBlocks.some((b) => b.id === announce.id)
+  const dockActed = (before: Block, act: DockAct) => {
+    const after = useMew.getState().blocks.find((b) => b.id === before.id)
+    setAnnounce({ id: after ? before.id : null, line: dockAnnouncement(before, after, act) })
+  }
   /* what the keyboard walks is exactly what's drawn: the lane's visible chips,
      then the timed tiles (a chip behind "+N more" is not a stop) */
   const navBlocks = useMemo(() => [...lane.visible.map((c) => c.block), ...blocks], [lane, blocks])
@@ -286,7 +303,7 @@ export function WeekColumns() {
     applyWeekKey(navBlocks, keys, b, intent, {
       dragMove, // the store's drag door — keyboard commits get no second path
       moveFocus: focusBlock,
-      announce: setAnnounce,
+      announce: (line) => setAnnounce({ id: b.id, line }),
     })
   }
 
@@ -696,7 +713,7 @@ export function WeekColumns() {
       {/* what a keyboard attempt did — where a block landed, or why it stays
           (a calendar block announces itself; nothing is ever a silent no-op) */}
       <span className="sr-only" role="status" aria-live="polite" data-wk-live>
-        {announce}
+        {announceGone ? '' : announce.line}
       </span>
 
       {/* hover preview — read-only, beside the block, never over it. pointer-events
@@ -715,9 +732,10 @@ export function WeekColumns() {
             isNow={live.current?.id === card.id}
             pinned={pinnedId === card.id}
             onClose={closeDock}
+            onActed={dockActed}
           />
         ) : (
-          <span className="wk-dock-hint">click a block — its details and actions land here</span>
+          <span className="wk-dock-hint">choose a block — its details and actions land here</span>
         )}
       </div>
 

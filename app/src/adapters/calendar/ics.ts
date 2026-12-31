@@ -384,7 +384,14 @@ export function icsToRemoteEvents(
     if (ev.cancelled || ev.declined) return
     const s = new Date(startMs)
     const sKey = dayKey(s)
-    const head = { eventId: `${ev.uid}${idSuffix}`, calId, title: ev.summary }
+    /* task 99: the UID is the meeting's identity across calendars, as a
+       Google event's iCalUID is (the merge's same-meeting rule reads it) */
+    const head = {
+      eventId: `${ev.uid}${idSuffix}`,
+      calId,
+      title: ev.summary,
+      ...(ev.uid ? { iCalUID: ev.uid } : {}),
+    }
     const tail = ev.optional ? { optional: true } : {}
     if (ev.dateOnly) {
       /* whole dates: the covered days come from keys, never from a ms duration
