@@ -4,7 +4,7 @@
    reports lifecycle beats, and only a credentialed handshake may claim
    'connected' — Settings renders this, so a dead brain is visibly dead. */
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   adoptSidecarSnapshot,
   effectiveBrain,
@@ -15,10 +15,19 @@ import {
   sidecarStatus,
 } from '../sidecar'
 
+const shell = vi.hoisted(() => ({ desktop: true }))
+vi.mock('../../desktop', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../desktop')>()
+  return { ...real, isTauri: () => shell.desktop }
+})
+
 const OFF = { brainEnabled: false, brainUrl: 'http://localhost:3131', brainToken: '' }
 const MINE = { brainEnabled: true, brainUrl: 'http://my-brain:9999', brainToken: 'gbrain_mine' }
 
-afterEach(() => setSidecarBrain(null))
+afterEach(() => {
+  setSidecarBrain(null)
+  shell.desktop = true
+})
 
 describe('effectiveBrain ranking', () => {
   it('default: no opt-in, no sidecar — the brain is off', () => {
@@ -37,6 +46,34 @@ describe('effectiveBrain ranking', () => {
   it('explicit Settings config outranks the sidecar — the user meant it', () => {
     setSidecarBrain({ url: 'http://127.0.0.1:43217', token: 'gbrain_fresh' })
     expect(effectiveBrain(MINE)).toEqual({ url: MINE.brainUrl, token: MINE.brainToken, on: true })
+  })
+
+  it('the web offers an endpoint its connect-src allows', () => {
+    shell.desktop = false
+    const allowed = { ...MINE, brainUrl: 'http://localhost:11434' }
+    expect(effectiveBrain(allowed)).toEqual({
+      url: allowed.brainUrl,
+      token: allowed.brainToken,
+      on: true,
+    })
+  })
+
+  it('the web keeps a connect-src-blocked endpoint off and on-device', () => {
+    shell.desktop = false
+    expect(effectiveBrain({ ...MINE, brainUrl: 'http://localhost:3131' })).toEqual({
+      url: 'http://localhost:3131',
+      token: MINE.brainToken,
+      on: false,
+    })
+  })
+
+  it('the desktop still offers the endpoint the web policy blocks', () => {
+    const local = { ...MINE, brainUrl: 'http://localhost:3131' }
+    expect(effectiveBrain(local)).toEqual({
+      url: local.brainUrl,
+      token: local.brainToken,
+      on: true,
+    })
   })
 
   it('a restart hands over fresh credentials; a final crash hands back the floor', () => {

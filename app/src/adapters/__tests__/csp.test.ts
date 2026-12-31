@@ -13,9 +13,17 @@
 import { readFileSync, existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, resolve } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { REMOTE_OFFERS, REMOTE_ORIGIN } from '../model/contract'
 import { DEFAULT_SETTINGS } from '../../domain/types'
+import { effectiveBrain } from '../brain/sidecar'
+
+vi.mock('../desktop', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../desktop')>()
+  return { ...real, isTauri: () => false }
+})
+
+afterEach(() => vi.unstubAllGlobals())
 
 const here = dirname(fileURLToPath(import.meta.url)) // app/src/adapters/__tests__
 const APP = resolve(here, '../../..') //                app/
@@ -164,6 +172,18 @@ describe('CSP — connect-src reaches every provider Settings offers', () => {
     const desktop = sources(desktopCsp())
     expect(web.filter((source) => !desktop.includes(source))).toEqual(Object.keys(WEB_ONLY))
     expect(desktop.filter((source) => !web.includes(source))).toEqual(Object.keys(DESKTOP_ONLY))
+  })
+
+  it('the Brain row offers every web connect-src origin, and no blocked origin', () => {
+    const offers = (brainUrl: string) =>
+      effectiveBrain({ brainEnabled: true, brainUrl, brainToken: '' }).on
+    for (const source of sources(webCsp()).filter((source) => source.startsWith('http')))
+      expect(offers(source), source).toBe(true)
+    expect(offers('http://localhost:3131')).toBe(false)
+
+    vi.stubGlobal('window', { location: { origin: 'https://mew.example' } })
+    expect(offers('https://mew.example/brain'), "connect-src 'self'").toBe(true)
+    expect(offers('https://elsewhere.example/brain')).toBe(false)
   })
 })
 
