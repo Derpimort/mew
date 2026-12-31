@@ -274,6 +274,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- A meeting in two calendar files you import (.ics) is one block that names both, as it is for two
+  Google calendars, and so is a meeting in a file and on a Google calendar you connect. The import
+  says when one of its events joins a meeting already in the week, and a calendar you remove
+  leaves the meeting on the other one.
 - An order that puts something after another says true words at the end of your day too. When the
   thing it follows closes your hours, MEW places it earlier and says so ("before run, since run
   closes your hours"); when the run ends past your hours, or leaves less time than the item needs,

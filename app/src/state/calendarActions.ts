@@ -127,10 +127,17 @@ export function importIcs(d: CalendarDeps, fileName: string, text: string): void
   const inWeek = merged.blocks.filter(
     (b) => b.calendarRefs?.includes(calId) && b.dayKey >= win.startKey && b.dayKey < win.endKey
   ).length
+  /* task 99: an event of this file that another calendar's block already
+     holds joins that block, and the line says so */
+  const { added, joined, removed } = merged
+  const updated = merged.updated - joined
+  const joins = `joined ${joined === 1 ? 'a meeting' : 'meetings'} already in the week`
   const landed =
-    merged.added || merged.updated || merged.removed || !inWeek
-      ? `${merged.added} event${merged.added === 1 ? '' : 's'} in this window landed in the week${merged.updated ? `, ${merged.updated} updated` : ''}${merged.removed ? `, ${merged.removed} gone since last import` : ''}`
-      : `its ${inWeek} event${inWeek === 1 ? ' in this window is' : 's in this window are'} already in the week, up to date`
+    added || updated || removed || !inWeek
+      ? `${added} event${added === 1 ? '' : 's'} in this window landed in the week${joined ? `, ${joined} ${joins}` : ''}${updated ? `, ${updated} updated` : ''}${removed ? `, ${removed} gone since last import` : ''}`
+      : joined
+        ? `its ${joined} event${joined === 1 ? '' : 's'} in this window ${joins}${inWeek > joined ? `, the rest up to date` : ''}`
+        : `its ${inWeek} event${inWeek === 1 ? ' in this window is' : 's in this window are'} already in the week, up to date`
   /* and the ones the owner took off the week stay off (round 3) */
   const off = d.dismissedSet()
   const keptOff = new Set(
