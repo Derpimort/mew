@@ -460,3 +460,35 @@ export function applyWeekKey(
   // a committed day hop remounts the tile in its new column — focus follows it
   if (outcome === 'moved' || outcome === 'resized') deps.moveFocus(b.id)
 }
+
+/* ── the dock card's 'longer' and 'shorter' (task 89) ───────────────────────
+   On a laptop Week an hour is about 23 px tall, so the dock's card is the
+   pointer's other way to resize. One tap moves the block's end by the keys'
+   15-minute step through the same dragMove door: one 'undo that' takes the last
+   step back. Only midnight and the 15-minute floor hold it. A neighbour shares
+   the time as the owner asked, with the drag's receipt and way back. */
+
+export type DockStep =
+  | { kind: 'resize'; toDurationMin: number }
+  /** `why` is the card's own short line; `line` is what the live region says */
+  | { kind: 'hold'; why: string; line: string }
+
+export function dockStep(b: Block, dir: 1 | -1, _blocks: Block[]): DockStep {
+  const hold = (edge: WeekEdge, why: string): DockStep => ({
+    kind: 'hold',
+    why,
+    line: edgeAnnouncement(b, edge),
+  })
+  if (isAllDay(b)) return hold('all-day', 'it covers the whole day')
+  if (dir < 0) {
+    if (duration(b) <= MIN_BLOCK_MIN)
+      return hold('min-length', `already at its smallest, ${MIN_BLOCK_MIN} min`)
+    return {
+      kind: 'resize',
+      toDurationMin: Math.max(MIN_BLOCK_MIN, duration(b) - RESIZE_STEP_MIN),
+    }
+  }
+  if (b.endMin >= DAY_MIN) return hold('max-length', 'it runs to the end of the day')
+  const end = Math.min(DAY_MIN, b.endMin + RESIZE_STEP_MIN)
+  return { kind: 'resize', toDurationMin: end - b.startMin }
+}

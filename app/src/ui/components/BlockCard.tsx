@@ -20,6 +20,7 @@ export function BlockCard({
   variant,
   pinned,
   offDay,
+  onStep,
   onActed,
 }: {
   block: Block
@@ -38,6 +39,10 @@ export function BlockCard({
       never before it happens, exactly as today and Week never offer Done for an
       upcoming block. */
   offDay?: 'past' | 'future'
+  /** The Week dock's 'longer' and 'shorter' (task 89): one step of the grid's
+      snap at the block's end. Returns why the block holds, or null when it
+      changed. Only a view that passes it shows the two buttons. */
+  onStep?: (dir: 1 | -1) => string | null
   /** Each action, once the store has acted (task 92): the Week reads it out in
       its status line. `before` is the block as the card showed it. */
   onActed?: (before: Block, act: DockAct) => void
@@ -68,6 +73,24 @@ export function BlockCard({
      the chat proposal's "remove it" chip runs (store.removeBlock). External
      (calendar) events aren't ours to delete, so they never show it. */
   const [confirming, setConfirming] = useState(false)
+
+  /* task 89: a step the block could not take says why, in the tag's place,
+     while the block is as it was when the button held */
+  const [held, setHeld] = useState<{
+    id: string
+    startMin: number
+    endMin: number
+    why: string
+  } | null>(null)
+  const holdLine =
+    held && held.id === block.id && held.startMin === block.startMin && held.endMin === block.endMin
+      ? held.why
+      : null
+  const step = (dir: 1 | -1) => () => {
+    const why = onStep?.(dir) ?? null
+    setHeld(why ? { id: block.id, startMin: block.startMin, endMin: block.endMin, why } : null)
+  }
+
   /* the confirm takes the place of "Remove", so it takes its focus too, and
      cancel hands focus back (task 91): never to the page's body */
   const confirmRef = useRef<HTMLButtonElement>(null)
@@ -143,21 +166,49 @@ export function BlockCard({
           {block.optional ? " · tentative — doesn't hold the time" : ''}
           {carried ? ` · ${carried}` : ''}
         </div>
-        <span className={'ctag' + (life ? ' life' : '')}>
-          {block.external
-            ? allDay
-              ? 'calendar · all day'
-              : 'calendar'
-            : allDay
-              ? 'all day'
-              : block.tag === 'work'
-                ? 'work'
-                : block.tag === 'rest'
-                  ? 'rest · earned'
-                  : 'life'}
-          {block.optional ? ' · optional' : ''}
-        </span>
+        {holdLine ? (
+          <div className="cwhy" title={holdLine}>
+            {holdLine}
+          </div>
+        ) : (
+          <span className={'ctag' + (life ? ' life' : '')}>
+            {block.external
+              ? allDay
+                ? 'calendar · all day'
+                : 'calendar'
+              : allDay
+                ? 'all day'
+                : block.tag === 'work'
+                  ? 'work'
+                  : block.tag === 'rest'
+                    ? 'rest · earned'
+                    : 'life'}
+            {block.optional ? ' · optional' : ''}
+          </span>
+        )}
       </div>
+      {/* the pointer's other way to resize: one grid step through the same
+          dragMove rule, with any overlap named and a way back */}
+      {onStep && !done && !allDay && !block.external && (
+        <div className="csteps" role="group" aria-label="length">
+          <button
+            type="button"
+            className="ca step"
+            title="end it 5 minutes later; undo that takes it back"
+            onClick={step(1)}
+          >
+            longer
+          </button>
+          <button
+            type="button"
+            className="ca step"
+            title="end it 5 minutes sooner; undo that takes it back"
+            onClick={step(-1)}
+          >
+            shorter
+          </button>
+        </div>
+      )}
       {/* an all-day label holds no clock: its only action is Remove, when it's MEW's own */}
       {allDay && !done && !block.external && <div className="cacts">{removeControl}</div>}
       {!done && !allDay && (

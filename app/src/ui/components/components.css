@@ -1019,6 +1019,8 @@
   position: relative;
   border-radius: 12px;
   cursor: pointer;
+  /* Outer grips render before every tile, in tree order, so this column adds
+     no stacking context above the drag ghost. */
 }
 /* a focusable day column (it's a clickable region, made tabbable in WeekColumns).
    A plain outline would be clipped by the lane's own clipping, so the ring is a
@@ -1180,6 +1182,29 @@
    no glyph is cut (task 89) */
 .nxb-blk .t.tiny {
   font-size: 10px;
+}
+/* a one-line tile with room for its start time shows it ahead of the title, and the
+   title wins when both do not fit (task 89): the line is a row that runs right to left
+   and wraps, the title first in its order, so the time is the item that wraps, onto a
+   second line the line's own height hides, and the title, alone on the first line, sits
+   at the left and ends in an ellipsis only when it alone is too long */
+.nxb-blk .t.timed {
+  display: flex;
+  flex-direction: row-reverse;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-content: flex-start;
+  column-gap: 0.35em;
+  height: 1.2em;
+}
+.nxb-blk .t.timed .tt {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.nxb-blk .t.timed .ti {
+  flex: none;
 }
 /* inline start time on a wide single-line block — Google's "9:00 Standup" density */
 .nxb-blk .t .ti {
@@ -1345,17 +1370,48 @@
 .nxb-blk {
   cursor: grab;
 }
-/* resize grips (#347) — thin edge zones; the drag/keyboard both change duration.
-   Transparent at rest so a block reads clean; a faint bar surfaces on hover so
-   the affordance is discoverable. Pointer-only (aria-hidden), so no text for the
-   overlap gate and no extra tab stop — the keyboard Alt+arrows own a11y. */
+/* resize grips (#347) — edge zones; the drag/keyboard both change duration.
+   Transparent at rest so a block reads clean; a tinted rounded pill surfaces on
+   hover, on focus and while the edge is held, so the affordance is discoverable,
+   and no edge line is ever drawn (task 89). Pointer-only (aria-hidden), so no text
+   for the overlap gate and no extra tab stop — the keyboard Alt+arrows own a11y.
+   Each grip is one 24 px target straddling its edge: 6 px inside the tile (here)
+   and 18 px beyond it (.nxb-grip-out, under every tile). */
 .nxb-resize {
   position: absolute;
   left: 0;
   right: 0;
-  height: 7px;
+  height: 6px;
   z-index: 6;
   cursor: ns-resize;
+}
+.nxb-grip-out {
+  position: absolute;
+  z-index: auto;
+  cursor: ns-resize;
+}
+.nxb-grip-out::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 22px;
+  max-width: 60%;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--muted);
+  opacity: 0;
+  transition: opacity 0.12s ease;
+  pointer-events: none;
+}
+.nxb-grip-out.top::after {
+  bottom: 2px;
+}
+.nxb-grip-out.bottom::after {
+  top: 2px;
+}
+.nxb-grip-out:hover::after {
+  opacity: 0.5;
 }
 .nxb-resize.top {
   top: 0;
@@ -1370,11 +1426,12 @@
   transform: translateX(-50%);
   width: 22px;
   max-width: 60%;
-  height: 3px;
-  border-radius: 2px;
+  height: 4px;
+  border-radius: 999px;
   background: currentColor;
   opacity: 0;
   transition: opacity 0.12s ease;
+  pointer-events: none;
 }
 .nxb-resize.top::after {
   top: 1px;
@@ -1382,11 +1439,14 @@
 .nxb-resize.bottom::after {
   bottom: 1px;
 }
-.nxb-blk:hover .nxb-resize::after {
+.nxb-blk:hover .nxb-resize::after,
+.nxb-blk:focus-visible .nxb-resize::after,
+.wk-grid.resizing .nxb-blk.drag-src .nxb-resize::after {
   opacity: 0.4;
 }
 @media (prefers-reduced-motion: reduce) {
-  .nxb-resize::after {
+  .nxb-resize::after,
+  .nxb-grip-out::after {
     transition: none;
   }
 }
