@@ -2121,7 +2121,10 @@ export function createExecutors(ctx: ExecCtx) {
       const done = s.blocks
         .filter((b) => b.status === 'done' && days.includes(b.dayKey))
         .sort((a, b) => b.dayKey.localeCompare(a.dayKey) || a.startMin - b.startMin)
-      if (done.length) return pickDoneByPin(args, todayKey, true)
+      if (done.length) {
+        const pick = pickDoneByPin(args, todayKey, true)
+        if ('reply' in pick) return pick.reply
+      }
       return "Which done blocks do you mean? Name them, and I'll open them again."
     }
     /* parse.ts's DONE_PICK: a description by day and time, read before the
