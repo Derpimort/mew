@@ -10,7 +10,7 @@ import { seatedAccount } from '../adapters/calendar/seated'
 import { icsToRemoteEvents } from '../adapters/calendar/ics'
 import { dropCalendar, mergePull, syncWindow } from '../adapters/calendar/merge'
 import { ledgerDay } from '../adapters/calendar/sync'
-import type { RemoteCalendar } from '../adapters/calendar/types'
+import { ReauthRequiredError, type RemoteCalendar } from '../adapters/calendar/types'
 import type { StoragePort } from '../adapters/storage'
 import { NEW_CALENDAR_DEFAULTS } from '../domain/project'
 import { sampleIds } from '../domain/sampleWeek'
@@ -237,6 +237,7 @@ export function disconnectCalendar(d: CalendarDeps, calId: string): void {
      sync after its week has ended, so a disconnect before that skips it */
   const { startKey } = syncWindow(new Date(s.nowMs))
   void (async () => {
+    let failure: unknown = null
     try {
       const map = (await d.storage.loadSyncMap()).filter(
         (e) => e.calId === calId && ledgerDay(e.hash) >= startKey
@@ -245,10 +246,19 @@ export function disconnectCalendar(d: CalendarDeps, calId: string): void {
       const acct = seatedAccount(googleAccount(d.get().settings.googleClientId.trim()), d.seatHeld)
       await acct.authorize(false)
       for (const e of map) await acct.deleteEvent(e.calId, e.eventId).catch(() => {})
-    } catch {
-      /* signed out — events stay on the remote calendar, harmless */
-    } finally {
-      await d.storage.deleteSyncForCalendar(calId).catch(() => {})
+    } catch (e) {
+      failure = e
     }
+    if (failure instanceof ReauthRequiredError)
+      d.say("Signed out — MEW's events stay on the calendar.")
+    else if (failure) {
+      /* A failed sign-in check is not a signed-out answer: keep the record so
+         reconnecting and disconnecting again can still remove MEW's events. */
+      d.say(
+        "MEW's events stay on the calendar while sign-in cannot be checked. The record is kept on this device — connect it again and choose disconnect to try again."
+      )
+      return
+    }
+    await d.storage.deleteSyncForCalendar(calId).catch(() => {})
   })()
 }
