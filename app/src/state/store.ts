@@ -98,6 +98,7 @@ import {
   type Outside,
 } from '../domain/modelCopy'
 import { bareName } from '../domain/blockNames'
+import { UNDO_MENU_ASK } from '../domain/dayOneAsks'
 import { quoted } from '../domain/quoted'
 import { restInsertion, scoreSlots, type SlotQuery } from '../domain/scheduler'
 import { ownPassDay, plannableLabel, plannableOf } from '../domain/plannable'
@@ -225,7 +226,6 @@ import {
   classifyFailure,
   selectAdapters,
   type ChatTurn,
-  type MoveArgs,
   type PlaceSpec,
   type ToolExecutor,
   type ToolOffer,
@@ -3378,7 +3378,8 @@ function weekContext(
   s: MewState,
   recallLines: string[] = [],
   recallDegraded = false,
-  rules: RuleRead = AS_SAID
+  rules: RuleRead = AS_SAID,
+  undoOpen = false
 ): WeekContext {
   const now = new Date(s.nowMs)
   const todayKey = dayKey(now)
@@ -3419,6 +3420,7 @@ function weekContext(
     ...(referent ? { referent } : {}),
     realisticBestH: agg.realisticBestH,
     mewsToday: live.mewsToday,
+    undoOpen,
     insightLines: insights.lines,
     /* the full set rides along so the rules floor's `show insights` renders
        the same presenter rows as the Settings card (#287) */
@@ -4886,18 +4888,23 @@ export const useMew = create<MewState>((set, get) => {
   /** While a way back from a restore is open, the typed words for it: its
       tap, also after other messages. "undo that" stays the last change's. */
   /* task 144: "bring it back" names a way back too: any live one on screen */
+  /* task 257: so does "put it back": the newest live chip that reads it (a
+     drag's, a move's, a merge's) is the one it takes, and a restore's lasting
+     way back only while it is the newest one shown. "undo the restore" names
+     the restore's alone */
   const TYPED_WAY_BACK =
-    /^(?:put it back|undo the restore|(bring|get) (?:it|that|them) back)[.!]?$/i
+    /^(?:(put it back)|undo the restore|(bring|get) (?:it|that|them) back)[.!]?$/i
   const restoreWayBack = (id: string) => id.startsWith(PUT_BACK) || id.startsWith(SET_ASIDE)
   function typedWayBack(
     text: string
   ): { msgId: string; choiceId: string } | { there: There } | 'none' | null {
     const m = text.replace(/\s+/g, ' ').match(TYPED_WAY_BACK)
     if (!m) return null
-    const bring = m[1]
+    const [, put, bring] = m
     const named = (c: ChatChoice) =>
       restoreWayBack(c.id) ||
-      (!!bring && (c.id.startsWith(BRING_BACK) || c.label === 'put it back'))
+      (!!(put || bring) && c.label === 'put it back') ||
+      (!!bring && c.id.startsWith(BRING_BACK))
     const chat = get().chat
     let there: There | null = null
     for (let i = chat.length - 1; i >= 0; i--) {
@@ -5884,6 +5891,11 @@ export const useMew = create<MewState>((set, get) => {
         String(m.payload?.doneId) === b.id
       )
         resolveNudge(m.id, `${DONE_OFFER_SETTLED}${baseOf(b.title)} was done`)
+  }
+
+  /* task 94, B9: a declined kind stays quiet until undo drops that event */
+  function nudgeMuted(type: NudgeId): boolean {
+    return get().memory.some((e) => e.kind === 'nudge_mute' && e.nudgeType === type)
   }
 
   function markFired(n: NudgeInstance, nowMs: number) {
@@ -7685,6 +7697,7 @@ export const useMew = create<MewState>((set, get) => {
     const fired = evaluateTick(ctx)
     for (const n of fired) {
       markFired(n, s.nowMs)
+      if (nudgeMuted(n.type)) continue
       const msg = nudgeMsg(n)
       if (inQuietHours(nowMin, s.settings.quietHours)) {
         set((st) => ({ queuedNudges: [...st.queuedNudges, msg] }))
@@ -7732,6 +7745,7 @@ export const useMew = create<MewState>((set, get) => {
          celebrate line too would say the same thing twice in a row */
       if (n.type === 'celebrate' && chatCompletion) continue
       markFired(n, s.nowMs)
+      if (nudgeMuted(n.type)) continue
       /* mid-turn (#115): park the nudge so it lands after the reply, not spliced
          into the stream. The flush in speak's finally drains the queue. */
       if (turnInFlight) {
@@ -7765,7 +7779,7 @@ export const useMew = create<MewState>((set, get) => {
     if (pendingNudgeQueue.length) {
       const drained = pendingNudgeQueue
       pendingNudgeQueue = []
-      post(coalesceNudges(drained).map(eventNudgeMsg))
+      post(coalesceNudges(drained.filter((n) => !nudgeMuted(n.type))).map(eventNudgeMsg))
     }
     /* the day-load guard's parked chips (#301) ride the same beat — after the
        reply, after the nudges, so the meter reads as reflection on the turn.
@@ -8448,7 +8462,7 @@ export const useMew = create<MewState>((set, get) => {
      signature refactor and nothing inside it moved. */
   /** the keyless "put paperwork at 22:00" names no block: its words, for the
       inbox (null when a block answers to the name, or the ask is a plain move) */
-  function captureInstead(args: MoveArgs): string | null {
+  function captureInstead(args: { query: string; orCapture?: string }): string | null {
     const s = get()
     return args.orCapture &&
       week.findTarget(s.blocks, args.query, dayKey(new Date(s.nowMs))).status === 'none'
@@ -9575,6 +9589,22 @@ export const useMew = create<MewState>((set, get) => {
         /* forwarded whole — never rebuilt (#165) */
         return runChange('split', { query: args.query }, () => ex().execSplit(args))
       },
+      swap: (args) => {
+        onAct()
+        snapshotForUndo()
+        working('swapping their times…')
+        closeStreamRow()
+        return runChange('swap', { query: `${args.first} and ${args.second}` }, () =>
+          ex().execSwap(args)
+        )
+      },
+      silence: () => {
+        onAct()
+        snapshotForUndo()
+        working('quieting that kind…')
+        closeStreamRow()
+        return runChange('silence', {}, () => ex().execSilence())
+      },
       giveRoom: (focusClass) => {
         onAct()
         snapshotForUndo()
@@ -10260,7 +10290,8 @@ export const useMew = create<MewState>((set, get) => {
          ask or a thought for the inbox */
       syncTurnClock() // #96: one today for the parse, the executors and the model
       /* MEMORY S6b: "put it back" or "undo the restore" while a restore's way
-         back is open is its tap, whatever was said since */
+         back is open is its tap, whatever was said since; task 257: "put it
+         back" takes the newest way back on screen, the restore's or a newer one */
       const wayBack = typedWayBack(trimmed)
       if (wayBack && wayBack !== 'none')
         return 'there' in wayBack
@@ -10449,7 +10480,12 @@ export const useMew = create<MewState>((set, get) => {
            one older than that clears here. (PERF 25: after the wait above, so
            a line that met the reload line leaves the undo hold as it was, and
            "undo that" sent again reaches the same change) */
-        if (snapshotHolds) snapshotHolds = false
+        /* a help menu or correction offers undo itself, so it does not spend
+           the hold those chips need when one is tapped */
+        const undoMenu = UNDO_MENU_ASK.test(trimmed)
+        if (undoMenu) {
+          /* keep the last change's hold for this menu's own undo chip */
+        } else if (snapshotHolds) snapshotHolds = false
         else preMutationSnapshot = null
         /* "forget that" right after a kept rule (PLANNER slice 8), sent before
            the executors' chunk was in (H2): the rulebook is read again now that
@@ -10489,7 +10525,13 @@ export const useMew = create<MewState>((set, get) => {
            rulebook is the model's alone; the floor never shows these lines) */
         const outside = outsideNow()
         const { calendars } = get().settings
-        const ctx = weekContext(get(), recallLines, recallDegraded, ruleRead(calendars, outside))
+        const ctx = weekContext(
+          get(),
+          recallLines,
+          recallDegraded,
+          ruleRead(calendars, outside),
+          undoWouldAct()
+        )
         const thread = buildThread(get().chat)
         /* #96: the rules floor counts day words ("on thursday") from the SAME clock
            every executor resolves them against — never the wall clock beside it */
