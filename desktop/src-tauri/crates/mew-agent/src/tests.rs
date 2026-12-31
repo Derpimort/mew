@@ -815,3 +815,121 @@ fn the_probe_reaches_the_webview_by_its_camel_case_names() {
     assert_eq!(probe["asideMethod"], "claude.ai");
     assert_eq!(probe["route"], "asIs");
 }
+
+/* task 117 (4): the capture hotkey's rebind. After every call `current` is what the OS
+   holds: a release or a rebind the OS refuses keeps the old shortcut there, says so, and
+   binds nothing beside it */
+
+#[test]
+fn a_release_the_os_refuses_keeps_the_old_shortcut_and_returns_the_error() {
+    let mut current = Some(1u32);
+    let mut registered = Vec::new();
+    let out = rebind(&mut current, None, |_| Err("busy"), |s| {
+        registered.push(s);
+        Ok(())
+    });
+    assert_eq!(out, Err("busy"));
+    assert_eq!(current, Some(1), "the OS still holds the old shortcut");
+    assert!(registered.is_empty());
+}
+
+#[test]
+fn a_rebind_whose_unregister_errors_keeps_the_old_shortcut_and_binds_nothing_new() {
+    let mut current = Some(1u32);
+    let mut registered = Vec::new();
+    let out = rebind(&mut current, Some(2), |_| Err("busy"), |s| {
+        registered.push(s);
+        Ok(())
+    });
+    assert_eq!(out, Err("busy"));
+    assert_eq!(current, Some(1), "the OS still holds the old shortcut");
+    assert!(registered.is_empty(), "no second shortcut beside the one the OS kept");
+}
+
+#[test]
+fn a_release_the_os_takes_leaves_none() {
+    let mut current = Some(1u32);
+    let mut unregistered = Vec::new();
+    let out: Result<(), &str> = rebind(
+        &mut current,
+        None,
+        |p| {
+            unregistered.push(p);
+            Ok(())
+        },
+        |_| Ok(()),
+    );
+    assert_eq!(out, Ok(()));
+    assert_eq!(current, None);
+    assert_eq!(unregistered, vec![1]);
+}
+
+#[test]
+fn a_rebind_moves_the_binding() {
+    let mut current = Some(1u32);
+    let (mut unregistered, mut registered) = (Vec::new(), Vec::new());
+    let out: Result<(), &str> = rebind(
+        &mut current,
+        Some(2),
+        |p| {
+            unregistered.push(p);
+            Ok(())
+        },
+        |s| {
+            registered.push(s);
+            Ok(())
+        },
+    );
+    assert_eq!(out, Ok(()));
+    assert_eq!(current, Some(2));
+    assert_eq!((unregistered, registered), (vec![1], vec![2]));
+}
+
+#[test]
+fn a_refused_registration_puts_the_old_binding_back() {
+    let mut current = Some(1u32);
+    let mut registered = Vec::new();
+    let out = rebind(&mut current, Some(2), |_| Ok(()), |s| {
+        registered.push(s);
+        if s == 2 {
+            Err("taken")
+        } else {
+            Ok(())
+        }
+    });
+    assert_eq!(out, Err("taken"));
+    assert_eq!(current, Some(1));
+    assert_eq!(registered, vec![2, 1]);
+}
+
+/* task 117 review (m2): the shell says which step the OS refused. A release it refused
+   answers "release refused: " and the OS's words (the webview reads that prefix as the key
+   still held, desktopShell.setCaptureHotkey); a registration it refused answers the OS's
+   words alone (another app holds that key). */
+#[test]
+fn a_release_the_os_refuses_is_named_as_one() {
+    assert_eq!(release_refused("busy"), "release refused: busy");
+    let mut current = Some(1u32);
+    let out = rebind(&mut current, Some(2), |_| Err(release_refused("busy")), |_| Ok(()));
+    assert_eq!(out, Err("release refused: busy".to_string()));
+    assert_eq!(current, Some(1));
+}
+
+#[test]
+fn a_registration_the_os_refuses_keeps_its_own_words() {
+    let mut current = Some(1u32);
+    let out = rebind(
+        &mut current,
+        Some(2),
+        |_| Ok::<(), String>(()),
+        |s| {
+            if s == 2 {
+                Err("taken".to_string())
+            } else {
+                Ok(())
+            }
+        },
+    );
+    assert_eq!(out, Err("taken".to_string()));
+    assert_eq!(current, Some(1), "the old binding is put back");
+}

@@ -34,6 +34,7 @@ import { aboutText, bentLine, fitCheck, unionMin, type FitReport } from './fit'
 import { budgetTag, countsFor, dowOf, ledgerLine, minutesOn, spanText } from './ledger'
 import { inferTag } from './parseWords'
 import { lifeTag } from './lifeTag'
+import { budgetSpecOf } from './planPrefs'
 import { followedOn, heldOn, orderFor, proposalDay, rankFor, workStopMin } from './plannerTerms'
 import { matchesPref, parseTimeValue, type LearnedRule } from './prefs'
 import { asPlannerPrefs, standingLine, weightOf } from './standing'
@@ -316,11 +317,12 @@ function resolve(
      it toward each. A use whose session budget the float would take past its
      cap (the week as it stands, with this day's other pieces) leaves it, and
      the title follows: the float's own name once none is left */
-  const capped = prefs.flatMap((b) =>
-    b.spec?.t === 'budget' && b.spec.unit === 'count' && b.spec.cap != null
-      ? [{ match: b.match, spec: b.spec, cap: b.spec.cap }]
+  const capped = prefs.flatMap((b) => {
+    const spec = budgetSpecOf(b) // its words when it has no spec (task 256)
+    return spec?.unit === 'count' && spec.cap != null
+      ? [{ match: b.match, spec, cap: spec.cap }]
       : []
-  )
+  })
   const week = capped.length ? weekKeys(fromDayKey(dayKey)) : []
   const pastCap = (use: string, i: number) =>
     capped.some(({ match, spec, cap }) => {
@@ -534,14 +536,15 @@ export function proposeDay(
      that would count for it */
   const week = weekKeys(fromDayKey(dayKey))
   const atCap = (match: string) =>
-    prefs.some(
-      (b) =>
-        b.spec?.t === 'budget' &&
-        b.spec.unit === 'count' &&
-        b.spec.cap != null &&
+    prefs.some((b) => {
+      const spec = budgetSpecOf(b) // its words when it has no spec (task 256)
+      return (
+        spec?.unit === 'count' &&
+        spec.cap != null &&
         countsFor(b.match)({ title: titleOf(match), tag: tagOf(match, prefs) }) &&
-        ledgerLine(blocks, b.match, b.spec, week, dayKey).planned >= b.spec.cap
-    )
+        ledgerLine(blocks, b.match, spec, week, dayKey).planned >= spec.cap
+      )
+    })
   const rules: Rule[] = prefs
     .flatMap((p) =>
       p.spec &&
@@ -594,15 +597,15 @@ export function proposeDay(
   /* task 102: each minutes budget's share of the day, on its days, while
      the fit check still counts it to come (what the day and its own flex
      pieces cover is out already) */
-  const shares: Share[] = prefs.flatMap((p) =>
-    p.spec?.t === 'budget' &&
-    p.spec.unit === 'min' &&
-    p.spec.dailyFloorMin &&
-    !budgetTag(p.match) &&
-    fit.parts.some((x) => x.kind === 'budget' && x.match === p.match)
-      ? [{ match: p.match, dailyMin: p.spec.dailyFloorMin }]
+  const shares: Share[] = prefs.flatMap((p) => {
+    const spec = budgetSpecOf(p) // its words when it has no spec (task 256)
+    return spec?.unit === 'min' &&
+      spec.dailyFloorMin &&
+      !budgetTag(p.match) &&
+      fit.parts.some((x) => x.kind === 'budget' && x.match === p.match)
+      ? [{ match: p.match, dailyMin: spec.dailyFloorMin }]
       : []
-  )
+  })
   const withMeals = ctx.meals != null
   const rec = resolve(blocks, dayKey, rules, longest, ctx, prefs, true, shares)
   if (!rec.pieces.length) return null

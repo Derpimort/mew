@@ -19,6 +19,7 @@
 
 import {
   backupPath,
+  endHeldCopy,
   hasBackup,
   isTauri,
   keepBackup,
@@ -29,6 +30,7 @@ import {
   writeRestoreSnapshot,
 } from '../adapters/desktop'
 import { logger } from '../adapters/logger'
+import { dayKey, fmtDow, fmtShortDate, fmtTime } from '../domain/time'
 import type { ChatChoice, ChatMessage, Settings } from '../domain/types'
 import { backupLines } from './backupLines'
 import type { ImportOutcome } from './store'
@@ -262,6 +264,80 @@ async function decline(door: OfferDoor): Promise<void> {
     door.queueBackup()
     door.say(backupLines.freshKeptAs(where))
   } else door.say(backupLines.freshCopyNext(backupPath()))
+}
+
+/** What the held copy's answers use of the store (store.ts, heldDoor). */
+export interface HeldDoor {
+  /** a line in chat */
+  say(body: string): void
+  /** the store's restore of a backup, with its way back */
+  restore(json: string): Promise<ImportOutcome>
+  /** G1: the restore waits for its way back, and says why */
+  waits(outcome: ImportOutcome): void
+}
+
+/** Task 109 (review round 3, n1): when a held copy was written, from the
+    `heldAt` first in the file (store.ts heldStamped), or null when it holds
+    none. The start offers the copies by it, the newest first: a name an
+    answered copy freed is taken again, so the name's order is not the
+    writing order. */
+export function heldAt(json: string | null): number | null {
+  const at = /^\{"heldAt":(\d+)[,}]/.exec(json ?? '')
+  return at ? Number(at[1]) : null
+}
+
+/** Task 109 (review round 2, m1): when a held copy was written, for its
+    offer: "today 9:00", or "Wed Dec 30 14:05" on another day. The time is
+    the copy's `heldAt`; a copy that holds none names the day in its name
+    ("today", "Wed Dec 30"). */
+export function heldWhen(json: string | null, file: string, now: number): string {
+  const today = dayKey(new Date(now))
+  const day = (key: string) => (key === today ? 'today' : `${fmtDow(key)} ${fmtShortDate(key)}`)
+  const at = heldAt(json)
+  if (at != null) {
+    const written = new Date(at)
+    return `${day(dayKey(written))} ${fmtTime(written.getHours() * 60 + written.getMinutes())}`
+  }
+  const named = /-held-(\d{4}-\d{2}-\d{2})/.exec(file)
+  return named ? day(named[1]) : 'an earlier start'
+}
+
+/** Task 109 (review M1): the answer to a start's offer of a copy a reload's
+    line kept (`file`, in Documents/MEW): `accept` ("bring them back")
+    restores it, and once that lands the copy takes a kept name; `keep`
+    ("keep it in the folder") gives it a kept name now. A kept name is one
+    no start offers. A restore that does not land, or a rename that does
+    not, leaves the copy as it is, and the next start offers it again. */
+export async function answerHeld(action: string, file: string, door: HeldDoor): Promise<void> {
+  const path = backupPath(file)
+  if (action === 'keep') {
+    const kept = await endHeldCopy(file)
+    door.say(kept ? backupLines.heldKept(backupPath(kept)) : backupLines.heldStays(path))
+    return
+  }
+  const json = await readBackup(file)
+  if (json === null) {
+    door.say((await hasBackup(file)) ? backupLines.heldStays(path) : backupLines.gone(path))
+    return
+  }
+  let outcome: ImportOutcome
+  try {
+    outcome = await door.restore(json)
+  } catch (err) {
+    log.warn('backup/held', { note: 'the copy stays, offered again at the next start' }, err)
+    door.say(backupLines.heldStays(path))
+    return
+  }
+  /* another tab writes now (task 77): the copy is its to bring back */
+  if (outcome === 'not-here') return
+  if (outcome === 'restored') {
+    /* review round 2 (n1): a rename that did not land leaves the held name,
+       which the next start offers again: the line says so */
+    if (!(await endHeldCopy(file))) door.say(backupLines.heldStays(path))
+    return
+  }
+  if (outcome === 'copy-waits' || outcome === 'needs-reload') door.waits(outcome)
+  door.say(backupLines.heldStays(path))
 }
 
 /* DS-1: "try again now" on a backup that did not open */

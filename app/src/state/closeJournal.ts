@@ -189,11 +189,13 @@ export function readJournal(): [string | null, Journal | null] {
     another version goes aside first; one of an older seat goes). With
     neither, nothing is written. `seat`: the writer seat this tab holds.
     A journal of a newer seat stays as it is, and this tab writes nothing:
-    its seat moved, so what it held is the seat's to refuse (review r3-m1). */
-export function writeJournal(rows: Pending, ask: CloseAsk | null, seat?: number): void {
-  if (!Object.keys(rows).length && !ask) return
+    its seat moved, so what it held is the seat's to refuse (review r3-m1).
+    Answers false when localStorage refused the journal (task 109: a reload
+    then waits), true otherwise. */
+export function writeJournal(rows: Pending, ask: CloseAsk | null, seat?: number): boolean {
+  if (!Object.keys(rows).length && !ask) return true
   const [text, read] = readJournal()
-  if (seat !== undefined && read?.seat !== undefined && read.seat > seat) return
+  if (seat !== undefined && read?.seat !== undefined && read.seat > seat) return true
   const was = read && journalFits(read, seat) ? read : null
   try {
     if (text && !read)
@@ -216,8 +218,10 @@ export function writeJournal(rows: Pending, ask: CloseAsk | null, seat?: number)
     if (s) next.rows.settings = { settings: blankSecrets(s as Settings) }
     localStorage.setItem(JOURNAL_KEY, JSON.stringify(next))
     waits = true
+    return true
   } catch {
     /* a storage that refuses: the close goes on */
+    return false
   }
 }
 

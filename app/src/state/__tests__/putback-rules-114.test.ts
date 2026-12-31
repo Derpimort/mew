@@ -68,6 +68,8 @@ const h = vi.hoisted(() => ({
   down: false,
   /* review M1: the brain holds the next write of this page until `until` */
   hold: null as { slug: string; until: Promise<void>; reached: boolean } | null,
+  /* review m1: the brain goes quiet right after it takes this older page */
+  quietAfter: null as string | null,
 }))
 
 /* the backup shape, as brain-putback.test.ts has it: an export and an
@@ -160,6 +162,7 @@ vi.mock('../../adapters/brain/gbrainHttp', async () => {
         await held(page.slug)
         h.writes.push(`ingest ${page.slug}`)
         write(page.slug, page.body, page.tags ?? [])
+        if (h.quietAfter === page.slug) h.down = true
         return true
       },
       async putRecord(page: BrainRecordPage) {
@@ -427,6 +430,7 @@ beforeEach(() => {
   h.stamp = 0
   h.down = false
   h.hold = null
+  h.quietAfter = null
   setBrainRecords(false)
 })
 afterEach(() => {
@@ -598,5 +602,37 @@ describe("task 114 (review M1): a put-back while the restore's replay is still s
       .soft(rulebook(), 'the week plans as before the restore: no piano')
       .not.toContain('piano starts 18:00')
     expect(recordOf('piano')?.status, "the backup's piano is retired on the brain").toBe('retired')
+  })
+
+  /* review m1: the older pages' loop asks the brain after each page whether
+     it is still there. Row 1's brain goes quiet right after it takes the
+     replay's piano page (yoga's went first; gym's waits) */
+  it("a brain never moved that goes quiet right after the replay's piano page: once it answers, the put-back lets piano go there", async () => {
+    brainHolds(pref('swim', 'starts 06:00'))
+    brainHolds(pref('yoga', 'starts 19:00'))
+    await boot('http://brain-quiet-after.example.test:3131')
+    h.quietAfter = prefSlug({ kind: 'time-default', match: 'piano' })
+    await restore()
+    expect(olderPage('piano'), "SPEC: the replay's piano page went").toBe('starts 18:00')
+    expect(h.down, 'SPEC: and the brain went quiet right after it').toBe(true)
+    expect(olderPage('gym'), "SPEC: gym's page waited").toBe('starts 07:00')
+
+    /* the brain answers again */
+    h.down = false
+    await putBack()
+    expect(
+      mewSaid(/^Put back: your data is as it was before the restore\./),
+      'SPEC: the put-back is said'
+    ).toHaveLength(1)
+    expect(ownRules(), "SPEC: this device's own rules are as before").toEqual(['gym starts 07:00'])
+    expect.soft(olderPage('piano'), "the backup's piano is let go on the brain").toBe('let go')
+    expect.soft(olderPage('yoga'), "yoga is the brain's own copy").toBe('starts 19:00')
+    expect.soft(olderPage('swim'), 'swim, which the brain held, stays').toBe('starts 06:00')
+    expect.soft(olderPage('gym'), "gym is this device's").toBe('starts 07:00')
+    expect(rulebook(), 'the week plans as before the restore: no piano').toEqual([
+      'gym starts 07:00',
+      'swim starts 06:00',
+      'yoga starts 19:00',
+    ])
   })
 })
