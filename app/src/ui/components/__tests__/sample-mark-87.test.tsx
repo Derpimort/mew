@@ -162,6 +162,12 @@ describe('task 87: the sample is marked where it shows', () => {
     expect(own).toMatch(/from what you finished in the last four weeks/i)
   })
 
+  it('review n2: the console counts what the sample finished in its last four weeks, not a week', () => {
+    const html = consoleHtml(true)
+    expect(html).toMatch(/from what the sample finished in its last four weeks/i)
+    expect(html).not.toMatch(/the sample week finished/i)
+  })
+
   it('the console’s "about to ask" on the sample offers nothing to keep: no "yes, always", no "not a rule"', () => {
     const html = consoleHtml(true)
     expect(html, 'its row is shown').toContain('planning review as 45 min')

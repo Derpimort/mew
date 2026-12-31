@@ -135,3 +135,49 @@ describe('PERF 1 — the seed chunk, cold', () => {
     expect(st().blocks.map((b) => b.title)).toEqual(['Plan the move'])
   })
 })
+
+/* Task 87 (review m1): a seed that lands late lands only on a profile with
+   nothing of the owner's own: no block, no row, no inbox item and no line
+   of theirs (the reload line's "while the page stays empty"). Otherwise the
+   next start keeps the week theirs. A profile with none of those still gets
+   it at the next start (the 23:00 row above). */
+describe('task 87: a late seed lands only where nothing is the owner’s', () => {
+  async function nextStart() {
+    await writesSettled()
+    vi.resetModules()
+    vi.doMock('../seed', countedChunk)
+    ;({ useMew } = await import('../store'))
+    await st().hydrate()
+  }
+  const sampleSaid = () => st().chat.filter((m) => /^Here.s a sample week/.test(m.body))
+
+  it('an inbox item kept while the seed was away: the next start brings no sample over it', async () => {
+    chunk.failNext = true
+    await st().hydrate()
+    st().dismissOnboarding()
+    st().capture('Water the plants')
+    await writesSettled()
+    expect(fakeDb.memory.size, '(premise) no row of theirs').toBe(0)
+    expect(fakeDb.blocks.size, '(premise) no block of theirs').toBe(0)
+    await nextStart()
+    expect(st().blocks, 'no sample block').toEqual([])
+    expect(
+      st().captures.map((c) => c.title),
+      'the inbox item stays'
+    ).toEqual(['Water the plants'])
+    expect(sampleSaid(), 'no sample line').toEqual([])
+  })
+
+  it('a line of the owner’s said while the seed was away: the next start brings no sample over it', async () => {
+    chunk.failNext = true
+    await st().hydrate()
+    st().dismissOnboarding()
+    await st().speak('hello there')
+    await writesSettled()
+    expect(fakeDb.memory.size, '(premise) no row of theirs').toBe(0)
+    expect(fakeDb.blocks.size, '(premise) no block of theirs').toBe(0)
+    await nextStart()
+    expect(st().blocks, 'no sample block').toEqual([])
+    expect(sampleSaid(), 'no sample line').toEqual([])
+  })
+})

@@ -16,7 +16,7 @@ import { isSeedRow } from '../../domain/seedRow'
 import { isSampleBlock } from '../../domain/sampleMark'
 import { untouchedSeed } from '../seedPrint'
 import type { Block, PrefPayload } from '../../domain/types'
-import { dayKey } from '../../domain/time'
+import { addDaysKey, dayKey, weekKey } from '../../domain/time'
 import {
   aiAdapterMock,
   brainMock,
@@ -744,5 +744,51 @@ describe('task 87: once the owner acts, the review and the day’s story read th
     ).toEqual([dayKey(WED)])
     expect(debriefs()[0].body, 'their one finished block, and nothing of the sample').toBe('1 mew.')
     expect(owed[0].body, 'the same story is the one the brain keeps').toBe('1 mew.')
+  })
+})
+
+/* Review m2 and n1: the sample's review carries forward as a tap does, and
+   asking for the sample while it is shown is answered once */
+describe('task 87: carrying from the sample, and asking for it twice', () => {
+  it('review m2: a block carried forward from the sample’s review is the owner’s; "clear the sample" takes the original it left', async () => {
+    await seeded()
+    st().dismissOnboarding()
+    await flush()
+    await tap('show a sample week')
+    const pick = st().openWeeklyReview().carried[0]
+    expect(pick, '(premise) the sample’s review carries a block').toBeDefined()
+    st().rollForward([pick.id], addDaysKey(weekKey(WED), 7))
+    await flush()
+    const original = st().blocks.find((b) => b.id === pick.id)
+    expect(original?.status, '(premise) the original, rolled').toBe('rolled')
+    const copy = st().blocks.find((b) => b.id === original?.rolledToId)
+    expect(copy?.status, '(premise) its copy, next week').toBe('open')
+
+    await tap('clear the sample')
+    expect(
+      st().blocks.map((b) => b.id),
+      'the copy stays, the owner’s pick; the original goes with the sample'
+    ).toEqual([copy!.id])
+  })
+
+  it('review n1: typed "show a sample week" while it is shown says it is here, once, and adds nothing', async () => {
+    await seeded()
+    st().dismissOnboarding()
+    await flush()
+    await tap('show a sample week')
+    const blocks = st().blocks.map((b) => b.id)
+
+    await say('show a sample week')
+    expect(st().chat.at(-1)?.body, 'MEW says the sample is here').toBe(
+      'The sample week is already here, marked as a sample.'
+    )
+    expect(
+      st().chat.filter((m) => m.body === SAMPLE_SHOWN_LINE),
+      'its line once, with its one way back'
+    ).toHaveLength(1)
+    expect(
+      st().blocks.map((b) => b.id),
+      'no block added'
+    ).toEqual(blocks)
   })
 })

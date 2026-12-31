@@ -90,6 +90,12 @@ describe('task 87: while the sample week is shown, Settings states its history a
     expect(html).not.toMatch(/Your patterns/)
   })
 
+  it('review n2: the patterns card counts the sample’s last four weeks, not a week’s', () => {
+    const text = textOf(shownPage())
+    expect(text).toMatch(/Planned hours by weekday in the sample(&#x27;|'|’)s last four weeks/)
+    expect(text).not.toMatch(/the sample week(&#x27;|'|’)s last four weeks/)
+  })
+
   it('MEW’s line on its history speaks of "the realistic best"', () => {
     const text = textOf(shownPage())
     expect(text).toMatch(/\bthe realistic best is about\b/i)
