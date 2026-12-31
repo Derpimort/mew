@@ -7,6 +7,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { DEFAULT_SETTINGS } from '../../domain/types'
 import type { Block, ChatMessage, MemoryEvent, PrefPayload, Settings } from '../../domain/types'
 import { addDaysKey, dayKey, uid, weekKey, weekKeys as domainWeekKeys } from '../../domain/time'
+import { SEED_ROW, isSeedRow } from '../../domain/seedRow'
 import { CHAT_BOOT_PAGE, chatOrder, stripSecrets } from '../../adapters/storage-port'
 import type { ChatDigest } from '../../adapters/brain/syncStore'
 import { applyWeekKey } from '../../ui/components/weekKeys'
@@ -561,6 +562,24 @@ async function fresh(start: Date) {
     true
   )
   await useMew.getState().hydrate()
+  liveTheSeededWeeks()
+}
+
+/** Task 87: this suite asks and plans in the seeded week as its owner, so
+    the seed's three weeks of history are this profile's own, held as a
+    profile that lived them holds them: off the sample's mark (DS-1's ids),
+    in the store and on disk. Since task 87, MEW reads the sample's history
+    only while the sample is shown and untouched, and these rows speak in it. */
+function liveTheSeededWeeks() {
+  const lived = (e: MemoryEvent): MemoryEvent =>
+    isSeedRow(e) ? { ...e, id: `lived-${e.id.slice(SEED_ROW.length)}` } : e
+  useMew.setState((s) => ({ memory: s.memory.map(lived) }))
+  for (const [id, row] of [...fakeDb.memory]) {
+    if (!isSeedRow({ id })) continue
+    const own = lived(row as MemoryEvent)
+    fakeDb.memory.delete(id)
+    fakeDb.memory.set(own.id, own)
+  }
 }
 
 const chat = () => useMew.getState().chat

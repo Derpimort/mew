@@ -99,10 +99,7 @@ export function BlockCard({
         </button>
       )}
       <div className="cbody">
-        <div className="ct">
-          {block.title}
-          {block.sample && <SampleMark />}
-        </div>
+        <div className="ct">{block.title}</div>
         {/* the calendars' full names are the line's title: a long pair ends in
             an ellipsis on the narrow card (#80) */}
         <div className="cm" title={carried ?? undefined}>
@@ -135,6 +132,9 @@ export function BlockCard({
                   : 'life'}
           {block.optional ? ' · optional' : ''}
         </span>
+        {/* task 87: a block of the sample week says so, beside its tag; the
+            title and the time line stay the block's own words */}
+        {block.sample && <SampleMark />}
       </div>
       {/* an all-day label holds no clock: its only action is Remove, when it's MEW's own */}
       {allDay && !done && !block.external && <div className="cacts">{removeControl}</div>}
