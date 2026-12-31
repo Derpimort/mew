@@ -235,3 +235,27 @@ describe('task 252: MEW’s own moves keep a work stop said in plain words, as t
     expect(said.named, 'the plain form is no habit either').toBe(false)
   })
 })
+
+describe('task 252, review m3: "just today" keeps the drop and changes no rule', () => {
+  it('with the stop in plain words, the tap leaves the deep work at 13:15-17:15 and the rulebook as it was', async () => {
+    await boot('said', WEEK())
+    const rules = () =>
+      st().memory.filter((e) => e.kind === 'preference' || e.kind === 'forgotten_pref')
+    const before = rules()
+    st().dragMove('deck', THU, h(13, 15))
+    await flush()
+    const ask = st().chat.findLast((m) => m.choices?.some((c) => c.label === 'just today'))
+    expect(ask?.body, '(precondition) the drop asks about the stop').toMatch(
+      /Work stops at 16:45: keep it at 13:15 on Thursday\?$/
+    )
+    const keep = ask!.choices!.find((c) => c.label === 'just today')!
+    await st().pickChoice(ask!.id, keep.id)
+    await flush()
+    expect(at(byId('deck')), 'the deep work stays where it was dropped').toEqual({
+      dayKey: THU,
+      startMin: h(13, 15),
+      endMin: h(17, 15),
+    })
+    expect(rules(), 'no rule is written or let go').toEqual(before)
+  })
+})

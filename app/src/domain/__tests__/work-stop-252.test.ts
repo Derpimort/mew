@@ -11,8 +11,9 @@ import type { PrefPayload } from '../types'
 import { ownStarts, ruleBentBy } from '../mover'
 import { plannerTermsFor, workStopMin } from '../plannerTerms'
 import { parseWorkStop } from '../plainRules'
-import { priorityPref } from '../planPrefs'
 import { ritualTasks } from '../nudges/weekly'
+import { localPrefState } from '../prefMerge'
+import { asPlannerPrefs } from '../standing'
 
 const STOP = 16 * 60 + 45
 /* the plain form, as the keyless floor writes it */
@@ -63,8 +64,10 @@ describe('task 252: a work stop said in plain words is the one the planner reads
   })
 })
 
-describe('task 252: a standing time with a length and a weight is held by a drift (pure)', () => {
-  /* "gym is always at 9am", "gym takes 60 min", and gym is the owner's first priority */
+describe('task 252: a usual time with no weight is a default (pure)', () => {
+  /* "gym is always at 9am" and "gym takes 60 min". A weight makes it a standing time that a
+     drift holds; the drift reads a priority and "stays put" before it, so that is proven
+     through the real drift, in state/__tests__/standing-drift-252.test.ts (review m2) */
   const GYM = { title: 'gym', tag: 'health' as const, startMin: 9 * 60, endMin: 10 * 60 }
   const AT_NINE: PrefPayload = {
     kind: 'time-default',
@@ -78,12 +81,6 @@ describe('task 252: a standing time with a length and a weight is held by a drif
     value: '60m',
     stated: 'gym takes 60 min',
   }
-  const FIRST = priorityPref('gym', 1, 'gym is my top priority')
-
-  it('the day proposal’s standing time stays where it is', () => {
-    expect(ownStarts(GYM, [AT_NINE, LENGTH, FIRST]), 'a drift leaves it at 9:00').toBe('held')
-  })
-
   it('(guard) a usual time with no weight is a default, so a drift may move it', () => {
     expect(ownStarts(GYM, [AT_NINE, LENGTH])).not.toBe('held')
   })
@@ -117,5 +114,41 @@ describe('task 252: "plan my week" offers no block named for the work stop (pure
     expect(titles([SAID, GYM, READING]), 'gym and reading are both offered').toEqual(
       expect.arrayContaining(['Gym', 'Reading'])
     )
+  })
+})
+
+describe('task 252, review m1: the stop taught in both forms reads as the newer one (pure)', () => {
+  /* the rulebook as the store builds it, newest first (prefMerge.ts localPrefState): the
+     documented form at 18:00 and the plain words at 16:45, in the order given */
+  const AT_SIX: PrefPayload = {
+    ...DOCUMENTED,
+    value: 'starts 18:00',
+    stated: 'work stop starts 18:00',
+    spec: { t: 'anchor', atMin: 18 * 60, toleranceMin: 0 },
+  }
+  const rulebook = (...told: PrefPayload[]) =>
+    localPrefState(
+      told.map((pref, n) => ({
+        id: `told-${n}`,
+        ts: n,
+        kind: 'preference' as const,
+        dayKey: '2026-06-09',
+        pref: { source: 'stated' as const, ...pref },
+      }))
+    ).live
+  const read = (prefs: PrefPayload[]) => ({
+    terms: workStopMin(prefs),
+    planner: workStopMin(asPlannerPrefs(prefs)),
+  })
+
+  it('the documented form first, the plain words after: every reader keeps 16:45', () => {
+    expect(read(rulebook(AT_SIX, SAID)), 'the newer, plain words').toEqual({
+      terms: STOP,
+      planner: STOP,
+    })
+  })
+
+  it('(guard) the plain words first, the documented form after: every reader keeps 18:00', () => {
+    expect(read(rulebook(SAID, AT_SIX))).toEqual({ terms: 18 * 60, planner: 18 * 60 })
   })
 })

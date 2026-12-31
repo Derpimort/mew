@@ -296,7 +296,10 @@ export function driftCollisions(
       kept.push(c) // ranked above the new work: it keeps its time, the owner chooses
       continue
     }
-    /* task 105: it moves only where its own rules hold; an anchor never moves */
+    /* task 105: it moves only where its own rules hold; an anchor never moves.
+       Task 252: a standing time is an anchor on the days it stands on, so it
+       stays also under new work ranked above it: the time beats the rank, as
+       it does in the day proposal */
     const starts = ownStarts(c, prefs, hours, { dayKey: c.dayKey, blocks: working })
     if (starts === 'held') {
       held.push(c)
