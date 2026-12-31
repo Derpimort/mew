@@ -388,7 +388,7 @@ describe('saved joins with different UIDs', () => {
     }
     await bootWithOld(false, [], joined)
     google.events = [pulled({ iCalUID: OTHER })]
-    await st().syncNow()
+    st().simulatePull(google.events)
     expect(syncs()).toHaveLength(2)
     const followed = syncs().find((b) => b.id === 'old-g')!
     expect(followed).toMatchObject({
@@ -408,7 +408,7 @@ describe('saved joins with different UIDs', () => {
     expect(google.writes).toEqual([])
 
     const week = st().blocks
-    await st().syncNow()
+    st().simulatePull(google.events)
     expect(st().blocks).toEqual(week)
   })
 })
