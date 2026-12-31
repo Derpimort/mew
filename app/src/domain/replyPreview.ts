@@ -206,6 +206,7 @@ function replyParts(
 
   switch (e.kind) {
     case 'ritual':
+    case 'week':
       /* "plan my week" posts the scenario picker; each card carries its quote */
       return STAYS
     case 'remove': {

@@ -135,7 +135,7 @@ import {
   priorityOrder,
   rankOf,
 } from '../domain/planPrefs'
-import { budgetsReply, fitReply, planningContextText } from '../domain/planningContext'
+import { budgetsReply, budgetsTap, fitReply, planningContextText } from '../domain/planningContext'
 import { REMOVE_NAMED, choicePicked } from '../domain/choices'
 import type { DayCtx, DayProposal, WeekLine, WeekPiece } from '../domain/dayProposal'
 import { spanText } from '../domain/ledger'
@@ -4219,7 +4219,11 @@ export function createExecutors(ctx: ExecCtx) {
       joinHuman(ks.map((k) => (k === todayKey ? 'today' : fmtDowLong(k))))
     const lineOf = (l: WeekLine) =>
       `• ${l.title} ${l.unit === 'count' ? `${l.got} session${l.got === 1 ? '' : 's'}` : spanText(l.got)}${l.days.length ? `: ${days(l.days)}` : ''}${l.long ? `, with ${spanText(l.long.endMin - l.long.startMin)} on ${fmtDowLong(l.long.dayKey)}` : ''}`
-    const what = args.only ? joinHuman(args.items.map((i) => i.title)) : 'your week'
+    const what = !args.only
+      ? 'your week'
+      : bare
+        ? 'what your budgets still ask'
+        : joinHuman(args.items.map((i) => i.title))
     const head =
       live.length > 1
         ? `${opening}Here's ${what} from today to Sunday: your whole week, with each day's rules, or ${asked}. One tap places either.`
@@ -4482,7 +4486,13 @@ export function createExecutors(ctx: ExecCtx) {
     /* task 101: the week's answer rides the planner chunk */
     if (args.reply === 'week')
       return dayPlanner ? dayPlanner.weekFitReply(inp) : plannerReload('your week')
-    if (args.reply === 'budgets') return budgetsReply(inp, args.about)
+    if (args.reply === 'budgets') {
+      /* task 102: a budget still short offers one tap that plans what the
+         budgets ask; reading changes nothing */
+      const read = budgetsReply(inp, args.about)
+      const tap = budgetsTap(inp, args.about)
+      return tap ? postChoices(read, [tap]) : read
+    }
     const span = Math.min(7, Math.max(1, Math.round(args.span ?? 1)))
     return planningContextText(inp, dayOffset, span)
   }

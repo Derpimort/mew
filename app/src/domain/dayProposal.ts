@@ -22,14 +22,19 @@
    the lowest priority first, and names each one. A piece the day has no room
    for is named in `waits`.
 
+   A minutes budget with a daily floor gets its share of the day, after the
+   rules and meals (task 102): what the day and these pieces leave of the
+   floor, after (or before) what the owner's order names, else in the
+   earliest room inside the hours.
+
    With no planner preferences the proposal is the meal scaffold alone: the
    meals and breathers MEW used to place each morning, now offered. */
 
 import { aboutText, bentLine, fitCheck, unionMin, type FitReport } from './fit'
-import { countsFor, dowOf, ledgerLine, spanText } from './ledger'
+import { budgetTag, countsFor, dowOf, ledgerLine, minutesOn, spanText } from './ledger'
 import { inferTag } from './parseWords'
 import { lifeTag } from './lifeTag'
-import { heldOn, proposalDay, rankFor, workStopMin } from './plannerTerms'
+import { followedOn, heldOn, orderFor, proposalDay, rankFor, workStopMin } from './plannerTerms'
 import { matchesPref, parseTimeValue, type LearnedRule } from './prefs'
 import { asPlannerPrefs, standingLine, weightOf } from './standing'
 import {
@@ -75,8 +80,9 @@ export interface DayPiece {
   tag: Tag
   startMin: number
   endMin: number
-  /** where it comes from: a planner rule, or the meal scaffold */
-  from: 'anchor' | 'flex' | 'float' | 'meal' | 'breather'
+  /** where it comes from: a planner rule, a budget's share of the day
+      (task 102), or the meal scaffold */
+  from: 'anchor' | 'flex' | 'float' | 'budget' | 'meal' | 'breather'
   range?: GhostBlock['range']
   float?: GhostBlock['float']
   /** the planner rule the piece stands for (anchor, flex, float); its ghost
@@ -113,6 +119,8 @@ export interface DayProposal {
 }
 
 type Rule = { p: PrefPayload; spec: PrefSpec; rank: number | null }
+/** a budget's daily floor, on a day it stands (task 102) */
+type Share = { match: string; dailyMin: number }
 
 const titleOf = (match: string) => match.charAt(0).toUpperCase() + match.slice(1)
 
@@ -202,7 +210,8 @@ function resolve(
   lengths: Map<PrefPayload, number>,
   ctx: DayCtx,
   prefs: readonly PrefPayload[],
-  withMeals: boolean
+  withMeals: boolean,
+  shares: readonly Share[] = []
 ): { pieces: DayPiece[]; notes: PlacementNote[]; waits: string[]; rooms: DayPiece[] } {
   const today = dayKey === ctx.todayKey
   const floor = today ? Math.ceil(ctx.nowMin / 5) * 5 : 0
@@ -345,6 +354,47 @@ function resolve(
       })
     }
   }
+  /* task 102: each budget's share of the day, once the rules and meals
+     stand: the daily floor less what the day holds for it and what these
+     pieces give it (a float whose use is still open gives none) */
+  for (const sh of shares) {
+    const counts = countsFor(sh.match)
+    const given =
+      minutesOn(blocks, dayKey, sh.match) +
+      pieces.filter((x) => !x.float && counts(x)).reduce((n, x) => n + x.endMin - x.startMin, 0)
+    const owed = sh.dailyMin - given
+    if (owed <= 0) continue
+    const lo = Math.max(ctx.hours.startMin, floor)
+    const ws = free()
+      .map((w) => ({ s: Math.max(w.startMin, lo), e: Math.min(w.endMin, ctx.hours.endMin) }))
+      .filter((w) => w.e - w.s >= owed)
+    const order = orderFor(sh.match, prefs)
+    const y = order ? followedOn(working, dayKey, order) : null
+    const after =
+      y && order?.after != null ? ws.find((w) => w.e - Math.max(w.s, y.endMin) >= owed) : null
+    const before =
+      y && order?.before != null
+        ? ws.filter((w) => Math.min(w.e, y.startMin) - w.s >= owed).at(-1)
+        : null
+    const s =
+      after != null
+        ? Math.max(after.s, y!.endMin)
+        : before != null
+          ? Math.min(before.e, y!.startMin) - owed
+          : ws[0]?.s
+    if (s == null) {
+      waits.push(`${sh.match} needs ${spanText(owed)} inside your hours, and the day is full`)
+      continue
+    }
+    add({
+      title: titleOf(sh.match),
+      tag: tagOf(sh.match, prefs),
+      startMin: s,
+      endMin: s + owed,
+      from: 'budget',
+      match: sh.match,
+    })
+  }
   pieces.sort((a, b) => a.startMin - b.startMin)
   for (const h of held) {
     const by = working.find(
@@ -459,8 +509,20 @@ export function proposeDay(
       minutes: cut,
     })
   }
+  /* task 102: each minutes budget's share of the day, on its days, while
+     the fit check still counts it to come (what the day and its own flex
+     pieces cover is out already) */
+  const shares: Share[] = prefs.flatMap((p) =>
+    p.spec?.t === 'budget' &&
+    p.spec.unit === 'min' &&
+    p.spec.dailyFloorMin &&
+    !budgetTag(p.match) &&
+    fit.parts.some((x) => x.kind === 'budget' && x.match === p.match)
+      ? [{ match: p.match, dailyMin: p.spec.dailyFloorMin }]
+      : []
+  )
   const withMeals = ctx.meals != null
-  const rec = resolve(blocks, dayKey, rules, longest, ctx, prefs, true)
+  const rec = resolve(blocks, dayKey, rules, longest, ctx, prefs, true, shares)
   if (!rec.pieces.length) return null
   /* the time to spare is the shape's own: what it places is counted (meals
      and breathers too), what waits is left out (round of #298, check 7) */
@@ -554,7 +616,7 @@ export function proposeDay(
   const alternates: DayOption[] = []
   /* every flex piece at its shortest (a skippable one rests) */
   const shortest = new Map(flex.map((r) => [r.p, r.spec.skippable ? 0 : r.spec.minMin]))
-  const min = resolve(blocks, dayKey, rules, shortest, ctx, prefs, true)
+  const min = resolve(blocks, dayKey, rules, shortest, ctx, prefs, true, shares)
   if (min.pieces.length && !sameDay(min.pieces, rec.pieces))
     alternates.push(option('day-min', 'at your minimums', min))
   /* the meals and breathers alone; a meal the owner gave a shape ("lunch

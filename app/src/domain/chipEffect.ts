@@ -19,6 +19,7 @@ import { parseCommand } from './parse'
 import { parseTimeValue } from './prefs'
 import { parseSplitAsk } from './rescue'
 import { addDaysKey, dayKey, weekdayOffset, weekKey } from './time'
+import { parseWeekAsk } from './weekAsk'
 import * as week from './week'
 
 /** "plan my week" / "plan the week" — the weekly ritual's ask (#304). The rules
@@ -79,6 +80,9 @@ export function chipReplyEffect(
     }
   }
   if (RITUAL_ASK.test(reply)) return { kind: 'ritual', week: weekKey(now) }
+  /* task 102: a week ask posts the week's offer, the rules floor's route
+     ahead of the grammar too ("plan my budgets this week") */
+  if (parseWeekAsk(reply)) return { kind: 'week', week: weekKey(now) }
 
   const ask = parseCommand(reply, now)
   if (INERT.includes(ask.kind)) return null
