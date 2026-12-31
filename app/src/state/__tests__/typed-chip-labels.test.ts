@@ -551,7 +551,7 @@ describe('#139 — the words a question offers are words the reader accepts', ()
 })
 
 describe('#139 — and only while the words really are a live chip', () => {
-  it('a label typed after the chips are spent is an ordinary message again', async () => {
+  it('a label typed after the chips are spent names the answered offer, not an inbox item', async () => {
     const offer = await rescueOffer()
     await useMew.getState().pickChoice(offer.id, offer.choices!.find((c) => c.id === 'roll')!.id)
     await settle()

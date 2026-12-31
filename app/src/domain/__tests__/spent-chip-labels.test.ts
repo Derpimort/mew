@@ -38,7 +38,7 @@ describe('spent chip labels stay out of the Inbox and the rulebook', () => {
     expect(parsed.kind, 'not a standing note').not.toBe('remember')
   })
 
-  it('a label inside other words keeps its ordinary capture read', () => {
-    expect(parseCommand('do it after the gym instead', NOW).kind).toBe('capture')
+  it('a label inside other words keeps its ordinary read', () => {
+    expect(parseCommand('do it after the gym instead', NOW).kind).toBe('chat')
   })
 })

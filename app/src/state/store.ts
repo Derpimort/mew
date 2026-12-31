@@ -255,6 +255,7 @@ import {
   lastUserIndex,
   nudgeAskedAgain,
   scenariosActive,
+  spentChipLabel,
   typedChipLabel,
   typedNudgeAction,
   typedRemoveAnswer,
@@ -2239,7 +2240,7 @@ export interface MewState {
       law: a no-op once any option was picked, once a newer user message
       landed, or while a turn is in flight (a pick would race the live
       stream — the same phase gate send() queues on, #280). */
-  pickChoice(msgId: string, choiceId: string): Promise<void>
+  pickChoice(msgId: string, choiceId: string, opts?: { spent?: boolean }): Promise<void>
   /** Pick a plan scenario (#293): liveness exactly the chips grammar — inert
       after any pick, after a newer user message, or while a turn is in flight.
       A live pick re-validates the stored quote against the LIVE week; stale
@@ -2714,6 +2715,36 @@ export function holdsTodayProposal(chat: readonly ChatMessage[], todayKey: strin
   )
 }
 const DAY_SHAPE_CHIPS = new Set(['day-use', 'day-min', 'day-meals'])
+/* a safe act after its own chip is spent: an id route, or a fresh preview,
+   through pickChoice rather than a second implementation */
+const SPENT_ACT_IDS = new Set([
+  BRAIN_RECORDS_YES,
+  BRAIN_RECORDS_HERE,
+  ADOPT_BACK,
+  SAMPLE_SEND,
+  END_FILL,
+  'day-use',
+  'day-min',
+  'day-meals',
+  'day-start',
+])
+const SPENT_ACK = new Set([
+  'keep both',
+  'keep it here',
+  'just today',
+  'leave as-is',
+  'keep the day as it is',
+  'keep them',
+  'keep it as planned',
+  'keep them as they are',
+  'keep things as they are',
+  'not now',
+])
+const SPENT_SERIES = new Set(['every wednesday', 'just wednesday'])
+const answeredSpent = (label: string) =>
+  mewMsg(
+    `"${label}" was for an offer that has been answered. The Inbox and your rules stay as they are.`
+  )
 /** an anchor's nearest room on a proposal (round of #298, check 8) */
 const DAY_ROOM = 'day-room-'
 
@@ -10588,6 +10619,31 @@ export const useMew = create<MewState>((set, get) => {
         const shape = opts?.tap ? null : typedScenarioName(get().chat, trimmed)
         if (shape) return get().pickScenario(shape.msgId, shape.scenarioId)
       }
+      /* a known chip's own words after its offer is spent: a safe act still
+         applies through the tap's own path; an acknowledgment gets one line;
+         an answered offer says so, never an inbox item or a standing note */
+      const spentText = trimmed
+        .toLowerCase()
+        .replace(/[.!?]+$/, '')
+        .replace(/\s+/g, ' ')
+      if (SPENT_ACK.has(spentText) || /^keep \d{1,2}:\d{2}$/.test(spentText))
+        return post([mewMsg('Good. Mewing away.')])
+      const spent = spentChipLabel(get().chat, trimmed)
+      if (spent) {
+        const { choice } = spent
+        if (choice.picked) return post([answeredSpent(choice.label)])
+        if (
+          SPENT_ACT_IDS.has(choice.id) ||
+          choice.id.startsWith(CLOSE_ASIDE) ||
+          choice.id.startsWith(SERIES_CLASH) ||
+          choice.id.startsWith(RULE_FIT) ||
+          choice.id.startsWith(DAY_ROOM)
+        )
+          return get().pickChoice(spent.msgId, choice.id, { spent: true })
+        if (choice.label === 'make it a to-do') return get().speak(choice.reply)
+        return post([answeredSpent(choice.label)])
+      }
+      if (SPENT_SERIES.has(spentText)) return post([answeredSpent(trimmed)])
       /* PLANNER slice 8: "forget that" as the very next message after MEW kept
          a rule it learned from what you do lets exactly that rule go, as one
          undo step, keyless or not. Anywhere else "forget that" stays the
@@ -11140,7 +11196,7 @@ export const useMew = create<MewState>((set, get) => {
       if (get().blocks.some((b) => b.id === blockId)) removeBlocksConfirmed([blockId])
     },
 
-    async pickChoice(msgId: string, choiceId: string) {
+    async pickChoice(msgId: string, choiceId: string, opts?: { spent?: boolean }) {
       /* chips park while a turn is in flight — a pick mid-turn would start a
          concurrent speak racing the live stream. turnInFlight is the phase
          authority (same gate send() queues on, #280): `thinking` alone is too
@@ -11155,7 +11211,7 @@ export const useMew = create<MewState>((set, get) => {
         if (!c || !/^offer-(do|all|keep)-/.test(c.id)) return
         const wait = 'This reply is still going; your tap takes effect once it ends.'
         if (get().chat.at(-1)?.body !== wait) post([mewMsg(wait)])
-        return whenTurnSettles().then(() => get().pickChoice(msgId, choiceId))
+        return whenTurnSettles().then(() => get().pickChoice(msgId, choiceId, opts))
       }
       /* #96: a pick starts a turn, so its pick-time checks (#89) read the same
          synced clock the spoken reply will — right after midnight, before a
@@ -11165,7 +11221,7 @@ export const useMew = create<MewState>((set, get) => {
       const msg = s.chat.find((m) => m.id === msgId)
       const choice = msg?.choices?.find((c) => c.id === choiceId)
       if (!msg || !choice) return
-      if (!choicesActive(s.chat, msg)) return // picked or superseded — inert by law
+      if (!opts?.spent && !choicesActive(s.chat, msg)) return // picked or superseded — inert by law
       if (choice.picked) return // a side chip taken once (task 100)
       if (takesSeat(choice.id)) {
         /* task 77 (H8): on the web a way back's tap works in the tab that
@@ -11196,7 +11252,7 @@ export const useMew = create<MewState>((set, get) => {
       ) {
         await loadDayPlanner()
         if (!dayPlanner) return get().noteNotLoaded(plannerReload('the week'))
-        return get().pickChoice(msgId, choiceId)
+        return get().pickChoice(msgId, choiceId, opts)
       }
       /* task 139: a journal kept aside is answered in the replay's chunk */
       if (choice.id.startsWith(CLOSE_ASIDE) && !(await closeReplay.load()))
@@ -11232,10 +11288,10 @@ export const useMew = create<MewState>((set, get) => {
           if (said) return set({ scrollToMsgId: said.id })
           return get().noteNotLoaded(NOT_LOADED.offer)
         }
-        if (turnInFlight) return get().pickChoice(msgId, choiceId)
+        if (turnInFlight) return get().pickChoice(msgId, choiceId, opts)
         /* PERF 25 (task 204): the offer's tools run MEW's executors, so a tap
            before their chunk is in waits for it, before anything is marked */
-        if (!exReady()) return tapOnceIn(() => get().pickChoice(msgId, choiceId))
+        if (!exReady()) return tapOnceIn(() => get().pickChoice(msgId, choiceId, opts))
         return tools.tapOffer(offerHost, msgId, choiceId)
       }
       /* PERF 8 (lazy-load rule 3): a drop chip's guard and the recheck of a
@@ -11255,7 +11311,7 @@ export const useMew = create<MewState>((set, get) => {
       if (needs) {
         await needs.load()
         if (!needs.ready()) return get().noteNotLoaded(NOT_LOADED.keylessTap)
-        return get().pickChoice(msgId, choiceId)
+        return get().pickChoice(msgId, choiceId, opts)
       }
       set((st) => ({
         chat: st.chat.map((m) =>

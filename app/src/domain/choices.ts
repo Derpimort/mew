@@ -135,6 +135,22 @@ const COUNT_WORDS: Record<string, number> = {
   eight: 8,
 }
 
+/** A known chip's exact label after its offer is spent. The newest matching
+   chip is returned with its message; the store decides whether its act still
+   applies. This never matches a label inside a longer sentence. */
+export function spentChipLabel(
+  chat: ChatMessage[],
+  text: string
+): { msgId: string; choice: ChatChoice } | null {
+  const said = norm(text)
+  if (!said) return null
+  for (let i = chat.length - 1; i >= 0; i--) {
+    const choice = chat[i].choices?.find((c) => norm(c.label) === said)
+    if (choice) return { msgId: chat[i].id, choice }
+  }
+  return null
+}
+
 /** A typed reply that IS one of the live chips' own labels (#139): the pick the
     tap would make, for every chip family — a rescue offer, a no-room time, a
     batch confirm, a series-scope ask. Typing what is on screen was doing nothing
