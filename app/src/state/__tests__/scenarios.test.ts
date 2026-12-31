@@ -1084,6 +1084,7 @@ describe('a seeded Tuesday morning', () => {
       const offer = chat()
         .filter((m) => m.choices?.some((c) => c.id === 'back'))
         .at(-1)!
+      expect(offer, `the take-over has a put-back row: ${JSON.stringify(chat())}`).toBeDefined()
       const back = offer.choices!.find((c) => c.id === 'back')!
       expect(back.label).toBe('put it back')
       expect(back.preview!.ghosts[0].relinks).toEqual(ext.external)
