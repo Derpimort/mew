@@ -2620,7 +2620,12 @@ export function createExecutors(ctx: ExecCtx) {
       if (!m) return ownerMarked(b)
       return m.tag
         ? { ...b, tag: m.tag, tagBy: 'owner' as const }
-        : ownCopy({ ...b, dayKey: m.dayKey, startMin: m.startMin, endMin: m.endMin })
+        : ownCopy({
+            ...week.onDay(b, m.dayKey), // task 245: a shape's mark stays on its day
+            dayKey: m.dayKey,
+            startMin: m.startMin,
+            endMin: m.endMin,
+          })
     })
     /* the blocks that stay put which each move would share time with (a retag
        moves nothing, so it shares nothing new) */

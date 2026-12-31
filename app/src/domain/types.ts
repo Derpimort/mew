@@ -44,7 +44,10 @@ export interface Block {
   /** Task 84: a day's shape laid this block (the store's setDay, on every
       piece it adds). "propose today again" reads the day's pieces from it:
       the ones a new shape may take back. A block the owner placed carries
-      none, also once MEW has rolled it to another day. */
+      none, also once MEW has rolled it to another day. The mark holds for
+      the day the shape laid the piece on: a piece that changes day (a roll,
+      a move, a batch move) leaves it behind and is the owner's on its new
+      day, and a move inside the day keeps it (week.onDay, task 245). */
   setBy?: 'shape'
   rolledToId?: string
   completedAt?: number
