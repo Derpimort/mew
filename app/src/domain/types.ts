@@ -176,6 +176,9 @@ export type FiredKey =
   | NudgeId
   | 'sustenance'
   | 'day-proposal'
+  /* task 221: a weekly review that came due inside quiet hours, held under
+     its week's key for the first tick after them that week */
+  | 'review-held'
   | `rescue:${string}`
   | `dayload:${string}`
   | `buffer:${string}`
