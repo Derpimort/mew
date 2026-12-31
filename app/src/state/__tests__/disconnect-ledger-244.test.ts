@@ -96,7 +96,9 @@ beforeEach(() => {
     deps as CalendarDeps & {
       offer: (body: string, calId: string, signedOut?: boolean) => void
     }
-  ).offer = (body, calId, signedOut) => offered.push({ body, calId, signedOut })
+  ).offer = (body, calId, signedOut) => {
+    offered.push({ body, calId, signedOut })
+  }
 })
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
