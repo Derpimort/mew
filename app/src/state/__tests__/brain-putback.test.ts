@@ -3518,12 +3518,21 @@ describe('task 114 — a put-back while a pass of the brain is in flight', () =>
     for (let i = 0; i < 1_000 && !hold.reached; i++) await run(500)
     expect(hold.reached, 'SPEC: the pass holds piano at the brain').toBe(true)
 
-    /* the put-back is tapped while that put is in flight, and then it lands */
+    /* the put-back is tapped while that put is in flight, and then it lands.
+       The pass brought back from the brain's day page this device's own
+       event from before the restore (a day the backup lacks), a memory
+       change since the restore, so the first tap asks, and the confirming
+       tap is made while the put is held */
     const c = chip()!
-    const tapped = useMew.getState().pickChoice(c.msg.id, c.choice.id)
+    const first = useMew.getState().pickChoice(c.msg.id, c.choice.id)
     await run(1_000)
+    const ask = chat().findLast((m) => m.choices?.some((x) => x.id.startsWith('set-aside-')))
+    const confirm = ask?.choices?.find((x) => x.id.startsWith('set-aside-'))
+    const tapped = ask && confirm ? useMew.getState().pickChoice(ask.id, confirm.id) : first
+    await run(1_000)
+    expect(mewSaid(/^Put back:/), 'SPEC: the put-back waits for the put in flight').toHaveLength(0)
     open()
-    await tapped
+    await Promise.all([first, tapped])
     await settle((ms) => vi.advanceTimersByTime(ms))
     await run(5_000)
     expect(mewSaid(/^Put back:/), 'SPEC: the put-back is said').toHaveLength(1)
