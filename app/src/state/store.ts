@@ -11185,7 +11185,11 @@ export const useMew = create<MewState>((set, get) => {
       const choice = msg?.choices?.find((c) => c.id === choiceId)
       if (!msg || !choice) return
       if (!opts?.spent && !choicesActive(s.chat, msg)) return // picked or superseded — inert by law
-      if (choice.picked) return // a side chip taken once (task 100)
+      if (
+        choice.picked &&
+        !(opts?.spent && (choice.id === BRAIN_RECORDS_YES || choice.id === BRAIN_RECORDS_HERE))
+      )
+        return // a side chip taken once (task 100); the brain switch still answers
       if (takesSeat(choice.id)) {
         /* task 77 (H8): on the web a way back's tap works in the tab that
            holds its copy, and only there is the chip shown. There the tap

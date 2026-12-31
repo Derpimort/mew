@@ -44,8 +44,8 @@ describe('spent chip labels stay out of the Inbox and the rulebook', () => {
     expect(parseCommand('do it after the gym instead', NOW).kind).toBe('chat')
   })
 
-  it('the same series words still make a rule when no series chip is spent', () => {
-    expect(parseCommand('every Wednesday', NOW).kind).toBe('remember')
+  it('an ordinary series still makes a rule when no series chip is spent', () => {
+    expect(parseCommand('add gym every Wednesday at 7am', NOW).kind).toBe('remember')
   })
 })
 

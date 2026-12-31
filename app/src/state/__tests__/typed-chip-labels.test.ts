@@ -707,18 +707,18 @@ describe('#139 — and only while the words really are a live chip', () => {
 
   it('a spent series label makes no standing note, whatever its weekday', async () => {
     await fresh([])
-    await say('every Monday at 10 for team sync')
+    await say('add yoga every second monday at 7am')
     await settle()
     expect(
       chipMsgs()
         .at(-1)!
         .choices!.map((c) => c.label)
-    ).toContain('every Monday')
+    ).toContain('every other Monday')
     await say('hi')
-    await say('every Monday')
+    await say('every other Monday')
     await settle()
     expect(lastBody()).toBe(
-      '"every Monday" was for a series offer already answered. Name the title and day to place it on its own.'
+      '"every other Monday" was for a series offer already answered. Name the title and day to place it on its own.'
     )
     expect(captures()).toEqual([])
   })
@@ -746,11 +746,7 @@ describe('#139 — and only while the words really are a live chip', () => {
     ])
     await say('push everything after 4pm later by 30 min')
     await settle()
-    const offer = chipMsgs().at(-1)!
-    await useMew
-      .getState()
-      .pickChoice(offer.id, offer.choices!.find((c) => c.label === 'do it')!.id)
-    await settle()
+    await say('hi')
     await say('keep them as they are')
     await settle()
     expect(chat().some((m) => m.role === 'user' && m.body === 'keep them as they are')).toBe(true)
@@ -775,6 +771,9 @@ describe('#139 — and only while the words really are a live chip', () => {
     expect(
       chat().filter((m) => m.role === 'user' && m.body === 'keep them as they are')
     ).toHaveLength(2)
+    expect(lastBody()).toBe(
+      '"keep them as they are" was for an offer that has been answered. Settings holds the current choice.'
+    )
     expect(captures()).toEqual([])
   })
 })
