@@ -722,26 +722,25 @@ test.describe('keys only: focus never falls behind a dialog or to nowhere (task 
     page,
   }) => {
     await keysBoot(page)
-    await page.evaluate(() => {
-      const w = window as unknown as {
-        __mewConfirmRule?: (r: { match: string; durationMin: number }) => void
-      }
-      w.__mewConfirmRule?.({ match: 'inbox sweep', durationMin: 30 })
-    })
+    const composer = page.getByLabel('compose message to MEW')
+    await composer.pressSequentially('remember that paperwork comes after partner time')
+    await composer.press('Enter')
+    await expect(page.locator('.session-scroll .log')).toContainText('Remembered')
+    await expect(page.locator('.mew-thinking')).toHaveCount(0)
     await tabTo(page, (x) => x.nav === 'settings', { back: true, max: 100 })
     await press(page, 'Enter', 800)
     await settlesOn(page, (x) => /^settings$/i.test(x.heading ?? ''), 'Settings, on its heading')
 
-    const row = page.locator('[data-card="memory"] [data-match="inbox sweep"]')
-    const field = row.getByLabel('edit rule: inbox sweep', { exact: true })
+    const row = page.locator('[data-card="memory"] [data-match="paperwork"]')
+    const field = row.getByLabel('edit rule: paperwork', { exact: true })
     const region = row.getByRole('status')
     const openEditor = async () => {
-      const edit = await tabTo(page, (x) => x.match === 'inbox sweep' && x.text === 'edit', {
+      const edit = await tabTo(page, (x) => x.match === 'paperwork' && x.text === 'edit', {
         max: 250,
       })
-      expect(edit, 'Tab reaches "edit" on inbox sweep').not.toBeNull()
+      expect(edit, 'Tab reaches "edit" on the standing rule').not.toBeNull()
       await press(page, 'Enter', 400)
-      await expect(field, 'the rule editor is open').toBeVisible()
+      await expect(field, 'the free-text rule editor is open').toBeVisible()
     }
     const hold = async (key: string) => {
       await field.press('Control+a')
@@ -760,14 +759,14 @@ test.describe('keys only: focus never falls behind a dialog or to nowhere (task 
     await expect(region, 'Escape also takes the held line away').toHaveText('')
     await settlesOn(
       page,
-      (x) => x.match === 'inbox sweep' && x.text === 'edit',
+      (x) => x.match === 'paperwork' && x.text === 'edit',
       'Escape returns focus to the rule\'s "edit"'
     )
 
     await openEditor()
     await hold(HELD_KEY_B)
     await field.press('Control+a')
-    await field.pressSequentially('45')
+    await field.pressSequentially('after lunch')
     await press(page, 'Enter', 500)
     await expect(field, 'the clean save closes the editor').toHaveCount(0)
     await expect(region, 'the clean save leaves no held-key line').not.toContainText(
@@ -775,7 +774,7 @@ test.describe('keys only: focus never falls behind a dialog or to nowhere (task 
     )
     await settlesOn(
       page,
-      (x) => x.match === 'inbox sweep' && x.text === 'edit',
+      (x) => x.match === 'paperwork' && x.text === 'edit',
       'the clean save returns focus to "edit" too'
     )
   })
