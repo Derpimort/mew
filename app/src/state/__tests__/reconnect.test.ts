@@ -273,9 +273,12 @@ describe('the reconnect pause (#25)', () => {
     await settle()
     expect(fakeDb.sync).toHaveLength(1)
     const offers = st().chat.filter(
-      (m) => m.nudgeType === 'storage' && m.actions?.some((a) => a.id === 'retry-disconnect')
+      (m) =>
+        m.nudgeType === 'storage' &&
+        !m.resolved &&
+        m.actions?.some((a) => a.id === 'retry-disconnect')
     )
-    expect(offers.length).toBeGreaterThan(0)
+    expect(offers).toHaveLength(1)
     expect(st().chat.some((m) => /^Signed out/.test(m.body))).toBe(false)
   })
 

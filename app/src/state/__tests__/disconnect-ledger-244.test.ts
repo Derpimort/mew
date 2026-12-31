@@ -146,6 +146,21 @@ describe('disconnect ledger safety (task 244)', () => {
     expect(forgot).toEqual([CAL_ID])
   })
 
+  it('a failed ledger read keeps the rows and names the record, not sign-in', async () => {
+    deps.storage.loadSyncMap = async () => {
+      throw new TypeError('offline')
+    }
+    disconnectCalendar(deps, CAL_ID)
+    await settle()
+    expect(ledger).toHaveLength(1)
+    expect(offered).toEqual([
+      {
+        calId: CAL_ID,
+        body: 'Any events MEW sent there stay on the calendar because the calendar record could not be read. The record is kept on this device — "try again" removes it.',
+      },
+    ])
+  })
+
   it("a true signed-out answer keeps today's cleanup and names the events left behind", async () => {
     account.failure = new ReauthRequiredError()
     disconnectCalendar(deps, CAL_ID)
