@@ -14,12 +14,20 @@ import type { PrefPayload } from '../../../domain/types'
 const noop = () => {}
 const NOTE = 'so I keep them as a note.'
 
-const markup = (pref: PrefPayload) => {
+const markup = (pref: PrefPayload, unranked = false) => {
   const data: MemoryConsoleData = {
     title: MEMORY_CONSOLE_TITLE,
     taskRules: [],
     rhythm: [],
-    standingRules: [{ match: pref.match, value: pref.value, stated: pref.stated, pref }],
+    standingRules: [
+      {
+        match: pref.match,
+        value: pref.value,
+        stated: pref.stated,
+        pref,
+        ...(unranked ? { unranked: true } : {}),
+      },
+    ],
     pending: [],
     dismissed: [],
     empty: false,
@@ -55,5 +63,15 @@ describe('MemoryConsole (task 256): the note follows the planner’s readers', (
     expect(markup(words('budget', 'fitness', 'about three sessions a week'))).toContain(
       'I read no weekly budget in these words, so I keep them as a note.'
     )
+  })
+
+  it('an unranked priority says it stays as a note', () => {
+    expect(markup(words('priority', 'gym', 'is not my top priority'), true)).toContain(
+      'I read no priority rank in these words, so I keep them as a note.'
+    )
+  })
+
+  it.each(['matters most', 'priority 2'])('a ranked priority "$value" shows no note', (value) => {
+    expect(markup(words('priority', 'gym', value))).not.toContain(NOTE)
   })
 })

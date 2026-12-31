@@ -397,7 +397,7 @@ export function runIntent(
       const pr = intent.priorities ?? { op: 'show' as const }
       const current = priorityOrder(ctx.prefs ?? [])
       if (pr.op === 'set') {
-        const out = exec.reorderPriorities({ order: pr.order, stated: rawText })
+        const out = exec.reorderPriorities({ order: pr.order, stated: rawText, wholeList: true })
         /* task 86: a ranked list said in plain talk carries the way back */
         return intent.plain && out.startsWith('Priorities set')
           ? `${out} "Undo that" puts them back as they were.`
