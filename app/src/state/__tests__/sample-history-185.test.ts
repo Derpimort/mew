@@ -111,7 +111,6 @@ vi.mock('../../adapters/brain/syncStore', async (importOriginal) => {
 vi.mock('../../adapters/desktop', () => ({
   ...desktopMock(),
   isTauri: () => true,
-  setCaptureHotkey: async () => true,
   safetyBackupPath: () => 'Documents/MEW/mew-backup-before-brain.json',
   writeSafetyBackup: async (json: () => Promise<string>) => {
     h.safety ??= await json()
