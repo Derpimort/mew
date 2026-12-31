@@ -650,6 +650,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   week on screen yet, shows the line a week out of reach shows, in place of the loading screen
   ("Your week on this device is out of reach just now"), and its "try again now" reads your week in
   that window, which then writes it.
+- MEW keeps the theme you chose for its next start, so a new window or a reload paints it from the
+  very first frame, the opening curtain included: white opens in white, and carbon in carbon.
 
 ### Under the hood
 
