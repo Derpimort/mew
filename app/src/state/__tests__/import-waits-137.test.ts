@@ -75,6 +75,11 @@ const h = vi.hoisted(() => ({
      here while set, and how many reads wait now */
   holdTimes: null as Promise<void> | null,
   timesWaiting: 0,
+  /* the next read of the ledger's waiting pages (what the outbox does
+     after a save's device write: the drain's timer and the Settings count)
+     waits here, once, and how many reads wait now */
+  holdDirty: null as Promise<void> | null,
+  dirtyWaiting: 0,
 }))
 
 /* the chunk, as the app loads it: on first use, here held until let go */
@@ -170,6 +175,16 @@ vi.mock('../../adapters/brain/syncStore', async (importOriginal) => {
             h.timesWaiting--
           }
           return ledger.changedAt()
+        },
+        async dirty(key: string) {
+          const gate = h.holdDirty
+          h.holdDirty = null
+          if (gate) {
+            h.dirtyWaiting++
+            await gate
+            h.dirtyWaiting--
+          }
+          return ledger.dirty(key)
         },
       }
     },
@@ -347,6 +362,8 @@ beforeEach(() => {
   h.waiting = 0
   h.holdTimes = null
   h.timesWaiting = 0
+  h.holdDirty = null
+  h.dirtyWaiting = 0
   h.imported = []
   /* the outbox writes on their way are this row's alone */
   outboxCopyReplaced()
@@ -604,6 +621,51 @@ describe('task 137: an import waits 3 s at most, and its line names the copy tha
       "SPEC: the restore's copy holds the change"
     ).toContain(row.id)
     expect(restoreLine()?.body, 'and its line says nothing of a save').not.toMatch(SAVING)
+  })
+
+  /* review m2: the import waits for a save until its row is on this device,
+     and no longer. What the outbox does after that (the drain's timer and
+     the Settings count) is no part of the change: a copy taken while it
+     runs holds the row, so the line says nothing of a save */
+  /** a tick whose row lands on the device, while the outbox's work after
+      it waits at the ledger */
+  const tickWithTail = async (blockId: string) => {
+    h.holdDirty = gate().at
+    const row = tick(blockId)
+    await until(() => h.dirtyWaiting > 0)
+    expect(h.dirtyWaiting, "SPEC: the save's work after its write waits").toBe(1)
+    expect(onDisk(), 'SPEC: its row is on the device').toContain(row.id)
+    return row
+  }
+
+  it("a file while a save's row is on the device and the outbox's work after it waits: the copy holds the change, and its line says nothing of a save", async () => {
+    await boot(true)
+    const row = await tickWithTail('b1')
+    const restoring = settled(useMew.getState().importData(BACKUP))
+    await landAll()
+    expect(restoring, 'SPEC: the file came in').toEqual({ done: true, value: 'restored' })
+    expect(h.dirtyWaiting, "SPEC: the outbox's work after the write waits still").toBe(1)
+    expect(
+      copyRows(useMew.getState().restoreSnapshot),
+      "SPEC: the restore's copy holds the change"
+    ).toContain(row.id)
+    expect(restoreLine()?.body, 'and its line says nothing of a save').not.toMatch(SAVING)
+  })
+
+  it("a put-back while a save's row is on the device and the outbox's work after it waits: the copy set aside holds the change, and its line says nothing of a save", async () => {
+    await restoreOffThenOn()
+    const row = await tickWithTail('b-old')
+    const c = chip()!
+    const { first, confirmed } = await tapAndConfirm(c.msg.id, c.choice.id, 'set-aside-')
+    await landAll()
+    expect([first.done, confirmed.done], 'SPEC: the put-back is done').toEqual([true, true])
+    expect(h.dirtyWaiting, "SPEC: the outbox's work after the write waits still").toBe(1)
+    expect(h.imported, 'SPEC: two imports, the restore and the put-back').toHaveLength(2)
+    expect(
+      copyRows(useMew.getState().putBackSnapshot),
+      'SPEC: the copy set aside holds the change'
+    ).toContain(row.id)
+    expect(putBackSaid()?.body, 'and its line says nothing of a save').not.toMatch(SAVING)
   })
 
   /* a save that outlasts the wait belongs to the copy the import replaced,
