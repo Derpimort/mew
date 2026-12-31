@@ -165,7 +165,7 @@ export function MemoryConsole({
               ))}
               <div style={SRC}>
                 {sample
-                  ? 'from what the sample week finished in its last four weeks, on this device.'
+                  ? 'from what the sample finished in its last four weeks, on this device.'
                   : 'from what you finished in the last four weeks, on this device.'}
               </div>
             </>

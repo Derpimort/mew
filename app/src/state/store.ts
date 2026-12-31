@@ -392,6 +392,9 @@ export const SAMPLE_KEPT_LINE =
   'The sample is cleared, and everything of yours stays just as it is.'
 /** review B3: "clear the sample" with nothing of a sample here */
 export const SAMPLE_NONE_LINE = "There's no sample here to clear, so your week stays just as it is."
+/* review n1: "show a sample week" while it is on screen: MEW says so, and the
+   line that showed it keeps its one way back */
+export const SAMPLE_HERE_LINE = 'The sample week is already here, marked as a sample.'
 /** Review B3: "show a sample week" over a profile of the owner's: the week
     stays as it is, and the line names what of theirs is here (plans, inbox
     items still waiting, standing rules); with none of those (their words
@@ -5910,8 +5913,9 @@ export const useMew = create<MewState>((set, get) => {
   }
 
   /** "show a sample week": the seed's week and history, its blocks marked,
-      only while the profile holds nothing of the owner's own. The seed's
-      chunk is in before the chip is spent (pickChoice). */
+      only while the profile holds nothing of the owner's own; while it is
+      already on screen, MEW says so. The seed's chunk is in before the chip
+      is spent (pickChoice). */
   function showSample() {
     const s = get()
     if (!nothingOwn(s))
@@ -5924,21 +5928,20 @@ export const useMew = create<MewState>((set, get) => {
           })
         ),
       ])
-    if (!sampleShown(s)) {
-      const sample = firstRunSeed.ready()!.seed(new Date(nowFn()))
-      const blocks = [...s.blocks, ...sample.blocks]
-      const settings = { ...s.settings, seedPrint: printWeek(blocks) }
-      set((st) => ({
-        settings,
-        blocks,
-        memory: [...st.memory, ...sample.memory],
-        nowMs: nowFn(),
-      }))
-      persistSettings(settings)
-      persistBlocks(blocks)
-      /* as the first seed writes them: rows no brain page carries */
-      storage.putMemory(sample.memory).catch(() => {})
-    }
+    if (sampleShown(s)) return post([mewMsg(SAMPLE_HERE_LINE)])
+    const sample = firstRunSeed.ready()!.seed(new Date(nowFn()))
+    const blocks = [...s.blocks, ...sample.blocks]
+    const settings = { ...s.settings, seedPrint: printWeek(blocks) }
+    set((st) => ({
+      settings,
+      blocks,
+      memory: [...st.memory, ...sample.memory],
+      nowMs: nowFn(),
+    }))
+    persistSettings(settings)
+    persistBlocks(blocks)
+    /* as the first seed writes them: rows no brain page carries */
+    storage.putMemory(sample.memory).catch(() => {})
     post([choicesMsg(SAMPLE_SHOWN_LINE, [sampleChip(CLEAR_SAMPLE)])])
     reviewOwedAgain()
   }
@@ -9915,12 +9918,17 @@ export const useMew = create<MewState>((set, get) => {
       /* a fresh profile: the seed loads in its own chunk (PERF 1). Only at a
          start, and only on a profile that has brought nothing in: an
          import's read-back shows the tables it brought, empty ones too, and
-         so does every start after it (task 199) */
+         so does every start after it (task 199). Task 87: a seed that comes
+         late lands only while the page holds nothing of the owner's, no
+         inbox item and no line of theirs either (the reload line's "while
+         the page stays empty"); their settings alone keep it a first start */
       const fresh =
         !showsImport &&
         !loaded.broughtIn &&
         loaded.blocks.length === 0 &&
         loaded.memory.length === 0 &&
+        loaded.captures.length === 0 &&
+        !loaded.chat.some((m) => m.role === 'user') &&
         !loaded.settings?.sampleLetGo // task 87: the sample went here, and stays a tap away
       /* DS-1's word at the start (the offer, or a held backup tried again):
          it waits on the backup chunk, and hydrate's one wait below

@@ -34,6 +34,11 @@ export function samplePrint(
 
 /** A block of the sample week that still reads as it was seeded: the
     sample's, shown marked. One the owner moved, resized, renamed, retagged,
-    held or finished is theirs, and shows no mark. */
+    held or finished is theirs, and shows no mark. A carry forward (task 87,
+    review m2) leaves the original where it was, marked rolled, and the copy
+    it makes on the new day is the owner's: the original stays the sample's,
+    so "clear the sample" takes it and the owner's week never reads it. */
 export const isSampleBlock = (b: Block): boolean =>
-  b.sample !== undefined && b.sample === samplePrint(b)
+  b.sample !== undefined &&
+  (b.sample === samplePrint(b) ||
+    (b.status === 'rolled' && b.sample === samplePrint({ ...b, status: 'open' })))

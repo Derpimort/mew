@@ -257,7 +257,7 @@ function PatternsCard() {
       </h2>
       <div className="sub">
         {sample
-          ? "Planned hours by weekday in the sample week's last four weeks, MEW's own numbers."
+          ? "Planned hours by weekday in the sample's last four weeks, MEW's own numbers."
           : "Planned hours by weekday — trailing four weeks, MEW's own numbers."}
       </div>
       <div style={{ padding: '10px 4px 2px' }}>
