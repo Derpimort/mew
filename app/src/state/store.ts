@@ -125,7 +125,7 @@ import {
   type NudgeInstance,
 } from '../domain/nudges/library'
 import { coalesceNudges } from '../domain/nudges/queue'
-import { carrySlot, settleQueued, starterSlot } from '../domain/nudges/morning'
+import { carrySlot, closedCarryOffers, settleQueued, starterSlot } from '../domain/nudges/morning'
 import {
   createDexieStorage,
   createSeatStore,
@@ -11161,6 +11161,13 @@ export const useMew = create<MewState>((set, get) => {
           })
         : null
       if (closed.lines.length) post(closed.lines)
+      /* a closed night has no in-memory queue: rebuild its carry-over offers
+         from the stored week, with the chat as the once-only record */
+      if (!importing && !following && !relaunching) {
+        const offers = closedCarryOffers([...get().chat, ...get().queuedNudges], nudgeCtxNow())
+        if (offers.length)
+          set((s) => ({ queuedNudges: [...s.queuedNudges, ...offers.map(nudgeMsg)] }))
+      }
       runTickEngine({ skipLearn: true })
       /* an update announced during boot waits for chat to exist */
       if (stagedUpdateVersion) {

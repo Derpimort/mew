@@ -331,6 +331,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- A block left open when MEW closes gets its carry-over offer at the next start, once, including
+  after a weekend. A start inside quiet hours holds it until they end; a block done, moved or
+  removed meanwhile gets none.
 - With a model key, "reopen X" opens that done block again, as it does without a key, and
   "undo that" marks it done again.
 - Typing a chip's own words after its offer is answered does the act that still applies: keep memory

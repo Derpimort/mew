@@ -204,6 +204,36 @@ function remade(m: ChatMessage, ctx: NudgeCtx): ChatMessage | null | undefined {
     the evening's offer searched. The morning's settle and the chip's tap both
     read it (a tap on "Today at 16:00" after 16:00 has gone, or been taken,
     finds the next one). */
+/** A closed night has no in-memory queue. Offer the latest open day's blocks
+   once, using the same slot search and close-loop words as the queued offer. */
+export function closedCarryOffers(chat: ChatMessage[], ctx: NudgeCtx): NudgeInstance[] {
+  const open = ctx.blocks.filter(
+    (b) => b.status === 'open' && !b.external && b.dayKey < ctx.todayKey
+  )
+  const latest = open
+    .map((b) => b.dayKey)
+    .sort()
+    .at(-1)
+  const def = NUDGES.find((d) => d.id === 'close-loop')!
+  return open
+    .filter((b) => b.dayKey === latest)
+    .flatMap((b) => {
+      if (chat.some((m) => m.nudgeType === 'close-loop' && m.payload?.blockId === b.id)) return []
+      const slot = carrySlot(
+        ctx.blocks,
+        ctx.todayKey,
+        ctx.nowMin,
+        ctx.eodMin,
+        b,
+        ctx.todayKey,
+        Math.max(ctx.nowMin + 15, 9 * 60)
+      )
+      return slot
+        ? [{ type: def.id, label: def.label, ...closeLoopOffer(b, slot, ctx.todayKey, false) }]
+        : []
+    })
+}
+
 export function carrySlot(
   blocks: Block[],
   todayKey: string,
