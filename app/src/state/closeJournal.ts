@@ -6,7 +6,9 @@
    and its lines ride their own chunk, closeReplay.ts), then lets it go.
    What stays in main is what a close and a write need, and no more.
 
-   - Keys and tokens never go in: settings travel stripped (stripSecrets).
+   - Keys and tokens never go in: settings travel with them blanked
+     (blankSecrets). What this device alone decides (DEVICE_ONLY_KEYS) stays:
+     the journal comes back to this device and to no other.
    - A journal is written under the schema version: one of another version
      is kept aside (its own key, with when), never laid over or mixed in. Its
      line offers to bring it in or let it go, and either ends the copy; one
@@ -16,6 +18,14 @@
    - A later write outdates its row: while a journal waits (this page wrote
      it, or heard of it), a write sent for a row drops that row, so a replay
      never puts an older version back.
+   - Task 239: a journal a start could not lay (its chunk was out) waits for
+     the reload its line offers, and every write until then was read from
+     the copy it was not laid over. Such a write outdates only the fields it
+     changed: the journal keeps its row with the write's fields and its own
+     elsewhere, so the reload lays both. A field that is an object (a map,
+     as the meal plans) merges field by field too; a list is one field. The
+     copy's settings are read with the defaults a start fills in. A delete
+     on either side still wins whole, and keys and tokens stay out.
    - A restore or a wipe that lands replaces the copy the journal was written
      for: the journal goes with it, as the write keeper's held rows do.
    - One writer per profile (task 77): a journal carries the writer seat its
@@ -25,8 +35,8 @@
      seat refused, so it goes, as those writes did.
    - A storage that refuses, or no localStorage at all, never stops a close. */
 
-import { SCHEMA_VERSION, stripSecrets } from '../adapters/storage-port'
-import type { Settings } from '../domain/types'
+import { SCHEMA_VERSION, blankSecrets, type PersistedState } from '../adapters/storage-port'
+import { DEFAULT_SETTINGS, type Settings } from '../domain/types'
 import type { KeptTable, Pending } from './writeKeeper'
 
 export const JOURNAL_KEY = 'mew-close-journal'
@@ -97,6 +107,68 @@ export function asides(): Aside[] {
 
 /** this page wrote the journal, or heard of one */
 let waits = false
+/** Task 239: the rows of a journal this start could not lay, as this page
+    last read or wrote each (null while every journal it knows is laid) */
+let unlaid: Pending | null = null
+
+/** The start could not lay the journal waiting (its chunk was out): each
+    row it holds, as the copy just read holds it, is what a later write is
+    compared with until the journal is laid. */
+export function journalUnlaid(copy: PersistedState, seat?: number): void {
+  const [, j] = readJournal()
+  if (!j || !journalFits(j, seat)) return
+  unlaid = {}
+  for (const t of Object.keys(j.rows) as KeptTable[]) {
+    const base: Record<string, unknown> = (unlaid[t] = {})
+    for (const id of Object.keys(j.rows[t] ?? {}))
+      base[id] =
+        t === 'settings'
+          ? /* with the defaults a start fills in, as the store holds them
+               (review m1), so a write that carries a default changed nothing */
+            { ...DEFAULT_SETTINGS, ...copy.settings }
+          : (copy[t] as unknown as { id: string }[]).find((r) => r.id === id)
+  }
+}
+
+/** a value as text, keys in order, so the same value reads the same */
+const print = (v: unknown) =>
+  JSON.stringify(v, (_k, x: unknown) =>
+    x && typeof x === 'object' && !Array.isArray(x)
+      ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : x
+  )
+type Fields = Record<string, unknown>
+/** a value whose fields merge one by one: an object, not a list */
+const isPlain = (v: unknown): v is Fields => !!v && typeof v === 'object' && !Array.isArray(v)
+/** `row`, written over `base`: its fields, with the journal's (`kept`)
+    wherever it left the base's as they were. A field that is an object on
+    both sides merges the same way, field by field, at any depth (review
+    m2: a map, as the meal plans, keeps each entry the write left); a list
+    is one field. */
+function merged(kept: Fields, row: Fields, base: Fields): Fields {
+  const out = { ...row }
+  for (const k of new Set([...Object.keys(kept), ...Object.keys(base)])) {
+    if (print(row[k]) === print(base[k])) {
+      if (k in kept) out[k] = kept[k]
+      else delete out[k]
+    } else if (isPlain(kept[k]) && isPlain(row[k]))
+      out[k] = merged(kept[k], row[k], isPlain(base[k]) ? base[k] : {})
+  }
+  return out
+}
+const isRow = (v: unknown): v is Fields => !!v && typeof v === 'object'
+
+/** Task 239: a write of `row` meets the journal's row `id`: the version the
+    journal keeps of it, or undefined when it goes (a journal laid, a delete
+    on either side, a row the copy did not hold) */
+function outdate(table: KeptTable, id: string, kept: unknown, row: unknown): unknown {
+  const base = unlaid?.[table]
+  const was = base?.[id]
+  if (!base || !isRow(kept) || !isRow(row) || !isRow(was)) return undefined
+  base[id] = row
+  const out = merged(kept, row, was)
+  return table === 'settings' ? blankSecrets(out as unknown as Settings) : out
+}
 
 /** What waits under the key: its text, and the journal it is when it is of
     this version (null for another version, or a text that does not read).
@@ -135,9 +207,13 @@ export function writeJournal(rows: Pending, ask: CloseAsk | null, seat?: number)
       ask: ask ?? was?.ask,
       seat,
     }
-    for (const t of Object.keys(rows) as KeptTable[]) next.rows[t] = { ...next.rows[t], ...rows[t] }
+    for (const t of Object.keys(rows) as KeptTable[]) {
+      const into: Record<string, unknown> = (next.rows[t] = { ...next.rows[t] })
+      for (const [id, row] of Object.entries(rows[t] ?? {}))
+        into[id] = id in into ? (outdate(t, id, into[id], row) ?? row) : row
+    }
     const s = next.rows.settings?.settings
-    if (s) next.rows.settings = { settings: stripSecrets(s as Settings) }
+    if (s) next.rows.settings = { settings: blankSecrets(s as Settings) }
     localStorage.setItem(JOURNAL_KEY, JSON.stringify(next))
     waits = true
   } catch {
@@ -149,13 +225,16 @@ export function writeJournal(rows: Pending, ask: CloseAsk | null, seat?: number)
     another tab's close just wrote); this page's writes outdate its rows
     from now on. */
 export function journalWaits(): boolean {
-  return (waits = readJournal()[0] !== null)
+  waits = readJournal()[0] !== null
+  if (!waits) unlaid = null
+  return waits
 }
 
 /** A restore or a wipe replaced the copy: a journal waiting goes. */
 export function journalReplaced(): void {
   if (!journalWaits()) return
   waits = false
+  unlaid = null
   try {
     localStorage.removeItem(JOURNAL_KEY)
   } catch {
@@ -164,14 +243,26 @@ export function journalReplaced(): void {
 }
 
 /** A write went out for these rows: while a journal waits, they leave it.
-    The last row leaving takes the journal with it, unless a command waits. */
-export function journalSent(table: KeptTable, ids: string[]): void {
+    The last row leaving takes the journal with it, unless a command waits.
+    `written`: what the write put for each row (the settings, for settings),
+    so a journal this start could not lay keeps the fields it left (task 239). */
+export function journalSent(
+  table: KeptTable,
+  ids: string[],
+  written?: Record<string, unknown>
+): void {
   if (!waits) return
   const [, j] = readJournal()
   const rows = j?.rows[table]
   waits = !!j
+  if (!j) unlaid = null
   if (!j || !rows || !ids.some((id) => id in rows)) return
-  for (const id of ids) delete rows[id]
+  for (const id of ids) {
+    if (!(id in rows)) continue
+    const kept = outdate(table, id, rows[id], written?.[id])
+    if (kept === undefined) delete rows[id]
+    else rows[id] = kept
+  }
   if (!Object.keys(rows).length) delete j.rows[table]
   try {
     if (Object.keys(j.rows).length || j.ask) localStorage.setItem(JOURNAL_KEY, JSON.stringify(j))

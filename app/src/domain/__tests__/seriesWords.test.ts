@@ -7,6 +7,7 @@ import {
   clashLabel,
   clashLine,
   clashMoved,
+  endFillLine,
   followingLine,
   removedNames,
   seriesClash,
@@ -526,6 +527,27 @@ describe('a receipt across a year end says the year (F4)', () => {
     const g = gym()
     expect(followingLine(g[0], g, NYE)).toBe(
       'Removed — Gym from Monday on: 52 blocks through Dec 27, 2027; the earlier ones stay.'
+    )
+  })
+})
+
+describe("the first fill's tap (task 186)", () => {
+  it('names "undo that" only while undo would act', () => {
+    const one = weeklyGym(TODAY, 3)
+    const two = [...one, ...daily('s', TODAY, 2)]
+    expect(endFillLine(one, true)).toBe(
+      'Ended where it was: three blocks came off, and "undo that" brings them back.'
+    )
+    expect(endFillLine(two, true)).toBe(
+      'Ended where they were: five blocks came off, and "undo that" brings them back.'
+    )
+    expect(endFillLine(one.slice(0, 1), true)).toBe(
+      'Ended where it was: one block came off, and "undo that" brings it back.'
+    )
+    expect(endFillLine(one, false)).toBe('Ended where it was: three blocks came off.')
+    expect(endFillLine(two, false)).toBe('Ended where they were: five blocks came off.')
+    expect(endFillLine([], false)).toBe(
+      'Those blocks are off your week already, so it stays as it is.'
     )
   })
 })

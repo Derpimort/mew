@@ -10,7 +10,15 @@ import { addDaysKey, fmtTime } from './time'
 import { outranks, plannerTermsFor, rankFor } from './plannerTerms'
 import { mealClassOf, mealWindowFor } from './sustenance'
 import { flexOverride, matchesPref, parseTimeValue } from './prefs'
-import { conflictsWith, duration, findFreeSlot, isBackground, isFixedTime, move } from './week'
+import {
+  conflictsWith,
+  duration,
+  findFreeSlot,
+  isBackground,
+  isFixedTime,
+  move,
+  onDay,
+} from './week'
 import { DEFAULT_WEIGHTS, scoreSlots, type SlotQuery } from './scheduler'
 import {
   ghostOf,
@@ -425,9 +433,9 @@ export function wayBack(
     const cur = now.get(g.blockId) ?? was
     /* no `left`: a drift's ghost (a drift changes the slot alone), or an
        offer an older session left in chat. It reads as a change of slot and
-       calendar link alone */
+       calendar link alone, and a shape's mark goes with the day (task 245) */
     const left: Block = g.left ?? {
-      ...was,
+      ...onDay(was, cur.dayKey),
       dayKey: cur.dayKey,
       startMin: cur.startMin,
       endMin: cur.endMin,

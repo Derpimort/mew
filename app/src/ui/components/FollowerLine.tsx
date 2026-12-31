@@ -9,7 +9,8 @@ export function FollowerLine() {
   const takeOverHere = useMew((s) => s.takeOverHere)
   /* a change the owner made here met a seat that had moved (seatLostWrite) */
   const lost = useMew((s) => s.seatLostWrite)
-  /* this tab took the seat and its week did not read (seatReadFailed) */
+  /* this tab's week did not read (seatReadFailed): it took the seat and its
+     launch read failed, or it follows and its read failed (task 240) */
   const unread = useMew((s) => s.seatReadFailed)
   const [taking, setTaking] = useState(false)
   return (

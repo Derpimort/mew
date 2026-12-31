@@ -803,6 +803,11 @@ export function installLinkHook(): () => void {
   return () => window.removeEventListener('click', onClick)
 }
 
+/** How MEW starts Claude Code for the plan route (mew-agent PlanRoute, task 195): with the
+    owner's environment as it is, or, as the owner chose in Settings, with any
+    ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN in it set aside. */
+export type ClaudePlanRoute = 'asIs' | 'withoutKeys'
+
 export interface AgentProbe {
   installed: boolean
   path: string | null
@@ -811,6 +816,14 @@ export interface AgentProbe {
   supported: boolean
   loggedIn: boolean
   authMethod: string | null
+  /** Sent by every desktop side since task 195. */
+  route?: ClaudePlanRoute
+  /** ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN is set in MEW's environment. */
+  environmentKey?: boolean
+  /** ANTHROPIC_BASE_URL is set in MEW's environment. */
+  environmentGateway?: boolean
+  /** The sign-in Claude Code reports with those two set aside, when it reports one. */
+  asideMethod?: string | null
 }
 
 export interface ClaudeSession {
@@ -828,7 +841,9 @@ export interface ClaudeExit {
   reason: string
 }
 
-export async function claudeProbe(): Promise<AgentProbe> {
+/** `keysAside` is the owner's choice in Settings to run on the plan here, the two
+    credentials set aside (task 195): the probe answers for the environment the child gets. */
+export async function claudeProbe(keysAside = false): Promise<AgentProbe> {
   const t = api()
   if (!t)
     return {
@@ -839,19 +854,21 @@ export async function claudeProbe(): Promise<AgentProbe> {
       loggedIn: false,
       authMethod: null,
     }
-  return await t.core.invoke('claude_probe')
+  return await t.core.invoke('claude_probe', { keysAside })
 }
 
 /** Start the installed Claude Code. `webSearch` is the Web research switch: on, the
-    child's one built-in tool is WebSearch; off, it has MEW's tools only. */
+    child's one built-in tool is WebSearch; off, it has MEW's tools only. `keysAside` is the
+    owner's choice to run on the plan here, the two credentials set aside (task 195). */
 export async function claudeStart(
   model: string,
   voice: string,
-  webSearch: boolean
+  webSearch: boolean,
+  keysAside = false
 ): Promise<ClaudeSession> {
   const t = api()
   if (!t) throw new Error('Claude Code needs the desktop app')
-  return await t.core.invoke('claude_start', { model, voice, webSearch })
+  return await t.core.invoke('claude_start', { model, voice, webSearch, keysAside })
 }
 
 /** One owner turn for the running child: the text only. Rust builds the user
