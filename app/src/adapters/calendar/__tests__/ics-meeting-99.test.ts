@@ -225,3 +225,88 @@ describe('task 99 — a block keeps the copies a merge does not list', () => {
     expect(family.blocks.find((b) => b.startMin === 600)?.id).toBe(blocks[0].id)
   })
 })
+
+describe('task 99, round 2 — two blocks for one meeting fold into one', () => {
+  /** Team sync, on Work (followed) and Family */
+  const joined = () =>
+    alone([sync(FAMILY.id)], [FAMILY], alone([sync(WORK.id)], [WORK]).blocks).blocks
+  /** the pair a week holds from before this rule: one block per file */
+  const oldPair = (family: Partial<RemoteEvent> = {}) => [
+    ...alone([sync(WORK.id)], [WORK]).blocks,
+    ...alone([sync(FAMILY.id, family)], [FAMILY]).blocks,
+  ]
+  const both = [`${WORK.id}:sync-1@acme`, `${FAMILY.id}:sync-1@acme`]
+  const moved = { startMin: 11 * 60, endMin: 11 * 60 + 30 }
+
+  it('a meeting moved on both files is one block again once both say so, in either order', () => {
+    for (const [first, second] of [
+      [WORK, FAMILY],
+      [FAMILY, WORK],
+    ]) {
+      const one = alone([sync(first.id, moved)], [first], joined())
+      /* half way: each copy is a block at its own time */
+      expect(one.blocks.map((b) => b.startMin).sort()).toEqual([600, 660])
+      const caught = alone([sync(second.id, moved)], [second], one.blocks)
+      expect(caught.blocks).toHaveLength(1)
+      expect(caught.blocks[0]).toMatchObject({ startMin: 660, endMin: 690 })
+      expect([...linkKeys(caught.blocks[0].external)].sort()).toEqual([...both].sort())
+      expect([...caught.blocks[0].calendarRefs].sort()).toEqual([FAMILY.id, WORK.id])
+      /* one event, and it joined */
+      expect(caught).toMatchObject({ added: 0, removed: 0, joined: 1, updated: 1 })
+    }
+  })
+
+  it('a pair made before this rule folds on the next import of either file', () => {
+    for (const cal of [WORK, FAMILY]) {
+      const again = alone([sync(cal.id)], [cal], oldPair())
+      expect(again.blocks).toHaveLength(1)
+      expect([...linkKeys(again.blocks[0].external)].sort()).toEqual([...both].sort())
+      expect(carriedBy(again.blocks[0], [WORK, FAMILY])).toBe('on Work and Family')
+      expect(again).toMatchObject({ added: 0, removed: 0, joined: 1, updated: 1 })
+      /* and the next import of the other file finds it as it is */
+      const other = cal === WORK ? FAMILY : WORK
+      const next = alone([sync(other.id)], [other], again.blocks)
+      expect(next).toMatchObject({ added: 0, updated: 0, removed: 0 })
+      expect(next.blocks).toEqual(again.blocks)
+    }
+  })
+
+  it('of the pair, the block marked done is the one kept, with both copies', () => {
+    for (const done of [WORK, FAMILY])
+      for (const cal of [WORK, FAMILY]) {
+        const pair = oldPair().map((b) =>
+          b.calendarRefs[0] === done.id ? { ...b, status: 'done' as const } : b
+        )
+        const kept = pair.find((b) => b.status === 'done')!
+        const again = alone([sync(cal.id)], [cal], pair)
+        expect(again.blocks).toHaveLength(1)
+        expect(again.blocks[0]).toMatchObject({ id: kept.id, status: 'done' })
+        expect([...linkKeys(again.blocks[0].external)].sort()).toEqual([...both].sort())
+      }
+  })
+
+  /* guards: what is two meetings stays two */
+  it('an old pair with two UIDs at one time stays two', () => {
+    const other = { eventId: 'other@home', iCalUID: 'other@home' }
+    const pair = oldPair(other)
+    expect(alone([sync(WORK.id)], [WORK], pair).blocks).toHaveLength(2)
+    expect(alone([sync(FAMILY.id, other)], [FAMILY], pair).blocks).toHaveLength(2)
+  })
+
+  it('a block at another time is a meeting of its own, whatever its UID', () => {
+    const pair = oldPair(moved)
+    expect(alone([sync(WORK.id)], [WORK], pair).blocks).toHaveLength(2)
+    expect(alone([sync(FAMILY.id, moved)], [FAMILY], pair).blocks).toHaveLength(2)
+  })
+
+  /* a known limit, pinned so a change to the rule shows here: a block from
+     Google stores no UID, so a file's event at its span with its title joins
+     it whatever the file's UID says; in the other order the UIDs are compared */
+  it('the limit, pinned: a Google block takes a file event of another UID by title and span', () => {
+    const elsewhere = { iCalUID: 'other@home' }
+    const g = alone([sync(GOOGLE.id, elsewhere)], [GOOGLE])
+    expect(alone([sync(WORK.id)], [WORK], g.blocks).blocks).toHaveLength(1)
+    const w = alone([sync(WORK.id)], [WORK])
+    expect(alone([sync(GOOGLE.id, elsewhere)], [GOOGLE], w.blocks).blocks).toHaveLength(2)
+  })
+})

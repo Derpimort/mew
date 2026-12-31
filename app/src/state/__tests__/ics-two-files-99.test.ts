@@ -2,7 +2,9 @@
    in a file and on a Google calendar) is one block that names both, as #288
    made it for two Google calendars. The import merges each file alone, so the
    second file meets a block that follows the first. Plain .ics texts; the
-   Google account is faked with a listing, and nothing is pushed (all hidden). */
+   Google account is faked with a listing and records every write it is asked
+   for. The calendar is hidden from MEW's own blocks, except in the one row
+   that routes it and reads what was written. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Block, ConnectedCalendar } from '../../domain/types'
@@ -22,15 +24,23 @@ vi.mock('../../adapters/desktop', () => desktopMock())
 vi.mock('../../adapters/notify', () => notifyMock())
 vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
-const google = { events: [] as RemoteEvent[] }
+/* the Google account, faked: its listing, and every write it is asked for */
+const google = { events: [] as RemoteEvent[], writes: [] as string[] }
 vi.mock('../../adapters/calendar/google', () => ({
   googleAccount: () => ({
     authorize: async () => {},
     listCalendars: async () => [],
     listEvents: async (calId: string) => google.events.filter((e) => e.calId === calId),
-    createEvent: async () => 'g-1',
-    updateEvent: async () => {},
-    deleteEvent: async () => {},
+    createEvent: async (calId: string, body: unknown) => {
+      google.writes.push(`create ${calId} ${JSON.stringify(body)}`)
+      return 'g-1'
+    },
+    updateEvent: async (calId: string, eventId: string, body: unknown) => {
+      google.writes.push(`update ${calId} ${eventId} ${JSON.stringify(body)}`)
+    },
+    deleteEvent: async (calId: string, eventId: string) => {
+      google.writes.push(`delete ${calId} ${eventId}`)
+    },
   }),
 }))
 
@@ -88,20 +98,23 @@ const GOOGLE: ConnectedCalendar = {
   defaultTag: 'work',
 }
 const HIDDEN = { work: 'hidden', private: 'hidden', health: 'hidden' } as const
+const ROUTED = { work: 'busy', private: 'busy', health: 'busy' } as const
 
 async function boot() {
   google.events = []
+  google.writes = []
   await freshStore(useMew, { at: WED, blocks: [call], pristine, settings: { sustenance: 'off' } })
 }
-/** a live Google calendar, connected once the store is up: no sync runs before the test's */
-function connectGoogle() {
+/** a live Google calendar, connected once the store is up: no sync runs
+    before the test's. Hidden unless `routed`: then MEW's own blocks go to it */
+function connectGoogle(routed = false) {
   const settings = st().settings
   useMew.setState({
     settings: {
       ...settings,
       googleClientId: 'cid-123',
       calendars: [...settings.calendars, GOOGLE],
-      matrix: { ...settings.matrix, [GCAL]: HIDDEN },
+      matrix: { ...settings.matrix, [GCAL]: routed ? ROUTED : HIDDEN },
     },
   })
 }
@@ -286,5 +299,116 @@ describe('task 99 — an .ics file and a Google calendar with the same meeting',
     await imp('Work', file('Work'))
     await st().syncNow()
     expect(st().blocks).toEqual(week)
+  })
+})
+
+describe('task 99, round 2 — a moved meeting, and what the import says', () => {
+  const at11 = (name: string) => file(name, UID, 'Team sync', '11')
+
+  it('a meeting moved on both files is one block again once both say so, in either order', async () => {
+    for (const [first, second] of [
+      ['Work', 'Family'],
+      ['Family', 'Work'],
+    ]) {
+      await boot()
+      await imp('Work', file('Work'))
+      await imp('Family', file('Family'))
+      await imp(first, at11(first))
+      expect(syncs()).toHaveLength(2) // half way: each copy at its own time
+      await imp(second, at11(second))
+      expect(syncs()).toHaveLength(1)
+      expect(syncs()[0]).toMatchObject({ startMin: 11 * 60, endMin: 11 * 60 + 30 })
+      expect([...syncs()[0].calendarRefs].sort()).toEqual(['ics:Family', 'ics:Work'])
+      expect(carriedBy(syncs()[0], st().settings.calendars)).toBe('on Work and Family')
+      expect(line()).toMatch(
+        new RegExp(
+          `^Imported ${second} — its 1 event in this window joined a meeting already in the week\\.`
+        )
+      )
+    }
+  })
+
+  it('the file the block follows moved: one updated, and the other copy stays at its time', async () => {
+    await imp('Work', file('Work'))
+    await imp('Family', file('Family'))
+    await imp('Work', at11('Work'))
+    expect(line()).toMatch(
+      /^Imported Work — 0 events in this window landed in the week, 1 updated; its copy on Family stays at 10:00\./
+    )
+  })
+
+  it('the other file moved: its event landed once, and the other copy stays at its time', async () => {
+    await imp('Work', file('Work'))
+    await imp('Family', file('Family'))
+    await imp('Family', at11('Family'))
+    expect(line()).toMatch(
+      /^Imported Family — 1 event in this window landed in the week; its copy on Work stays at 10:00\./
+    )
+  })
+
+  it('a meeting moved on the file and on Google is one block again, in either order', async () => {
+    const pulled = (startMin: number): RemoteEvent => ({
+      eventId: 'g-77',
+      calId: GCAL,
+      title: 'Team sync',
+      dayKey: THU,
+      startMin,
+      endMin: startMin + 30,
+      iCalUID: UID,
+    })
+    for (const fileFirst of [true, false]) {
+      await boot()
+      connectGoogle()
+      await imp('Work', file('Work'))
+      google.events = [pulled(10 * 60)]
+      await st().syncNow()
+      expect(syncs()).toHaveLength(1)
+      if (fileFirst) await imp('Work', at11('Work'))
+      google.events = [pulled(11 * 60)]
+      await st().syncNow()
+      if (!fileFirst) await imp('Work', at11('Work'))
+      expect(syncs()).toHaveLength(1)
+      expect(syncs()[0]).toMatchObject({ startMin: 11 * 60 })
+      expect([...syncs()[0].calendarRefs].sort()).toEqual([GCAL, 'ics:Work'].sort())
+    }
+  })
+
+  /* a join, a split, a take-over and its way back, and a removal */
+  it('with Google routed, nothing about the meeting is written to it', async () => {
+    connectGoogle(true)
+    const pulled: RemoteEvent = {
+      eventId: 'g-77',
+      calId: GCAL,
+      title: 'Team sync',
+      dayKey: THU,
+      startMin: 10 * 60,
+      endMin: 10 * 60 + 30,
+      iCalUID: UID,
+    }
+    /* a write about the meeting names it, or the Google copy's id */
+    const ofMeeting = () => google.writes.filter((w) => /team sync|g-77/i.test(w))
+    /* a join: the file, then the pull */
+    await imp('Work', file('Work'))
+    google.events = [pulled]
+    await st().syncNow()
+    expect(syncs()).toHaveLength(1)
+    /* a split: the file's copy moved */
+    await imp('Work', at11('Work'))
+    await st().syncNow()
+    expect(syncs()).toHaveLength(2)
+    /* a take-over and its way back */
+    const work = syncs().find((b) => b.startMin === 11 * 60)!
+    expect(st().dragMove(work.id, THU, 14 * 60)).toBe('moved')
+    await Promise.resolve()
+    const offer = lastChips()
+    await st().pickChoice(offer.id, offer.choices!.find((c) => c.label === 'put it back')!.id)
+    await st().syncNow()
+    /* a removal: the file's calendar goes */
+    await st().disconnectCalendar('ics:Work')
+    await st().syncNow()
+    expect(syncs().length).toBeGreaterThan(0)
+    expect(ofMeeting()).toEqual([])
+    /* the routing is live: MEW's own client call went to the calendar */
+    expect(google.writes.some((w) => w.startsWith(`create ${GCAL}`))).toBe(true)
   })
 })
