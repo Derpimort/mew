@@ -7336,8 +7336,6 @@ export const useMew = create<MewState>((set, get) => {
             /* a length coming back: the span returns as it stood, nothing else moves */
             if (g.kind === 'resize') {
               setBlocks(week.move(get().blocks, b.id, g.dayKey, g.startMin, g.endMin - g.startMin))
-              if (g.setBy)
-                setBlocks(get().blocks.map((x) => (x.id === b.id ? { ...x, setBy: g.setBy } : x)))
               return `Back as it was — ${b.title.split('—')[0].trim()} runs ${fmtTime(g.startMin)}–${fmtTime(g.endMin)} again.`
             }
             /* the way back is the owner's own earlier time: it offers no way back of its own */
@@ -12798,15 +12796,7 @@ export const useMew = create<MewState>((set, get) => {
           held
         )
         const back = shared.length
-          ? offerPutBack(
-              target.id,
-              from,
-              todayKey,
-              shared,
-              target.external,
-              undefined,
-              target.setBy
-            )
+          ? offerPutBack(target.id, from, todayKey, shared, target.external, undefined)
           : false
         reply = `Resized — ${target.title.split('—')[0].trim()} now runs ${fmtTime(next.startMin)}–${fmtTime(next.endMin)} (${next.endMin - next.startMin} min)${shared.length ? ` — it ${notesText(shared)}` : ''}.${target.external ? ' It is your own copy now; your calendar keeps the original.' : ''}${back ? ' Putting it back is one tap away on screen.' : ''}`
       } else {
