@@ -3672,10 +3672,11 @@ export function createExecutors(ctx: ExecCtx) {
   }
 
   function sameHeldRule(a: PrefPayload, b: PrefPayload): boolean {
-    const words = (p: PrefPayload) => p.value.trim().replace(/\s+/g, ' ').toLowerCase()
+    const words = (value: string) => value.trim().replace(/\s+/g, ' ').toLowerCase()
     return (
-      prefKey(a) === prefKey(b) &&
-      words(a) === words(b) &&
+      a.kind === b.kind &&
+      words(a.match) === words(b.match) &&
+      words(a.value) === words(b.value) &&
       JSON.stringify(a.spec ?? null) === JSON.stringify(b.spec ?? null)
     )
   }
@@ -3725,7 +3726,7 @@ export function createExecutors(ctx: ExecCtx) {
        land in this one call, so one "undo that" takes them all back */
     const also = more.map(marked)
     const all = [pref, ...also]
-    const held = activePrefsFrom(get().memory, null)
+    const held = localPrefState(get().memory).live
     const changed = all.filter((p) => !held.some((current) => sameHeldRule(current, p)))
     for (const p of changed) {
       logMemory({ kind: 'preference', dayKey: dayKey(new Date(get().nowMs)), pref: p })

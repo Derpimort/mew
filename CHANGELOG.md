@@ -321,6 +321,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- Remembering a rule MEW already holds keeps one row and says so, with casing or spacing alone
+  making no second rule and no second brain page. A keyless note gets the same true receipt, with
+  no undo promise when nothing changed; a forgotten or changed rule can still be remembered anew.
 - A priority that ranks nothing says so in the memory console: "I read no priority rank in these
   words, so I keep them as a note." Negated last-place phrases keep their ordinary rank, a later
   unnegated first-place phrase counts, and a keyless typed replacement list lets go of every
