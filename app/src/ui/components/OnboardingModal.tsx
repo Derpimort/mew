@@ -17,6 +17,7 @@ import type { ReactElement } from 'react'
 import { useMew } from '../../state/store'
 import { Button } from '../primitives'
 import { OnboardingKeysStep, OnboardingCalendarStep, OnboardingPlanStep } from './OnboardingSteps'
+import { focusIntoSoon, tabStops, useLayer } from '../layers'
 
 interface Step {
   key: string
@@ -283,11 +284,23 @@ function TourCarousel({
         <span className="ob-count mono" aria-hidden="true">
           {i + 1} / {STEPS.length}
         </span>
-        <Button ref={primaryRef} variant="primary" size="sm" onClick={next}>
+        <Button ref={primaryRef} variant="primary" size="sm" onClick={next} data-autofocus>
           {last ? 'Start' : 'Next'}
         </Button>
       </div>
     </>
+  )
+}
+
+/** a card's first action: the tour's forward button, else the first control a
+    step shows (its key field, its braindump), never "Skip all" */
+function firstActionIn(root: Element | null): Element | null {
+  const card = root?.querySelector('.ob-card')
+  if (!card) return null
+  return (
+    card.querySelector('[data-autofocus]') ??
+    tabStops(card).find((el) => !el.classList.contains('ob-skip')) ??
+    null
   )
 }
 
@@ -298,21 +311,29 @@ export function OnboardingModal() {
   const titleId = useId()
   const bodyId = useId()
 
-  /* Esc is the always-present escape hatch — it skips ALL of onboarding to the
-     clean keyless/local-only/empty-week defaults, from any step. */
+  /* The tour is a dialog (task 91): focus moves in when it opens (the card's
+     forward action), Tab and Shift+Tab stay inside, the app behind it is inert,
+     and every way out lands on the chat input. Esc is the always-present escape
+     hatch — it skips ALL of onboarding to the clean keyless/local-only/empty-week
+     defaults, from any step. */
+  const rootRef = useRef<HTMLDivElement>(null)
+  useLayer(true, {
+    root: () => rootRef.current,
+    modal: true,
+    close: dismiss,
+    initial: () => firstActionIn(rootRef.current),
+  })
+  /* a step's own control leaves with the step ("later — stay keyless"): focus
+     moves to the next card's first action, never to the page behind */
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault()
-        dismiss()
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [dismiss])
+    const root = rootRef.current
+    if (root && !root.contains(document.activeElement))
+      focusIntoSoon(root, () => firstActionIn(root))
+  }, [step])
 
   return (
     <div
+      ref={rootRef}
       className="ob-scrim"
       role="dialog"
       aria-modal="true"

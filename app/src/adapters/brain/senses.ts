@@ -211,7 +211,9 @@ export function makeChatBatcher(
       /* a day rollover mid-batch flushes the old day first */
       if (pending.length && pendingDay !== dayKey) fire()
       pendingDay = dayKey
-      pending.push(turn)
+      const existing = pending.findIndex((t) => t.id === turn.id)
+      if (existing < 0) pending.push(turn)
+      else pending[existing] = turn
       if (!timer) timer = setTimeout(fire, delayMs)
     },
     flushNow() {
