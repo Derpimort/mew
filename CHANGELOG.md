@@ -151,6 +151,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Changed
 
+- With a year of history, "plan my week" and the Inbox's offers read each day of the week once
+  as they look for a slot, so they stay quick however long your history grows. A start reads MEW's
+  tables in one round: whether older chat waits comes from the same read as the newest chat.
 - On a laptop-sized window the conversation keeps its room, and the companion's stage gives way
   first: a smaller picture, framed as at every other size with the whole face in view, clear of its
   tag, the live row and its name. On the Focus dial, the label an option draws while you point at
@@ -321,6 +324,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- With your memory kept on this device and a brain connected, "put it back" after a restore also
+  takes back from the brain the rules the restore sent it, so a rule only the backup had stops
+  shaping your week. If the brain is away then, the rule stays out here, and the brain lets it go
+  once it answers.
 - On the desktop, two copies MEW keeps at the same moment each get their own file in Documents/MEW:
   an earlier backup kept as you start fresh and your changes kept in the folder from the "changes
   kept" card, or two such copies of your changes kept at once. Before, the second could take the
