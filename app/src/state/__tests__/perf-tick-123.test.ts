@@ -255,6 +255,19 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
         shapes: calls.weekScaffold - was.weekScaffold,
       }
     }
+    /* review round 2 (m1): a step for one read starts from a silent tick, so
+       each pass's last look saw every other read as it stands. A tick can
+       post a line after the learn pass looked (the engine runs after it),
+       and the next look sees that chat whatever else its key reads */
+    const silent = async () => {
+      expect(await steady(), 'the premise: the tick goes quiet').toBe(true)
+      const { drifts, habits, shapes } = await looks(() => {})
+      expect({ drifts, habits, shapes }, 'the premise: a control tick looks at nothing').toEqual({
+        drifts: 0,
+        habits: 0,
+        shapes: 0,
+      })
+    }
     /* a completion logged: every pass reads the history */
     const done: MemoryEvent = {
       id: 'ev-today',
@@ -303,6 +316,7 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
     expect(next.shapes).toBeGreaterThan(0)
     /* the owner's hours: the scaffold reads them, and nothing else it reads
        moves with them */
+    await silent()
     expect(st().engine.lastFired['scaffold-week'], 'the premise: no week shape offered').toBe(
       undefined
     )
@@ -382,6 +396,7 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
        it kept, the night's consolidation), so the next-day step above moves
        the history too; here every other read of the passes' keys stays */
     const weekOn = addDaysKey(TODAY, 7)
+    await silent()
     const quiet = { memory: st().memory, lived: store.livedMemory(st()) }
     const dayAlone = await looks(
       () => {
