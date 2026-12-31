@@ -301,6 +301,7 @@ export function mergePull(
       }
       out.push(left)
       stayed.push({ block: left, movedTo: e.dayKey })
+      if (different) updated++
     }
     const keeps = others && !split
     const external = keeps ? withCopies(own, m, e, here) : linkFor(e, m)
