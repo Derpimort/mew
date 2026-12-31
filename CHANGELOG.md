@@ -268,6 +268,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- An order that puts something after another says true words at the end of your day too. When the
+  thing it follows closes your hours, MEW places it earlier and says so ("before run, since run
+  closes your hours"); when the run ends past your hours, or leaves less time than the item needs,
+  the line gives the run's end. "Your hours after it are full" stays for hours your blocks hold.
 - The chat stays at its newest line through a whole reply. When lines landed within a moment of each
   other (your line, a step's card, a long reply and an offer after it), the chat could stop
   following and leave the newest lines below the view, with the "↓ new" button up. While you point

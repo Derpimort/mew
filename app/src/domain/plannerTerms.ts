@@ -308,43 +308,55 @@ export const keptOrderText = (
       ? orderKeptText(slot.after)
       : undefined
 
-/** Why a day that holds Y has no slot before it for X, as a true line
-    (task 83, review round 2): Y opens the owner's hours or starts ahead of
-    them; today's clock leaves too little time before Y; the free hours
-    before Y are shorter than X; or blocks hold them, and they are full. */
-function beforeGivesWay(
+/** The clock and the owner's hours, so that a line where the order gives
+    way says why in true words (orderGivesWayNote). */
+type OrderDay = { dayKey: string; nowMin: number; dayStartMin: number; dayEndMin: number }
+
+/** Why a day that holds Y has no slot on the order's side of it for X, as a
+    true line. "X before Y" (task 83, review round 2): Y opens the owner's
+    hours or starts ahead of them; today's clock leaves too little time
+    before Y. "X after Y" (task 237, its mirror): Y closes the owner's hours
+    or ends past them. Either side: the free hours there are shorter than X;
+    or blocks hold them, and they are full. */
+function orderGivesWayNote(
   order: OrderTerm,
   y: Block,
   blocks: readonly Block[],
   dayKey: string,
-  today: { dayKey: string; nowMin: number; dayStartMin: number },
+  today: OrderDay,
   len: number
 ): PlacementNote {
-  const before = order.before ?? ''
-  const start = today.dayStartMin
+  const name = yOf(order)
+  const before = order.before != null
+  const { dayStartMin: start, dayEndMin: end } = today
   const said = (why: string): PlacementNote => ({
     kind: 'order',
-    text: `after ${before}, since ${why}`,
+    text: `${sides(order)[0]} ${name}, since ${why}`,
   })
-  if (y.startMin === start) return said(`${before} opens your hours`)
-  if (y.startMin < start)
-    return said(`${before} is at ${fmtTime(y.startMin)}, before your hours start`)
-  if (dayKey === today.dayKey && today.nowMin > start && y.startMin - today.nowMin < len)
-    return said(`${before} is at ${fmtTime(y.startMin)} today`)
+  if (before) {
+    if (y.startMin === start) return said(`${name} opens your hours`)
+    if (y.startMin < start)
+      return said(`${name} is at ${fmtTime(y.startMin)}, before your hours start`)
+    if (dayKey === today.dayKey && today.nowMin > start && y.startMin - today.nowMin < len)
+      return said(`${name} is at ${fmtTime(y.startMin)} today`)
+  } else {
+    if (y.endMin === end) return said(`${name} closes your hours`)
+    if (y.endMin > end) return said(`${name} ends at ${fmtTime(y.endMin)}, after your hours end`)
+  }
+  /* the owner's free hours on the order's side of Y */
+  const [from, to] = before ? [start, y.startMin] : [y.endMin, end]
   /* "full" is the scheduler's word for no room: a block counts as it counts
      when MEW looks for room (holdsTime, freeWindows' own predicate) */
   const held = blocks.some(
     (b) =>
-      b.dayKey === dayKey &&
-      b.id !== y.id &&
-      holdsTime(b) &&
-      b.startMin < y.startMin &&
-      b.endMin > start
+      b.dayKey === dayKey && b.id !== y.id && holdsTime(b) && b.startMin < to && b.endMin > from
   )
   return held
     ? orderFullNote(order)
     : said(
-        `${before} is at ${fmtTime(y.startMin)}, ${spanText(y.startMin - start)} into your hours`
+        before
+          ? `${name} is at ${fmtTime(y.startMin)}, ${spanText(to - from)} into your hours`
+          : `${name} ends at ${fmtTime(y.endMin)}, ${spanText(to - from)} before your hours end`
       )
 }
 
@@ -356,15 +368,16 @@ function beforeGivesWay(
     the order's side inside the owner's hours, every slot that day stays and
     says the order gives way. A day without Y keeps its slots as they were.
     Nothing here moves a block: Y, and any fixed-time block, stays where it
-    is. `today`: the clock and the start of the owner's hours, so that a
-    "before" line with no slot says why in true words (beforeGivesWay): those
-    hours have passed today (review M1), or Y opens them, or they are shorter
-    than X (round 2). */
+    is. `today`: the clock and the owner's hours, so that a line with no slot
+    says why in true words (orderGivesWayNote): for "before", those hours
+    have passed today (review M1), or Y opens them, or they are shorter than
+    X (round 2); for "after", Y closes them or ends past them, or they are
+    shorter than X (task 237). */
 export function followOrder<C extends SlotCandidate>(
   slots: readonly C[],
   blocks: readonly Block[],
   order: OrderTerm,
-  today?: { dayKey: string; nowMin: number; dayStartMin: number }
+  today?: OrderDay
 ): C[] {
   const byDay = new Map<string, C[]>()
   for (const c of slots) byDay.set(c.dayKey, [...(byDay.get(c.dayKey) ?? []), c])
@@ -380,10 +393,9 @@ export function followOrder<C extends SlotCandidate>(
         ? day.filter((c) => c.endMin <= y.startMin).sort((a, b) => b.startMin - a.startMin)
         : day.filter((c) => c.startMin >= y.endMin).sort((a, b) => a.startMin - b.startMin)
     if (!kept.length) {
-      const note =
-        order.before != null && today != null
-          ? beforeGivesWay(order, y, blocks, dayKey, today, day[0].endMin - day[0].startMin)
-          : orderFullNote(order)
+      const note = today
+        ? orderGivesWayNote(order, y, blocks, dayKey, today, day[0].endMin - day[0].startMin)
+        : orderFullNote(order)
       out.push(...day.map((c) => ({ ...c, notes: [...(c.notes ?? []), note] })))
       continue
     }

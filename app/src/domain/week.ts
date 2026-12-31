@@ -289,7 +289,7 @@ export function overlappingFocus(blocks: Block[], target: Block): Block[] {
 /** Whether a block holds its time when MEW looks for room (freeWindows):
     an open block, unless it is optional and not fixed in time, a background
     block or an all-day one. A line that says the hours are full reads the
-    same (task 83, plannerTerms' beforeGivesWay). */
+    same (tasks 83 and 237, plannerTerms' orderGivesWayNote). */
 export function holdsTime(b: Block): boolean {
   return b.status === 'open' && (!b.optional || isFixedTime(b)) && !isBackground(b) && !isAllDay(b)
 }
