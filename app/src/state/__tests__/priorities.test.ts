@@ -320,9 +320,9 @@ describe('PLANNER slice 2 — the remember tool carries the spec and forgets', (
     }
     const remembered = async (p: PrefPayload) => runTool('remember', p, exec)
     await remembered(pref)
-    expect(await remembered(pref)).toBe(
-      'I already hold "meetings none before noon". Nothing changed.'
-    )
+    expect
+      .soft(await remembered(pref))
+      .toBe('I already hold "meetings none before noon". Nothing changed.')
     expect(priorityEvents()).toEqual([])
     expect(rulebook()).toEqual([pref])
     expect(useMew.getState().memory.filter((e) => e.kind === 'preference')).toHaveLength(1)
@@ -346,9 +346,9 @@ describe('PLANNER slice 2 — the remember tool carries the spec and forgets', (
       value: 'none before noon',
     }
     await runTool('remember', first, exec)
-    expect(await runTool('remember', second, exec)).toBe(
-      'I already hold "meetings none before noon". Nothing changed.'
-    )
+    expect
+      .soft(await runTool('remember', second, exec))
+      .toBe('I already hold "meetings none before noon". Nothing changed.')
     expect(useMew.getState().memory.filter((e) => e.kind === 'preference')).toHaveLength(1)
   })
 
