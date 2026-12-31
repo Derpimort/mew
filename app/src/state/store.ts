@@ -98,6 +98,7 @@ import {
   type Outside,
 } from '../domain/modelCopy'
 import { bareName } from '../domain/blockNames'
+import { UNDO_MENU_ASK } from '../domain/dayOneAsks'
 import { quoted } from '../domain/quoted'
 import { restInsertion, scoreSlots, type SlotQuery } from '../domain/scheduler'
 import { ownPassDay, plannableLabel, plannableOf } from '../domain/plannable'
@@ -8041,11 +8042,6 @@ export const useMew = create<MewState>((set, get) => {
       !!preMutationSnapshot && snapshotHolds && !!undoLeft && changedSince(undoLeft).length === 0
     )
   }
-  /* help and corrections open on the next turn: its entry has already lowered
-     snapshotHolds, while the snapshot itself still serves undoLast */
-  function undoOpenForReply(): boolean {
-    return !!preMutationSnapshot && !!undoLeft && changedSince(undoLeft).length === 0
-  }
   /** a change made through a tool: its receipt card, then the mark of the week it left */
   function runChange(
     name: string,
@@ -10255,10 +10251,7 @@ export const useMew = create<MewState>((set, get) => {
            "undo that" sent again reaches the same change) */
         /* a help menu or correction offers undo itself, so it does not spend
            the hold those chips need when one is tapped */
-        const undoMenu =
-          /^(?:help|what can you do[?.!]*|that['’]s wrong|not that one|wrong day)[?.!]*$/i.test(
-            trimmed
-          )
+        const undoMenu = UNDO_MENU_ASK.test(trimmed)
         if (undoMenu) {
           /* keep the last change's hold for this menu's own undo chip */
         } else if (snapshotHolds) snapshotHolds = false
@@ -10306,7 +10299,7 @@ export const useMew = create<MewState>((set, get) => {
           recallLines,
           recallDegraded,
           ruleRead(calendars, outside),
-          undoOpenForReply()
+          undoWouldAct()
         )
         const thread = buildThread(get().chat)
         /* #96: the rules floor counts day words ("on thursday") from the SAME clock

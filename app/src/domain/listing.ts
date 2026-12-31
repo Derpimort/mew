@@ -95,7 +95,7 @@ export function nextReadout(
     const next = open.find((b) => b.startMin > atMin)
     if (next)
       return `You're free at ${fmtTime(atMin)} for ${freeSpan(next.startMin - atMin)}, until ${next.title} at ${fmtTime(next.startMin)}.`
-    return `You're free at ${fmtTime(atMin)}; the rest of today is open.`
+    return `You're free at ${fmtTime(atMin)}; the rest of ${dayLabel(dayKey, todayKey)} is open.`
   }
 
   const now = onAt(nowMin, true)

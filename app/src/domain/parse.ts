@@ -17,6 +17,7 @@ import { parseClockRange } from './split'
 import { parseBudget, parseFlex, parsePlannerPref, parsePriorityList } from './planPrefs'
 import { plainRule } from './plainRules'
 import { inferTag } from './parseWords'
+import { UNDO_MENU_ASK } from './dayOneAsks'
 
 /* PERF 8 (task 119): the root tag and the onboarding box's ask stay in the
    first load (parseWords.ts); the parser itself rides the keyless floor's
@@ -1891,11 +1892,12 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
       }
     }
   }
-  if (/^(?:help|what can you do)[?.!]*$/.test(lower)) return { kind: 'chat', help: true }
-  if (/^show me how to keep a rule[?.!]*$/.test(lower)) return { kind: 'chat', helpRule: true }
-  if (/^(?:that['’]s wrong|not that one)[?.!]*$/.test(lower))
+  if (UNDO_MENU_ASK.test(lower)) {
+    if (/^(?:help|what can you do)[?.!]*$/.test(lower)) return { kind: 'chat', help: true }
+    if (lower.startsWith('wrong day')) return { kind: 'chat', correction: 'day' }
     return { kind: 'chat', correction: 'wrong' }
-  if (/^wrong day[?.!]*$/.test(lower)) return { kind: 'chat', correction: 'day' }
+  }
+  if (/^show me how to keep a rule[?.!]*$/.test(lower)) return { kind: 'chat', helpRule: true }
   if (/^pick a day[?.!]*$/.test(lower)) return { kind: 'chat', pickDay: true }
 
   /* task 86: "make it a to-do: <words>", the one tap on a note or an order

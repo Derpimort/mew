@@ -96,7 +96,7 @@ test('task 94: each keyless help chip runs and lands, and help itself captures n
     )
     .toBe(1)
   await say(page, 'help')
-  const undo = page.getByRole('button', { name: 'undo that', exact: true }).last()
+  const undo = page.getByRole('button', { name: 'choose undo that', exact: true }).last()
   await expect(undo).toBeVisible()
   await undo.click()
   await expect(page.locator('.mew-thinking')).toHaveCount(0, { timeout: 20_000 })
@@ -109,23 +109,24 @@ test('task 94: each keyless help chip runs and lands, and help itself captures n
     (await table<{ title: string }>(page, 'blocks')).filter((b) => b.title === 'fitness')
   ).toEqual([])
 
-  const cases: [string, RegExp][] = [
-    ['plan my day', /^Today is set:/],
-    ["what's on today?", /^here's today:/],
-    ['what are my rules?', /still getting to know you/],
+  const cases: [string, string, RegExp][] = [
+    ['plan my day', 'plan my day', /^Today is set:/],
+    ["what's on today?", "what's on today?", /^here's today:/],
+    ['what are my rules?', 'what are my rules?', /still getting to know you/],
     [
       'keep a rule',
+      'show me how to keep a rule',
       /^Tell me a rule like "remember that fitness takes 40 min" and I'll keep it\.$/,
     ],
   ]
-  for (const [label, landing] of cases) {
+  for (const [label, said, landing] of cases) {
     await say(page, 'help')
-    const chip = page.getByRole('button', { name: label, exact: true }).last()
+    const chip = page.getByRole('button', { name: `choose ${label}`, exact: true }).last()
     await expect(chip, `the newest help offers "${label}"`).toBeVisible()
     await chip.click()
     await expect(page.locator('.mew-thinking')).toHaveCount(0, { timeout: 20_000 })
     await expect
-      .poll(async () => (await after(page, label)).some((x) => landing.test(x)), {
+      .poll(async () => (await after(page, said)).some((x) => landing.test(x)), {
         message: `"${label}" landed ${landing}`,
         timeout: 20_000,
       })
