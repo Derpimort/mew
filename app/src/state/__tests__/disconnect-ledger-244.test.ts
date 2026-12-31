@@ -75,14 +75,14 @@ beforeEach(() => {
   } as unknown as MewState
   deps = {
     get: () => state,
-    set: (patch) => Object.assign(state, patch),
-    say: (body) => said.push(body),
-    persistSettings: (next) => Object.assign(state.settings, next),
+    set: (patch: Partial<MewState>) => Object.assign(state, patch),
+    say: (body: string) => said.push(body),
+    persistSettings: (next: Settings) => Object.assign(state.settings, next),
     persistBlocks: () => {},
     dismissedSet: () => new Set(),
     storage: {
       loadSyncMap: async () => [...ledger.values()],
-      deleteSyncForCalendar: async (calId) => {
+      deleteSyncForCalendar: async (calId: string) => {
         for (const [key, row] of ledger) if (row.calId === calId) ledger.delete(key)
       },
     },
