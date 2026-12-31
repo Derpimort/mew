@@ -252,7 +252,9 @@ import {
   lastUserIndex,
   scenariosActive,
   typedChipLabel,
+  typedNudgeAction,
   typedRemoveAnswer,
+  typedScenarioName,
 } from '../domain/choices'
 import type { DayProposal } from '../domain/dayProposal'
 import type { CollisionDrift } from '../domain/mover'
@@ -5886,6 +5888,32 @@ export const useMew = create<MewState>((set, get) => {
         resolveNudge(m.id, `${DONE_OFFER_SETTLED}${baseOf(b.title)} was done`)
   }
 
+  /* task 258: set while a typed button's tap runs, so a tap that speaks its
+     own words ("plan my week") is read as those words, not as the button */
+  let nudgeTyping = false
+  /** An open card's button, typed (task 258): the tap's own path, nudgeAction,
+      and no line of the owner's, as a tap makes none. With other open cards
+      whose button reads the same, the newest is the one, and MEW says which. */
+  function typedButton(n: { msgId: string; actionId: string; others: number }) {
+    const card = get().chat.find((m) => m.id === n.msgId)!
+    const label = card.actions!.find((a) => a.id === n.actionId)!.label
+    nudgeTyping = true
+    let answered: void | Promise<void>
+    try {
+      answered = get().nudgeAction(n.msgId, n.actionId)
+    } finally {
+      nudgeTyping = false
+    }
+    if (n.others) {
+      const first = card.body.split(/(?<=[.?!])\s/)[0]
+      const name =
+        card.nudgeLabel ?? `“${first.length > 60 ? `${first.slice(0, 59).trimEnd()}…` : first}”`
+      const rest = n.others === 1 ? 'the earlier one stays' : `the ${n.others} earlier ones stay`
+      post([mewMsg(`"${label}" answered the newest card, ${name}; ${rest} open for a tap.`)])
+    }
+    return answered
+  }
+
   function markFired(n: NudgeInstance, nowMs: number) {
     set((s) => {
       const lastFired = recordFired(s.engine.lastFired, n, nowMs, dayKey(new Date(nowMs)))
@@ -10277,6 +10305,13 @@ export const useMew = create<MewState>((set, get) => {
         const there = label && wayBackThere(label.msgId, label.choiceId)
         if (there) return saidThere(trimmed, there)
         if (label) return get().pickChoice(label.msgId, label.choiceId)
+        /* task 258: an open card's button, typed, is that button's tap, and
+           a shown scenario's name is its pick. Not while a button's own tap
+           speaks its words ("plan my week"): those words are the command */
+        const button = nudgeTyping ? null : typedNudgeAction(get().chat, trimmed)
+        if (button) return typedButton(button)
+        const shape = typedScenarioName(get().chat, trimmed)
+        if (shape) return get().pickScenario(shape.msgId, shape.scenarioId)
       }
       /* PLANNER slice 8: "forget that" as the very next message after MEW kept
          a rule it learned from what you do lets exactly that rule go, as one

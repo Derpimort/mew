@@ -226,18 +226,47 @@ export function typedRemoveAnswer(
   return null
 }
 
-/** Task 258: an open nudge's button, typed (stub: the red rows come first). */
+/** Task 258: an open nudge's button, typed. A nudge's card shows its buttons
+    until one is tapped, so while a card is open, a line that reads as one of
+    its buttons (case, surrounding space and one end mark aside, as a chip's
+    label reads) is that button's tap. The newest open card whose button reads
+    so is the one; `others` counts the earlier open cards with a button that
+    reads the same, so the receipt can say which card it answered. Two buttons
+    of one card that read the same answer for neither.
+
+    Pure: the store routes the answer through nudgeAction, the tap's own path. */
 export function typedNudgeAction(
-  _chat: ChatMessage[],
-  _text: string
+  chat: ChatMessage[],
+  text: string
 ): { msgId: string; actionId: string; others: number } | null {
-  return null
+  const said = norm(text)
+  if (!said) return null
+  let hit: { msgId: string; actionId: string } | null = null
+  let others = 0
+  for (let i = chat.length - 1; i >= 0; i--) {
+    const m = chat[i]
+    if (!m.nudgeType || m.resolved || !m.actions?.length) continue
+    const same = m.actions.filter((a) => norm(a.label) === said)
+    if (!same.length) continue
+    if (hit) others++
+    else if (same.length > 1) return null
+    else hit = { msgId: m.id, actionId: same[0].id }
+  }
+  return hit && { ...hit, others }
 }
 
-/** Task 258: a shown scenario's name, typed (stub: the red rows come first). */
+/** Task 258: a shown scenario's name, typed. While the scenario cards are
+    shown and none is picked, a line that reads as one card's name is its
+    pick ("front-loaded", or "front loaded" as it is often typed). Pure: the
+    store routes it through pickScenario, the tap's own path. */
 export function typedScenarioName(
-  _chat: ChatMessage[],
-  _text: string
+  chat: ChatMessage[],
+  text: string
 ): { msgId: string; scenarioId: string } | null {
-  return null
+  const said = norm(text).replace(/-/g, ' ')
+  if (!said) return null
+  const shown = chat.findLast((m) => (m.scenarios?.length ?? 0) > 0)
+  if (!shown || !scenariosActive(chat, shown)) return null
+  const named = shown.scenarios!.filter((x) => norm(x.name).replace(/-/g, ' ') === said)
+  return named.length === 1 ? { msgId: shown.id, scenarioId: named[0].id } : null
 }
