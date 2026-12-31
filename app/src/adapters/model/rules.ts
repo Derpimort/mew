@@ -22,6 +22,7 @@ import {
   type Tag,
 } from '../../domain/types'
 import { movedOrder, priorityOrder } from '../../domain/planPrefs'
+import { rulesLines } from '../../domain/rulesSummary'
 import { CHOICES_POSTED } from './choicesPosted'
 import { CONNECT_TAIL, after as readAfter, readLine } from './lineReads'
 import { ownerView } from './modelNotes'
@@ -36,14 +37,25 @@ const knownReply = (ctx: WeekContext) =>
     ? ctx.knownLines.join('\n')
     : `still getting to know you — I'll pick things up as we go.`
 
+/* task 107: "what are my rules" — the standing rules by kind, each as the
+   memory console words it, then the rules MEW learned and the owner
+   confirmed */
+const rulesReply = (ctx: WeekContext) => {
+  const lines = rulesLines(ctx.prefs ?? [], ctx.learnedRules ?? [])
+  return lines.length
+    ? lines.join('\n')
+    : `Your rulebook is ready for its first rule. Tell me one like "remember that paperwork is always at 20:30" and I'll keep it.`
+}
+
 const CHAT_REPLIES: [RegExp, (ctx: WeekContext) => string][] = [
   /* placed ahead of the generic "what do you know" line so the about-me ask wins */
   [
     /what (?:do you|does mew|have you|did you) (?:know|learned?|remember|picked? ?up)\b[^?.!]*\babout (?:me|my)\b/i,
     knownReply,
   ],
-  /* task 86: "what are my rules" reads the same summary */
-  [/^what(?:'s|\s+is|\s+are)\s+(?:all\s+)?my\s+(?:standing\s+)?rules\b/i, knownReply],
+  /* task 86: "what are my rules …" with more words after it; task 107
+     reads the rules by kind, as the parse's "what are my rules" does */
+  [/^what(?:'s|\s+is|\s+are)\s+(?:all\s+)?my\s+(?:standing\s+)?rules\b/i, rulesReply],
   [
     /how('s| is| does| did| was) (my |the )?(week|day|today)|what (do you|does mew) know|insights?|patterns?/i,
     (ctx) =>
@@ -541,6 +553,14 @@ export function runIntent(
         ...(intent.list?.at != null ? { at: intent.list.at } : {}),
         ...(intent.list?.progress ? { progress: true } : {}),
       })
+    case 'rules':
+      return rulesReply(ctx)
+    case 'why':
+      /* task 107: what placed a block, from the reason it keeps; the answer
+         that offers a way back again posts it as its chip */
+      return intent.why && exec.explainBlock
+        ? quietIfChoices(exec.explainBlock(intent.why))
+        : runIntent({ kind: 'chat' }, exec, ctx, rawText)
   }
 }
 

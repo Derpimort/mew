@@ -249,6 +249,8 @@ describe('#21 — a capture placed from the inbox or the rail leaves a receipt',
       status: 'open',
       calendarRefs: [],
       estimateSource: 'user',
+      /* task 107: a block new to the week keeps the day it came */
+      why: { act: 'placed', on: TODAY, day: TODAY, start: 735 },
     })
   })
 
@@ -277,6 +279,8 @@ describe('#21 — a capture placed from the inbox or the rail leaves a receipt',
       status: 'open',
       calendarRefs: [],
       estimateSource: 'user',
+      /* task 107: a block new to the week keeps the day it came */
+      why: { act: 'placed', on: TODAY, day: TODAY, start: 735 },
     })
   })
 
