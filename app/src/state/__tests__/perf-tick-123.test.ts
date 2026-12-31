@@ -22,6 +22,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { perfYear, YEAR_CALENDARS, YEAR_NOW, type PerfYear } from '../../domain/__tests__/perfYear'
+import { prefContradictions } from '../../domain/insights'
 import { addDaysKey, dayKey } from '../../domain/time'
 import type { Block, Capture, MemoryEvent } from '../../domain/types'
 import {
@@ -112,8 +113,9 @@ const FAKE = [
 const YEARS = { raw: perfYear('raw'), folded: perfYear('folded') }
 const TODAY = dayKey(YEAR_NOW)
 
-type Store = Awaited<typeof import('../store')>['useMew']
-let useMew: Store
+type StoreModule = Awaited<typeof import('../store')>
+let useMew: StoreModule['useMew']
+let store: StoreModule
 const st = () => useMew.getState()
 const flush = async () => {
   for (let i = 0; i < 10; i++) await settle((ms) => vi.advanceTimersByTime(ms))
@@ -121,7 +123,8 @@ const flush = async () => {
 
 async function boot(year: PerfYear) {
   vi.resetModules()
-  ;({ useMew } = await import('../store'))
+  store = await import('../store')
+  ;({ useMew } = store)
   vi.setSystemTime(YEAR_NOW)
   fakeDb.reset()
   for (const b of year.blocks) fakeDb.blocks.set(b.id, b)
@@ -294,7 +297,7 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
     let before = st().inboxOffers()
     expect(before).toEqual(fresh())
     const changes: [string, () => void][] = [
-      ['the clock reaches tomorrow', () => useMew.setState({ nowMs: st().nowMs + 86_400_000 })],
+      ['a week passes', () => useMew.setState({ nowMs: st().nowMs + 7 * 86_400_000 })],
       [
         'a new item waits',
         () => {
@@ -350,18 +353,19 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
         },
       ],
       [
-        'the owner’s hours start later',
+        'the owner’s hours move to the early morning',
         () =>
           useMew.setState({
-            settings: { ...st().settings, plannableHours: { startMin: 11 * 60, endMin: 21 * 60 } },
+            settings: { ...st().settings, plannableHours: { startMin: 6 * 60, endMin: 9 * 60 } },
           }),
       ],
     ]
     for (const [what, change] of changes) {
       change()
       const after = st().inboxOffers()
-      expect([what, after]).not.toEqual([what, before])
-      expect([what, after]).toEqual([what, fresh()])
+      /* the premise: this change moves the list */
+      expect(JSON.stringify(after) === JSON.stringify(before), what).toBe(false)
+      expect(after, what).toEqual(fresh())
       before = after
     }
   }, 60_000)
@@ -436,9 +440,23 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
         st().inboxOffers()
         keys.push(performance.now() - t)
       }
+      /* what each tick reads again: the standing rules and which of them
+         the last two weeks contradict (the engine's drift check) */
       const s = st()
+      const lived = store.livedMemory(s)
+      const now = new Date(s.nowMs)
+      const prefs = store.activePrefsFrom(s.memory, null)
+      const reads = { rules: [] as number[], drifts: [] as number[] }
+      for (let i = 0; i < 11; i++) {
+        let t = performance.now()
+        store.activePrefsFrom(s.memory, null)
+        reads.rules.push(performance.now() - t)
+        t = performance.now()
+        prefContradictions(prefs, lived, now)
+        reads.drifts.push(performance.now() - t)
+      }
       lines.push(
-        `PERF10 store, ${shape} year (${s.blocks.length} blocks, ${s.memory.length} events, ${s.chat.length} chat, ${s.captures.length} items; quiet ${quiet}): tick while the learn pass looks ${median(looking)} ms, tick after today's offer ${median(offered)} ms, Inbox keystroke ${median(keys)} ms (median of 11, this CI runner)`
+        `PERF10 store, ${shape} year (${s.blocks.length} blocks, ${s.memory.length} events, ${s.chat.length} chat, ${s.captures.length} items; quiet ${quiet}): tick while the learn pass looks ${median(looking)} ms, tick after today's offer ${median(offered)} ms, Inbox keystroke ${median(keys)} ms; of each tick, the standing rules ${median(reads.rules)} ms and their drift check ${median(reads.drifts)} ms (${prefs.length} rules) (median of 11, this CI runner)`
       )
     }
     console.log(lines.join('\n'))

@@ -3,8 +3,8 @@
    names) and as they are, run on one synthetic year, RAW and FOLDED, give the
    same answer on every day around today. And both folds read only the day of
    the moment they are given, so one fold a day serves every tick of it.
-   Each test also logs both paths' median times on this runner; they are this
-   runner's numbers, and nothing here asserts a time. */
+   Each test also logs both paths' median times on this runner, run in turn;
+   they are this runner's numbers, and nothing here asserts a time. */
 
 import { describe, expect, it } from 'vitest'
 import { computeInsights, normTitle } from '../insights'
@@ -159,17 +159,31 @@ function dimCount(d: RuleCandidate['dims']): number {
   )
 }
 
-/* ── timing: the median of nine runs after two warm-ups ── */
+/* ── timing: both paths in turn, so neither runs first every time; the
+   median of fifteen runs each after three warm-ups ── */
 
-function medianMs(run: () => unknown): number {
-  for (let i = 0; i < 2; i++) run()
-  const ms: number[] = []
-  for (let i = 0; i < 9; i++) {
+function medians(was: () => unknown, is: () => unknown): [number, number] {
+  for (let i = 0; i < 3; i++) {
+    was()
+    is()
+  }
+  const ms: [number[], number[]] = [[], []]
+  const time = (run: () => unknown, into: number[]) => {
     const t = performance.now()
     run()
-    ms.push(performance.now() - t)
+    into.push(performance.now() - t)
   }
-  return ms.sort((a, b) => a - b)[4]
+  for (let i = 0; i < 15; i++) {
+    if (i % 2) {
+      time(is, ms[1])
+      time(was, ms[0])
+    } else {
+      time(was, ms[0])
+      time(is, ms[1])
+    }
+  }
+  const mid = (xs: number[]) => [...xs].sort((x, y) => x - y)[xs.length >> 1]
+  return [mid(ms[0]), mid(ms[1])]
 }
 const fmt = (ms: number) => `${ms.toFixed(2)} ms`
 
@@ -198,10 +212,12 @@ describe('PERF 10: the tick folds the year once a day', () => {
           day,
           aggregatesAsItWas(memory, at(day, 10)),
         ])
-      const was = medianMs(() => aggregatesAsItWas(memory, YEAR_NOW))
-      const is = medianMs(() => aggregates(memory, YEAR_NOW))
+      const [was, is] = medians(
+        () => aggregatesAsItWas(memory, YEAR_NOW),
+        () => aggregates(memory, YEAR_NOW)
+      )
       console.log(
-        `PERF10 aggregates, ${shape} year (${memory.length} events): as it was ${fmt(was)}, as it is ${fmt(is)} (median of 9, this CI runner)`
+        `PERF10 aggregates, ${shape} year (${memory.length} events): as it was ${fmt(was)}, as it is ${fmt(is)} (median of 15, in turn, this CI runner)`
       )
     }, 60_000)
 
@@ -240,10 +256,12 @@ describe('PERF 10: the tick folds the year once a day', () => {
         )
       /* the year holds habits to offer */
       expect(detectTaskRulesAsItWas(memory, [], []).length).toBeGreaterThan(1)
-      const was = medianMs(() => detectTaskRulesAsItWas(memory, [], []))
-      const is = medianMs(() => detectTaskRules(memory, [], []))
+      const [was, is] = medians(
+        () => detectTaskRulesAsItWas(memory, [], []),
+        () => detectTaskRules(memory, [], [])
+      )
       console.log(
-        `PERF10 detectTaskRules, ${shape} year (${memory.length} events): as it was ${fmt(was)}, as it is ${fmt(is)} (median of 9, this CI runner)`
+        `PERF10 detectTaskRules, ${shape} year (${memory.length} events): as it was ${fmt(was)}, as it is ${fmt(is)} (median of 15, in turn, this CI runner)`
       )
     }, 60_000)
 })
