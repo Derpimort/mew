@@ -248,6 +248,7 @@ export function runIntent(
           ...(sp.into ? { into: sp.into } : { around }),
           at: intent.at,
           tailMin: sp.tailMin,
+          restApproved: sp.restApproved,
           dayOffset: sp.dayOffset,
           scope: intent.seriesScope,
         })
