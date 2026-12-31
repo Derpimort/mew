@@ -190,9 +190,25 @@ beforeEach(async () => {
   remote.created = []
   remote.hold = null
   remote.asked = null
+  /* TRACE (scratch, not for merge): a blocked delete, and when it lands */
+  const name = expect.getState().currentTestName
+  const t0 = Date.now()
+  let blocked = false
   await new Promise<void>((done) => {
     const req = indexedDB.deleteDatabase('mew')
-    req.onsuccess = req.onerror = req.onblocked = () => done()
+    req.onblocked = () => {
+      blocked = true
+      console.log(`TRACE474 delete blocked: ${name}`)
+      done()
+    }
+    req.onsuccess = () => {
+      if (blocked) console.log(`TRACE474 blocked delete landed after ${Date.now() - t0} ms: ${name}`)
+      done()
+    }
+    req.onerror = () => {
+      console.log(`TRACE474 delete error: ${name}`)
+      done()
+    }
   })
 })
 afterEach(() => {
@@ -200,6 +216,8 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+for (let round = 1; round <= 30; round++)
+  describe(`round ${round}`, () => {
 describe('task 171 (C): a settings write while a restore lands', () => {
   it('with nothing written meanwhile, the restored settings stand (the control)', async () => {
     await device({})
@@ -707,6 +725,18 @@ describe('task 199: an empty profile, restored or put back, lands as it is', () 
     await app.writesSettled()
     const week = shown(app).blocks
     expect(week.length, 'the sample week').toBeGreaterThan(0)
-    expect((await held()).blocks).toEqual(week)
+    const onDisk = (await held()).blocks
+    if (JSON.stringify(onDisk) !== JSON.stringify(week)) {
+      const raw = (await stored()).blocks
+      const extras = raw.filter((b) => !week.includes(b.id))
+      const byTitle: Record<string, number> = {}
+      for (const b of extras) byTitle[`${b.id.includes('-') ? b.id : '*'}|${b.title}`] = (byTitle[`${b.id.includes('-') ? b.id : '*'}|${b.title}`] ?? 0) + 1
+      console.log(
+        `TRACE474 round ${round} first start: disk ${onDisk.length}, screen ${week.length}, extras ${extras.length}, screen rows missing on disk ${week.filter((id) => !onDisk.includes(id)).length}`,
+        JSON.stringify(byTitle)
+      )
+    } else console.log(`TRACE474 round ${round} first start: green (${week.length})`)
+    expect(onDisk).toEqual(week)
   })
 })
+  })
