@@ -6,17 +6,8 @@
    thing (#249). */
 
 import type { Block, MemoryEvent, PrefPayload } from './types'
-import { addDaysKey, dayKey, dayWord, fmtDowLong, fmtTime, fromDayKey, spell } from './time'
-import {
-  blocksForDay,
-  duration,
-  findFreeSlot,
-  isAllDay,
-  isBackground,
-  isDeep,
-  isFixedTime,
-  plannedDeepMin,
-} from './week'
+import { addDaysKey, dayKey, fmtDowLong, fmtTime, spell } from './time'
+import { blocksForDay, duration, isAllDay, isBackground, isDeep, plannedDeepMin } from './week'
 import { matchesPref, parseDurationValue, parseTimeValue } from './prefs'
 import type { MemoryAggregates } from './memory'
 import { focusClassOf, type FocusClass } from './energy'
@@ -701,7 +692,7 @@ function halfHours(min: number): string {
     (they eat the day too). Optional blocks hold no time, background holds
     the clock, not the user, and an all-day label holds neither: all stay out,
     same as the load math. */
-function plannedWorkMin(blocks: Block[], forDayKey: string): number {
+export function plannedWorkMin(blocks: Block[], forDayKey: string): number {
   return blocksForDay(blocks, forDayKey)
     .filter((b) => b.tag === 'work' && !b.optional && !isBackground(b) && !isAllDay(b))
     .reduce((s, b) => s + duration(b), 0)
@@ -788,93 +779,6 @@ export function dayLoadAria(a: DayLoadAssessment): string {
     for the grammar — the store writes it, the right-size nudge reads it. */
 export function dayLoadFiredKey(forDayKey: string): `dayload:${string}` {
   return `dayload:${forDayKey}`
-}
-
-export interface TrimMove {
-  blockId: string
-  /** base title, exactly as the reply speaks it */
-  title: string
-  toDayKey: string
-  /** a plain ask ruleParse executes verbatim (parse.ts `move` intent) —
-      phrased against the floor's REAL grammar, so the tap works keylessly */
-  reply: string
-}
-
-/** The one honest keyless trim for an over-line day: move ONE work block to
-    a lighter weekday the floor can name. Preference order: the smallest
-    block that covers the whole excess (least disruption, lands the day at
-    its usual), else the largest that fits anywhere (closest to it). A
-    candidate must be MEW's to move (open, not external/fixed/background,
-    still ahead of the clock today) and addressable by words alone — a base
-    title that repeats on another non-rolled block, or one carrying " to "
-    (the move grammar's own separator), can't be targeted unambiguously and
-    is skipped. Targets keep the kinder-plan rules: weekdays only (weekend
-    moves are louder, not kinder), lightest first, never pushed over their
-    own line, with real clear air from 9:00. Null = nothing honest to offer
-    — the tint still tells the density; no fake taps. */
-export function trimMove(
-  blocks: Block[],
-  overDayKey: string,
-  todayKey: string,
-  nowMin: number,
-  throughputMin: number
-): TrimMove | null {
-  const base = (b: Block) => b.title.split('—')[0].trim()
-  const excess = plannedWorkMin(blocks, overDayKey) - throughputMin
-
-  const movable = blocksForDay(blocks, overDayKey).filter(
-    (b) =>
-      b.tag === 'work' &&
-      b.status === 'open' &&
-      !b.external &&
-      !b.optional &&
-      !isBackground(b) &&
-      !isAllDay(b) &&
-      !isFixedTime(b) &&
-      (overDayKey !== todayKey || b.startMin >= nowMin) &&
-      base(b).length > 0 &&
-      !/\bto\b/i.test(base(b)) &&
-      !blocks.some(
-        (o) =>
-          o.id !== b.id && o.status !== 'rolled' && base(o).toLowerCase() === base(b).toLowerCase()
-      )
-  )
-  const covering = movable
-    .filter((b) => duration(b) >= excess)
-    .sort((a, z) => duration(a) - duration(z))
-  const partial = movable
-    .filter((b) => duration(b) < excess)
-    .sort((a, z) => duration(z) - duration(a))
-
-  const isWeekday = (k: string) => (fromDayKey(k).getDay() + 6) % 7 < 5
-  const targets = Array.from({ length: 6 }, (_, i) => addDaysKey(todayKey, i + 1))
-    .filter((k) => k !== overDayKey && isWeekday(k))
-    .map((k) => ({ k, load: plannedWorkMin(blocks, k) }))
-    .sort((a, z) => a.load - z.load)
-
-  for (const cand of [...covering, ...partial]) {
-    for (const t of targets) {
-      if (t.load + duration(cand) > throughputMin * DAY_LOAD_GIVE) continue
-      if (
-        !findFreeSlot(
-          blocks.filter((b) => b.id !== cand.id),
-          t.k,
-          duration(cand),
-          9 * 60
-        )
-      )
-        continue
-      const word = dayWord(t.k, todayKey)
-      if (!word || word === 'today') continue
-      return {
-        blockId: cand.id,
-        title: base(cand),
-        toDayKey: t.k,
-        reply: `move the ${base(cand)} to ${word}`,
-      }
-    }
-  }
-  return null
 }
 
 /* ── preference validation: rules that reality has outgrown ──────────── */
