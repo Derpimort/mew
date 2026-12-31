@@ -1572,8 +1572,10 @@ const UNDO_ASK = new RegExp(
     back, move up). Returns null when either is missing, so a plain duration
     ("90m") or a directionless mention ("in an hour") never reads as a shift.
     A bare at/to number is a clock whatever leads; elsewhere a number with no
-    move lead needs a unit. With no move lead, "in <amount>" is a time from now.
-    The result carries the amount's own text and index for the caller to strip. */
+    move lead needs a unit. A bare amount after a move lead touches its direction
+    or "by"; a number right after "the" names the target. With no move lead,
+    "in <amount>" is a time from now. The result carries the amount's own text
+    and index for the caller to strip. */
 function parseTimeShift(text: string): { minutes: number; text: string; index: number } | null {
   const t = text
   const lower = t.toLowerCase()
@@ -1588,9 +1590,26 @@ function parseTimeShift(text: string): { minutes: number; text: string; index: n
     )
   )
     return null
+  const unit = t.match(/(?<![\w:])(\d+(?:\.\d+)?)\s*(h(?:ours?|rs?)?|m(?:in(?:utes?)?)?)\b/i)
+  const bare =
+    moveLead && !unit
+      ? [...t.matchAll(/(?<![\w:])(\d+(?:\.\d+)?)(?=\s|$)/g)].filter(
+          (m) => !/\bthe\s+$/i.test(t.slice(0, m.index))
+        )
+      : []
   const num =
-    t.match(/(?<![\w:])(\d+(?:\.\d+)?)\s*(h(?:ours?|r)?|m(?:in(?:utes?)?)?)\b/i) ??
-    (moveLead ? t.match(/(?<![\w:])(\d+(?:\.\d+)?)(?=\s|$)/) : null)
+    unit ??
+    bare.find((m) =>
+      /\b(?:earlier|sooner|later|back|backwards?|forward|out|delayed?|up|by)\s+$/i.test(
+        t.slice(0, m.index)
+      )
+    ) ??
+    bare.find((m) =>
+      /^\s+(?:earlier|sooner|later|back|backwards?|forward|out|delayed?|up)\b/i.test(
+        t.slice(m.index + m[0].length)
+      )
+    ) ??
+    null
   if (num && !num[2] && num.index != null && /\b(?:at|to)\s+$/i.test(t.slice(0, num.index)))
     return null
   const words = num ? null : t.match(/\b(?:half an hour|an hour)\b/i)

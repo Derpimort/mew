@@ -321,6 +321,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 - Passing remarks such as "back at 3" and "I have a check-up at 10" keep their ordinary capture
   or plan reading; only an actual move ask changes a block's time.
+- A move with a number in its title reads the amount beside the direction word: "push Sprint 2
+  review back 30" moves Sprint 2 review by 30 minutes, and "push it back 2 hrs" reads two hours.
+  A number that names the block, as in "push the 3 later", stays the target.
 - A meal you taught MEW is placed by that rule everywhere MEW places a meal, whichever way you
   taught it: a time ("lunch is always at 11am"), a window ("lunch between 11:00 and 11:45 for 45
   min"), or a time with a length that the model kept for you. "Add lunch", the morning's day
