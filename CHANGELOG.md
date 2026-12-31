@@ -366,6 +366,13 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   copy of its own is written first and named (`Documents/MEW/mew-backup-held-<day>.json`); every
   backup leaves it as it is, and each start offers every such copy back, the newest first, each with
   the time it was written, until you bring it back or keep it in the folder.
+- On the desktop, while this device refuses writes, the copy kept for a reload holds the newest
+  window: each write of it takes its turn, so two "reload MEW" taps end with your latest changes in
+  the file, and the reload goes once that copy is written. When this device refuses the copy too,
+  the page stays and a line says so, with "download a copy". Closing the window or quitting MEW
+  keeps that copy as well, and the next start offers it back. The storage line names that copy,
+  which each backup brings up to date while changes wait; once everything is saved, the copy moves
+  to a kept name in the folder and its lines read "saved on this device".
 - With your memory kept in the brain, a change still being saved as a restore or a put-back starts
   (a block ticked done a moment before, say) no longer lands in the copy that comes in.
 - A shape's piece put back by its chip is a set piece on its own day again, after a drag or a
