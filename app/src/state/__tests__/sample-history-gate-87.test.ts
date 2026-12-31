@@ -220,3 +220,141 @@ describe('task 87: the sample’s history reaches no line as the owner’s', () 
     expect(blind).toEqual([])
   })
 })
+
+/* Review B2: two of MEW's stories are told from the week's blocks, not its
+   memory: the week's review (what to celebrate and what to carry) and the
+   day's debrief, which a brain keeps on the day page. Once the owner acts,
+   the sample's blocks stay on the week, marked, until "clear the sample";
+   neither story tells them as the owner's. So each is fed the owner's week
+   (`ownWeek`, or the engine's `ownBlocks`, which the store fills from it),
+   positively, by name; and every engine input the store builds carries it. */
+
+/** what tells a story from the week's blocks, with where the week goes in */
+const STORY_READERS: Record<string, number> = { weeklyReview: 0, dayDebrief: 0 }
+const ENGINE = 'domain/nudges/engine.ts'
+const OWN_WEEK = /\bown(Week|Blocks)\b/
+
+/** every story reader's call, with whether its week is the owner's: named
+    as such, or a name bound to it in an enclosing function */
+function storyReads(files: string[]): (Read & { own: boolean })[] {
+  const out: (Read & { own: boolean })[] = []
+  for (const file of files) {
+    const sf = ts.createSourceFile(
+      file,
+      readFileSync(join(SRC, file), 'utf8'),
+      ts.ScriptTarget.Latest,
+      true,
+      file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS
+    )
+    const enclosing = (n: ts.Node): ts.Node[] => {
+      const fns: ts.Node[] = []
+      for (let up = n.parent; up; up = up.parent) if (isFnLike(up)) fns.push(up)
+      return fns
+    }
+    const ownNames = new Map<ts.Node, Set<string>>()
+    const bind = (n: ts.Node): void => {
+      if (ts.isVariableDeclaration(n) && n.initializer && ts.isIdentifier(n.name)) {
+        if (OWN_WEEK.test(n.initializer.getText())) {
+          const [fn] = enclosing(n)
+          if (fn) {
+            if (!ownNames.has(fn)) ownNames.set(fn, new Set())
+            ownNames.get(fn)!.add(n.name.text)
+          }
+        }
+      }
+      n.forEachChild(bind)
+    }
+    bind(sf)
+    const walk = (n: ts.Node): void => {
+      if (
+        ts.isCallExpression(n) &&
+        Object.prototype.hasOwnProperty.call(STORY_READERS, calleeName(n))
+      ) {
+        const reader = calleeName(n)
+        const arg = n.arguments[STORY_READERS[reader]]
+        if (arg) {
+          const text = arg.getText()
+          const fns = enclosing(n)
+          const names = fns.flatMap((f) => [...(ownNames.get(f) ?? [])])
+          const own =
+            OWN_WEEK.test(text) || names.some((name) => new RegExp(`^${name}$`).test(text))
+          out.push({
+            file,
+            line: sf.getLineAndCharacterOfPosition(n.getStart()).line + 1,
+            reader,
+            owner: fns[0] ? nameOf(fns[0]) : '(top level)',
+            arg: text,
+            raw: !own,
+            own,
+          })
+        }
+      }
+      n.forEachChild(walk)
+    }
+    walk(sf)
+  }
+  return out
+}
+
+/** the engine inputs the store builds, with what each passes as ownBlocks */
+function engineInputs(): { line: number; ownBlocks: string | null }[] {
+  const file = 'state/store.ts'
+  const sf = ts.createSourceFile(
+    file,
+    readFileSync(join(SRC, file), 'utf8'),
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  )
+  const out: { line: number; ownBlocks: string | null }[] = []
+  const walk = (n: ts.Node): void => {
+    if (ts.isCallExpression(n) && calleeName(n) === 'buildCtx') {
+      const obj = n.arguments[0]
+      const prop =
+        obj && ts.isObjectLiteralExpression(obj)
+          ? obj.properties.find(
+              (p): p is ts.PropertyAssignment | ts.ShorthandPropertyAssignment =>
+                (ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) &&
+                p.name.getText() === 'ownBlocks'
+            )
+          : undefined
+      out.push({
+        line: sf.getLineAndCharacterOfPosition(n.getStart()).line + 1,
+        ownBlocks: !prop
+          ? null
+          : ts.isPropertyAssignment(prop)
+            ? prop.initializer.getText()
+            : prop.name.getText(),
+      })
+    }
+    n.forEachChild(walk)
+  }
+  walk(sf)
+  return out
+}
+
+describe('task 87: the sample’s blocks reach no story of the week as the owner’s', () => {
+  const files = [...STATE, ...views(), ENGINE]
+
+  it('the story readers are found, by name: the review in the store and its view, the debrief in the engine', () => {
+    const found = storyReads(files).map((r) => `${r.reader} in ${r.file}`)
+    expect(found).toContain('weeklyReview in state/store.ts')
+    expect(found).toContain('weeklyReview in ui/components/WeeklyReview.tsx')
+    expect(found).toContain(`dayDebrief in ${ENGINE}`)
+    expect(engineInputs().length, 'the store builds the engine’s inputs').toBeGreaterThan(0)
+  })
+
+  it('every story told from the week’s blocks reads the owner’s week, never the raw block list', () => {
+    const raw = storyReads(files)
+      .filter((r) => !r.own)
+      .map((r) => `${r.owner} feeds ${r.reader} "${r.arg}" at ${r.file}:${r.line}`)
+    expect(raw).toEqual([])
+  })
+
+  it('every engine input the store builds carries the owner’s week, for the debrief', () => {
+    const blind = engineInputs()
+      .filter((i) => !(i.ownBlocks && OWN_WEEK.test(i.ownBlocks)))
+      .map((i) => `buildCtx at state/store.ts:${i.line} passes ownBlocks ${i.ownBlocks}`)
+    expect(blind).toEqual([])
+  })
+})

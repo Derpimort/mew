@@ -586,3 +586,100 @@ describe('task 87: the sample shown on a Friday evening offers its week’s revi
     expect(reviewOffers()).toEqual([])
   })
 })
+
+/* Review B2: the week's review and the day's story are told from the week's
+   blocks. Once the owner acts in the sample week, the sample's blocks stay on
+   the week, marked, until "clear the sample", and none of them is told as the
+   owner's: not in the review's offer, not in the day's story a brain keeps */
+describe('task 87: once the owner acts, the review and the day’s story read their blocks alone', () => {
+  /* the owner's one block today, 15:00 to 16:00 (free in the sample's
+     Wednesday), done at 16:00 */
+  async function ownDone() {
+    await seeded()
+    st().dismissOnboarding()
+    await flush()
+    await tap('show a sample week')
+    await say('block 1h for the dentist today at 15:00')
+    const own = st().blocks.filter((b) => !isSampleBlock(b))
+    expect(
+      own.map((b) => [b.title, b.dayKey]),
+      '(premise) the owner’s block'
+    ).toEqual([[expect.stringMatching(/dentist/i), dayKey(WED)]])
+    vi.setSystemTime(new Date(2026, 5, 10, 16, 0))
+    st().toggleComplete(own[0].id)
+    await flush()
+    expect(st().blocks.find((b) => b.id === own[0].id)?.status, '(premise) done').toBe('done')
+    expect(
+      st().blocks.filter(isSampleBlock).length,
+      '(premise) the sample’s blocks stay, marked'
+    ).toBeGreaterThan(0)
+  }
+
+  it('a Friday evening: the review counts the owner’s one finished block, and nothing of the sample', async () => {
+    await ownDone()
+    vi.setSystemTime(FRI_EVE)
+    st().tick()
+    await flush()
+    expect(
+      reviewOffers().map((m) => m.body),
+      'one offer, of the owner’s week'
+    ).toEqual(['friday — want your week in review? one mew to celebrate.'])
+    const review = st().openWeeklyReview()
+    expect(
+      review.mews.map((b) => b.title),
+      'the review celebrates their block'
+    ).toEqual([expect.stringMatching(/dentist/i)])
+    expect(review.carried, 'and carries nothing of the sample').toEqual([])
+  })
+
+  it('a Friday evening with nothing of the owner’s on the week (a capture alone): no review is offered', async () => {
+    await seeded()
+    st().dismissOnboarding()
+    await flush()
+    await tap('show a sample week')
+    st().capture('Water the plants')
+    await flush()
+    expect(
+      st().blocks.filter((b) => !isSampleBlock(b)),
+      '(premise) no block of theirs'
+    ).toEqual([])
+    vi.setSystemTime(FRI_EVE)
+    st().tick()
+    await flush()
+    expect(reviewOffers(), 'nothing to look back on that is theirs').toEqual([])
+  })
+
+  /* a tick at `d` with the owner just active, so drift does not take the
+     wind-down's one nudge a tick */
+  async function awake(d: Date) {
+    vi.setSystemTime(d)
+    useMew.setState({ lastActivityMs: d.getTime() })
+    st().tick()
+    await flush()
+  }
+  const debriefs = () => st().chat.filter((m) => m.nudgeType === 'debrief')
+
+  it('with a brain on, the day’s story handed to it carries the owner’s day alone', async () => {
+    await ownDone()
+    expect(
+      st().blocks.some((b) => isSampleBlock(b) && b.dayKey === '2026-06-11' && b.status === 'open'),
+      '(premise) the sample holds blocks tomorrow'
+    ).toBe(true)
+    expect(
+      st().blocks.some((b) => isSampleBlock(b) && b.dayKey === dayKey(WED) && b.tag === 'rest'),
+      '(premise) and a rest this evening'
+    ).toBe(true)
+    st().updateSettings({ brainEnabled: true })
+    /* the wind-down before quiet hours: the open thread gets its plan first,
+       the story follows a tick later */
+    for (let m = 15; m < 21 && !debriefs().length; m++) await awake(new Date(2026, 5, 10, 18, m))
+    expect(debriefs().length, '(premise) the evening’s story is told').toBe(1)
+    const owed = st().settings.brainDebriefOwed ?? []
+    expect(
+      owed.map((d) => d.day),
+      '(premise) and kept for the brain’s day page'
+    ).toEqual([dayKey(WED)])
+    expect(debriefs()[0].body, 'their one finished block, and nothing of the sample').toBe('1 mew.')
+    expect(owed[0].body, 'the same story is the one the brain keeps').toBe('1 mew.')
+  })
+})
