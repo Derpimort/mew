@@ -243,9 +243,6 @@ const STORY_READERS: Record<string, number> = {
   standingText: 0,
 }
 const ENGINE = 'domain/nudges/engine.ts'
-/* review M1: the ledger's readers outside the store: the budgets reply and
-   the model's context, the week's fit, and the planner's budget term */
-const LEDGER_READS = ['domain/planningContext.ts', 'domain/weekFit.ts', 'domain/plannerTerms.ts']
 const OWN_WEEK = /\bown(Week|Blocks)\b/
 
 /* Review round 8, m1: a reader added in a file of its own is read too, so
@@ -263,11 +260,17 @@ function sourceFiles(dir = ''): string[] {
 }
 
 /** the files the pin reads */
-const storyFiles = (): string[] => [...STATE, ...views(), ENGINE, ...LEDGER_READS]
+const storyFiles = (): string[] => sourceFiles()
 
 /** a reader's own declaration, whose calls pass on the week it was given
     (the ledger's lines through `ledgerLine`, its counts through `rollup`) */
-const passesOn = (_fns: ts.Node[]): boolean => false
+const passesOn = (fns: ts.Node[]): boolean =>
+  fns.some(
+    (f) =>
+      ts.isFunctionDeclaration(f) &&
+      !!f.name &&
+      Object.prototype.hasOwnProperty.call(STORY_READERS, f.name.text)
+  )
 
 /** every story reader's call, with whether its week is the owner's: named
     as such, or a name bound to it in an enclosing function */
