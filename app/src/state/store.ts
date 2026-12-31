@@ -5984,11 +5984,21 @@ export const useMew = create<MewState>((set, get) => {
       away. Anything of the owner's own, and the profile keeps everything. */
   function openFirstWeek() {
     const s = get()
-    if (!nothingOwn(s)) return
+    /* review m1: the seed never came (its chunk was out at the start) and
+       nothing here is the owner's: the same empty week opens, so no later
+       start seeds it unasked. There is no demo to let go; the reload line
+       goes, as the sample is a tap away now rather than a reload */
+    const unseeded =
+      !s.settings.seedPrint && untouchedSeed(printWeek([]), s) && !s.memory.some(ownRule)
+    if (!unseeded && !nothingOwn(s)) return
     letSampleGo(
       [],
-      s.memory.map((e) => e.id),
-      s.chat.filter((m) => !deviceLine(m)).map((m) => m.id),
+      unseeded ? [] : s.memory.map((e) => e.id),
+      s.chat
+        .filter((m) =>
+          unseeded ? m.nudgeType === 'reload' && m.body === NOT_LOADED.seed : !deviceLine(m)
+        )
+        .map((m) => m.id),
       { seedPrint: printWeek([]), sampleLetGo: true }
     )
     post([choicesMsg(WEEK_OPEN_LINE, [sampleChip(SHOW_SAMPLE)])])
@@ -10037,17 +10047,12 @@ export const useMew = create<MewState>((set, get) => {
       /* a fresh profile: the seed loads in its own chunk (PERF 1). Only at a
          start, and only on a profile that has brought nothing in: an
          import's read-back shows the tables it brought, empty ones too, and
-         so does every start after it (task 199). Task 87: a seed that comes
-         late lands only while the page holds nothing of the owner's, no
-         inbox item and no line of theirs either (the reload line's "while
-         the page stays empty"); their settings alone keep it a first start */
+         so does every start after it (task 199) */
       const fresh =
         !showsImport &&
         !loaded.broughtIn &&
         loaded.blocks.length === 0 &&
         loaded.memory.length === 0 &&
-        loaded.captures.length === 0 &&
-        !loaded.chat.some((m) => m.role === 'user') &&
         !loaded.settings?.sampleLetGo // task 87: the sample went here, and stays a tap away
       /* DS-1's word at the start (the offer, or a held backup tried again):
          it waits on the backup chunk, and hydrate's one wait below
