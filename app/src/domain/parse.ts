@@ -2140,6 +2140,10 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
   const trimmed = text.trim()
   if (!trimmed) return { kind: 'chat', reply: '' }
   const lower = trimmed.toLowerCase()
+  const pluralReopen = trimCourtesy(lower)
+  if (pluralReopen === 'reopen all of them' || pluralReopen === 'reopen all them')
+    return { kind: 'uncomplete', query: '@done-all' }
+  if (pluralReopen === 'reopen both') return { kind: 'uncomplete', query: '@done-both' }
 
   /* "undo that" (#118): the same undo the keyed model calls, never a thought
      for the inbox. Whole-message phrases only, so "put it back at 3" stays a
@@ -2457,10 +2461,6 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
     lower.match(/^(.+?)\s+(?:is|was)(?:\s+not|n't)\s+done(?:\s+yet)?$/) ??
     lower.match(/^mark\s+(.+?)\s+(?:as\s+)?(?:not\s+done|undone|open)$/)
   if (undoneM) {
-    const plural = trimCourtesy(undoneM[1])
-    if (plural === 'all of them' || plural === 'all them')
-      return { kind: 'uncomplete', query: '@done-all' }
-    if (/^both$/i.test(plural)) return { kind: 'uncomplete', query: '@done-both' }
     /* finding B: a day of this week pins which done block opens again. The
        pointer is read after each thing that comes off the line, the day
        (review r1 Y1) and then the time (push 4): "reopen it on monday at 9"
