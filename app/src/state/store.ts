@@ -8682,7 +8682,7 @@ export const useMew = create<MewState>((set, get) => {
         ? (dayPlanner?.ruleBentBy(target, start, prefs) ?? null)
         : null
     const backOffered =
-      backNotes.length || bent || target.external
+      backNotes.length || bent || (takeOver && target.external)
         ? offerPutBack(
             target.id,
             { dayKey: target.dayKey, startMin: target.startMin, endMin: target.endMin },
