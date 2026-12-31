@@ -2108,16 +2108,6 @@ export function createExecutors(ctx: ExecCtx) {
       if (done.length) return askWhichReopen('done', done, todayKey)
       return "Which done blocks do you mean? Name them, and I'll open them again."
     }
-    if (args.blockId) {
-      const target = s.blocks.find((b) => b.id === args.blockId)
-      if (!target)
-        return `I'm looking for "${args.blockId}" in the week — name the done block by its title and day?`
-      noteReferentId(target.id)
-      if (target.status !== 'done')
-        return `${baseOf(target.title)} is open already, so everything stays as it is.`
-      reopenDone(target)
-      return reopenedLine(target)
-    }
     /* parse.ts's DONE_PICK: a description by day and time, read before the
        referent resolver, which only knows pointers */
     if (query === '@done') {

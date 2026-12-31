@@ -128,12 +128,16 @@ describe('PLANNER slice 0 — makeExecutor, from outside a chat turn', () => {
     expect(chips.map((c) => c.preview?.ghosts.length)).toEqual([1, 0])
   })
 
-  it('uncomplete_task reopens by id with the same receipt and one undo', async () => {
+  it('uncomplete_task reopens by title with the same receipt and one undo, ignoring an id-like extra', async () => {
     await boot()
     useMew.getState().toggleComplete('paper')
     await tick()
     const exec = await makeExecutor()
-    const receipt = await runTool('uncomplete_task', { blockId: 'paper' }, exec)
+    const receipt = await runTool(
+      'uncomplete_task',
+      { query: 'Paperwork', blockId: 'made-up-id' },
+      exec
+    )
     expect(receipt).toBe(
       'Paperwork (today 14:00) is open again: zero mews today; say "undo that" and it\'s done again.'
     )

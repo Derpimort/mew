@@ -139,10 +139,10 @@ describe('uncomplete_task tool', () => {
     expect((tool!.parameters as { required: string[] }).required).toEqual([])
     expect(
       Object.keys((tool!.parameters as { properties: Record<string, unknown> }).properties).sort()
-    ).toEqual(['at', 'blockId', 'fromDayOffset', 'query'])
+    ).toEqual(['at', 'fromDayOffset', 'query'])
   })
 
-  it('dispatches the exact id, title, day and start to exec.uncomplete', async () => {
+  it('ignores an id-like extra and dispatches the title, day and start', async () => {
     const uncomplete = vi.fn(
       () =>
         'Paperwork (today 14:00) is open again: zero mews today; say "undo that" and it\'s done again.'
@@ -150,11 +150,10 @@ describe('uncomplete_task tool', () => {
     const exec = { uncomplete } as unknown as ToolExecutor
     const out = await runTool(
       'uncomplete_task',
-      { blockId: 'paper', query: 'Paperwork', fromDayOffset: -1, at: '14:00' },
+      { blockId: 'made-up-id', query: 'Paperwork', fromDayOffset: -1, at: '14:00' },
       exec
     )
     expect(uncomplete).toHaveBeenCalledWith({
-      blockId: 'paper',
       query: 'Paperwork',
       fromDayOffset: -1,
       at: '14:00',
