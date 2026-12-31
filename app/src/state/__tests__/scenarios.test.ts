@@ -6815,15 +6815,15 @@ describe('#293 — plan mode scenario picker', () => {
         .find((m) => m.id === msg.id)!
         .scenarios!.some((x) => x.picked)
     ).toBe(false)
-    /* the kind refusal + a fresh look (a new live picker or an honest line) */
-    const refusal = chat().find((m) =>
-      /the week moved under this plan — want a fresh look\?/.test(m.body)
-    )
-    expect(refusal).toBeDefined()
+    /* the kind refusal and the fresh look are one reply (task 102): the new
+       picker leads with why it is fresh, and nothing asks first */
+    expect(chat().filter((m) => /want a fresh look/.test(m.body))).toEqual([])
     const pickers = chat().filter((m) => (m.scenarios?.length ?? 0) > 0)
     expect(pickers.length).toBeGreaterThanOrEqual(2) // the stale one + the fresh offer
     const freshOffer = pickers[pickers.length - 1]
     expect(freshOffer.id).not.toBe(msg.id)
+    expect(chat().at(-1)!.id).toBe(freshOffer.id)
+    expect(freshOffer.body).toMatch(/^the week moved under this plan, so here is a fresh look\. /)
     for (const s2 of freshOffer.scenarios!) {
       expect(validateScenario(useMew.getState().blocks, s2)).toBe(true)
     }

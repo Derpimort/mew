@@ -48,6 +48,9 @@ export interface ScenarioPlace {
       byte-identical; the apply hands it to execPlan, where the estimate guard
       never offers on — and pad never touches — a stated length. */
   durationStated?: boolean
+  /** task 102: a week ask's piece is a new block even beside one of its name
+      that day (the plan executor's PlaceSpec.fresh). Present only when true */
+  fresh?: boolean
 }
 
 export interface Scenario {

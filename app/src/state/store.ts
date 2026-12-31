@@ -9521,6 +9521,17 @@ export const useMew = create<MewState>((set, get) => {
           ex().execProposeDay(args)
         )
       },
+      proposeWeek: async (args) => {
+        /* task 102: the #254 discipline, as proposeScenarios keeps it: the
+           picker is the visible artifact, proposing mutates nothing, and the
+           pick snapshots before it applies. The engine is the planner's, so
+           the call waits for its chunk first. */
+        onAct()
+        working('shaping the week…')
+        closeStreamRow()
+        await loadDayPlanner()
+        return ex().execProposeWeek(args)
+      },
       planningContext: (args) => {
         working('reading your plan…')
         closeStreamRow()
@@ -11447,11 +11458,27 @@ export const useMew = create<MewState>((set, get) => {
         !scenario.places.some((p) => p.dayOffset === 0 && p.startMin < minOfDay(now)) &&
         validateScenario(s.blocks, scenario)
       if (!fresh) {
-        /* refuse kindly — never a lying apply — then offer the same shapes a
-           fresh look at the week as it stands. Proposing mutates nothing, so
-           the re-offer is safe outside a turn (the rescue-offer precedent);
-           a fall-through line (one shape, nothing fits) posts as prose. */
-        post([mewMsg('the week moved under this plan — want a fresh look?')])
+        /* refuse kindly — never a lying apply — and offer a fresh look at the
+           week as it stands, in the same reply (task 102): the new picker
+           leads with why it is fresh. Proposing mutates nothing, so the
+           re-offer is safe outside a turn (the rescue-offer precedent); a
+           fall-through line (one shape, nothing fits) posts as prose. */
+        const moved = 'the week moved under this plan, so here is a fresh look.'
+        /* a week ask's option works the week out again from the ask itself;
+           with nothing left to offer, its line says only that the week moved */
+        const ask = scenario.week
+        if (ask) {
+          const reoffer = () => {
+            const line = ex().execProposeWeek(ask, {
+              picker: moved,
+              alone: 'the week moved under this plan.',
+            })
+            if (!line.startsWith(CHOICES_POSTED)) post([mewMsg(line)])
+          }
+          if (dayPlanner) reoffer()
+          else void loadDayPlanner().then(reoffer)
+          return
+        }
         const offer = ex().execProposeScenarios(
           {
             prompt: '',
@@ -11463,9 +11490,10 @@ export const useMew = create<MewState>((set, get) => {
               ...(p.durationStated ? { durationStated: true } : {}), // #81
             })),
           },
-          true // #81: a re-quote of the stored lengths
+          true, // #81: a re-quote of the stored lengths
+          moved
         )
-        if (!offer.startsWith(CHOICES_POSTED)) post([mewMsg(offer)])
+        if (!offer.startsWith(CHOICES_POSTED)) post([mewMsg(`${moved} ${offer}`)])
         return
       }
 
@@ -11491,7 +11519,10 @@ export const useMew = create<MewState>((set, get) => {
       snapshotForUndo() // "undo that" must reach the applied plan (#162)
       try {
         const line = runChange('plan', { places: scenario.places, frees: [] }, () =>
-          ex().execPlan({ places: scenario.places, frees: [] })
+          ex().execPlan(
+            { places: scenario.places, frees: [] },
+            scenario.week ? { quietTwins: true } : undefined
+          )
         )
         post([mewMsg(line)])
       } catch (err) {

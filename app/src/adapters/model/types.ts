@@ -4,7 +4,7 @@
    model so replies are grounded in what actually happened, never guessed. */
 
 import type { Insights } from '../../domain/insights'
-import type { PrefPayload, Tag, TimeWindow } from '../../domain/types'
+import type { PrefPayload, Tag, TimeWindow, WeekItem } from '../../domain/types'
 import { quoted } from '../../domain/quoted'
 
 export interface WeekContext {
@@ -326,6 +326,14 @@ export interface OfferChoicesArgs {
   options: ChoiceOption[]
 }
 
+/** Everything `proposeWeek` needs, by name (#165): a WeekAsk, field by field. */
+export interface ProposeWeekArgs {
+  /** what the week should hold, each with its own amount */
+  items: WeekItem[]
+  /** true when these items are all the ask names ("plan fitness this week") */
+  only?: boolean
+}
+
 /** Everything `proposeScenarios` needs, by name (#165). */
 export interface ProposeScenariosArgs {
   /** the question MEW asks above the scenarios */
@@ -621,6 +629,12 @@ export interface ToolExecutor {
   /** PLANNER 6: propose (or, asked, set) a day from the owner's shapes and
       meals. Async: the day planner loads in its own chunk on first use. */
   proposeDay(args: ProposeDayArgs): Promise<string>
+  /** Task 102: offer the week a week ask places, from today to Sunday ("plan
+      my week: paperwork 4h, gaming 3 sessions", "plan fitness this week"), as
+      one picker with a preview on each option. Proposing mutates nothing; the
+      pick applies, as proposeScenarios' does. Async: the planner loads in its
+      own chunk. The keyless floor's route; no model tool calls it. */
+  proposeWeek(args: ProposeWeekArgs): Promise<string>
   /** Chat-only (#254): post `prompt` as a mew message carrying clickable
       choice chips — MEW's ask-a-question and suggestions engine in one. It
       mutates NOTHING on the week; a pick posts the option's reply as an

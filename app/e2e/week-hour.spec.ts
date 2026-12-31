@@ -427,6 +427,7 @@ test.describe('task 89: the Week holds an hour at laptop size', () => {
     await expect
       .poll(() => stored(page, 'e89-paper'), { message: "'longer' adds one step (15 min)" })
       .toBe(span(THU, H(12, 5), H(13, 20)))
+    await expect(page.locator('[data-wk-live]')).toHaveText('Paperwork, now 12:05 to 13:20')
     await shorter.click()
     await expect
       .poll(() => stored(page, 'e89-paper'), { message: "'shorter' takes one step off" })
