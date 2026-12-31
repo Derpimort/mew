@@ -281,6 +281,9 @@ export function FocusOrbit({
     }, 1000)
     return () => clearInterval(id)
   }, [nowMs])
+  useEffect(() => {
+    dialStage.current = stageRef.current
+  }, [])
 
   // `nowH`/`viewDayKey` derive from clockNow() each render, so the React Compiler
   // can't prove this memo's inputs are stable and bails out. The manual deps are
@@ -527,7 +530,6 @@ export function FocusOrbit({
     <div
       ref={stageRef}
       className="nx-stage"
-      ref={dialStage}
       style={{
         width: `calc(${OG.w}px * var(--dial-s, 1))`,
         height: `calc(${OG.h}px * var(--dial-s, 1))`,
