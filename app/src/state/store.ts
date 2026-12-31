@@ -386,10 +386,28 @@ export const WEEK_OPEN_LINE =
 export const SAMPLE_SHOWN_LINE =
   "Here's a sample week to look around in. Its blocks, and everything I draw from its history, are marked as a sample."
 export const SAMPLE_CLEARED_LINE = 'The sample is cleared, and this week is all yours again.'
-export const SAMPLE_KEPT_LINE = 'The sample is cleared, and your own plans stay just as they are.'
-export const SAMPLE_OWN_LINE = 'Your week holds your own plans now, so it stays just as it is.'
+/* review B3: once the owner acts, what stays is whatever of theirs is
+   here (a plan, an inbox item, a rule, their words), so the line names none */
+export const SAMPLE_KEPT_LINE =
+  'The sample is cleared, and everything of yours stays just as it is.'
 /** review B3: "clear the sample" with nothing of a sample here */
 export const SAMPLE_NONE_LINE = "There's no sample here to clear, so your week stays just as it is."
+/** Review B3: "show a sample week" over a profile of the owner's: the week
+    stays as it is, and the line names what of theirs is here (plans, inbox
+    items still waiting, standing rules); with none of those (their words
+    alone), that the week is theirs */
+export function sampleOwnLine(held: { plans: number; items: number; rules: number }): string {
+  const count = (n: number, one: string, many: string) => (n === 1 ? one : `${spell(n)} ${many}`)
+  const parts = [
+    held.plans ? count(held.plans, 'a plan', 'plans') : '',
+    held.items ? count(held.items, 'an inbox item', 'inbox items') : '',
+    held.rules ? count(held.rules, 'a rule', 'rules') : '',
+  ].filter(Boolean)
+  if (!parts.length) return "You've made this week yours, so it stays just as it is."
+  const list =
+    parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`
+  return `You've made this week yours with ${list}, so it stays just as it is.`
+}
 const SAMPLE_WEEK = 'sample-week'
 const SAMPLE_CLEAR = 'sample-clear'
 const SHOW_SAMPLE: ChatChoice = {
@@ -5896,7 +5914,16 @@ export const useMew = create<MewState>((set, get) => {
       chunk is in before the chip is spent (pickChoice). */
   function showSample() {
     const s = get()
-    if (!nothingOwn(s)) return post([mewMsg(SAMPLE_OWN_LINE)])
+    if (!nothingOwn(s))
+      return post([
+        mewMsg(
+          sampleOwnLine({
+            plans: s.blocks.filter((b) => !isSampleBlock(b) && !b.placedBy).length,
+            items: s.captures.filter((c) => c.status === 'open').length,
+            rules: activePrefsFrom(s.memory, null).length,
+          })
+        ),
+      ])
     if (!sampleShown(s)) {
       const sample = firstRunSeed.ready()!.seed(new Date(nowFn()))
       const blocks = [...s.blocks, ...sample.blocks]
@@ -5945,6 +5972,15 @@ export const useMew = create<MewState>((set, get) => {
   function clearSample() {
     const s = get()
     const lines = s.chat.filter((m) => m.sample).map((m) => m.id)
+    /* review B3: nothing of a sample is here (its blocks, its history or a
+       line said about it): MEW says so, changes nothing, and the sample stays
+       a tap away while the week holds nothing of the owner's */
+    if (!lines.length && !s.blocks.some(isSampleBlock) && !s.memory.some(isSeedRow))
+      return post([
+        nothingOwn(s)
+          ? choicesMsg(SAMPLE_NONE_LINE, [sampleChip(SHOW_SAMPLE)])
+          : mewMsg(SAMPLE_NONE_LINE),
+      ])
     if (nothingOwn(s)) {
       letSampleGo(
         [],
@@ -7581,11 +7617,12 @@ export const useMew = create<MewState>((set, get) => {
      restart, the weekly-ritual law. The invite OPENS the review; it never rolls
      anything (the owner selects inside). An empty week burns the key and stays
      silent — checked once, no theater (the sustenance pattern). */
-  function reviewOfferMsg(review: WeeklyReview): ChatMessage {
+  /** `sample`: the sample week is shown, so the review is its (task 87) */
+  function reviewOfferMsg(review: WeeklyReview, sample: boolean): ChatMessage {
     return {
       id: uid(),
       role: 'nudge',
-      body: composeReviewOffer(review).body,
+      body: composeReviewOffer(review, sample).body,
       ts: nowFn(),
       nudgeType: 'weekly-review',
       actions: [
@@ -7638,7 +7675,7 @@ export const useMew = create<MewState>((set, get) => {
        the held mark, if any, goes with it */
     markReview(s.nowMs, wk, null)
     if (review.empty) return // nothing to celebrate or carry: stay silent
-    post([reviewOfferMsg(review)])
+    post([reviewOfferMsg(review, sampleShown(s))])
   }
 
   /* ── the week-scaffold offer (#349, the gbrain marquee at week scale) ─

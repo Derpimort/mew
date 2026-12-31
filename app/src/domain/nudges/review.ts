@@ -27,11 +27,21 @@ export function shouldOfferReview(dowMon0: number, nowMin: number, wrapMin: numb
     behind, or a broken streak. */
 export function composeReviewOffer(
   review: WeeklyReview,
-  /* task 87 (review B3): the sample week's review */
-  _sample = false
+  /* task 87 (review B3): the sample week's review: its blocks were finished
+     there, and a mew is a completion of the owner's, so it says neither "mew"
+     nor "your week" */
+  sample = false
 ): { body: string } {
   const m = review.mews.length
   const c = review.carried.length
+  if (sample) {
+    const done =
+      m > 0
+        ? `${spell(m)} block${m === 1 ? '' : 's'} finished there`
+        : 'a whole week to look back on'
+    const carry = c > 0 ? `, and ${spell(c)} it could carry into next week` : ''
+    return { body: `friday — want the sample week's review? ${done}${carry}.` }
+  }
   const mewPart =
     m > 0 ? `${spell(m)} mew${m === 1 ? '' : 's'} to celebrate` : 'a whole week to look back on'
   const carryPart =

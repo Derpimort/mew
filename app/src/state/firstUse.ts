@@ -91,6 +91,8 @@ export const NOT_LOADED = {
   desktop: `MEW's desktop side (backups, the tray, updates, sign-in) is one reload away: reloading MEW brings it, and your week and chats stay as they are.`,
   palette: `The command palette is one reload away: reloading MEW brings it, and your week and chats stay as they are.`,
   review: `Your week in review is one reload away: reloading MEW brings it, and your week and chats stay as they are.`,
+  /* task 87 (review B3): the review of the sample week, while it is shown */
+  reviewSample: `The sample week's review is one reload away: reloading MEW brings it, and your week and chats stay as they are.`,
   offer: `This change is one reload away: reloading MEW brings it, and your week and chats stay as they are.`,
   seed: `Your week starts as a clean page. The sample week is one reload away while the page stays empty: reloading MEW brings it, and your settings stay as they are.`,
   /* PERF 2: the brain stack (state/lazyBrain.ts); the week plans from this

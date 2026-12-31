@@ -98,7 +98,7 @@ export function WeeklyReview({
         }}
       >
         <h2 id={titleId} className="wkr-h">
-          your week in review
+          {sample ? 'the sample week in review' : 'your week in review'}
         </h2>
         {sample && <SampleMark label="sample week" />}
         <div className="wkr-sub">
@@ -111,11 +111,16 @@ export function WeeklyReview({
           <div className="wkr-empty">a calm week — nothing to review yet. rest is earned.</div>
         ) : (
           <>
+            {/* task 87 (review B3): a mew is a completion of the owner's, so
+                the sample's finished blocks are what was finished there */}
             <div className="mono" style={LABEL}>
-              mews to celebrate
+              {sample ? 'finished there' : 'mews to celebrate'}
             </div>
             {data.mews.length ? (
-              <ul className="wkr-list" aria-label="mews this week">
+              <ul
+                className="wkr-list"
+                aria-label={sample ? 'finished in the sample week' : 'mews this week'}
+              >
                 {data.mews.map((b) => (
                   <li key={b.id} className="wkr-mew">
                     <span className="wkr-star" aria-hidden>
@@ -135,7 +140,8 @@ export function WeeklyReview({
                 {(Object.entries(data.byTag) as [Tag, { mews: number; carried: number }][]).map(
                   ([tag, t]) => (
                     <span key={tag} className="wkr-chip" data-tag={tag}>
-                      <b>{TAG_LABEL[tag]}</b> {t.mews} mew{t.mews === 1 ? '' : 's'}
+                      <b>{TAG_LABEL[tag]}</b>{' '}
+                      {sample ? `${t.mews} done` : `${t.mews} mew${t.mews === 1 ? '' : 's'}`}
                       {t.carried > 0 ? ` · ${t.carried} to carry` : ''}
                     </span>
                   )
