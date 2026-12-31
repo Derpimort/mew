@@ -79,6 +79,12 @@ describe('task 93 group 4: the title and the length are what was said', () => {
     expect([p.startMin, p.endMin, p.durationMin]).toEqual([undefined, undefined, undefined])
   })
 
+  it('"schedule the deck tomorrow morning" is the deck inside tomorrow morning', () => {
+    const p = read('schedule the deck tomorrow morning').places![0]
+    expect([p.title, p.dayOffset, p.window]).toEqual(['deck', 1, 'morning'])
+    expect([p.startMin, p.endMin, p.durationMin]).toEqual([undefined, undefined, undefined])
+  })
+
   it('its chip draws the afternoon: a range from 13:00 to 17:00 at its usual length', () => {
     const p = replyPreview([], 'add paperwork tomorrow afternoon', NOW, { lengthOf: () => 45 })
     expect(p.ghosts).toEqual([

@@ -114,6 +114,38 @@ describe('task 93 group 4: "add paperwork this afternoon"', () => {
   })
 })
 
+describe('task 93 group 4: a part of the day is the span the block lands in', () => {
+  it('with this afternoon held, "add paperwork this afternoon" lands tomorrow afternoon and says why', async () => {
+    await boot([
+      block({ id: 'pm', title: 'Board prep', tag: 'work', startMin: 13 * 60, endMin: 17 * 60 }),
+    ])
+    await say('add paperwork this afternoon')
+    const [p] = tasks().filter((b) => b.id !== 'pm')
+    expect(p.title).toBe('paperwork')
+    expect(p.dayKey).toBe('2026-06-10')
+    expect(p.startMin).toBeGreaterThanOrEqual(13 * 60)
+    expect(p.endMin).toBeLessThanOrEqual(17 * 60)
+    expect(
+      useMew
+        .getState()
+        .chat.some((m) =>
+          m.body.includes('this afternoon is held, so this is the nearest afternoon with room')
+        )
+    ).toBe(true)
+    expect(inbox()).toEqual([])
+  })
+
+  it('"add paperwork tomorrow morning" lands tomorrow before noon', async () => {
+    await boot()
+    await say('add paperwork tomorrow morning')
+    const [p] = tasks()
+    expect([p.title, p.dayKey]).toEqual(['paperwork', '2026-06-10'])
+    expect(p.endMin).toBeLessThanOrEqual(12 * 60)
+    expect(p.endMin - p.startMin).toBeLessThan(3 * 60)
+    expect(inbox()).toEqual([])
+  })
+})
+
 describe('task 93 group 5: "help me plan my day" is "plan my day"', () => {
   it('leaves the same week and the same reply, and nothing in the inbox', async () => {
     const asked = await after('help me plan my day')
