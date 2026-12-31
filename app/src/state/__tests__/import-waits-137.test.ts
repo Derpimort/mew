@@ -280,6 +280,14 @@ const chip = () => {
   const msg = chat().findLast((m) => m.choices?.some((c) => c.id.startsWith('put-back-')))
   return msg ? { msg, choice: msg.choices!.find((c) => c.id.startsWith('put-back-'))! } : null
 }
+/** the restore's line: the last one with "put it back" */
+const restoreLine = () => chip()?.msg
+/** the put-back's line */
+const putBackSaid = () => chat().findLast((m) => m.id.startsWith('putback-said-'))
+/* an import's line once it stopped waiting for a save: the words, as said */
+const SAVING = /still being saved/
+const late = (chip: string) =>
+  ` A change you made just before this was still being saved after 3 seconds, so the copy kept for "${chip}" lacks it, and so does your data here.`
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -343,6 +351,7 @@ describe('task 137: an import waits for the writes on their way, so a row saved 
       "the owner's row is in the way back's copy"
     ).toContain(row.id)
     expect(h.imported[0], 'and not in what came in').not.toContain(row.id)
+    expect(restoreLine()?.body, 'a save that came in time is left unsaid').not.toMatch(SAVING)
   })
 
   it('a put-back of a restore made with the switch off, while a completed block is saved through the outbox: the row is in the copy set aside, and not in what is put back', async () => {
@@ -389,5 +398,132 @@ describe('task 137: an import waits for the writes on their way, so a row saved 
       "the owner's row is in the copy set aside"
     ).toContain(row.id)
     expect(h.imported[1], 'and not in what is put back').not.toContain(row.id)
+    expect(putBackSaid()?.body, 'a save that came in time is left unsaid').not.toMatch(SAVING)
+  })
+})
+
+/* acceptance 3 (the bound): the save waits at the ledger until the row lets
+   it go, past the 3 s an import waits for it; a chunk that never comes
+   holds the save the same way. In each door the import goes on after 3 s,
+   and its line names the copy that lacks the change. The save let go after
+   it is dropped, as its copy is gone (task 111), so the import's data
+   lacks the change too */
+describe('task 137: an import waits 3 s at most, and its line names the copy that lacks the change', () => {
+  /** a records-off restore, then memory kept in the brain from here */
+  const restoreOffThenOn = async () => {
+    await boot(false)
+    await useMew.getState().importData(BACKUP)
+    await run(5_000)
+    expect(chip(), 'SPEC: the restore offers its way back').not.toBeNull()
+    useMew.getState().updateSettings({ brainRecords: true })
+    await loaded()
+    await run(60_000)
+  }
+  /** a tick whose save waits at the ledger until `open` */
+  const heldTick = async (blockId: string) => {
+    const read = gate()
+    h.holdRead = read.at
+    const row = tick(blockId)
+    await reachHold()
+    expect(h.waiting, 'SPEC: the save waits at its read').toBe(1)
+    return { row, open: read.open }
+  }
+  /** a tap that asks first, and the ask's own chip, tapped */
+  const tapAndConfirm = async (msgId: string, choiceId: string, prefix: string) => {
+    const first = settled(useMew.getState().pickChoice(msgId, choiceId))
+    await run(1_000)
+    const ask = chat().at(-1)
+    const yes = ask?.choices?.find((x) => x.id.startsWith(prefix))
+    expect(yes, 'SPEC: the change since is asked about first').toBeDefined()
+    return { first, confirmed: settled(useMew.getState().pickChoice(ask!.id, yes!.id)) }
+  }
+  const landAll = async () => {
+    await run(5_000)
+    await loaded()
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    await run(5_000)
+  }
+  /** the late save, let go: dropped, so the change is on neither side */
+  const letGoAndCheck = async (open: () => void, id: string) => {
+    open()
+    await run(5_000)
+    expect(onDisk(), 'the late save lands nowhere on the device').not.toContain(id)
+    expect(
+      useMew.getState().memory.map((e) => e.id),
+      'and the screen lacks it'
+    ).not.toContain(id)
+  }
+
+  it('a file: the restore goes on after 3 s, and its line says the copy kept for "put it back" lacks the change', async () => {
+    await boot(true)
+    const { row, open } = await heldTick('b1')
+    const restoring = settled(useMew.getState().importData(BACKUP))
+    await run(2_900)
+    expect(restoring.done, 'the restore waits for the save').toBe(false)
+    await landAll()
+    expect(restoring, 'it goes on after 3 s').toEqual({ done: true, value: 'restored' })
+    expect(h.waiting, 'SPEC: the save waits still').toBe(1)
+    expect(h.imported, 'SPEC: one import').toHaveLength(1)
+    expect(restoreLine()?.body, 'its line names the copy that lacks the change').toContain(
+      late('put it back')
+    )
+    expect(copyRows(useMew.getState().restoreSnapshot), 'SPEC: that copy lacks it').not.toContain(
+      row.id
+    )
+    expect(h.imported[0], 'SPEC: and so does what came in').not.toContain(row.id)
+    await letGoAndCheck(open, row.id)
+  })
+
+  it('a put-back: it goes on after 3 s, and its line says the copy kept for "bring it back" lacks the change', async () => {
+    await restoreOffThenOn()
+    const { row, open } = await heldTick('b-old')
+    const c = chip()!
+    const { first, confirmed } = await tapAndConfirm(c.msg.id, c.choice.id, 'set-aside-')
+    await run(2_900)
+    expect(confirmed.done, 'the put-back waits for the save').toBe(false)
+    await landAll()
+    expect([first.done, confirmed.done], 'it goes on after 3 s').toEqual([true, true])
+    expect(h.waiting, 'SPEC: the save waits still').toBe(1)
+    expect(h.imported, 'SPEC: two imports, the restore and the put-back').toHaveLength(2)
+    expect(putBackSaid()?.body, 'its line names the copy that lacks the change').toContain(
+      late('bring it back')
+    )
+    expect(copyRows(useMew.getState().putBackSnapshot), 'SPEC: that copy lacks it').not.toContain(
+      row.id
+    )
+    expect(h.imported[1], 'SPEC: and so does what is put back').not.toContain(row.id)
+    await letGoAndCheck(open, row.id)
+  })
+
+  it('"bring it back": the restore goes on after 3 s, and its line says the copy kept for "put it back" lacks the change', async () => {
+    await restoreOffThenOn()
+    /* a put-back that sets aside a tick, with "bring it back" */
+    tick('b-old')
+    await run(5_000)
+    const c = chip()!
+    const put = await tapAndConfirm(c.msg.id, c.choice.id, 'set-aside-')
+    await landAll()
+    expect([put.first.done, put.confirmed.done], 'SPEC: the put-back is done').toEqual([true, true])
+    const said = putBackSaid()
+    const bring = said?.choices?.find((x) => x.id.startsWith('bring-back-'))
+    expect(bring, 'SPEC: it offers "bring it back"').toBeDefined()
+
+    const { row, open } = await heldTick('b1')
+    const { first, confirmed } = await tapAndConfirm(said!.id, bring!.id, 'bring-back-')
+    await run(2_900)
+    expect(confirmed.done, 'the bring-back waits for the save').toBe(false)
+    await landAll()
+    expect([first.done, confirmed.done], 'it goes on after 3 s').toEqual([true, true])
+    expect(h.waiting, 'SPEC: the save waits still').toBe(1)
+    expect(h.imported, 'SPEC: three imports').toHaveLength(3)
+    const line = chat().findLast((m) => m.body.startsWith('Brought back'))
+    expect(line?.body, 'its line names the copy that lacks the change').toContain(
+      late('put it back')
+    )
+    expect(copyRows(useMew.getState().restoreSnapshot), 'SPEC: that copy lacks it').not.toContain(
+      row.id
+    )
+    expect(h.imported[2], 'SPEC: and so does what is brought back').not.toContain(row.id)
+    await letGoAndCheck(open, row.id)
   })
 })
