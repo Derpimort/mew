@@ -251,6 +251,82 @@ describe('task 107: the reasons MEW keeps from now on', () => {
     expect(said(), 'CLAIM: a drag is the owner’s').toBe('You moved Gaming to today 19:00–19:45.')
   })
 
+  /* review Y2: "put it back" on the owner's own move brings the block back
+     with the reason it had there, as undo does. A protected focus hour is
+     held time, so a drag onto it offers the way back. */
+  const FOCUS = block({
+    id: 'focus',
+    title: 'Focus hour',
+    startMin: h(14),
+    endMin: h(15),
+    protected: true,
+  })
+  const dragOntoFocus = async (title: string) => {
+    const b = byTitle(title)!
+    expect(st().dragMove(b.id, TODAY, h(14)), '(premise) the drag lands').toBe('moved')
+    await flush()
+    const offer = st().chat.findLast((m) => m.choices?.some((c) => c.label === 'put it back'))
+    expect(offer, '(premise) the drag offers its way back').toBeDefined()
+    return offer!
+  }
+  const tapPutBack = async (offer: ChatMessage) => {
+    await st().pickChoice(offer.id, offer.choices!.find((c) => c.label === 'put it back')!.id)
+    await flush()
+  }
+
+  it('review Y2: a block MEW placed for an ask, dragged and put back: the answer is the ask again', async () => {
+    await boot([FOCUS])
+    await say('block 1h for report today at 11:00')
+    expect(at(byTitle('report')), '(premise) the ask placed it').toEqual({
+      dayKey: TODAY,
+      startMin: h(11),
+      endMin: h(12),
+    })
+    await tapPutBack(await dragOntoFocus('report'))
+    expect(at(byTitle('report')), '(premise) put back where it stood').toEqual({
+      dayKey: TODAY,
+      startMin: h(11),
+      endMin: h(12),
+    })
+    await say('why is report there?')
+    expect(said(), 'CLAIM: the reason it had there, not a move of the owner’s').toBe(
+      'Report sits today 11:00–12:00 because you asked for it ("block 1h for report today at 11:00").'
+    )
+  })
+
+  it('review Y2: a block from before reasons were kept, dragged and put back: the answer says so again', async () => {
+    await boot([
+      FOCUS,
+      block({ id: 'gaming', title: 'Gaming', tag: 'private', startMin: h(17), endMin: h(17, 45) }),
+    ])
+    await tapPutBack(await dragOntoFocus('Gaming'))
+    expect(at(byTitle('Gaming')), '(premise) put back where it stood').toEqual({
+      dayKey: TODAY,
+      startMin: h(17),
+      endMin: h(17, 45),
+    })
+    await say('why is gaming there?')
+    expect(said(), 'CLAIM: no reason kept, as before the drag').toBe(
+      'Gaming sits today 17:00–17:45; it was placed before I kept reasons.'
+    )
+  })
+
+  it('review Y2 (guard): "undo that" after the drag brings the ask’s reason back too', async () => {
+    await boot([FOCUS])
+    await say('block 1h for report today at 11:00')
+    await dragOntoFocus('report')
+    await say('undo that')
+    expect(at(byTitle('report')), '(premise) undone to where it stood').toEqual({
+      dayKey: TODAY,
+      startMin: h(11),
+      endMin: h(12),
+    })
+    await say('why is report there?')
+    expect(said()).toBe(
+      'Report sits today 11:00–12:00 because you asked for it ("block 1h for report today at 11:00").'
+    )
+  })
+
   it('an empty rulebook: "what are my rules" says how to keep the first', async () => {
     await boot([])
     await say('what are my rules')
