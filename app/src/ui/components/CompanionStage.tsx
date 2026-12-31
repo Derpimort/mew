@@ -55,7 +55,7 @@ export function CompanionStage() {
     const shape: CSSProperties =
       variant === 'aura'
         ? { position: 'absolute', inset: -34, pointerEvents: 'none' }
-        : { width: 188, height: 188 }
+        : { width: '100%', height: '100%' }
     return (
       <div
         className="stage-orb"
