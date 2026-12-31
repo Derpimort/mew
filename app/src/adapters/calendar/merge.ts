@@ -110,18 +110,28 @@ function groupMeetings(events: RemoteEvent[], calendars: ConnectedCalendar[]): M
 function hosts(b: Block, e: RemoteEvent): boolean {
   if (spanKey(b) !== spanKey(e)) return false
   const uids = linksOf(b.external).flatMap((l) => {
-    if (!isFile(l)) return l.iCalUID ? [l.iCalUID] : []
-    const id = l.eventId.endsWith(MORNING_PIECE)
-      ? l.eventId.slice(0, -MORNING_PIECE.length)
-      : l.eventId
-    return id && !id.startsWith('|') ? [id] : []
+    const id = linkUid(l)
+    return id ? [id] : []
   })
-  if (e.iCalUID && uids.length)
-    return uids.some((id) => id === e.iCalUID || id.startsWith(`${e.iCalUID}|`))
+  const uid = e.iCalUID
+  if (uid && uids.length) return uids.some((id) => sameUid(id, uid))
   return titleKey(b.title) === titleKey(e.title)
 }
 
 const isFile = (l: Pick<CalendarLink, 'calId'>): boolean => l.calId.startsWith('ics:')
+
+/** The meeting's UID as a link holds it: a live link names it directly; a
+    file's id carries it, with an occurrence or a morning-piece suffix. */
+const linkUid = (l: CalendarLink): string => {
+  if (!isFile(l)) return l.iCalUID ?? ''
+  const id = l.eventId.endsWith(MORNING_PIECE)
+    ? l.eventId.slice(0, -MORNING_PIECE.length)
+    : l.eventId
+  return id && !id.startsWith('|') ? id : ''
+}
+
+const sameUid = (a: string, b: string): boolean =>
+  a === b || a.startsWith(`${b}|`) || b.startsWith(`${a}|`)
 
 /** A block's link to one event. A live calendar's holds the event's iCalUID
     (task 263); a file's event id is its UID already. */
@@ -290,11 +300,13 @@ export function mergePull(
     /* task 99: the copy it follows here moved, so the block goes with it, and
        its copies outside this merge stay at their time, a block of their own */
     const others = away(b).length > 0
-    const ownUid = isFile(own) ? own.eventId : own.iCalUID
-    const different = away(b).some((l) => l.iCalUID && l.iCalUID !== ownUid)
+    const different = away(b).some((l) => {
+      const uid = linkUid(l)
+      return !!uid && !!e.iCalUID && !sameUid(uid, e.iCalUID)
+    })
     const split = others && ((here(own) && spanKey(e) !== spanKey(b)) || different)
     if (split) {
-      /* the move counts once, as this block's update below */
+      /* a move or a UID split counts once, as this block's update below */
       const left = {
         ...awayOnly(b)!,
         id: uid(),
@@ -302,7 +314,6 @@ export function mergePull(
       }
       out.push(left)
       stayed.push({ block: left, movedTo: e.dayKey })
-      if (different) updated++
     }
     const keeps = others && !split
     const external = keeps ? withCopies(own, m, e, here) : linkFor(e, m)
@@ -314,13 +325,6 @@ export function mergePull(
     const relinked =
       !sameList(linkSigns(b.external), linkSigns(external)) ||
       !sameList(b.calendarRefs, calendarRefs)
-    if (b.why?.by === 'owner') {
-      /* a saved join whose UIDs disagree comes apart, but the followed block
-         keeps the owner's title, time and done mark; the other is open */
-      out.push({ ...b, external, calendarRefs })
-      followed.push({ id: b.id, e, counted: false })
-      continue
-    }
     /* a block that follows a copy outside this merge keeps its own words and
        time; only the copies it names can change */
     if (!here(own)) {
