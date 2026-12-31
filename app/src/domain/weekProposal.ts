@@ -239,7 +239,7 @@ export function weekPlan(
     const cap = unit === 'count' && budget?.spec.unit === 'count' ? budget.spec.cap : undefined
     const wanted =
       unit === 'count'
-        ? (item.sessions ?? budget?.spec.floor ?? budget?.spec.cap ?? 1)
+        ? (item.sessions ?? budget?.spec.floor ?? budget?.spec.target ?? budget?.spec.cap ?? 1)
         : unit === 'min'
           ? (item.minutes ?? budget?.spec.floor ?? budget?.spec.target ?? 0)
           : 1

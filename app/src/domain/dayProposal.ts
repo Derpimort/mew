@@ -398,9 +398,10 @@ function resolve(
     const owed = sh.dailyMin - given
     if (owed <= 0) continue
     const lo = Math.max(ctx.hours.startMin, floor)
-    const ws = free()
+    const room = free()
       .map((w) => ({ s: Math.max(w.startMin, lo), e: Math.min(w.endMin, ctx.hours.endMin) }))
-      .filter((w) => w.e - w.s >= owed)
+      .filter((w) => w.e > w.s)
+    const ws = room.filter((w) => w.e - w.s >= owed)
     const order = orderFor(sh.match, prefs)
     const y = order ? followedOn(working, dayKey, order) : null
     const after =
@@ -409,12 +410,37 @@ function resolve(
       y && order?.before != null
         ? ws.filter((w) => Math.min(w.e, y.startMin) - w.s >= owed).at(-1)
         : null
-    const s =
+    let s =
       after != null
         ? Math.max(after.s, y!.endMin)
         : before != null
           ? Math.min(before.e, y!.startMin) - owed
-          : ws[0]?.s
+          : null
+    if (s == null && y && order) {
+      /* the order has no stretch that holds the share: the room nearest to
+         it, and the line says so, as the float's and the meals' bends do */
+      const isAfter = order.after != null
+      const word = order.after ?? order.before
+      s = nearest(free(), owed, lo, ctx.hours.endMin - owed, isAfter ? y.endMin : y.startMin - owed)
+      const side = isAfter ? 'after' : 'before'
+      const longest = Math.max(
+        0,
+        ...room.map((w) =>
+          isAfter ? w.e - Math.max(w.s, y.endMin) : Math.min(w.e, y.startMin) - w.s
+        )
+      )
+      if (s != null)
+        notes.push({
+          kind: 'window',
+          text: `${sh.match} holds ${fmtTime(s)}–${fmtTime(s + owed)}, as near ${side} ${word} as the day allows; ${
+            longest > 0
+              ? `the longest stretch ${side} ${word} is ${spanText(longest)}`
+              : isAfter
+                ? `${word} runs to the end of your hours`
+                : `${word} starts as your hours begin`
+          }`,
+        })
+    } else if (s == null) s = ws[0]?.s ?? null
     if (s == null) {
       waits.push(`${sh.match} needs ${spanText(owed)} inside your hours, and the day is full`)
       continue
