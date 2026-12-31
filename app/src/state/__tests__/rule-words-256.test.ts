@@ -127,7 +127,7 @@ describe('task 256 (8a): "plan my week" reads a budget kept with words only', ()
       .chat.filter((m) => m.scenarios?.some((sc) => sc.week))
       .map((m) =>
         m.scenarios!.map((sc) =>
-          sc.places.filter((x) => /^fitness$/i.test(x.title)).map((x) => [x.dayKey, x.startMin])
+          sc.places.filter((x) => /^fitness$/i.test(x.title)).map((x) => [x.dayOffset, x.startMin])
         )
       )
   }
