@@ -992,6 +992,11 @@
 .set-row .ru {
   margin-top: 8px;
 }
+/* a live region under a row stands empty until it speaks, and takes no room
+   while it is empty (task 106: the count in place under a meal row) */
+.set-row .ru:has(> [role='status']:empty) {
+  margin-top: 0;
+}
 .set-row .rc {
   margin-left: auto;
   flex: none;

@@ -136,7 +136,7 @@ import {
 import { budgetsReply, fitReply, planningContextText } from '../domain/planningContext'
 import { REMOVE_NAMED, choicePicked } from '../domain/choices'
 import type { DayCtx, DayProposal } from '../domain/dayProposal'
-import { keptOrderText, piecesLine, plainWorkStop } from '../domain/plannerTerms'
+import { keptOrderText, piecesLine, workStopMin } from '../domain/plannerTerms'
 import {
   type PlacementNote,
   editedSpan,
@@ -197,6 +197,7 @@ import {
   refreshBrainPrefs,
   replyReader,
   RESTED,
+  RULE_FIT,
   scenariosMsg,
   SERIES_CLASH,
   SERIES_ONE,
@@ -208,6 +209,7 @@ import {
   type EditPatch,
   type MewState,
   type RecurScope,
+  type RuleFitPlace,
   type SidePiece,
   type UndoSnapshot,
   type WeekMark,
@@ -604,6 +606,28 @@ export function createExecutors(ctx: ExecCtx) {
       return `${CHOICES_POSTED}: ${word} is set, and its other shapes are on screen. END your turn here; the owner's tap reshapes the day.`
     }
     if (!pr) {
+      /* task 106: said only when it does; a block outside a rule is named,
+         with the tap that fits it */
+      const fit = dayPlanner.ruleFitOffer(
+        s.blocks,
+        rulebookNow(),
+        { todayKey, nowMin: minOfDay(new Date(s.nowMs)), dayKey: key },
+        `${RULE_FIT}${key}|`
+      )
+      if (fit) {
+        const rest = `The rest of ${word} holds what your rules and meals ask of it.`
+        if (tasks) {
+          /* read once the tasks are in, so the tap's picture is the day's;
+             the offer names the block outside the rule, then the rest of
+             the day (review n2) */
+          const line = withTasks('').trim()
+          offerRuleFit({ dayKey: key }, todayKey, rest)
+          return line
+        }
+        if (!fit.choices.length) return `${fit.body} ${rest}`
+        post([choicesMsg(`${fit.body} ${rest}`, fit.choices)])
+        return `${CHOICES_POSTED}: the blocks outside a rule on ${word} are on screen, with a tap to fit them. END your turn here; the owner's tap moves them.`
+      }
       const holds = `${Cap(word)} already holds what your rules and meals ask of it`
       return tasks ? withTasks(`${holds}.`) : `${holds}, so the day stays as it is.`
     }
@@ -1420,7 +1444,7 @@ export function createExecutors(ctx: ExecCtx) {
           ? []
           : dayPlanner
             ? dayPlanner.bendsFor(bent, tag, planHours, prefs, landNotes)
-            : bendNotes(bent, planHours, tag === 'work' ? plainWorkStop(prefs) : null, landNotes)
+            : bendNotes(bent, planHours, tag === 'work' ? workStopMin(prefs) : null, landNotes)
       if (bends.length) landNotes = [...landNotes, ...bends]
       /* task 90: inside a meal window the owner taught, the line says so and
          where the meal still fits (the planner chunk says it) */
@@ -3434,7 +3458,55 @@ export function createExecutors(ctx: ExecCtx) {
     return before && after && dayPlanner ? dayPlanner.standingChange(before, after) : ''
   }
 
-  function execRemember(said: PrefPayload, more: readonly PrefPayload[] = []): string {
+  /** Task 106: the blocks a rule names that sit outside it, said under the
+      receipt that changed it (or for the day asked), with the tap that fits
+      them; while the planner chunk is out, it waits for the next load. */
+  function offerRuleFit(
+    scope: { dayKey?: string; match?: string },
+    todayKey: string,
+    after = '',
+    place?: RuleFitPlace
+  ): void {
+    const id = `${RULE_FIT}${scope.dayKey ?? ''}|${scope.match ?? ''}`
+    if (!dayPlanner) {
+      /* the chat's offer and the count in place wait apart: a rule taught in
+         chat and a row tapped in Settings before the chunk is in both answer */
+      const waits = place ? `${id}|${place}` : id
+      afterPlanner.set(waits, () =>
+        offerRuleFit(scope, dayKey(new Date(get().nowMs)), after, place)
+      )
+      void loadDayPlanner()
+      return
+    }
+    const s = get()
+    const o = dayPlanner.ruleFitOffer(
+      s.blocks,
+      rulebookNow(),
+      { todayKey, nowMin: minOfDay(new Date(s.nowMs)), ...scope },
+      id
+    )
+    /* review M2: a rule changed in Settings or the console counts in place,
+       under the row it changed from; chat says nothing */
+    if (place) {
+      if (o) set({ ruleFitHere: { match: scope.match ?? '', place, ...o } })
+      return
+    }
+    if (!o) return
+    const body = after ? `${o.body} ${after}` : o.body
+    const msg = o.choices.length ? choicesMsg(body, o.choices) : mewMsg(body)
+    if (ctx.turnInFlight) ctx.pendingAltMsgs.push(msg)
+    else queueMicrotask(() => post([msg]))
+  }
+
+  /** Task 106: the blocks a flex or anchor rule names that sit outside it
+      are offered the fit under the receipt; with a `place` (a save from
+      Settings' meal row or the memory console, which posts nothing in chat),
+      the count shows in place, under that row (review M2). */
+  function execRemember(
+    said: PrefPayload,
+    more: readonly PrefPayload[] = [],
+    place?: RuleFitPlace
+  ): string {
     /* SEC 5b: a match that repeats outside text keeps where its words came from */
     const marked = (p: PrefPayload): PrefPayload => {
       const marks = marksFor(p.match)
@@ -3469,6 +3541,14 @@ export function createExecutors(ctx: ExecCtx) {
         void mirrorOff([prefRef(p)], (k) => [k.prefPage(p)]).then(() => refreshBrainPrefs())
       }
     }
+    /* task 106: the flex or anchor rule the line kept offers the fit of the
+       blocks outside it. One offer per line is each rule's offer: the only
+       line that keeps several records (task 86, rememberAll, the keyless
+       floor's alone) is a weekly count with its session length, neither flex
+       nor anchor, and the model's remember keeps one rule a call. A line that
+       kept two would want one count over both, made when such a line exists */
+    const fitted = [pref, ...also].find((p) => p.spec?.t === 'flex' || p.spec?.t === 'anchor')
+    if (fitted) offerRuleFit({ match: fitted.match }, dayKey(new Date(get().nowMs)), '', place)
     return `Remembered — ${rememberedText(pref, also)}.${standingSaid(before)}`
   }
 

@@ -104,6 +104,13 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - On the desktop, Settings can connect an eligible ChatGPT plan: you sign in with OpenAI in your
   browser, the renewal stays in protected storage on this device, and MEW's tools run through the
   plan.
+- Change a rule about a kind of block and MEW counts the ones already placed from now to the end
+  of the week that sit outside it: "5 lunches this week sit outside that", with one tap to fit them
+  to it (drawn first, each kept on its own day, one undo step) or to leave them. "Plan thursday"
+  names a block outside a rule in the same way, and says the day already holds what your rules ask
+  only when it does. Settings' Lunch and Dinner rows show a meal rule you taught, its start and
+  length, as yours, and a tap there changes that same rule. A rule changed there or in the memory
+  console shows the same count right under it, with the same two taps.
 - An order you teach holds both ways, and from the inbox too. "Stretch before run" places stretch
   to end as the run starts, and the line says so ("before run, as you prefer"); a time you name
   past the run holds, with the slot before it one tap away. On a day whose run has started, stretch
@@ -278,6 +285,14 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- A work stop you say in plain words ("I stop work at 16:45") holds wherever MEW moves work for
+  you, as the same stop taught through a model does: a move to another day, a block moved aside to
+  make room, and the plans MEW offers end your work by it, and a drop past it asks before it stays
+  there. "Plan my week" reads it as the end of your working day and offers your two habits beside
+  it. Said in both ways, the newer one holds. A time you gave a length and a weekly count ("gym is
+  always at 9am", "gym 3 times a week, 60 min") keeps its place when new work lands on it, on the
+  days it stands, as it does in the day's plan, and so does one in your priorities when the new work
+  ranks above it.
 - An order that puts something after another says true words at the end of your day too. When the
   thing it follows closes your hours, MEW places it earlier and says so ("before run, since run
   closes your hours"); when the run ends past your hours, or leaves less time than the item needs,
@@ -711,6 +726,14 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   meantime, such as your connected calendars, keeps your newer list.
 - MEW keeps the theme you chose for its next start, so a new window or a reload paints it from the
   very first frame, the opening curtain included: white opens in white, and carbon in carbon.
+- "bring it back" after a put-back asks first when anything changed since the put-back, the way the
+  put-back asks: it names what it would set aside and keeps a copy of that (on the desktop in
+  Documents/MEW/mew-backup-before-restore.json; in the browser until that tab is reloaded or
+  closed), and one tap on "put it back" returns it. Once the desktop app reloads or restarts, it
+  asks first each time, in general words. Chat lines that came with a backup count as part of it,
+  whatever clock stamped them, so a put-back asks only about lines said after the restore.
+  Switching your brain on starts one connection at a time, and after one fails the next waits a few
+  seconds. The undo's step card reads "taking that back", and the restore line names keys once.
 
 ### Under the hood
 
