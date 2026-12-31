@@ -10604,7 +10604,15 @@ export const useMew = create<MewState>((set, get) => {
             return get().pickChoice(spent.msgId, spent.choice.id, { spent: true })
           if (outcome === 'todo') return get().speak(spent.choice.reply)
           if (outcome === 'ack') return post([said, mewMsg('Good. Mewing away.')])
-          return post([said, mewMsg(spentLine(spent.choice))])
+          return post([
+            said,
+            mewMsg(
+              spentLine(
+                spent.choice,
+                msg.choices?.some((c) => c.picked)
+              )
+            ),
+          ])
         }
       }
       /* PLANNER slice 8: "forget that" as the very next message after MEW kept

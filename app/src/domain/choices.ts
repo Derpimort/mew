@@ -161,6 +161,11 @@ const SPENT_ACK = new Set([
 
 export type SpentAnswer = 'act' | 'ack' | 'answered' | 'todo'
 
+function spentFamily(choice: ChatChoice): ChatChoice['family'] | null {
+  // Chips stored before family ids keep the original roll label as their rescue fallback.
+  return choice.family ?? (choice.label === 'roll to tomorrow' ? 'rescue' : null)
+}
+
 /** What a spent chip's own words mean now: a safe act, an acknowledgment, an
    answered offer, a to-do, or an ordinary message. Family and current pick
    state decide, never a literal weekday or rescue time. */
@@ -182,17 +187,21 @@ export function spentAnswer(
   if (choice.label === 'make it a to-do') return 'todo'
   const said = norm(text)
   if (SPENT_ACK.has(said) || /^keep \d{1,2}:\d{2}$/.test(said)) return 'ack'
-  if (choice.family || choice.label === 'roll to tomorrow') return 'answered'
+  if (spentFamily(choice)) return 'answered'
   return null
 }
 
-/** The next step after an answered offer, in the owner's words. */
-export function spentLine(choice: ChatChoice): string {
-  if (choice.family === 'series')
-    return `"${choice.label}" was for a series offer already answered. Name the title and day to place it on its own.`
-  if (choice.family === 'rescue')
-    return `"${choice.label}" was for a rescue offer already answered. Name the block and day to move it.`
-  return `"${choice.label}" was for an offer that has been answered. Settings holds the current choice.`
+/** The next step after a closed or answered offer, in the owner's words. */
+export function spentLine(choice: ChatChoice, picked = false): string {
+  const state = picked ? 'already answered' : 'now closed'
+  const family = spentFamily(choice)
+  if (family === 'series')
+    return `"${choice.label}" was for a series offer ${state}. For those words, type "${choice.reply}".`
+  if (family === 'rescue')
+    return `"${choice.label}" was for a rescue offer ${state}. For those words, type "${choice.reply}".`
+  if (choice.label === 'make it a to-do')
+    return `"${choice.label}" was for an offer already answered. The Inbox holds that answer.`
+  return `"${choice.label}" was for an offer already answered. The week shows that answer. "undo that" takes back the newest change.`
 }
 
 /** A known chip's exact label after its offer is spent. The newest matching

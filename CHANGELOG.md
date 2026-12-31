@@ -321,7 +321,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 - Typing a chip's own words after its offer is answered does the act that still applies: keep memory
   in your brain, make a kept note a to-do, use the shown day, or keep what you had. Acknowledgments
-  get one line, and answered offers say so without adding the words to your Inbox or standing rules.
+  get one line, and answered offers name the week or Inbox as where that answer sits. Series and
+  rescue offers quote the chip's own command to type next. Known chip labels on their own read as
+  conversation even with no chip in chat, never as Inbox items or standing rules.
 - Passing remarks such as "back at 3" and "I have a check-up at 10" keep their ordinary capture
   or plan reading; only an actual move ask changes a block's time.
 - A meal you taught MEW is placed by that rule everywhere MEW places a meal, whichever way you
