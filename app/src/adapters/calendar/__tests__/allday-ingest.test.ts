@@ -222,6 +222,8 @@ describe('ICS: VALUE=DATE and midnight spans arrive as all-day entries', () => {
         endMin: 0,
         allDay: true,
         endDayKey: '2026-09-23',
+        /* task 99: each event carries its UID, as Google's carry iCalUID */
+        iCalUID: 'ooo',
       },
       {
         eventId: 'bday',
@@ -231,6 +233,7 @@ describe('ICS: VALUE=DATE and midnight spans arrive as all-day entries', () => {
         startMin: 0,
         endMin: 0,
         allDay: true,
+        iCalUID: 'bday',
       },
     ])
   })

@@ -4,12 +4,13 @@
    no clock line, no Done (a holiday isn't a mew), nothing that starts, moves
    or holds it — only Remove, when the label is MEW's own. */
 
-import { useState, type CSSProperties } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { useMew } from '../../state/store'
 import type { Block } from '../../domain/types'
 import { fmtDow, fmtTime } from '../../domain/time'
 import { duration, isAllDay } from '../../domain/week'
 import { carriedBy } from '../../domain/calendarLinks'
+import type { DockAct } from './weekKeys'
 
 export function BlockCard({
   block,
@@ -19,6 +20,7 @@ export function BlockCard({
   variant,
   pinned,
   offDay,
+  onActed,
 }: {
   block: Block
   isNow: boolean
@@ -36,6 +38,9 @@ export function BlockCard({
       never before it happens, exactly as today and Week never offer Done for an
       upcoming block. */
   offDay?: 'past' | 'future'
+  /** Each action, once the store has acted (task 92): the Week reads it out in
+      its status line. `before` is the block as the card showed it. */
+  onActed?: (before: Block, act: DockAct) => void
 }) {
   const toggleComplete = useMew((s) => s.toggleComplete)
   const reopenBlock = useMew((s) => s.reopenBlock)
@@ -52,8 +57,9 @@ export function BlockCard({
   const done = block.status === 'done'
   const allDay = isAllDay(block)
   const life = block.tag !== 'work'
-  const act = (fn: () => void) => () => {
+  const act = (fn: () => void, kind: DockAct) => () => {
     fn()
+    onActed?.(block, kind)
     onClose()
   }
 
@@ -62,9 +68,28 @@ export function BlockCard({
      the chat proposal's "remove it" chip runs (store.removeBlock). External
      (calendar) events aren't ours to delete, so they never show it. */
   const [confirming, setConfirming] = useState(false)
+  /* the confirm takes the place of "Remove", so it takes its focus too, and
+     cancel hands focus back (task 91): never to the page's body */
+  const confirmRef = useRef<HTMLButtonElement>(null)
+  const removeRef = useRef<HTMLButtonElement>(null)
+  const asked = useRef(false)
+  useEffect(() => {
+    if (confirming) {
+      asked.current = true
+      confirmRef.current?.focus()
+    } else if (asked.current) {
+      asked.current = false
+      removeRef.current?.focus()
+    }
+  }, [confirming])
   const removeControl = block.external ? null : confirming ? (
     <>
-      <button type="button" className="ca pri" onClick={act(() => removeBlock(block.id))}>
+      <button
+        ref={confirmRef}
+        type="button"
+        className="ca pri"
+        onClick={act(() => removeBlock(block.id), 'remove')}
+      >
         {done ? 'Remove the mew?' : 'Remove?'}
       </button>
       <button type="button" className="ca sec" onClick={() => setConfirming(false)}>
@@ -73,6 +98,7 @@ export function BlockCard({
     </>
   ) : (
     <button
+      ref={removeRef}
       type="button"
       className="ca sec"
       title={
@@ -137,7 +163,11 @@ export function BlockCard({
       {!done && !allDay && (
         <div className="cacts">
           {offDay === 'past' ? (
-            <button type="button" className="ca pri" onClick={act(() => toggleComplete(block.id))}>
+            <button
+              type="button"
+              className="ca pri"
+              onClick={act(() => toggleComplete(block.id), 'done')}
+            >
               Done — a mew
             </button>
           ) : offDay === 'future' ? null : isNow || block.startedAt != null ? (
@@ -145,7 +175,7 @@ export function BlockCard({
               <button
                 type="button"
                 className="ca pri"
-                onClick={act(() => toggleComplete(block.id))}
+                onClick={act(() => toggleComplete(block.id), 'done')}
               >
                 Done — a mew
               </button>
@@ -154,7 +184,7 @@ export function BlockCard({
                   type="button"
                   className="ca sec"
                   title="stop here; the remaining minutes roll to the next free slot"
-                  onClick={act(() => interruptBlock(block.id))}
+                  onClick={act(() => interruptBlock(block.id), 'interrupt')}
                 >
                   Interrupt — finish later
                 </button>
@@ -162,7 +192,11 @@ export function BlockCard({
             </>
           ) : (
             !block.external && (
-              <button type="button" className="ca pri" onClick={act(() => startNow(block.id))}>
+              <button
+                type="button"
+                className="ca pri"
+                onClick={act(() => startNow(block.id), 'start')}
+              >
                 Start now
               </button>
             )
@@ -174,7 +208,7 @@ export function BlockCard({
                   type="button"
                   className="ca sec"
                   title="re-place this block in the next free slot"
-                  onClick={act(() => moveToNextFree(block.id))}
+                  onClick={act(() => moveToNextFree(block.id), 'move')}
                 >
                   Move
                 </button>
@@ -187,7 +221,7 @@ export function BlockCard({
                     ? 'held = protected. Release lets MEW move it when right-sizing, and frees the slot.'
                     : 'Hold protects this block: MEW never moves it, and calendars show you as busy.'
                 }
-                onClick={act(() => toggleProtected(block.id))}
+                onClick={act(() => toggleProtected(block.id), block.protected ? 'release' : 'hold')}
               >
                 {block.protected ? 'Release hold' : 'Hold (protect)'}
               </button>
@@ -206,7 +240,7 @@ export function BlockCard({
             type="button"
             className="ca sec"
             title="takes its mew back and opens the block again; undo that marks it done again"
-            onClick={act(() => reopenBlock(block.id))}
+            onClick={act(() => reopenBlock(block.id), 'reopen')}
           >
             Open again
           </button>

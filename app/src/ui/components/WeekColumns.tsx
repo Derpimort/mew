@@ -32,8 +32,16 @@ import { sidePlacement, type Rect } from './hoverPreview'
 import { layoutLanes } from './lanes'
 import { useGridDrag } from './useGridDrag'
 import { rovingFocusId } from './orbitGeometry'
-import { applyWeekKey, blockAriaLabel, weekFocusOrder, weekKeyIntent } from './weekKeys'
+import {
+  applyWeekKey,
+  blockAriaLabel,
+  dockAnnouncement,
+  weekFocusOrder,
+  weekKeyIntent,
+  type DockAct,
+} from './weekKeys'
 import { BlockCard } from './BlockCard'
+import { neighbourOf, useLayer } from '../layers'
 import { WEEK_W } from './weekWidth'
 import { WeekGhosts } from '../focus/WeekGhosts'
 import {
@@ -85,6 +93,9 @@ function previewSlot() {
   }
 }
 type PreviewSlot = ReturnType<typeof previewSlot>
+
+/** keys that only modify the next one: they claim nothing on a block */
+const CHORD_MODIFIERS = new Set(['Shift', 'Alt', 'Control', 'Meta', 'AltGraph'])
 
 export function WeekColumns() {
   const allBlocks = useMew((s) => s.blocks)
@@ -206,13 +217,30 @@ export function WeekColumns() {
       slot.set(next)
     }
   }
+  /* task 92 (F): what a pointer's dwell shows, a key's focus shows too. A
+     frame later, so a focus that scrolled its tile into view places the card
+     where the tile ended (the scroll clears a card placed before it); only
+     for focus the keyboard gave, as a click pins its card instead. Anything
+     that clears the card (a pin, a drag) drops a frame still to come */
+  const focusFrame = useRef(0)
   const clearPreview = () => {
     if (dwellTimer.current) clearTimeout(dwellTimer.current)
+    cancelAnimationFrame(focusFrame.current)
     slot.set(null)
+  }
+  const previewOnFocus = (b: Block, el: HTMLElement) => {
+    cancelAnimationFrame(focusFrame.current)
+    focusFrame.current = requestAnimationFrame(() => {
+      if (document.activeElement === el && el.matches(':focus-visible')) hoverPreview(b, el)
+    })
+  }
+  const clearPreviewOf = (id: string) => {
+    if (slot.get()?.block.id === id) clearPreview()
   }
   useEffect(
     () => () => {
       if (dwellTimer.current) clearTimeout(dwellTimer.current)
+      cancelAnimationFrame(focusFrame.current)
     },
     []
   )
@@ -255,8 +283,18 @@ export function WeekColumns() {
   const dragMove = useMew((s) => s.dragMove)
   const [kbFocus, setKbFocus] = useState<string | null>(null)
   /* what the polite live region reads after an attempt — a moved block says
-     where it landed; an immovable one says why it stays (never a silent no-op) */
-  const [announce, setAnnounce] = useState('')
+     where it landed; an immovable one says why it stays (never a silent no-op).
+     Task 92: a dock action says what it did too, and a line about a block
+     that is gone from the week (removed from the chat, say) is not kept */
+  const [announce, setAnnounce] = useState<{ id: string | null; line: string }>({
+    id: null,
+    line: '',
+  })
+  const announceGone = announce.id != null && !allBlocks.some((b) => b.id === announce.id)
+  const dockActed = (before: Block, act: DockAct) => {
+    const after = useMew.getState().blocks.find((b) => b.id === before.id)
+    setAnnounce({ id: after ? before.id : null, line: dockAnnouncement(before, after, act) })
+  }
   /* what the keyboard walks is exactly what's drawn: the lane's visible chips,
      then the timed tiles (a chip behind "+N more" is not a stop) */
   const navBlocks = useMemo(() => [...lane.visible.map((c) => c.block), ...blocks], [lane, blocks])
@@ -277,7 +315,17 @@ export function WeekColumns() {
       if (el?.isConnected) el.focus()
     })
   }
+  /* task 92 (F): a day hop that stopped at the shown week's edge arms that
+     block; the same hop again, a new press, takes it into the next (or
+     previous) week and the view pages there. Any other key, or a blur, drops
+     the arm */
+  const edgeArm = useRef<string | null>(null)
   const onBlockKeyDown = (b: Block) => (e: React.KeyboardEvent) => {
+    /* a chord's own modifier comes down first, as a key of its own (and
+       repeats while held): it keeps the arm for the arrow it brings */
+    if (CHORD_MODIFIERS.has(e.key)) return
+    const armed = edgeArm.current
+    edgeArm.current = null
     const intent = weekKeyIntent(e.key, { shift: e.shiftKey, alt: e.altKey })
     if (!intent) return // unclaimed (Tab, characters, Alt+←/→…) — keep bubbling
     e.preventDefault()
@@ -285,9 +333,38 @@ export function WeekColumns() {
     applyWeekKey(navBlocks, keys, b, intent, {
       dragMove, // the store's drag door — keyboard commits get no second path
       moveFocus: focusBlock,
-      announce: setAnnounce,
+      announce: (line) => setAnnounce({ id: b.id, line }),
+      crossWeek: {
+        /* a held key's repeats stop at the edge: crossing takes a new press */
+        armed: (id, edge) => !e.repeat && armed === `${id} ${edge}`,
+        arm: (id, edge) => {
+          edgeArm.current = `${id} ${edge}`
+        },
+        page: (dir) => setWeekOffset(weekOffset + dir),
+      },
     })
   }
+
+  /* the dock is a layer that pins over the week (task 91): Escape closes it,
+     from inside it or from the grid; focus goes back to the block it showed, or,
+     when an action took that block away (Remove), to its nearest neighbour in
+     the grid's own walking order, never to the page's body */
+  const dockRef = useRef<HTMLDivElement>(null)
+  const closeDock = () => {
+    setPinnedId(null)
+    setCard(null)
+  }
+  useLayer(!!card, {
+    root: () => dockRef.current,
+    close: closeDock,
+    scope: () => [wrapRef.current],
+    returnTo: () => {
+      if (!card) return null
+      const there = (id: string) => !!blockRefs.current.get(id)?.isConnected
+      const to = neighbourOf(focusOrder, card.id, focusOrder.filter(there))
+      return to ? (blockRefs.current.get(to) ?? null) : null
+    },
+  })
 
   /* the week's true hours: timed blocks only — an all-day label holds none */
   const plannedH = useMemo(() => {
@@ -540,7 +617,14 @@ export function WeekColumns() {
                     tabIndex={rovingId === b.id ? 0 : -1}
                     aria-label={blockAriaLabel(b)}
                     ref={refFor(b.id)}
-                    onFocus={() => setKbFocus(b.id)}
+                    onFocus={(e) => {
+                      setKbFocus(b.id)
+                      previewOnFocus(b, e.currentTarget)
+                    }}
+                    onBlur={() => {
+                      edgeArm.current = null
+                      clearPreviewOf(b.id)
+                    }}
                     onMouseDown={(e) => {
                       if (e.button !== 0) return // left button only
                       beginPress(b, e)
@@ -669,12 +753,14 @@ export function WeekColumns() {
       {/* the keyboard grammar, spoken once on grid entry (aria-describedby) */}
       <span id="wk-hint" className="sr-only">
         arrows move between blocks. shift with an arrow nudges a block 15 minutes, or a day left and
-        right. alt with up or down resizes it. enter opens its card.
+        right; at the week's edge, the same keys again take it to the next or last week. alt with up
+        or down resizes its end, and shift with alt and up or down moves its start. enter opens its
+        card.
       </span>
       {/* what a keyboard attempt did — where a block landed, or why it stays
           (a calendar block announces itself; nothing is ever a silent no-op) */}
       <span className="sr-only" role="status" aria-live="polite" data-wk-live>
-        {announce}
+        {announceGone ? '' : announce.line}
       </span>
 
       {/* hover preview — read-only, beside the block, never over it. pointer-events
@@ -683,7 +769,7 @@ export function WeekColumns() {
       <WeekHoverCard slot={slot} H={H} todayKey={todayKey} liveId={live.current?.id ?? null} />
 
       {/* the dock: pinned details live HERE on click, never floating over the grid */}
-      <div className="wk-dock">
+      <div className="wk-dock" ref={dockRef}>
         {card ? (
           <BlockCard
             variant="dock"
@@ -692,13 +778,11 @@ export function WeekColumns() {
             block={allBlocks.find((b) => b.id === card.id) ?? card}
             isNow={live.current?.id === card.id}
             pinned={pinnedId === card.id}
-            onClose={() => {
-              setPinnedId(null)
-              setCard(null)
-            }}
+            onClose={closeDock}
+            onActed={dockActed}
           />
         ) : (
-          <span className="wk-dock-hint">click a block — its details and actions land here</span>
+          <span className="wk-dock-hint">choose a block — its details and actions land here</span>
         )}
       </div>
 

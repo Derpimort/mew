@@ -26,11 +26,11 @@ export function dialHoverOff(stage: HTMLElement): void {
   watches.delete(stage)
 }
 
-/** The stage's ref (review Y1): the cleanup it returns, which React 19 runs when the stage
-    unmounts, ends the look and its watch. React sends no leave for a node it removes, so a stage
-    that went while the look was on (the view changed by a key, the pointer still) would leave the
-    document's watch behind until the next move. A module function, so React calls it once per
-    stage. */
+/** FocusOrbit's stage effect returns this cleanup, which React runs when the stage unmounts.
+    It ends the look and its watch. React sends no leave for a node it removes, so a stage that
+    went while the look was on (the view changed by a key, the pointer still) would leave the
+    document's watch behind until the next move. The stage is one node for the component's life,
+    so the effect runs once for that node. */
 export function dialStage(stage: HTMLElement | null): (() => void) | undefined {
   return stage ? () => dialHoverOff(stage) : undefined
 }
