@@ -136,6 +136,8 @@ function ownStorage() {
       ...mod,
       createDexieStorage: () => {
         const tab = br.tab
+        if (typeof mod.createDexieStorage !== 'function')
+          console.error('storage original module without its factory', Object.keys(mod), mod)
         const port = mod.createDexieStorage()
         const own = {
           ...port,
@@ -1964,32 +1966,35 @@ describe('two-tabs: a restore and its way back are the writer’s', () => {
     expect(chipOf(await shownIn(a, rows[0]), 'put-back-'), 'A shows it').toBeDefined()
   })
 
-  it('a put-back the seat cuts before its import is set aside whole: the restore stands, on the brain too', async () => {
-    const { a, aLedger } = await restoredInA()
-    const b = await openTab()
-    const disk = holdImport()
-    const tapping = tapPutBack(a)
-    await until(disk.reached, "A's put-back waits on the disk")
-    const aWrites = aLedger.writes
-    await b.getState().takeOverHere()
-    await until(() => a.getState().writerSeat === 'follower', 'A follows')
-    disk.answer()
-    await tapping
-    await landed()
-    await vi.advanceTimersByTimeAsync(RECONCILE_EVERY_MS)
-    await landed()
+  it.each(Array.from({ length: 60 }, (_, i) => i + 1))(
+    'a put-back the seat cuts before its import is set aside whole: the restore stands, on the brain too (repeat %d)',
+    async () => {
+      const { a, aLedger } = await restoredInA()
+      const b = await openTab()
+      const disk = holdImport()
+      const tapping = tapPutBack(a)
+      await until(disk.reached, "A's put-back waits on the disk")
+      const aWrites = aLedger.writes
+      await b.getState().takeOverHere()
+      await until(() => a.getState().writerSeat === 'follower', 'A follows')
+      disk.answer()
+      await tapping
+      await landed()
+      await vi.advanceTimersByTimeAsync(RECONCILE_EVERY_MS)
+      await landed()
 
-    expect(aLedger.writes - aWrites, 'A makes no ledger call after the cut').toBe(0)
-    expect(mewSaid(a.getState().chat, /^Put back/), 'A says nothing of a put-back').toEqual([])
-    expect(mewSaid(b.getState().chat, /^Put back/)).toEqual([])
-    const kept = await stored()
-    expect(mewSaid(kept.chat, /^Put back/)).toEqual([])
-    /* the restore stands, whole: the week, the ledger, the brain */
-    expect(kept.blocks.map((x) => x.id)).toEqual(['old-report'])
-    expect(await putBackUnderWay(), 'the new writer set the plan aside').toBeNull()
-    expect(brainRules()).toEqual(['gym starts 08:00', 'piano starts 18:00'])
-    expect(a.getState().seatLostWrite).toBe(true)
-  })
+      expect(aLedger.writes - aWrites, 'A makes no ledger call after the cut').toBe(0)
+      expect(mewSaid(a.getState().chat, /^Put back/), 'A says nothing of a put-back').toEqual([])
+      expect(mewSaid(b.getState().chat, /^Put back/)).toEqual([])
+      const kept = await stored()
+      expect(mewSaid(kept.chat, /^Put back/)).toEqual([])
+      /* the restore stands, whole: the week, the ledger, the brain */
+      expect(kept.blocks.map((x) => x.id)).toEqual(['old-report'])
+      expect(await putBackUnderWay(), 'the new writer set the plan aside').toBeNull()
+      expect(brainRules()).toEqual(['gym starts 08:00', 'piano starts 18:00'])
+      expect(a.getState().seatLostWrite).toBe(true)
+    }
+  )
 
   it('a put-back the seat cuts while it takes its copy keeps none: the file every window reads is left as it is', async () => {
     const { a } = await restoredInA()
