@@ -2589,8 +2589,8 @@ const DAY_ROOM = 'day-room-'
 const DOCK_MOVE = 'dock-move-'
 /** Up to two other free times for a block the dock just moved: later on its
     new day, then the first free time on each next day a chip can name (a
-    weekday word reaches six days out). `pool` is the week without the block,
-    so no time it is offered overlaps where it stood or stands. */
+    weekday word reaches six days out). `pool` is the week before the move,
+    so the old slot stays busy; the same-day search starts at the new end. */
 function otherFreeTimes(
   pool: Block[],
   moved: Block,
@@ -12115,7 +12115,7 @@ export const useMew = create<MewState>((set, get) => {
         if (m.id.startsWith(DOCK_MOVE) && m.choices?.length && !m.choices.some((c) => c.picked))
           dropChoices(m.id)
       const moved = get().blocks.find((b) => b.id === blockId)
-      const others = moved ? otherFreeTimes(without, moved, todayKey, planEnd) : []
+      const others = moved ? otherFreeTimes(s.blocks, moved, todayKey, planEnd) : []
       if (!moved || !others.length) {
         post([mewMsg(lead)])
         return
