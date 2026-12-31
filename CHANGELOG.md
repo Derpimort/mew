@@ -284,6 +284,13 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   that changed. Before, every change saved every block MEW has ever held, so with a year of history
   (about 5,000 blocks) each tick or drop saved all 5,000 and the page paused while it did. A restore,
   an import and the first start still save everything, as they replace it all.
+- With a year of history, MEW's 5-second clock stays light. The numbers your week reads (your
+  realistic best, the carry-over, the insights, and which of your rules the last two weeks run
+  against) are worked out once a day, and again when your history or your rules change, for the
+  clock, the Week, the dial and Settings alike. The look for a habit or a week shape to offer runs
+  again once something it reads has changed. The Inbox's offers are found once a minute, so each
+  keystroke in the Inbox reads the list already made, and the clock's Inbox offer looks for a slot
+  only while an item still waits for today's offer.
 - Settings rows, the calendar table and the thread list are set apart by spacing, and the chat
   column by tinted, rounded surfaces, in place of divider lines. Every chip is one tinted, rounded
   target 24 px tall: a nudge's main choice solid, its others, the choices under a question, a plan

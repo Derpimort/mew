@@ -24,7 +24,9 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { perfYear, YEAR_CALENDARS, YEAR_NOW, type PerfYear } from '../../domain/__tests__/perfYear'
-import { prefContradictions } from '../../domain/insights'
+import { computeInsights, prefContradictions } from '../../domain/insights'
+import { aggregates } from '../../domain/memory'
+import type { TickInputs } from '../../domain/nudges/engine'
 import { plannableOf } from '../../domain/plannable'
 import { addDaysKey, dayKey, fromDayKey, minOfDay } from '../../domain/time'
 import type { Block, Capture, MemoryEvent, PrefPayload } from '../../domain/types'
@@ -98,6 +100,18 @@ vi.mock('../../domain/scaffold', async (importOriginal) => {
     weekScaffold: (...args: Parameters<typeof real.weekScaffold>) => {
       calls.weekScaffold++
       return real.weekScaffold(...args)
+    },
+  }
+})
+/* what the tick hands the engine, as it hands it */
+const engineSide = vi.hoisted(() => ({ seen: [] as unknown[] }))
+vi.mock('../../domain/nudges/engine', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../domain/nudges/engine')>()
+  return {
+    ...real,
+    buildCtx: (...args: Parameters<typeof real.buildCtx>) => {
+      engineSide.seen.push(args[0])
+      return real.buildCtx(...args)
     },
   }
 })
@@ -540,6 +554,36 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
       expect(after).toEqual(st().inboxOffers())
     } finally {
       vi.doUnmock('../../domain/dayProposal')
+    }
+  }, 60_000)
+
+  it('what the tick hands the engine is what the engine would read itself, before and after the history changes', async () => {
+    await boot(YEARS.folded)
+    expect(await steady()).toBe(true)
+    const done: MemoryEvent = {
+      id: 'ev-handed',
+      ts: st().nowMs,
+      kind: 'completed',
+      dayKey: TODAY,
+      title: 'Reading',
+      tag: 'private',
+      plannedMin: 45,
+      startMin: 9 * 60,
+      endMin: 9 * 60 + 45,
+    }
+    for (const change of [() => {}, () => useMew.setState({ memory: [...st().memory, done] })]) {
+      change()
+      engineSide.seen.length = 0
+      await tickOnce()
+      const handed = engineSide.seen as TickInputs[]
+      expect(handed.length, 'the tick ran its engine').toBeGreaterThan(0)
+      for (const t of handed) {
+        const now = new Date(t.nowMs)
+        const events = t.events ?? []
+        expect(t.agg).toEqual(aggregates(events, now))
+        expect(t.insights).toEqual(computeInsights(events, aggregates(events, now), now))
+        expect(t.drifts).toEqual(prefContradictions(t.prefs ?? [], events, now))
+      }
     }
   }, 60_000)
 
