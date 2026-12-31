@@ -196,7 +196,7 @@ describe('task 237, m1: the room beside Y as MEW measures it', () => {
     expect('after' in pick, '(precondition) the order gives way that day').toBe(false)
     expect(pick.notes, 'the line gives the room as MEW measured it').toContainEqual({
       kind: 'order',
-      text: 'before yoga, since yoga, with its 15 min meeting buffer, ends at 22:05, 25 min before your hours end',
+      text: 'before yoga, since its 15 min meeting buffer ends at 22:05, 25 min before your hours end',
     })
   })
 
@@ -207,7 +207,7 @@ describe('task 237, m1: the room beside Y as MEW measures it', () => {
     expect('before' in pick, '(precondition) the order gives way that day').toBe(false)
     expect(pick.notes, 'the line gives the room as MEW measured it').toContainEqual({
       kind: 'order',
-      text: 'after yoga, since yoga, with its 15 min meeting buffer, is at 8:20, 20 min into your hours',
+      text: 'after yoga, since its 15 min meeting buffer starts at 8:20, 20 min into your hours',
     })
   })
 
@@ -224,6 +224,64 @@ describe('task 237, m1: the room beside Y as MEW measures it', () => {
       text: 'before run, since stretch is due by 21:15',
     })
   })
+
+  /* review round 2, n2: a time that belongs to the buffer is the buffer's,
+     so the buffer is the subject; each line the reader says with a buffer */
+  const BUFFERED: [string, string, number, number, string, string][] = [
+    [
+      'opens the owner’s hours',
+      SUN,
+      8 * 60 + 15,
+      60,
+      'before yoga',
+      'after yoga, since its 15 min meeting buffer opens your hours',
+    ],
+    [
+      'starts before the owner’s hours',
+      SUN,
+      8 * 60 + 10,
+      60,
+      'before yoga',
+      'after yoga, since its 15 min meeting buffer starts at 7:55, before your hours start',
+    ],
+    [
+      'starts too soon today',
+      TODAY,
+      10 * 60 + 20,
+      60,
+      'before yoga',
+      'after yoga, since its 15 min meeting buffer starts at 10:05 today',
+    ],
+    [
+      'closes the owner’s hours',
+      SUN,
+      21 * 60,
+      75,
+      'after yoga',
+      'before yoga, since its 15 min meeting buffer closes your hours',
+    ],
+    [
+      'ends after the owner’s hours',
+      SUN,
+      21 * 60 + 30,
+      50,
+      'after yoga',
+      'before yoga, since its 15 min meeting buffer ends at 22:35, after your hours end',
+    ],
+  ]
+  it.each(BUFFERED)(
+    'a calendar Y whose 15 min buffer %s: the line makes the buffer its subject',
+    (_what, day, startMin, min, value, text) => {
+      const yoga = [calendar(block(day, 'yoga', 'health', startMin, min))]
+      const pick = ranked(yoga, [order(value)], STRETCH, 15).find((c) => c.dayKey === day)!
+      expect(value.split(' ')[0] in pick, '(precondition) the order gives way that day').toBe(false)
+      expect(pick.notes, 'the buffer is the subject of its own time').toContainEqual({
+        kind: 'order',
+        text,
+      })
+      expect(text.match(NEGATION)).toBeNull()
+    }
+  )
 
   it('(guard) MEW’s own Y keeps no buffer: with the same 15 min, the room after it fits X and the order holds', () => {
     const yoga = [block(SUN, 'yoga', 'health', 21 * 60, 50)]
