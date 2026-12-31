@@ -378,6 +378,13 @@ describe('placing past the throughput line (#301)', () => {
           endMin: 13 * 60,
           protected: false,
         }),
+        block({
+          id: 'workshop',
+          title: 'Workshop',
+          startMin: 14 * 60,
+          endMin: 18 * 60,
+          external: { calId: 'stand-in-calendar', eventId: 'stand-in-event' },
+        }),
       ],
       [
         ...livedMemory(),
@@ -418,7 +425,9 @@ describe('placing past the throughput line (#301)', () => {
             spec: { t: 'priority', rank: 1 },
           },
         },
-      ]
+      ],
+      TUE(8),
+      { calendars: [linkedCalendar] }
     )
     await useMew.getState().speak('block 30m for Design sync tomorrow at 18')
     await settle()
