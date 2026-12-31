@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { OnboardingKeysStep, OnboardingCalendarStep, OnboardingPlanStep } from '../OnboardingSteps'
 import { OAUTH_PORTS } from '../../../adapters/desktop'
+import { useMew } from '../../../state/store'
 
 const ids = { titleId: 'ob-t', bodyId: 'ob-b' }
 const keys = () => renderToStaticMarkup(<OnboardingKeysStep {...ids} />)
@@ -48,7 +49,8 @@ describe('OnboardingKeysStep (#306) — reuses the #161 probe, floor stays', () 
   it('offers a positive-voice "later" that keeps the keyless floor', () => {
     const html = keys()
     expect(html).toMatch(/later — stay keyless/i)
-    expect(html).toMatch(/keyless floor stays/i)
+    /* task 87: its hint shows the keyless way by an example */
+    expect(html).toMatch(/block 90m for the deck/)
     assertPositiveFloor(html)
   })
 })
@@ -98,19 +100,54 @@ describe('OnboardingPlanStep (#306) — an editable braindump → a real turn', 
   })
 })
 
-/* Task 87: the key card says what is true. MEW plans keyless now; a model
-   is optional, and Settings offers the Claude plan, the ChatGPT plan (in the
-   desktop app) or a key. Nothing on it reads as if a key is needed. */
+/* Task 87: the key card says what is true, and says each thing once. MEW
+   plans keyless now; a model is optional. Each build names only what its
+   Settings offers: on the web, a key; in the desktop app, your Claude plan,
+   your ChatGPT plan, or a key (both plans run through the desktop app).
+   Nothing on it reads as if a key is needed. */
 describe('OnboardingKeysStep (task 87) — keyless now, a model optional', () => {
-  it('says MEW plans keyless now, and names what Settings offers', () => {
-    const html = keys()
-    expect(html).toMatch(/plans keyless, right now/i)
-    expect(html).toMatch(/a model is optional/i)
-    expect(html).toMatch(/Settings connects one whenever you like/)
-    expect(html).toMatch(/your Claude plan/)
-    expect(html).toMatch(/your ChatGPT plan in the desktop app/)
-    expect(html).toMatch(/a key of your own/)
-    assertPositiveFloor(html)
+  const web = () => renderToStaticMarkup(<OnboardingKeysStep {...ids} desktop={false} />)
+  const desktop = () => renderToStaticMarkup(<OnboardingKeysStep {...ids} desktop />)
+
+  it('says MEW plans keyless now, and that a model is optional, on both builds', () => {
+    for (const html of [web(), desktop()]) {
+      expect(html).toMatch(/plans keyless, right now/i)
+      expect(html).toMatch(/a model is optional/i)
+      expect(html).toMatch(/Settings connects one whenever you like/)
+      assertPositiveFloor(html)
+    }
+  })
+
+  it('on the web, Settings offers a key, and the card names no plan', () => {
+    const html = web()
+    expect(html).toMatch(/Settings connects one whenever you like with a key of your own\./)
+    expect(html).not.toMatch(/Claude plan|ChatGPT plan/)
+  })
+
+  it('in the desktop app, Settings offers your Claude plan, your ChatGPT plan, or a key', () => {
+    expect(desktop()).toMatch(
+      /Settings connects one whenever you like: your Claude plan, your ChatGPT plan, or a key of your own\./
+    )
+  })
+
+  it('names the key by its host with "an": an Anthropic key, an OpenAI key', () => {
+    expect(web()).toContain('Have an Anthropic key?')
+    const was = useMew.getState().settings
+    useMew.setState({ settings: { ...was, remoteProvider: 'openai' } })
+    try {
+      expect(web()).toContain('Have an OpenAI key?')
+    } finally {
+      useMew.setState({ settings: was })
+    }
+  })
+
+  it('says each thing once', () => {
+    for (const html of [web(), desktop()]) {
+      const times = (re: RegExp) => html.match(re)?.length ?? 0
+      expect(times(/optional|if you like/gi), 'that a model is optional').toBe(1)
+      expect(times(/plain phrases/gi), 'that plain phrases place the week').toBe(1)
+      expect(html, 'in the owner’s words, never the team’s').not.toMatch(/keyless floor/i)
+    }
   })
 
   it('never reads as if a key is needed to go on', () => {

@@ -5,7 +5,7 @@
    is the owner's and open, with no claim about a past the owner does not
    have. A reload keeps it so. Keyless, at the fixed clock (helpers.ts). */
 
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { boot } from './helpers'
 
 /* the words of the store's WEEK_OPEN_LINE (either apostrophe) */
@@ -13,6 +13,9 @@ const WEEK_OPEN = /This week is all yours, and it.s open\./
 /* what the seed's history would have MEW say: a realistic best, a block that
    keeps rolling, a band that holds, a count of times seen */
 const HISTORY = /realistic best|rolled forward|finished there|times? (now|running)|seen \d+ times/i
+/* the Week grid is on screen, its seven days drawn, so a count of no block
+   is the grid's and never a grid still to mount */
+const gridDrawn = (page: Page) => expect(page.locator('.wk-grid .nxb-col')).toHaveCount(7)
 
 test('a fresh profile: "later — an empty week" gives an empty week, and the chat claims no history', async ({
   page,
@@ -43,9 +46,11 @@ test('a fresh profile: "later — an empty week" gives an empty week, and the ch
 
   /* the Week grid holds no block, this week or the next */
   await page.locator('.seg2 button', { hasText: 'Week' }).click()
+  await gridDrawn(page)
   await expect(page.locator('.nxb-blk')).toHaveCount(0)
   await page.getByRole('button', { name: 'next week' }).dispatchEvent('click')
   await page.waitForTimeout(400)
+  await gridDrawn(page)
   await expect(page.locator('.nxb-blk')).toHaveCount(0)
 
   /* the chat makes no claim about a history */
@@ -60,5 +65,6 @@ test('a fresh profile: "later — an empty week" gives an empty week, and the ch
   await expect(page.locator('.ob-scrim')).toHaveCount(0)
   await expect(log.getByText(WEEK_OPEN)).toBeVisible({ timeout: 10_000 })
   await page.locator('.seg2 button', { hasText: 'Week' }).click()
+  await gridDrawn(page)
   await expect(page.locator('.nxb-blk')).toHaveCount(0)
 })

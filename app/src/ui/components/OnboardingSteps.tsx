@@ -80,7 +80,13 @@ function StepFoot({
 
 /* ── Step 1 · Keys ───────────────────────────────────────────────────────── */
 
-export function OnboardingKeysStep({ titleId, bodyId }: OnboardingStepProps) {
+export function OnboardingKeysStep({
+  titleId,
+  bodyId,
+}: OnboardingStepProps & {
+  /** the desktop app (default: this build): what its Settings offers */
+  desktop?: boolean
+}) {
   const provider = useMew((s) => s.settings.remoteProvider)
   const anthropicModel = useMew((s) => s.settings.anthropicModel)
   const openaiModel = useMew((s) => s.settings.openaiModel)
