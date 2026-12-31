@@ -7881,7 +7881,7 @@ export const useMew = create<MewState>((set, get) => {
     if (!s.hydrated) return
     const todayKey = dayKey(new Date(s.nowMs))
     if (s.engine.lastFired['learn-offer']?.key === todayKey) return // one offer/day
-    const reads = [...rulebookReads(s), s.chat, todayKey]
+    const reads = [...rulebookReads(s), s.chat] // SCRATCH: the day cut from the learn key
     if (sameReads(looked.learn, reads)) return
     const rulebook = activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
     const covered = taskRuleCovered(confirmedRulesFrom(s.memory), rulebook)
