@@ -4,7 +4,7 @@
 import type { Block, Capture, ClearScope, PrefPayload, Tag } from './types'
 import { DEFAULT_PLANNABLE_HOURS, type PlannableHours } from './types'
 import { flexOverride, parseTimeValue } from './prefs'
-import { addDaysKey, fmtTime, fromDayKey, snapStart, uid } from './time'
+import { addDaysKey, fmtTime, fromDayKey, snapStart, uid, windowOf } from './time'
 
 /** Background holds the clock, not the user — a different axis from
     optional (which holds no time at all). Undefined ⇒ focus. */
@@ -38,6 +38,17 @@ export function allDayOn(blocks: Block[], dayKey: string): Block[] {
    it. Placement reads the plannable hours instead (#22) — the evening exists. */
 export const DAY_START = 8 * 60
 export const DAY_END = 18 * 60 + 30
+/** task 93: the span a place said with a part of the day lands inside ("add
+    paperwork this afternoon"): the morning until 12:00, the afternoon 13:00
+    to 17:00, as "block this afternoon" holds it. The evening starts where
+    the owner's day says (#117). The parser's parts of the day (parse.ts
+    PARTS) read the afternoon and the morning's end from here; its morning
+    starts at 9:00, where a block said for "the morning" is laid, and this
+    one at 0:00, since a placement inside the morning may start earlier. */
+export const PART_SPAN = {
+  morning: { from: 0, until: 12 * 60 },
+  afternoon: { from: 13 * 60, until: 17 * 60 },
+}
 export const LOAD_SCALE_MIN = 10 * 60 // week-rail bars are % of a 10h day
 
 export function blocksForDay(blocks: Block[], dayKey: string): Block[] {
@@ -840,11 +851,14 @@ export function nextFreeStartMin(nowMin: number): number {
     today, tomorrow, the rest of this week (to Sunday), or today on. Open or
     done is decided on top of this. */
 export function inClearDays(
-  b: Pick<Block, 'dayKey'>,
+  b: Pick<Block, 'dayKey' | 'startMin'>,
   scope: ClearScope | undefined,
   todayKey: string
 ): boolean {
   switch (scope) {
+    case 'morning':
+    case 'afternoon':
+      return b.dayKey === todayKey && windowOf(b.startMin) === scope
     case 'today':
       return b.dayKey === todayKey
     case 'tomorrow':

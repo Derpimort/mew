@@ -20,6 +20,7 @@ export const PAGE_OF: Record<MemoryKind, PageKind> = {
   drift: 'events',
   interruption: 'events',
   nudge_outcome: 'events',
+  nudge_mute: 'events',
   rest_kept: 'events',
   rest_skipped: 'events',
 }

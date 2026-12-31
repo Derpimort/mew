@@ -4,7 +4,7 @@
    model so replies are grounded in what actually happened, never guessed. */
 
 import type { Insights } from '../../domain/insights'
-import type { PrefPayload, Tag } from '../../domain/types'
+import type { PrefPayload, Tag, TimeWindow } from '../../domain/types'
 import { quoted } from '../../domain/quoted'
 
 export interface WeekContext {
@@ -23,6 +23,8 @@ export interface WeekContext {
   referent?: string
   realisticBestH: number | null
   mewsToday: number
+  /** Whether "undo that" can act now; help and corrections offer it only then */
+  undoOpen?: boolean
   /** Local pattern lines — the user's own history, computed on-device
       (domain/insights.ts). No brain I/O behind these, ever. */
   insightLines: string[]
@@ -114,8 +116,9 @@ export interface PlaceSpec {
       back. Only on the user's own words. */
   allowOverlap?: boolean
   /** #117: the owner's "tonight" / "this evening" / "after dinner" with no clock
-      time — placed from the classic day's end, inside the plannable hours */
-  window?: 'evening'
+      time — placed from the classic day's end, inside the plannable hours;
+      "add X this afternoon" (task 93): inside the afternoon */
+  window?: TimeWindow
   /** #117: "after dinner" — the evening, and after that day's dinner too */
   afterDinner?: boolean
   /** "next friday" said on a Friday (task 73): the day a week on, with
@@ -146,6 +149,8 @@ export interface FreeSpec {
   dayOffset: number
   startMin: number
   endMin: number
+  /** the part of the day the owner named, for the receipt (task 93) */
+  part?: TimeWindow
 }
 
 /** One tappable option for offerChoices (#254). `reply` is the complete user
@@ -245,7 +250,11 @@ export interface SplitArgs {
   query: string
   /** the gap to split around: a clock range, or another block (its title words
       plus `at`, e.g. the 1pm call) */
-  around: { startMin: number; endMin: number } | { query: string; at?: string }
+  around?: { startMin: number; endMin: number } | { query: string; at?: string }
+  /** a split into two, with no gap to name (task 94, B5) */
+  pieces?: 2
+  /** the length of each piece when the owner states it; otherwise half */
+  eachMin?: number
   /** the start time pinning which of several same-named blocks */
   at?: string
   /** how long the second piece runs — the rescue chip's "keep Nm after"; without
@@ -256,6 +265,20 @@ export interface SplitArgs {
   /** how a RECURRING block's split lands; omit on a series block and the
       executor asks with this/following/series chips */
   scope?: 'this' | 'following' | 'series'
+  /** the owner's whole ask, for the inbox when no block answers to the name */
+  orCapture?: string
+}
+
+/** Everything `swap` needs, by name: two blocks trade day and start in one
+    step, each keeping its own length. */
+export interface SwapArgs {
+  first: string
+  second: string
+  firstAt?: string
+  secondAt?: string
+  scope?: 'this'
+  /** the owner's whole ask, for the inbox when neither name finds a block */
+  orCapture?: string
 }
 
 /** Everything `remove` needs, by name (#165). The opts bag is flattened in, so
@@ -283,6 +306,12 @@ export interface ListBlocksArgs {
   day: number | 'week'
   /** only blocks with this tag */
   tag?: import('../../domain/types').Tag
+  /** the block in progress or the next open one, with the free time (task 94) */
+  next?: boolean
+  /** whether this minute of today is free, and the next block after it */
+  at?: number
+  /** the day's done and open counts (task 94, B8) */
+  progress?: boolean
   /** the model's read (SEC 5): a calendar's event reads quoted, with its calendar */
   forModel?: boolean
 }
@@ -674,6 +703,10 @@ export interface ToolExecutor {
       split puts it, the reply naming what it shares time with and a one-tap way
       back waiting on screen (PLANNER 1c). `at` pins which of several same-named blocks; `dayOffset` the day. */
   split(args: SplitArgs): string
+  /** Two named blocks trade times in one step, with one undo (task 94, B7). */
+  swap(args: SwapArgs): string
+  /** Silence the last nudge's kind in memory, so "undo that" unmutes it (task 94, B9). */
+  silence(): string
   /** Give the just-placed blocks of one focus class room (#322) — resize them
       LONGER, in place, by the factor the user's OWN completion history shows for
       that kind (deep work vs admin). This is what the "give them room?" chip

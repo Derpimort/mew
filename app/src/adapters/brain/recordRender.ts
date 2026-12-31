@@ -333,6 +333,8 @@ function eventLine(e: MemoryEvent): string {
       return `${at}interruption${title}`
     case 'nudge_outcome':
       return `nudge${e.nudgeType ? ` ${e.nudgeType}` : ''}: ${OUTCOME[e.outcome ?? 'ignored']}`
+    case 'nudge_mute':
+      return `nudge${e.nudgeType ? ` ${e.nudgeType}` : ''}: muted`
     case 'rest_kept':
       return 'rest day kept'
     case 'rest_skipped':

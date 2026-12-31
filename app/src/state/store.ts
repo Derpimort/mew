@@ -98,6 +98,7 @@ import {
   type Outside,
 } from '../domain/modelCopy'
 import { bareName } from '../domain/blockNames'
+import { UNDO_MENU_ASK } from '../domain/dayOneAsks'
 import { quoted } from '../domain/quoted'
 import { restInsertion, scoreSlots, type SlotQuery } from '../domain/scheduler'
 import { ownPassDay, plannableLabel, plannableOf } from '../domain/plannable'
@@ -227,7 +228,6 @@ import {
   classifyFailure,
   selectAdapters,
   type ChatTurn,
-  type MoveArgs,
   type PlaceSpec,
   type ToolExecutor,
   type ToolOffer,
@@ -1280,6 +1280,24 @@ export const SERIES_CLASH = 'series-clash-'
 /* task 161 (round 5): the chip under a series the owner typed that keeps its
    first day alone; the series id follows */
 export const SERIES_ONE = 'series-one-'
+/** task 106: the tap that fits the blocks a rule names to it; the day (or
+    nothing, for the rest of the week), '|', and the rule's name (or nothing,
+    for every rule) follow */
+export const RULE_FIT = 'rule-fit-'
+/** Task 106 (review M2): the count in place once a tap answered it: the
+    tap's line takes the count's place, and the taps go (the same options,
+    none, as option-previews' guard lists) */
+function fitAnswered(here: RuleFitHere, line: string): RuleFitHere {
+  return { ...here, body: line, choices: [] }
+}
+/** Task 106 (review M2): where a rule changed outside chat shows its count */
+export type RuleFitPlace = 'meal' | 'console'
+export interface RuleFitHere {
+  match: string
+  place: RuleFitPlace
+  body: string
+  choices: ChatChoice[]
+}
 /** task 144: a rest-of-line chip; its tap is the second half of the line
     the owner typed, so it places without the twin offer */
 export const LINE_REST = 'line-rest-'
@@ -2028,6 +2046,10 @@ export interface MewState {
       console in Settings shows it with its chip. It settles once the chunk
       is in. */
   consoleReload: string | null
+  /** Task 106 (review M2): a rule changed in Settings' meal row or the memory
+      console counts the placed blocks outside it in place, under that row,
+      with the chat's two taps; null when none sit outside it. */
+  ruleFitHere: RuleFitHere | null
   /** PERF 7 round 3: a Settings calendar tap waits for the calendar chunk.
       The card's chunk controls wait with it (pressed, aria-busy), so a
       second tap during the wait starts nothing; they free once it acts. */
@@ -2141,7 +2163,11 @@ export interface MewState {
   /** Save a standing rule (stated preference) — the same remember path a typed
       rule takes; newest per kind+match wins. A rule's text that carries a
       key is held, and the line that says so comes back (task 234). */
-  saveStandingPref(pref: PrefPayload): string | void | Promise<void>
+  saveStandingPref(pref: PrefPayload, place?: RuleFitPlace): string | void | Promise<void>
+  /** Task 106 (review M2): a tap on the count in place: "fit them to it"
+      fits them in one undo step, and the line in place says where; "leave
+      them" clears it. */
+  pickRuleFitHere(choiceId: string): void
   /** Forget a standing rule: delete its preference event(s) so it stops
       applying (and refresh the brain-backed cache). */
   forgetStandingPref(pref: PrefPayload): void
@@ -3386,7 +3412,8 @@ function weekContext(
   s: MewState,
   recallLines: string[] = [],
   recallDegraded = false,
-  rules: RuleRead = AS_SAID
+  rules: RuleRead = AS_SAID,
+  undoOpen = false
 ): WeekContext {
   const now = new Date(s.nowMs)
   const todayKey = dayKey(now)
@@ -3427,6 +3454,7 @@ function weekContext(
     ...(referent ? { referent } : {}),
     realisticBestH: agg.realisticBestH,
     mewsToday: live.mewsToday,
+    undoOpen,
     insightLines: insights.lines,
     /* the full set rides along so the rules floor's `show insights` renders
        the same presenter rows as the Settings card (#287) */
@@ -4904,18 +4932,23 @@ export const useMew = create<MewState>((set, get) => {
   /** While a way back from a restore is open, the typed words for it: its
       tap, also after other messages. "undo that" stays the last change's. */
   /* task 144: "bring it back" names a way back too: any live one on screen */
+  /* task 257: so does "put it back": the newest live chip that reads it (a
+     drag's, a move's, a merge's) is the one it takes, and a restore's lasting
+     way back only while it is the newest one shown. "undo the restore" names
+     the restore's alone */
   const TYPED_WAY_BACK =
-    /^(?:put it back|undo the restore|(bring|get) (?:it|that|them) back)[.!]?$/i
+    /^(?:(put it back)|undo the restore|(bring|get) (?:it|that|them) back)[.!]?$/i
   const restoreWayBack = (id: string) => id.startsWith(PUT_BACK) || id.startsWith(SET_ASIDE)
   function typedWayBack(
     text: string
   ): { msgId: string; choiceId: string } | { there: There } | 'none' | null {
     const m = text.replace(/\s+/g, ' ').match(TYPED_WAY_BACK)
     if (!m) return null
-    const bring = m[1]
+    const [, put, bring] = m
     const named = (c: ChatChoice) =>
       restoreWayBack(c.id) ||
-      (!!bring && (c.id.startsWith(BRING_BACK) || c.label === 'put it back'))
+      (!!(put || bring) && c.label === 'put it back') ||
+      (!!bring && c.id.startsWith(BRING_BACK))
     const chat = get().chat
     let there: There | null = null
     for (let i = chat.length - 1; i >= 0; i--) {
@@ -5904,6 +5937,11 @@ export const useMew = create<MewState>((set, get) => {
         resolveNudge(m.id, `${DONE_OFFER_SETTLED}${baseOf(b.title)} was done`)
   }
 
+  /* task 94, B9: a declined kind stays quiet until undo drops that event */
+  function nudgeMuted(type: NudgeId): boolean {
+    return get().memory.some((e) => e.kind === 'nudge_mute' && e.nudgeType === type)
+  }
+
   function markFired(n: NudgeInstance, nowMs: number) {
     set((s) => {
       const lastFired = recordFired(s.engine.lastFired, n, nowMs, dayKey(new Date(nowMs)))
@@ -6457,6 +6495,28 @@ export const useMew = create<MewState>((set, get) => {
     })
   }
 
+  /** Task 106: the fit tap: the blocks outside the rule, read as they are
+      now, fitted on their own days; one undo step, one line. */
+  function fitToRule(key: string): string {
+    if (!dayPlanner) return plannerReload('the week')
+    const [day, match] = key.split('|')
+    const s = get()
+    const at = new Date(s.nowMs)
+    const m = dayPlanner.ruleFitMove(s.blocks, rulebookNow(), {
+      todayKey: dayKey(at),
+      nowMin: minOfDay(at),
+      ...(day ? { dayKey: day } : {}),
+      ...(match ? { match } : {}),
+    })
+    if (!m.blocks) return m.line
+    const next = m.blocks
+    snapshotForUndo()
+    return runChange('move', { query: m.name }, () => {
+      setBlocks(next)
+      return m.line
+    })
+  }
+
   /** Task 138: the which-block ask's "both" takes exactly the blocks it
       named, by id, while each is where the ask saw it (the planner chunk
       reads which, and says so when they changed); one undo step */
@@ -6928,13 +6988,27 @@ export const useMew = create<MewState>((set, get) => {
         `${Cap(word)} changed since this shape was drawn. ${plannerReload(word)}`
       )
     const pr = proposalFor(key)
+    /* task 106: a block outside a rule is said, with the tap that fits it */
+    const fit = pr
+      ? null
+      : dayPlanner.ruleFitOffer(
+          get().blocks,
+          rulebookNow(),
+          { todayKey, nowMin: minOfDay(new Date(get().nowMs)), dayKey: key },
+          `${RULE_FIT}${key}|`
+        )
     post(
       pr
         ? [
             mewMsg(`${changed} Here is a fresh shape from the day as it stands.`),
             dayProposalMsg(pr, todayKey),
           ]
-        : [mewMsg(`${changed} It already holds what your rules and meals ask of it.`)]
+        : fit
+          ? [
+              mewMsg(changed),
+              fit.choices.length ? choicesMsg(fit.body, fit.choices) : mewMsg(fit.body),
+            ]
+          : [mewMsg(`${changed} It already holds what your rules and meals ask of it.`)]
     )
   }
 
@@ -7667,6 +7741,7 @@ export const useMew = create<MewState>((set, get) => {
     const fired = evaluateTick(ctx)
     for (const n of fired) {
       markFired(n, s.nowMs)
+      if (nudgeMuted(n.type)) continue
       const msg = nudgeMsg(n)
       if (inQuietHours(nowMin, s.settings.quietHours)) {
         set((st) => ({ queuedNudges: [...st.queuedNudges, msg] }))
@@ -7714,6 +7789,7 @@ export const useMew = create<MewState>((set, get) => {
          celebrate line too would say the same thing twice in a row */
       if (n.type === 'celebrate' && chatCompletion) continue
       markFired(n, s.nowMs)
+      if (nudgeMuted(n.type)) continue
       /* mid-turn (#115): park the nudge so it lands after the reply, not spliced
          into the stream. The flush in speak's finally drains the queue. */
       if (turnInFlight) {
@@ -7747,7 +7823,7 @@ export const useMew = create<MewState>((set, get) => {
     if (pendingNudgeQueue.length) {
       const drained = pendingNudgeQueue
       pendingNudgeQueue = []
-      post(coalesceNudges(drained).map(eventNudgeMsg))
+      post(coalesceNudges(drained.filter((n) => !nudgeMuted(n.type))).map(eventNudgeMsg))
     }
     /* the day-load guard's parked chips (#301) ride the same beat — after the
        reply, after the nudges, so the meter reads as reflection on the turn.
@@ -8430,7 +8506,7 @@ export const useMew = create<MewState>((set, get) => {
      signature refactor and nothing inside it moved. */
   /** the keyless "put paperwork at 22:00" names no block: its words, for the
       inbox (null when a block answers to the name, or the ask is a plain move) */
-  function captureInstead(args: MoveArgs): string | null {
+  function captureInstead(args: { query: string; orCapture?: string }): string | null {
     const s = get()
     return args.orCapture &&
       week.findTarget(s.blocks, args.query, dayKey(new Date(s.nowMs))).status === 'none'
@@ -9557,6 +9633,22 @@ export const useMew = create<MewState>((set, get) => {
         /* forwarded whole — never rebuilt (#165) */
         return runChange('split', { query: args.query }, () => ex().execSplit(args))
       },
+      swap: (args) => {
+        onAct()
+        snapshotForUndo()
+        working('swapping their times…')
+        closeStreamRow()
+        return runChange('swap', { query: `${args.first} and ${args.second}` }, () =>
+          ex().execSwap(args)
+        )
+      },
+      silence: () => {
+        onAct()
+        snapshotForUndo()
+        working('quieting that kind…')
+        closeStreamRow()
+        return runChange('silence', {}, () => ex().execSilence())
+      },
       giveRoom: (focusClass) => {
         onAct()
         snapshotForUndo()
@@ -9638,6 +9730,7 @@ export const useMew = create<MewState>((set, get) => {
     syncError: null,
     calendarReload: null,
     consoleReload: null,
+    ruleFitHere: null,
     calendarLanding: false,
     needsReconnect: false,
     keyOffer: null,
@@ -10241,7 +10334,8 @@ export const useMew = create<MewState>((set, get) => {
          ask or a thought for the inbox */
       syncTurnClock() // #96: one today for the parse, the executors and the model
       /* MEMORY S6b: "put it back" or "undo the restore" while a restore's way
-         back is open is its tap, whatever was said since */
+         back is open is its tap, whatever was said since; task 257: "put it
+         back" takes the newest way back on screen, the restore's or a newer one */
       const wayBack = typedWayBack(trimmed)
       if (wayBack && wayBack !== 'none')
         return 'there' in wayBack
@@ -10430,7 +10524,12 @@ export const useMew = create<MewState>((set, get) => {
            one older than that clears here. (PERF 25: after the wait above, so
            a line that met the reload line leaves the undo hold as it was, and
            "undo that" sent again reaches the same change) */
-        if (snapshotHolds) snapshotHolds = false
+        /* a help menu or correction offers undo itself, so it does not spend
+           the hold those chips need when one is tapped */
+        const undoMenu = UNDO_MENU_ASK.test(trimmed)
+        if (undoMenu) {
+          /* keep the last change's hold for this menu's own undo chip */
+        } else if (snapshotHolds) snapshotHolds = false
         else preMutationSnapshot = null
         /* "forget that" right after a kept rule (PLANNER slice 8), sent before
            the executors' chunk was in (H2): the rulebook is read again now that
@@ -10470,7 +10569,13 @@ export const useMew = create<MewState>((set, get) => {
            rulebook is the model's alone; the floor never shows these lines) */
         const outside = outsideNow()
         const { calendars } = get().settings
-        const ctx = weekContext(get(), recallLines, recallDegraded, ruleRead(calendars, outside))
+        const ctx = weekContext(
+          get(),
+          recallLines,
+          recallDegraded,
+          ruleRead(calendars, outside),
+          undoWouldAct()
+        )
         const thread = buildThread(get().chat)
         /* #96: the rules floor counts day words ("on thursday") from the SAME clock
            every executor resolves them against — never the wall clock beside it */
@@ -10850,6 +10955,7 @@ export const useMew = create<MewState>((set, get) => {
         (choice.id === REMOVE_NAMED ||
           choice.id === END_FILL ||
           choice.id.startsWith(SERIES_CLASH) ||
+          choice.id.startsWith(RULE_FIT) ||
           choice.preview?.ghosts.some((g) => g.restores)) &&
         !dayPlanner
       ) {
@@ -10962,6 +11068,10 @@ export const useMew = create<MewState>((set, get) => {
       }
       if (choice.id.startsWith(SERIES_ONE)) {
         post([mewMsg(keepOneOfSeries(choice.id.slice(SERIES_ONE.length)))])
+        return
+      }
+      if (choice.id.startsWith(RULE_FIT)) {
+        post([mewMsg(fitToRule(choice.id.slice(RULE_FIT.length)))])
         return
       }
       if (choice.id === REMOVE_NAMED) return removeNamed(choice)
@@ -12634,7 +12744,10 @@ export const useMew = create<MewState>((set, get) => {
          console stays as it is and its reload line says what brings it */
       if (pref && !exReady()) return tapOnceIn(() => get().bringBackRule({ pref, rule }), true)
       snapshotForUndo()
-      if (pref) ex().execRemember(pref)
+      if (pref) {
+        set({ ruleFitHere: null })
+        ex().execRemember(pref, [], 'console') // the console's own tap: its count shows there
+      }
       if (rule) {
         const drop = get()
           .memory.filter((e) => e.kind === 'dismissed_rule' && e.rule?.match === rule.match)
@@ -12649,7 +12762,7 @@ export const useMew = create<MewState>((set, get) => {
       }
       markUndoLeft()
     },
-    saveStandingPref(pref) {
+    saveStandingPref(pref, place = 'console') {
       /* task 234: a rule's text that carries a key is held before any write */
       const keyLine = doorHold(`${pref.match} ${pref.value} ${pref.stated}`, 'your rules')
       if (keyLine) return keyLine
@@ -12658,12 +12771,27 @@ export const useMew = create<MewState>((set, get) => {
          PERF 25 (task 204): that path is in the executors' chunk; a save
          before it is in waits for that one load and comes back through `save`
          (past the door, which has read this text once already), and when it
-         does not arrive, the console's reload line says what brings it */
+         does not arrive, the console's reload line says what brings it.
+         Task 106 (review M2): Settings and the console post nothing in chat;
+         a count of the blocks outside the rule shows under the row it changed
+         from, and `place` rides the one save closure to it */
       const save = (): void | Promise<void> => {
         if (!exReady()) return tapOnceIn(save, true)
-        ex().execRemember(pref)
+        set({ ruleFitHere: null })
+        ex().execRemember(pref, [], place)
       }
       return save()
+    },
+    pickRuleFitHere(choiceId) {
+      const here = get().ruleFitHere
+      if (!here) return
+      /* "leave them" clears it; "fit them to it" is the chat's own tap, one
+         undo step, and its line takes the count's place */
+      set({
+        ruleFitHere: choiceId.startsWith(RULE_FIT)
+          ? fitAnswered(here, fitToRule(choiceId.slice(RULE_FIT.length)))
+          : null,
+      })
     },
     forgetStandingPref(pref) {
       if (!prefHeld(pref)) return

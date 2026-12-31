@@ -37,6 +37,10 @@ interface Mem {
   rule?: { match: string; durationMin?: number }
 }
 
+const heldKey = (zero: string) => ['sk', 'ant', `e2eFixture${zero.repeat(32)}`].join('-')
+const HELD_KEY_A = heldKey('0')
+const HELD_KEY_B = heldKey('1')
+
 /** The focused element, as a reader of a red can find it. */
 interface Focus {
   body: boolean
@@ -328,7 +332,7 @@ test.describe('keys only: focus never falls behind a dialog or to nowhere (task 
     expect(await behindInert(page), 'the app is live again').toBe(false)
   })
 
-  test('every step of the tour by Enter: focus stays inside while it is open, nothing behind changes, and the long way out lands on the chat input', async ({
+  test('every step of the tour by Enter: focus stays inside, only the chosen empty week changes, and the long way out lands on the chat input', async ({
     page,
   }) => {
     await tourUp(page)
@@ -360,8 +364,10 @@ test.describe('keys only: focus never falls behind a dialog or to nowhere (task 
     await press(page, 'Enter', 400)
     await expect(page.locator('.ob-scrim')).toHaveCount(0)
     await settlesOn(page, (x) => x.chatInput, 'the long way out lands on the chat input')
-    expect(still(await behind(page)), 'the long way out changed nothing behind the tour').toEqual(
-      still(before)
+    const after = still(await behind(page))
+    expect(after.week, 'the chosen empty week is empty').toEqual([])
+    expect({ ...after, week: [] }, 'the long way out changed nothing else behind the tour').toEqual(
+      { ...still(before), week: [] }
     )
   })
 
@@ -710,6 +716,67 @@ test.describe('keys only: focus never falls behind a dialog or to nowhere (task 
     await press(page, 'Enter', 800)
     await expect(rule('inbox sweep'), '"undo that" brought the rule back').toContainText('45 min')
     await expect(rule('gym')).toContainText('60 min')
+  })
+
+  test('a held rule line leaves with its editor on Escape, and a clean save clears it too', async ({
+    page,
+  }) => {
+    await keysBoot(page)
+    const composer = page.getByLabel('compose message to MEW')
+    await composer.pressSequentially('remember that paperwork comes after partner time')
+    await composer.press('Enter')
+    await expect(page.locator('.session-scroll .log')).toContainText('Remembered')
+    await expect(page.locator('.mew-thinking')).toHaveCount(0)
+    await tabTo(page, (x) => x.nav === 'settings', { back: true, max: 100 })
+    await press(page, 'Enter', 800)
+    await settlesOn(page, (x) => /^settings$/i.test(x.heading ?? ''), 'Settings, on its heading')
+
+    const row = page.locator('[data-card="memory"] [data-match="paperwork"]')
+    const field = row.getByLabel('edit rule: paperwork', { exact: true })
+    const region = row.getByRole('status')
+    const openEditor = async () => {
+      const edit = await tabTo(page, (x) => x.match === 'paperwork' && x.text === 'edit', {
+        max: 250,
+      })
+      expect(edit, 'Tab reaches "edit" on the standing rule').not.toBeNull()
+      await press(page, 'Enter', 400)
+      await expect(field, 'the free-text rule editor is open').toBeVisible()
+    }
+    const hold = async (key: string) => {
+      await field.press('Control+a')
+      await field.pressSequentially(key)
+      await press(page, 'Enter', 400)
+      await expect(region, 'the held key speaks in the rule row').toContainText(
+        'Enter it again to save it as typed.'
+      )
+      await expect(field, 'a held save keeps its editor open').toBeVisible()
+    }
+
+    await openEditor()
+    await hold(HELD_KEY_A)
+    await press(page, 'Escape', 500)
+    await expect(field, 'Escape closes the editor').toHaveCount(0)
+    await expect(region, 'Escape also takes the held line away').toHaveText('')
+    await settlesOn(
+      page,
+      (x) => x.match === 'paperwork' && x.text === 'edit',
+      'Escape returns focus to the rule\'s "edit"'
+    )
+
+    await openEditor()
+    await hold(HELD_KEY_B)
+    await field.press('Control+a')
+    await field.pressSequentially('after lunch')
+    await press(page, 'Enter', 500)
+    await expect(field, 'the clean save closes the editor').toHaveCount(0)
+    await expect(region, 'the clean save leaves no held-key line').not.toContainText(
+      'Enter it again to save it as typed.'
+    )
+    await settlesOn(
+      page,
+      (x) => x.match === 'paperwork' && x.text === 'edit',
+      'the clean save returns focus to "edit" too'
+    )
   })
 
   test('the dial card: Escape closes it onto its arc, and only the card (the arc is as it was)', async ({

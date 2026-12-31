@@ -104,6 +104,13 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - On the desktop, Settings can connect an eligible ChatGPT plan: you sign in with OpenAI in your
   browser, the renewal stays in protected storage on this device, and MEW's tools run through the
   plan.
+- Change a rule about a kind of block and MEW counts the ones already placed from now to the end
+  of the week that sit outside it: "5 lunches this week sit outside that", with one tap to fit them
+  to it (drawn first, each kept on its own day, one undo step) or to leave them. "Plan thursday"
+  names a block outside a rule in the same way, and says the day already holds what your rules ask
+  only when it does. Settings' Lunch and Dinner rows show a meal rule you taught, its start and
+  length, as yours, and a tap there changes that same rule. A rule changed there or in the memory
+  console shows the same count right under it, with the same two taps.
 - An order you teach holds both ways, and from the inbox too. "Stretch before run" places stretch
   to end as the run starts, and the line says so ("before run, as you prefer"); a time you name
   past the run holds, with the slot before it one tap away. On a day whose run has started, stretch
@@ -289,6 +296,25 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- Typing "put it back" takes the newest way back on screen: a drag's, a move's or a merge's, as
+  tapping it does. "Undo the restore" still reaches a restore's way back. Typed words also reach a
+  chip that is still live under newer ones, so "send them too" or "end it where it was" typed does
+  what its chip does.
+- Day-one questions get real answers before you add a model key. "What's next?" and "am I free at
+  3pm?" name the block and the free time around it; "help" offers four working asks, one tap each,
+  plus "undo that" when a change can be taken back. "That's wrong" and "wrong day" keep your words
+  out of the inbox and offer undo only when it can act, with tomorrow and a day pick for the wrong
+  day. "Split deep work in half", "clear my afternoon" and "swap fitness and paperwork" act in one
+  undoable step, and the day readout names what is done and counts what's left. "Stop suggesting
+  that" quiets the last suggestion's kind; "undo that" on the next message opens it again.
+- A work stop you say in plain words ("I stop work at 16:45") holds wherever MEW moves work for
+  you, as the same stop taught through a model does: a move to another day, a block moved aside to
+  make room, and the plans MEW offers end your work by it, and a drop past it asks before it stays
+  there. "Plan my week" reads it as the end of your working day and offers your two habits beside
+  it. Said in both ways, the newer one holds. A time you gave a length and a weekly count ("gym is
+  always at 9am", "gym 3 times a week, 60 min") keeps its place when new work lands on it, on the
+  days it stands, as it does in the day's plan, and so does one in your priorities when the new work
+  ranks above it.
 - An order that puts something after another says true words at the end of your day too. When the
   thing it follows closes your hours, MEW places it earlier and says so ("before run, since run
   closes your hours"); when the run ends past your hours, or leaves less time than the item needs,
@@ -328,6 +354,20 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   day: …" does, every task at the length you gave or your usual one, and "undo that" takes all of
   it back in one step. A block MEW places inside the window you gave a meal says so, and where the
   meal still fits that day.
+- The first things you say to MEW do what they say, also before you add a model key. "done", "I
+  finished paperwork" and "paperwork is done" mark the block done (a bare "done" is the block you
+  were just talking about, once it has started), and "fitness at 6pm", "team sync tomorrow at 10"
+  and "I have a dentist appointment on friday at 10am" place the block at that time, as "block
+  fitness at 6pm" does.
+- More of your first sentences work before you add a model key. "make it 4pm", "push paperwork to
+  tomorrow", "reschedule the dentist to next monday" and "I'll do fitness tomorrow instead" move the
+  block; "add paperwork this afternoon" places it inside the afternoon at its usual length, and so
+  does a morning or an evening said with its day ("add reading tomorrow evening"); "skip fitness
+  today" takes it off the day; "what should I do today?" offers a plan for the day and "help me
+  plan my day" plans it; "what fits today?" checks the day; "I'm running late, push everything by
+  30 minutes" and "push everything back 30 min" move what is still to come today and leave what has
+  started where it is; "free up tomorrow morning" keeps it free and names what still sits in it;
+  and "plan this week" opens the week's plan.
 - The events MEW puts on your calendar stay there once their week has passed, as a record of
   your weeks. A block you remove takes its event with it, and a block you move further out than the
   three weeks MEW syncs gets its event on its new day once that day is within them. A block you
