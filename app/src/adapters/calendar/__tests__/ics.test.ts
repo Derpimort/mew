@@ -84,6 +84,8 @@ describe('ICS parsing — the shapes real Google exports use', () => {
         startMin: 0,
         endMin: 0,
         allDay: true,
+        /* task 99: the meeting's identity across calendars, as Google's carry it */
+        iCalUID: 'allday@x',
       },
     ])
     expect(out.skippedRules).toBe(1)

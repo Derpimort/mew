@@ -7491,10 +7491,11 @@ export const useMew = create<MewState>((set, get) => {
   /* the fitting-slot offers for the WAITING items — pure fitOffers over the live
      week + local memory (keyless, the energyFit gear honored). One home for the
      surface's inline offers and the proactive pass below. */
-  function computeInboxOffers(s: MewState): InboxOffer[] {
+  function computeInboxOffers(s: MewState, ruled = false): InboxOffer[] {
     const open = s.captures.filter((c) => c.status === 'open')
     if (!open.length) return []
     return fitOffers(open, s.blocks, livedMemory(s), new Date(s.nowMs), {
+      ruled,
       energyFit: s.settings.energyFit !== 'off',
       hours: plannableOf(s.settings), // #22
       /* task 83: the rulebook a typed ask reads, so "place it" keeps it,
@@ -7505,6 +7506,14 @@ export const useMew = create<MewState>((set, get) => {
       read: dayPlanner?.asPlannerPrefs,
       bufferMin: s.settings.meetingBufferMin ?? 0,
     })
+  }
+
+  /* task 254: the Inbox's offer for one capture when a rule the owner set
+     speaks for it (a time or a length said for it, or a planner rule such as
+     the work stop), so the when-and-where card and the rail's "place" offer
+     what the Inbox offers; null leaves each its own first free slot */
+  function ruledOffer(s: MewState, cap: Capture): InboxOffer | null {
+    return computeInboxOffers({ ...s, captures: [cap] }, true)[0] ?? null
   }
 
   /* burn the once-per-day offer marker onto the item — "not now" and the
@@ -7768,6 +7777,7 @@ export const useMew = create<MewState>((set, get) => {
   }) {
     const s = get()
     const now = new Date(s.nowMs)
+    const ruled = event.newCapture ? ruledOffer(s, event.newCapture) : null
     const ctx = buildCtx(
       {
         nowMs: s.nowMs,
@@ -7782,7 +7792,17 @@ export const useMew = create<MewState>((set, get) => {
         guardUntilMin: null,
       },
       s.engine,
-      event
+      ruled
+        ? {
+            ...event,
+            captureAt: {
+              dayKey: ruled.dayKey,
+              startMin: ruled.startMin,
+              durationMin: ruled.durationMin,
+              why: ruled.reason,
+            },
+          }
+        : event
     )
     for (const n of evaluateEvent(ctx)) {
       /* a chat completion celebrates in the model's own reply — posting the
@@ -11912,7 +11932,12 @@ export const useMew = create<MewState>((set, get) => {
           const capId = String(payload.captureId)
           const cap = s.captures.find((c) => c.id === capId)
           if (cap && cap.status === 'open') {
-            placeCaptureAt(cap, String(payload.dayKey), Number(payload.startMin))
+            placeCaptureAt(
+              cap,
+              String(payload.dayKey),
+              Number(payload.startMin),
+              payload.durationMin != null ? Number(payload.durationMin) : undefined
+            )
           }
           accept()
           break
@@ -12589,6 +12614,12 @@ export const useMew = create<MewState>((set, get) => {
       const s = get()
       const cap = s.captures.find((c) => c.id === captureId)
       if (!cap || cap.status !== 'open') return
+      /* task 254: a rule the owner set for it places it where the Inbox offers it */
+      const ruled = ruledOffer(s, cap)
+      if (ruled) {
+        placeCaptureAt(cap, ruled.dayKey, ruled.startMin, ruled.durationMin)
+        return
+      }
       const now = new Date(s.nowMs)
       const todayKey = dayKey(now)
       const clean = week.proposeCaptureSlot(s.blocks, todayKey, minOfDay(now))
