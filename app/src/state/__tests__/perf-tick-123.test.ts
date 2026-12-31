@@ -627,33 +627,59 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
       await boot(YEARS[shape])
       const quiet = await steady()
       /* a tick while the learn pass still looks (every tick of a day that
-         has nothing new to offer), then a tick once today's offer is made */
-      const looking: number[] = []
-      const offered: number[] = []
-      for (let i = 0; i < 11; i++) {
-        letLearnLook()
+         has nothing new to offer), then a tick once today's offer is made.
+         AS BEFORE, in turn with each: the same tick with the history and
+         the items in new arrays, made outside the timing (and the history
+         read through the rules made for them, as the store keeps it), so
+         every read is made again, as each tick made it before the day's
+         one fold and the passes' memos; and the whole Inbox list, which
+         each tick's inbox pass made before while an item was open */
+      const missed = () => {
+        useMew.setState({ memory: [...st().memory], captures: [...st().captures] })
+        store.livedMemory(st())
+      }
+      const ticks = { looking: [] as number[], offered: [] as number[] }
+      const before = { looking: [] as number[], offered: [] as number[] }
+      const timeTick = async (into: number[], again: boolean) => {
+        if (again) missed()
         vi.setSystemTime(Date.now() + 5_000)
         let t = performance.now()
         st().tick()
-        looking.push(performance.now() - t)
+        let ms = performance.now() - t
+        if (again) {
+          t = performance.now()
+          st().inboxOffers()
+          ms += performance.now() - t
+        }
+        into.push(ms)
         await flush()
+      }
+      const learnSpent = () =>
         useMew.setState((s) => ({
           engine: {
             ...s.engine,
             lastFired: { ...s.engine.lastFired, 'learn-offer': { ts: s.nowMs, key: TODAY } },
           },
         }))
-        vi.setSystemTime(Date.now() + 5_000)
-        t = performance.now()
-        st().tick()
-        offered.push(performance.now() - t)
-        await flush()
+      for (let i = 0; i < 11; i++) {
+        for (const again of [true, false]) {
+          letLearnLook()
+          await timeTick(again ? before.looking : ticks.looking, again)
+          learnSpent()
+          await timeTick(again ? before.offered : ticks.offered, again)
+        }
       }
-      /* a keystroke: the Inbox renders with nothing it reads changed */
+      /* a keystroke: the Inbox renders with nothing it reads changed; AS
+         BEFORE, in turn, the same read with the items in a new array */
       st().inboxOffers()
       const keys: number[] = []
+      const keysBefore: number[] = []
       for (let i = 0; i < 11; i++) {
-        const t = performance.now()
+        useMew.setState({ captures: [...st().captures] })
+        let t = performance.now()
+        st().inboxOffers()
+        keysBefore.push(performance.now() - t)
+        t = performance.now()
         st().inboxOffers()
         keys.push(performance.now() - t)
       }
@@ -673,7 +699,7 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
         reads.drifts.push(performance.now() - t)
       }
       lines.push(
-        `PERF10 store, ${shape} year (${s.blocks.length} blocks, ${s.memory.length} events, ${s.chat.length} chat, ${s.captures.length} items; quiet ${quiet}): tick while the learn pass looks ${median(looking)} ms, tick after today's offer ${median(offered)} ms, Inbox keystroke ${median(keys)} ms; of each tick, the standing rules ${median(reads.rules)} ms and their drift check ${median(reads.drifts)} ms (${prefs.length} rules) (median of 11, this CI runner)`
+        `PERF10 store, ${shape} year (${s.blocks.length} blocks, ${s.memory.length} events, ${s.chat.length} chat, ${s.captures.length} items; quiet ${quiet}): tick while the learn pass looks ${median(ticks.looking)} ms (as before ${median(before.looking)} ms), tick after today's offer ${median(ticks.offered)} ms (as before ${median(before.offered)} ms), Inbox keystroke ${median(keys)} ms (as before ${median(keysBefore)} ms); of each tick, the standing rules ${median(reads.rules)} ms and their drift check ${median(reads.drifts)} ms (${prefs.length} rules) (median of 11, in turn, this CI runner)`
       )
     }
     console.log(lines.join('\n'))
