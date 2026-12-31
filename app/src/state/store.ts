@@ -5879,6 +5879,29 @@ export const useMew = create<MewState>((set, get) => {
       storage.putMemory(sample.memory).catch(() => {})
     }
     post([choicesMsg(SAMPLE_SHOWN_LINE, [sampleChip(CLEAR_SAMPLE)])])
+    reviewOwedAgain()
+  }
+
+  /** The week's review, spent this week with no offer of it in the chat (the
+      start's went with the demo, or the empty week had nothing to review), is
+      owed again: the sample's week offers it under MEW's line, as the first
+      start did on the demo, and "clear the sample" takes it with the sample.
+      Its pass decides as on any tick: due on a Friday evening only, and held
+      through quiet hours. */
+  function reviewOwedAgain() {
+    const s = get()
+    const wk = weekKey(new Date(s.nowMs))
+    if (s.engine.lastFired['weekly-review']?.key !== wk) return
+    if (s.chat.some((m) => m.nudgeType === 'weekly-review' && weekKey(new Date(m.ts)) === wk))
+      return
+    const lastFired = { ...s.engine.lastFired }
+    delete lastFired['weekly-review']
+    set({
+      engine: { ...s.engine, lastFired },
+      settings: { ...s.settings, nudgeLastFired: lastFired },
+    })
+    persistSettings(get().settings)
+    runReviewOfferPass(inQuietHours(minOfDay(new Date(s.nowMs)), s.settings.quietHours))
   }
 
   /** "clear the sample", in one tap. While the profile holds nothing of the
