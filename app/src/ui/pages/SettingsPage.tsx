@@ -1184,6 +1184,9 @@ function MealRow({ meal, t, s }: { meal: ScaffoldMealId; t: string; s: string })
       </SetRow>
     )
   const words = taughtMealText(taught)
+  /* the key door's held line is dropped here: the text this tap writes is the
+     taught rule's own name, which went past a door when it was taught, and
+     MEW's own words for its times, so the door has nothing new to read */
   const tap = (which: 'starts' | 'length') =>
     void saveStandingPref(taughtMealNext(taught, meal, which), 'meal')
   return (

@@ -3540,8 +3540,12 @@ export function createExecutors(ctx: ExecCtx) {
         void mirrorOff([prefRef(p)], (k) => [k.prefPage(p)]).then(() => refreshBrainPrefs())
       }
     }
-    /* task 106: a flex or anchor rule the line kept (the first, when one line
-       kept several) offers the fit of the blocks outside it */
+    /* task 106: the flex or anchor rule the line kept offers the fit of the
+       blocks outside it. One offer per line is each rule's offer: the only
+       line that keeps several records (task 86, rememberAll, the keyless
+       floor's alone) is a weekly count with its session length, neither flex
+       nor anchor, and the model's remember keeps one rule a call. A line that
+       kept two would want one count over both, made when such a line exists */
     const fitted = [pref, ...also].find((p) => p.spec?.t === 'flex' || p.spec?.t === 'anchor')
     if (fitted) offerRuleFit({ match: fitted.match }, dayKey(new Date(get().nowMs)), '', place)
     return `Remembered — ${rememberedText(pref, also)}.${standingSaid(before)}`
