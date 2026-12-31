@@ -267,7 +267,7 @@ async function cleanupCalendarEvents(
   } catch (e) {
     failure = e
   }
-  if (failure instanceof ReauthRequiredError && !interactive) {
+  if (failure instanceof ReauthRequiredError) {
     d.say(`Signed out — ${count} ${count === 1 ? 'event stays' : 'events stay'} on the calendar.`)
   } else if (failure) {
     /* A failed sign-in or delete is not proof that every event is gone: keep
