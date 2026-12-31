@@ -47,6 +47,7 @@
 
 import { readFile } from 'node:fs/promises'
 import { expect, test, type BrowserContext, type Page, type Route } from '@playwright/test'
+import { showSample } from './helpers'
 
 const OFFSET_KEY = '__e2eClockOffset'
 const WED_0940 = new Date(2027, 0, 13, 9, 40).getTime() // a Wednesday
@@ -409,6 +410,7 @@ async function open(page: Page, model: boolean) {
   await expect(page.locator('.ob-scrim')).toBeVisible({ timeout: 15_000 })
   await page.getByRole('button', { name: 'Skip all' }).click()
   await expect(page.locator('.ob-scrim')).toHaveCount(0, { timeout: 5_000 })
+  await showSample(page) // task 87: "Skip all" leaves an empty week; this spec works in the sample
   await page.waitForFunction(() => (window as unknown as Hooks).__mewHydrated?.() === true)
   await page.evaluate(
     ({ url, model }) =>

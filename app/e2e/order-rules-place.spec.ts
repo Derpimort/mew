@@ -34,6 +34,7 @@
    runs were paused: CI's e2e job is its first run. */
 
 import { expect, test, type BrowserContext, type Page } from '@playwright/test'
+import { showSample } from './helpers'
 
 const OFFSET_KEY = '__e2eClockOffset'
 const TUE_1000 = new Date(2027, 0, 12, 10, 0).getTime()
@@ -140,6 +141,7 @@ async function firstStart(page: Page, configure?: Record<string, unknown>) {
   await expect(page.locator('.ob-scrim')).toBeVisible({ timeout: 15_000 })
   await page.getByRole('button', { name: 'Skip all' }).click()
   await expect(page.locator('.ob-scrim')).toHaveCount(0)
+  await showSample(page) // task 87: "Skip all" leaves an empty week; this spec works in the sample
   await expect(page.getByRole('region', { name: 'Current time slot' })).toBeVisible({
     timeout: 15_000,
   })

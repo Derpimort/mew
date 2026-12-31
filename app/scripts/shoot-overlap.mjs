@@ -403,10 +403,21 @@ await detect('focus-1280x800')
 /* 2a' · the chat's chips are tap targets (task 74), in carbon and in white:
    every nudge action and every option chip under a mew question is 24 px tall
    or more and carries a fill of its own (the app's `.stl button` reset once
-   stripped the nudge chips to 18.7 px of bare text). The seeded nudges always
-   bring chips; none drawing is a finding too, so the check cannot pass on an
-   empty chat. The shots are the browser proofs: a nudge card with two chips
-   and a chat choice row, shots/overlap/chips-<theme>-nudge.png / -choices.png */
+   stripped the nudge chips to 18.7 px of bare text). None drawing is a
+   finding too, so the check cannot pass on an empty chat. The nudge card is
+   the drift check-in: fifteen idle minutes over the running block bring it,
+   with three chips, from the week alone. Idle counts from the block's start,
+   and at 11:09 design review (11:00) has run nine minutes, one short of the
+   check-in's ten, so the clock moves on to 11:12 for it. (The right-size card
+   drew here before task 87; it reads the realistic best from history, and
+   this week, planned in by the owner, holds none of their own.) The shots are
+   the browser proofs: a nudge card with two chips and a chat choice row,
+   shots/overlap/chips-<theme>-nudge.png / -choices.png */
+await page.goto(clockUrl(base, '11:12'))
+await ready()
+await page.click('.seg2 button:has-text("Focus")').catch(() => {})
+await whenHydrated(page) // the tick reads the week, so the week is in first
+await page.evaluate(() => window.__mewSetIdle?.(15))
 for (const theme of ['carbon', 'white']) {
   const label = `chips-${theme}-1280x800`
   await configure(page, { themeMode: theme })

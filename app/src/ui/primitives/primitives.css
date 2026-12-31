@@ -1014,3 +1014,21 @@
   color: var(--ink);
   background: color-mix(in srgb, var(--gold) 10%, transparent);
 }
+
+/* task 87: the sample week's mark, a tinted rounded chip beside what it marks,
+   in gold so it reads apart from a card's ice work tag */
+.sample-mark {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 7px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+  vertical-align: middle;
+  background: color-mix(in srgb, var(--gold) 16%, transparent);
+  color: var(--ink);
+}

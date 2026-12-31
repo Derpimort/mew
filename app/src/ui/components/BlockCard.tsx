@@ -10,6 +10,8 @@ import type { Block } from '../../domain/types'
 import { fmtDow, fmtTime } from '../../domain/time'
 import { duration, isAllDay } from '../../domain/week'
 import { carriedBy } from '../../domain/calendarLinks'
+import { isSampleBlock } from '../../domain/sampleMark'
+import { SampleMark } from '../primitives'
 
 export function BlockCard({
   block,
@@ -131,6 +133,9 @@ export function BlockCard({
                   : 'life'}
           {block.optional ? ' · optional' : ''}
         </span>
+        {/* task 87: a block of the sample week says so, beside its tag; the
+            title and the time line stay the block's own words */}
+        {isSampleBlock(block) && <SampleMark />}
       </div>
       {/* an all-day label holds no clock: its only action is Remove, when it's MEW's own */}
       {allDay && !done && !block.external && <div className="cacts">{removeControl}</div>}

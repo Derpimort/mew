@@ -298,6 +298,7 @@ import { beforeLeave, trackWrites, writesSettled } from './pendingWrites'
 import { reloadMew, reloadOffer } from './reloadMew'
 import { claimSeat, seatEnv, type SeatEvents, type WriterSeat } from './writer'
 import { isSeedRow, onNoPage } from '../domain/seedRow'
+import { isSampleBlock } from '../domain/sampleMark'
 import { printWeek, untouchedSeed } from './seedPrint'
 import { keepWrites, type WriteHooks, type WriteKeeper } from './writeKeeper'
 import {
@@ -376,12 +377,74 @@ const SAMPLE_CHOICE: ChatChoice = {
   lasting: true,
 }
 
-/* Task 87 (the owner's decision): "later — an empty week" gives one. On the
-   untouched seed the demo goes, and MEW says the week is the owner's */
+/* Task 87 (the owner's decision): the first run is the owner's own week.
+   However onboarding ends on the untouched seed, the demo goes and MEW says
+   the week is open, with the sample a tap away; the sample comes back marked,
+   and goes in one tap. */
 export const WEEK_OPEN_LINE =
   "This week is all yours, and it's open. Tell me what's on your mind and I'll place it."
+export const SAMPLE_SHOWN_LINE =
+  "Here's a sample week to look around in. Its blocks, and everything I draw from its history, are marked as a sample."
+export const SAMPLE_CLEARED_LINE = 'The sample is cleared, and this week is all yours again.'
+/* review B3: once the owner acts, what stays is whatever of theirs is
+   here (a plan, an inbox item, a rule, their words), so the line names none */
+export const SAMPLE_KEPT_LINE =
+  'The sample is cleared, and everything of yours stays just as it is.'
+/** review B3: "clear the sample" with nothing of a sample here */
+export const SAMPLE_NONE_LINE = "There's no sample here to clear, so your week stays just as it is."
+/* review n1: "show a sample week" while it is on screen: MEW says so, and the
+   line that showed it keeps its one way back */
+export const SAMPLE_HERE_LINE = 'The sample week is already here, marked as a sample.'
+/** Review B3: "show a sample week" over a profile of the owner's: the week
+    stays as it is, and the line names what of theirs is here (plans, inbox
+    items still waiting, standing rules); with none of those (their words
+    alone), that the week is theirs */
+export function sampleOwnLine(held: { plans: number; items: number; rules: number }): string {
+  const count = (n: number, one: string, many: string) => (n === 1 ? one : `${spell(n)} ${many}`)
+  const parts = [
+    held.plans ? count(held.plans, 'a plan', 'plans') : '',
+    held.items ? count(held.items, 'an inbox item', 'inbox items') : '',
+    held.rules ? count(held.rules, 'a rule', 'rules') : '',
+  ].filter(Boolean)
+  if (!parts.length) return "You've made this week yours, so it stays just as it is."
+  const list =
+    parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`
+  return `You've made this week yours with ${list}, so it stays just as it is.`
+}
+const SAMPLE_WEEK = 'sample-week'
+const SAMPLE_CLEAR = 'sample-clear'
+const SHOW_SAMPLE: ChatChoice = {
+  id: SAMPLE_WEEK,
+  label: 'show a sample week',
+  reply: 'show a sample week',
+}
+/* the way back from the sample stays live whatever is said after it, until it is picked */
+const CLEAR_SAMPLE: ChatChoice = {
+  id: SAMPLE_CLEAR,
+  label: 'clear the sample',
+  reply: 'clear the sample',
+  lasting: true,
+}
+/* the words of the sample's chips, typed: each is its chip's act (speak) */
+const SAMPLE_ASKS = new Map([
+  [SHOW_SAMPLE.reply, SAMPLE_WEEK],
+  [CLEAR_SAMPLE.reply, SAMPLE_CLEAR],
+])
+/** typed words as a chip's reply reads: lower case, one space, no end mark */
+const askWords = (text: string) =>
+  text
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .replace(/[\s.!?]+$/, '')
+/* the sample's chips bring a whole week or take one away, which no ghost
+   draws: each carries the mark that MEW works it out at the pick, so neither
+   reads as leaving the week as it is */
+const sampleChip = (c: ChatChoice): ChatChoice => ({
+  ...c,
+  preview: previewOf(dayKey(new Date(nowFn())), [], [], { unresolved: true }),
+})
 /** MEW's cards about this device, not the week (an update, a restore
-    offer, a reload, storage): they stay when the demo goes */
+    offer, a reload, storage): they stay when the sample goes */
 const deviceLine = (m: ChatMessage) =>
   m.nudgeType === 'update' ||
   m.nudgeType === 'restore' ||
@@ -394,10 +457,79 @@ const ownRule = (e: MemoryEvent) =>
     e.kind === 'learned_rule' ||
     e.kind === 'dismissed_rule' ||
     e.kind === 'forgotten_pref')
-/** Nothing of the owner's own yet: the untouched seed (#284's print) and
-    no rule of theirs */
+/** Nothing of the owner's own yet: the untouched seed (#284's print, a
+    sample week or the empty week it left) and no rule of theirs */
 const nothingOwn = (s: Pick<MewState, 'settings' | 'blocks' | 'captures' | 'chat' | 'memory'>) =>
   untouchedSeed(s.settings.seedPrint, s) && !s.memory.some(ownRule)
+/** The sample week is here and still untouched: what MEW says now is said
+    about it (post marks it), and its history is the sample's */
+export const sampleShown = (
+  s: Pick<MewState, 'settings' | 'blocks' | 'captures' | 'chat' | 'memory'>
+) =>
+  untouchedSeed(s.settings.seedPrint, s) &&
+  (s.blocks.some(isSampleBlock) || s.memory.some(isSeedRow))
+/** Task 87: the history MEW draws on. The sample's rows (the demo's, and the
+    sample history an earlier MEW's seed wrote) count only while the sample
+    week is shown and untouched: then post() marks every line MEW says, and
+    each view that reads them shows the sample's mark. Once the profile holds
+    anything of the owner's own, no nudge, brief or Settings line reads
+    them, though they stay in memory until "clear the sample", the horizon
+    or a join lets them go. One array per memory list and per shown state,
+    so a view's memo and livedMemory's cache hold across a drag. */
+let historyCache: {
+  memory: MemoryEvent[]
+  sampled: boolean
+  shown: boolean | null
+  out: MemoryEvent[]
+} | null = null
+export function ownHistory(
+  s: Pick<MewState, 'settings' | 'blocks' | 'captures' | 'chat' | 'memory'>
+): MemoryEvent[] {
+  let c = historyCache
+  if (!c || c.memory !== s.memory) {
+    c = { memory: s.memory, sampled: s.memory.some(onNoPage), shown: null, out: s.memory }
+    historyCache = c
+  }
+  /* a profile with no row of a sample's reads its memory as it is */
+  if (!c.sampled) return s.memory
+  const shown = sampleShown(s)
+  if (c.shown !== shown) {
+    c.shown = shown
+    c.out = shown ? s.memory : s.memory.filter((e) => !onNoPage(e))
+  }
+  return c.out
+}
+/** Task 87 (review B2): the week's blocks whose story is the owner's. The
+    week's review (what to celebrate, what to carry) and the day's debrief,
+    which a brain keeps on the day page, are told from blocks, not memory.
+    The sample's blocks are in them only while the sample week is shown and
+    untouched, when post() marks what MEW says; once the owner acts, they
+    stay on the week, marked, until "clear the sample", and no story tells
+    them as the owner's. One array per block list and per shown state, as
+    ownHistory's, so the review's memo holds across a tick. */
+let weekCache: {
+  blocks: Block[]
+  sampled: boolean
+  shown: boolean | null
+  out: Block[]
+} | null = null
+export function ownWeek(
+  s: Pick<MewState, 'settings' | 'blocks' | 'captures' | 'chat' | 'memory'>
+): Block[] {
+  let c = weekCache
+  if (!c || c.blocks !== s.blocks) {
+    c = { blocks: s.blocks, sampled: s.blocks.some(isSampleBlock), shown: null, out: s.blocks }
+    weekCache = c
+  }
+  /* a week with no block of the sample's reads as it is */
+  if (!c.sampled) return s.blocks
+  const shown = sampleShown(s)
+  if (c.shown !== shown) {
+    c.shown = shown
+    c.out = shown ? s.blocks : s.blocks.filter((b) => !isSampleBlock(b))
+  }
+  return c.out
+}
 
 /** The settings an owner moved off their defaults: a late seed fills only the
     rest, so a choice made on a start without the seed is kept. */
@@ -1808,6 +1940,7 @@ export function standingRulebook(s: Pick<MewState, 'memory' | 'settings' | 'brai
     work. One selector for the store and the views; it reads again only when
     memory, the week or the brain's rules change. */
 let livedCache: {
+  /** the history it read: ownHistory's array (task 87) */
   memory: MemoryEvent[]
   blocks: Block[]
   /** what the week gives the reading: its blocks tagged work by hand */
@@ -1822,16 +1955,18 @@ const ownedWork = (blocks: Block[]) =>
     .map((b) => `${b.dayKey}|${b.title}`)
     .join('\n')
 export function livedMemory(
-  s: Pick<MewState, 'memory' | 'blocks' | 'settings' | 'brainPrefs'>
+  s: Pick<MewState, 'memory' | 'blocks' | 'settings' | 'brainPrefs' | 'captures' | 'chat'>
 ): MemoryEvent[] {
   const fromBrain = brainIsOn(s.settings) ? s.brainPrefs : null
   const records = brainRecordsOn()
+  /* task 87: the owner's history; the sample's only while it is shown */
+  const history = ownHistory(s)
   const c = livedCache
   /* a drag changes the week and not its hand tags: the same history, the
      same array (reviewer-gate's yellow on #299) */
   const owned = c?.blocks === s.blocks ? c.owned : ownedWork(s.blocks)
   if (
-    c?.memory === s.memory &&
+    c?.memory === history &&
     c.owned === owned &&
     c.fromBrain === fromBrain &&
     c.records === records
@@ -1839,8 +1974,8 @@ export function livedMemory(
     c.blocks = s.blocks
     return c.out
   }
-  const out = livedEvents(s.memory, activePrefsFrom(s.memory, fromBrain), s.blocks)
-  livedCache = { memory: s.memory, blocks: s.blocks, owned, fromBrain, records, out }
+  const out = livedEvents(history, activePrefsFrom(s.memory, fromBrain), s.blocks)
+  livedCache = { memory: history, blocks: s.blocks, owned, fromBrain, records, out }
   return out
 }
 
@@ -2242,9 +2377,9 @@ export interface MewState {
       setting, so skipping forward always leaves clean defaults (the keyless
       floor, local-only calendar, an empty planned week). */
   advanceOnboarding(): void
-  /** Task 87: the plan step's "later — an empty week". Onboarding ends; on a
-      profile that still holds only the untouched seed, the demo week goes
-      and the week is the owner's, open. */
+  /** Task 87: the plan step's "later — an empty week". Onboarding ends, as
+      every end of it does: on a profile that still holds only the untouched
+      seed, the demo week goes and the week is the owner's, open. */
   endOnboardingEmpty(): void
   setPromptDraft(text: string): void
   /** Set the live working label for the current turn (null clears it). The
@@ -3431,7 +3566,7 @@ function weekContext(
        summary. Computed here so runIntent stays a pure render of ctx. */
     knownLines: consoleSummary(
       memoryConsole({
-        events: s.memory,
+        events: ownHistory(s), // task 87: the sample's only while it is shown
         ...standingRulebook(s), // #71: the card's rulebook, brain rows only once it answered
         insights,
         energy: energyProfile(lived, agg, now), // #15: rhythm rows, parity with the card
@@ -5757,17 +5892,14 @@ export const useMew = create<MewState>((set, get) => {
         }
     /* task 108: MEW's lines on the untouched sample week are marked, so no
        later digest carries them to the brain. The mark is the week's: it
-       holds while the week is the untouched sample, also once the demo's
-       history has gone and its week stays (a brain join, the 56-day
-       horizon). Task 87: the empty week the demo left keeps an untouched
-       print of its own (openFirstWeek) and is no sample week, so what MEW
-       says there stays unmarked */
-    if (
-      !msgs.some((m) => m.role === 'user') &&
-      untouchedSeed(get().settings.seedPrint, get()) &&
-      get().settings.seedPrint !== printWeek([])
-    )
-      for (const m of msgs) if (m.role === 'mew') m.sample = true
+       holds while a sample block shows, also once the demo's history has
+       gone and its blocks stay (a brain join, the 56-day horizon). Task 87:
+       its cards too, all but those about this device, so "clear the sample"
+       takes every line said about it and each shows its mark; the empty week
+       the sample left is no sample, and what MEW says there stays unmarked */
+    if (!msgs.some((m) => m.role === 'user') && sampleShown(get()))
+      for (const m of msgs)
+        if (m.role === 'mew' || (m.role === 'nudge' && !deviceLine(m))) m.sample = true
     /* task 247: each line stamps after the one shown before it (joinTs), so
        an offer parked during a turn reads back under its reply */
     let shownTs = get().chat.at(-1)?.ts
@@ -5817,40 +5949,151 @@ export const useMew = create<MewState>((set, get) => {
     }
   }
 
-  /* ── task 87: "later — an empty week" gives one ───────────────────────── */
+  /* ── task 87: the first run is the owner's own week ─────────────────── */
 
-  /** When the plan step's "later" ends onboarding on a profile that still
-      holds only the untouched seed, the demo week goes in one step: every
-      block, every row of its history and every line said about it, the
-      cards built from it among them (MEW's cards about this device stay).
-      The empty week keeps a print of its own, so the backup's and the
-      brain's gates still read it as untouched, and sampleLetGo keeps a later
-      start from seeding the demo back. MEW says the week is the owner's and
-      open. Anything of the owner's own, and the profile keeps everything. */
-  function openFirstWeek() {
-    const s = get()
-    if (!nothingOwn(s)) return
-    const lines = s.chat.filter((m) => !deviceLine(m)).map((m) => m.id)
+  /** The week becomes `keep` in one step: the rows and lines named go, and
+      `settings` lands with them, so no gate reads the week between the two
+      (the empty week's print beside the seed's blocks, or the other way) */
+  function letSampleGo(keep: Block[], rows: string[], lines: string[], patch: Partial<Settings>) {
+    const goRows = new Set(rows)
     const goLines = new Set(lines)
-    const settings: Settings = { ...s.settings, seedPrint: printWeek([]), sampleLetGo: true }
-    /* one set, so no gate reads the empty week's print beside the seed's blocks */
+    const settings = { ...get().settings, ...patch }
     set((st) => ({
       settings,
-      blocks: [],
-      memory: [],
+      blocks: keep,
+      memory: st.memory.filter((e) => !goRows.has(e.id)),
       chat: st.chat.filter((m) => !goLines.has(m.id)),
       nowMs: nowFn(),
     }))
     persistSettings(settings)
-    persistBlocks([])
-    if (s.lastReferent) clearReferent()
-    /* the seed's rows go as they came, straight from storage (no brain page
-       carries one); a row MEW wrote about the demo goes as any row does */
-    const seedRows = s.memory.filter(isSeedRow).map((e) => e.id)
+    persistBlocks(keep)
+    const referent = get().lastReferent?.blockId
+    if (referent && !keep.some((b) => b.id === referent)) clearReferent()
+    /* the sample's rows go as they came, straight from storage (no brain
+       page carries one); a row MEW wrote about the demo goes as any row */
+    const seedRows = rows.filter((id) => isSeedRow({ id }))
     if (seedRows.length) storage.deleteMemory(seedRows).catch(() => {})
-    persistDeleteMemory(s.memory.filter((e) => !isSeedRow(e)).map((e) => e.id))
+    persistDeleteMemory(rows.filter((id) => !isSeedRow({ id })))
     if (lines.length) storage.deleteChat(lines).catch(() => {})
-    post([mewMsg(WEEK_OPEN_LINE)])
+  }
+
+  /** However onboarding ends on a profile that still holds only the
+      untouched seed, the demo week goes: every block, every row of its
+      history and every line said about it (MEW's cards about this device
+      stay). The empty week's own print keeps the profile known as untouched
+      (the backup's and the brain's gates), and a later start never seeds it
+      back. MEW says the week is the owner's and open, with the sample a tap
+      away. Anything of the owner's own, and the profile keeps everything. */
+  function openFirstWeek() {
+    const s = get()
+    /* review m1: the seed never came (its chunk was out at the start) and
+       nothing here is the owner's: the same empty week opens, so no later
+       start seeds it unasked. There is no demo to let go; the reload line
+       goes, as the sample is a tap away now rather than a reload */
+    const unseeded =
+      !s.settings.seedPrint && untouchedSeed(printWeek([]), s) && !s.memory.some(ownRule)
+    if (!unseeded && !nothingOwn(s)) return
+    letSampleGo(
+      [],
+      unseeded ? [] : s.memory.map((e) => e.id),
+      s.chat
+        .filter((m) =>
+          unseeded ? m.nudgeType === 'reload' && m.body === NOT_LOADED.seed : !deviceLine(m)
+        )
+        .map((m) => m.id),
+      { seedPrint: printWeek([]), sampleLetGo: true }
+    )
+    post([choicesMsg(WEEK_OPEN_LINE, [sampleChip(SHOW_SAMPLE)])])
+  }
+
+  /** "show a sample week": the seed's week and history, its blocks marked,
+      only while the profile holds nothing of the owner's own; while it is
+      already on screen, MEW says so. The seed's chunk is in before the chip
+      is spent (pickChoice). */
+  function showSample() {
+    const s = get()
+    if (!nothingOwn(s))
+      return post([
+        mewMsg(
+          sampleOwnLine({
+            plans: s.blocks.filter((b) => !isSampleBlock(b) && !b.placedBy).length,
+            items: s.captures.filter((c) => c.status === 'open').length,
+            rules: activePrefsFrom(s.memory, null).length,
+          })
+        ),
+      ])
+    if (sampleShown(s)) return post([mewMsg(SAMPLE_HERE_LINE)])
+    const sample = firstRunSeed.ready()!.seed(new Date(nowFn()))
+    const blocks = [...s.blocks, ...sample.blocks]
+    const settings = { ...s.settings, seedPrint: printWeek(blocks) }
+    set((st) => ({
+      settings,
+      blocks,
+      memory: [...st.memory, ...sample.memory],
+      nowMs: nowFn(),
+    }))
+    persistSettings(settings)
+    persistBlocks(blocks)
+    /* as the first seed writes them: rows no brain page carries */
+    storage.putMemory(sample.memory).catch(() => {})
+    post([choicesMsg(SAMPLE_SHOWN_LINE, [sampleChip(CLEAR_SAMPLE)])])
+    reviewOwedAgain()
+  }
+
+  /** The week's review, spent this week with no offer of it in the chat (the
+      start's went with the demo, or the empty week had nothing to review), is
+      owed again: the sample's week offers it under MEW's line, as the first
+      start did on the demo, and "clear the sample" takes it with the sample.
+      Its pass decides as on any tick: due on a Friday evening only, and held
+      through quiet hours. */
+  function reviewOwedAgain() {
+    const s = get()
+    const wk = weekKey(new Date(s.nowMs))
+    if (s.engine.lastFired['weekly-review']?.key !== wk) return
+    if (s.chat.some((m) => m.nudgeType === 'weekly-review' && weekKey(new Date(m.ts)) === wk))
+      return
+    const lastFired = { ...s.engine.lastFired }
+    delete lastFired['weekly-review']
+    set({
+      engine: { ...s.engine, lastFired },
+      settings: { ...s.settings, nudgeLastFired: lastFired },
+    })
+    persistSettings(get().settings)
+    runReviewOfferPass(inQuietHours(minOfDay(new Date(s.nowMs)), s.settings.quietHours))
+  }
+
+  /** "clear the sample", in one tap. While the profile holds nothing of the
+      owner's own, it goes back to the empty week it was, and the sample is a
+      tap away again; once the owner has planned in it, the sample's blocks,
+      rows and lines go, and every one of theirs stays. */
+  function clearSample() {
+    const s = get()
+    const lines = s.chat.filter((m) => m.sample).map((m) => m.id)
+    /* review B3: nothing of a sample is here (its blocks, its history or a
+       line said about it): MEW says so, changes nothing, and the sample stays
+       a tap away while the week holds nothing of the owner's */
+    if (!lines.length && !s.blocks.some(isSampleBlock) && !s.memory.some(isSeedRow))
+      return post([
+        nothingOwn(s)
+          ? choicesMsg(SAMPLE_NONE_LINE, [sampleChip(SHOW_SAMPLE)])
+          : mewMsg(SAMPLE_NONE_LINE),
+      ])
+    if (nothingOwn(s)) {
+      letSampleGo(
+        [],
+        s.memory.map((e) => e.id),
+        lines,
+        { seedPrint: printWeek([]), sampleLetGo: true }
+      )
+      return post([choicesMsg(SAMPLE_CLEARED_LINE, [sampleChip(SHOW_SAMPLE)])])
+    }
+    letSampleGo(
+      s.blocks.filter((b) => !isSampleBlock(b)),
+      s.memory.filter(isSeedRow).map((e) => e.id),
+      lines,
+      { sampleLetGo: true }
+    )
+    post([mewMsg(SAMPLE_KEPT_LINE)])
   }
 
   function logMemory(ev: Omit<MewState['memory'][number], 'id' | 'ts'> & { ts?: number }) {
@@ -7423,7 +7666,11 @@ export const useMew = create<MewState>((set, get) => {
         (m) =>
           m.nudgeType === 'learn-offer' && m.payload?.match === match && m.payload.relearn == null
       )
-    const candidate = detectTaskRules(s.memory, covered, dismissed).find((c) => !offered(c.match))
+    /* task 87: what the owner did. No rule is offered from a sample's
+       history, even while the sample is shown (its rows reach the readers
+       then, marked); the owner's own rows are read as ever */
+    const history = ownHistory(s).filter((e) => !onNoPage(e))
+    const candidate = detectTaskRules(history, covered, dismissed).find((c) => !offered(c.match))
     if (candidate) {
       post([learnOfferMsg(candidate)])
       burnLearnKey(todayKey, s.nowMs)
@@ -7431,7 +7678,7 @@ export const useMew = create<MewState>((set, get) => {
     }
     /* PLANNER slice 8: with no task rule to offer, a priority or an "X after
        Y" from the last four weeks, one at a time, on the same one-a-day key */
-    const plan = detectPlanPrefs(s.memory, todayKey, rulebook, dismissed).find(
+    const plan = detectPlanPrefs(history, todayKey, rulebook, dismissed).find(
       (c) => !offered(c.key)
     )
     if (!plan) return
@@ -7508,11 +7755,12 @@ export const useMew = create<MewState>((set, get) => {
      restart, the weekly-ritual law. The invite OPENS the review; it never rolls
      anything (the owner selects inside). An empty week burns the key and stays
      silent — checked once, no theater (the sustenance pattern). */
-  function reviewOfferMsg(review: WeeklyReview): ChatMessage {
+  /** `sample`: the sample week is shown, so the review is its (task 87) */
+  function reviewOfferMsg(review: WeeklyReview, sample: boolean): ChatMessage {
     return {
       id: uid(),
       role: 'nudge',
-      body: composeReviewOffer(review).body,
+      body: composeReviewOffer(review, sample).body,
       ts: nowFn(),
       nudgeType: 'weekly-review',
       actions: [
@@ -7560,12 +7808,12 @@ export const useMew = create<MewState>((set, get) => {
       return
     }
     const prefs = activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
-    const review = weeklyReview(s.blocks, s.memory, wk, prefs)
+    const review = weeklyReview(ownWeek(s), ownHistory(s), wk, prefs) // task 87: the owner's week and history
     /* burn whether or not the week had anything — once per week either way;
        the held mark, if any, goes with it */
     markReview(s.nowMs, wk, null)
     if (review.empty) return // nothing to celebrate or carry: stay silent
-    post([reviewOfferMsg(review)])
+    post([reviewOfferMsg(review, sampleShown(s))])
   }
 
   /* ── the week-scaffold offer (#349, the gbrain marquee at week scale) ─
@@ -7641,11 +7889,12 @@ export const useMew = create<MewState>((set, get) => {
         nowMin: minOfDay(now),
         todayKey,
         blocks: s.blocks,
+        ownBlocks: ownWeek(s), // task 87: the day's story is the owner's week
         agg: aggregates(lived, now),
         events: lived,
         captures: s.captures,
         idleMin: (s.nowMs - s.lastActivityMs) / 60000,
-        interruptionsLastHour: interruptionsLastHour(s.memory, s.nowMs),
+        interruptionsLastHour: interruptionsLastHour(ownHistory(s), s.nowMs),
         guardUntilMin: s.guardDayKey === todayKey ? s.guardUntilMin : null,
         quietStartMin: s.settings.quietHours.startMin,
         briefMin: s.settings.briefMin,
@@ -7725,6 +7974,7 @@ export const useMew = create<MewState>((set, get) => {
         nowMin: minOfDay(now),
         todayKey: dayKey(now),
         blocks: s.blocks,
+        ownBlocks: ownWeek(s), // task 87
         agg: aggregates(livedMemory(s), now),
         events: livedMemory(s),
         captures: s.captures,
@@ -7836,8 +8086,9 @@ export const useMew = create<MewState>((set, get) => {
      (array identity flips on every write) — cheap, and always tick-fresh */
   let histCache: { mem: unknown; map: Map<string, TaskDuration> } | null = null
   function histDurations(s: MewState): Map<string, TaskDuration> {
-    if (histCache?.mem !== s.memory) {
-      histCache = { mem: s.memory, map: taskDurations(s.memory, s.nowMs) }
+    const history = ownHistory(s) // task 87: the sample's only while it is shown
+    if (histCache?.mem !== history) {
+      histCache = { mem: history, map: taskDurations(history, s.nowMs) }
     }
     return histCache.map
   }
@@ -9827,7 +10078,7 @@ export const useMew = create<MewState>((set, get) => {
         !loaded.broughtIn &&
         loaded.blocks.length === 0 &&
         loaded.memory.length === 0 &&
-        !loaded.settings?.sampleLetGo // task 87: the demo went here, and stays gone
+        !loaded.settings?.sampleLetGo // task 87: the sample went here, and stays a tap away
       /* DS-1's word at the start (the offer, or a held backup tried again):
          it waits on the backup chunk, and hydrate's one wait below
          takes it in (lazy-load rule 2) */
@@ -9876,6 +10127,10 @@ export const useMew = create<MewState>((set, get) => {
           storage.putChat([...settled, ...s.chat]),
           storage.putSettings(settings),
         ]).catch(() => {})
+        /* task 87: a seed that lands once onboarding has ended (it did not
+           arrive at the first start) is the sample week, with its way back */
+        if (settings.hasSeenOnboarding)
+          post([choicesMsg(SAMPLE_SHOWN_LINE, [sampleChip(CLEAR_SAMPLE)])])
         /* desktop first boot on an empty DB: a disk backup may hold the real
            week — offer it in chat. Suggest, don't seize: restore only on
            accept, and restore the backup this offer read (DS-1). */
@@ -10302,6 +10557,25 @@ export const useMew = create<MewState>((set, get) => {
         const there = label && wayBackThere(label.msgId, label.choiceId)
         if (there) return saidThere(trimmed, there)
         if (label) return get().pickChoice(label.msgId, label.choiceId)
+      }
+      /* task 87: the sample's words do what its chips do, with a chip on
+         screen or not. On a profile with nothing of the owner's own they act
+         as a tap does, and no line of the owner's joins the chat (one would
+         make the week theirs); with plans of their own the line is theirs,
+         and MEW answers it as the chip would */
+      const sampleAsk = typed ? undefined : SAMPLE_ASKS.get(askWords(trimmed))
+      if (sampleAsk) {
+        const own = !nothingOwn(get())
+        if (own) {
+          post([{ id: uid(), role: 'user', body: trimmed, ts: nowFn() }])
+          /* a message: an older undo hold lets go here (#130) */
+          if (snapshotHolds) snapshotHolds = false
+          else preMutationSnapshot = null
+        } else if (sampleAsk === SAMPLE_WEEK && !firstRunSeed.ready()) {
+          await firstRunSeed.load()
+          if (!firstRunSeed.ready()) return get().noteNotLoaded(NOT_LOADED.keylessTap)
+        }
+        return sampleAsk === SAMPLE_WEEK ? showSample() : clearSample()
       }
       /* PLANNER slice 8: "forget that" as the very next message after MEW kept
          a rule it learned from what you do lets exactly that rule go, as one
@@ -10960,13 +11234,16 @@ export const useMew = create<MewState>((set, get) => {
          so the same tap works once it is in (rule 7; task 138's guard) */
       const readsGrammar =
         !choice.id.startsWith(CLOSE_ASIDE) && // task 139: its chunk answers it, on any day
+        choice.id !== SAMPLE_WEEK && // task 87: the sample's chips work on any day
+        choice.id !== SAMPLE_CLEAR &&
         (choice.id.startsWith('drop-') || dayKey(new Date(msg.ts)) !== dayKey(new Date(s.nowMs)))
       /* task 185: "send them too" runs in the sample chunk, so it loads
          before the chip is spent the same way (a later day's tap needs both,
          one at a time) */
       const needs =
         (readsGrammar && !keyless.ready() && keyless) ||
-        (choice.id === SAMPLE_SEND && !sampleChunk.ready() && sampleChunk)
+        (choice.id === SAMPLE_SEND && !sampleChunk.ready() && sampleChunk) ||
+        (choice.id === SAMPLE_WEEK && !firstRunSeed.ready() && firstRunSeed)
       if (needs) {
         await needs.load()
         if (!needs.ready()) return get().noteNotLoaded(NOT_LOADED.keylessTap)
@@ -11037,6 +11314,9 @@ export const useMew = create<MewState>((set, get) => {
         return
       }
       /* task 185: the sample history goes to the brain too, as the owner's */
+      /* task 87: the sample week, shown or cleared */
+      if (choice.id === SAMPLE_WEEK) return showSample()
+      if (choice.id === SAMPLE_CLEAR) return clearSample()
       if (choice.id === SAMPLE_SEND) {
         const { rows, settings, line } = sampleChunk.ready()!.sendAll(get())
         swapRows(rows)
@@ -12289,11 +12569,11 @@ export const useMew = create<MewState>((set, get) => {
     dismissOnboarding() {
       set({ onboardingStep: 'tour' }) // non-persisted cursor back to the start
       if (get().settings.hasSeenOnboarding) return // idempotent — never re-persist
+      openFirstWeek() // task 87: every way onboarding ends comes through here
       get().updateSettings({ hasSeenOnboarding: true })
     },
     endOnboardingEmpty() {
-      if (!get().settings.hasSeenOnboarding) openFirstWeek()
-      get().dismissOnboarding()
+      get().dismissOnboarding() // every end gives the empty week now (part B)
     },
     advanceOnboarding() {
       const next = { tour: 'keys', keys: 'calendar', calendar: 'plan' } as const
@@ -12806,7 +13086,7 @@ export const useMew = create<MewState>((set, get) => {
     openWeeklyReview() {
       const s = get()
       const prefs = activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
-      const review = weeklyReview(s.blocks, s.memory, weekKey(new Date(s.nowMs)), prefs)
+      const review = weeklyReview(ownWeek(s), ownHistory(s), weekKey(new Date(s.nowMs)), prefs)
       set({ weeklyReviewOpen: true })
       return review
     },

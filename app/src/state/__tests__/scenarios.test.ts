@@ -7,6 +7,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { DEFAULT_SETTINGS } from '../../domain/types'
 import type { Block, ChatMessage, MemoryEvent, PrefPayload, Settings } from '../../domain/types'
 import { addDaysKey, dayKey, uid, weekKey, weekKeys as domainWeekKeys } from '../../domain/time'
+import { SEED_ROW, isSeedRow } from '../../domain/seedRow'
 import { CHAT_BOOT_PAGE, chatOrder, stripSecrets } from '../../adapters/storage-port'
 import type { ChatDigest } from '../../adapters/brain/syncStore'
 import { applyWeekKey } from '../../ui/components/weekKeys'
@@ -561,6 +562,36 @@ async function fresh(start: Date) {
     true
   )
   await useMew.getState().hydrate()
+  liveTheSeededWeeks()
+}
+
+/** Task 87: this suite asks and plans in the seeded week as its owner, so
+    the seed's three weeks of history are this profile's own, held as a
+    profile that lived them holds them: off the sample's mark (DS-1's ids),
+    in the store and on disk. Since task 87, MEW reads the sample's history
+    only while the sample is shown and untouched, and these rows speak in it. */
+function liveTheSeededWeeks() {
+  const lived = (e: MemoryEvent): MemoryEvent =>
+    isSeedRow(e) ? { ...e, id: `lived-${e.id.slice(SEED_ROW.length)}` } : e
+  useMew.setState((s) => ({ memory: s.memory.map(lived) }))
+  for (const [id, row] of [...fakeDb.memory]) {
+    if (!isSeedRow({ id })) continue
+    const own = lived(row as MemoryEvent)
+    fakeDb.memory.delete(id)
+    fakeDb.memory.set(own.id, own)
+  }
+}
+
+/** Task 87 (review B2): the stories told from the week's blocks (the review,
+    the day's debrief a brain keeps) read the sample's blocks only while the
+    sample week is shown and untouched. A row that tells the owner's day on
+    the seeded week holds that week as a profile that lived it holds it: its
+    blocks off the sample's mark, in the store and on disk, as
+    liveTheSeededWeeks holds its history. */
+function liveTheSeededBlocks() {
+  const lived = ({ sample: _sample, ...b }: Block): Block => b
+  useMew.setState((s) => ({ blocks: s.blocks.map(lived) }))
+  for (const [id, row] of [...fakeDb.blocks]) fakeDb.blocks.set(id, lived(row as Block))
 }
 
 const chat = () => useMew.getState().chat
@@ -2095,6 +2126,9 @@ describe('brain backfill on connect (#249 fix 4)', () => {
   it('events that land while the brain is down are replayed on the next connect — never twice', async () => {
     desktopFake.tauri = true
     await fresh(TUE(9, 40))
+    /* task 87: the lived weeks are the owner's history, so they go at the
+       first connect, as its siblings' do; only the missed event is left */
+    ownersWeek(useMew, fakeDb) // task 108: the history is the owner's
     desktopFake.brainReady?.({ url: 'http://127.0.0.1:43217', token: 'gbrain_x' })
     await settle()
     const afterConnect = brainFake.ingests.length
@@ -2503,6 +2537,7 @@ describe('day debrief', () => {
 
   it('TUE 18:15: close-loop gets the open thread first, then the story — exact two lines', async () => {
     await fresh(TUE(9, 40))
+    liveTheSeededBlocks() // the week the owner lived: its rest and tomorrow are theirs (task 87)
     useMew.getState().updateSettings({ brainEnabled: true })
     brainFake.reset()
     brainFake.healthy = true // the brain is there: the evening's page goes at once

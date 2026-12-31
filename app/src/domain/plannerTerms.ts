@@ -22,6 +22,7 @@ import {
 } from './ledger'
 import { matchesPref, parseTimeValue } from './prefs'
 import { rankOf } from './planPrefs'
+import { isSampleBlock } from './sampleMark'
 import { fmtTime, fromDayKey, weekKeys } from './time'
 import type { Block, Dow, PrefPayload, PrefSpec, Tag } from './types'
 import type { PlacementNote } from './preview'
@@ -189,10 +190,13 @@ export function budgetTerm(
   durationMin: number
 ): { factor: number; note: PlacementNote | null } {
   const days = weekKeys(fromDayKey(dayKey))
-  const line = ledgerLine(blocks, b.match, b.spec, days, days[0])
+  /* task 87 (review M1): a budget is the owner's, so its sessions are
+     counted from their blocks; the sample's, marked on the week, are none */
+  const ownBlocks = blocks.filter((x) => !isSampleBlock(x))
+  const line = ledgerLine(ownBlocks, b.match, b.spec, days, days[0])
   const add = b.spec.unit === 'count' ? 1 : durationMin
   const past = b.spec.cap != null ? line.planned + add - b.spec.cap : 0
-  const onDay = minutesOn(blocks, dayKey, b.match)
+  const onDay = minutesOn(ownBlocks, dayKey, b.match)
   const floorDays = b.spec.days?.length ? b.spec.days : WEEKDAYS
   const behind =
     b.spec.dailyFloorMin != null &&

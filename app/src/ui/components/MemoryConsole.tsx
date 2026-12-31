@@ -15,7 +15,7 @@ import { ruleSource } from '../../domain/console'
 import { saysOnce } from '../../domain/planPrefs'
 import type { LearnedRule } from '../../domain/prefs'
 import type { ChatChoice, PrefPayload, TimeWindow } from '../../domain/types'
-import { Button, Tgl } from '../primitives'
+import { Button, SampleMark, Tgl } from '../primitives'
 import { focusAfterBringBack, type KeptRuleView, type RecordsView } from './memoryRecords'
 
 const LABEL: CSSProperties = {
@@ -74,6 +74,10 @@ export interface MemoryConsoleProps {
   /** a rule's text that carries a key is held, and its line comes back (task 234) */
   onSavePref: (pref: PrefPayload) => unknown
   onForgetPref: (pref: PrefPayload) => void
+  /** task 87: the sample week is shown, so the rhythm and the offers read
+      its history: each is marked and says whose it is, and an offer there
+      carries no act (no rule is kept from the sample's history) */
+  sample?: boolean
   /** Task 106 (review M2): the count of the placed blocks outside a rule
       saved here, shown under that rule, with its two taps */
   fitHere?: FitHereView | null
@@ -140,6 +144,7 @@ export function MemoryConsole({
   onReEnable,
   onSavePref,
   onForgetPref,
+  sample = false,
   fitHere,
   onFitHere,
 }: MemoryConsoleProps) {
@@ -204,7 +209,8 @@ export function MemoryConsole({
           {data.rhythm.length > 0 && (
             <>
               <div className="mono" style={LABEL}>
-                your rhythm
+                {sample ? "the sample week's rhythm" : 'your rhythm'}
+                {sample && <SampleMark />}
               </div>
               {data.rhythm.map((r) => (
                 <div key={`${r.claim}:${r.label}`} data-claim={r.claim} className="set-row">
@@ -214,7 +220,11 @@ export function MemoryConsole({
                   </div>
                 </div>
               ))}
-              <div style={SRC}>from what you finished in the last four weeks, on this device.</div>
+              <div style={SRC}>
+                {sample
+                  ? 'from what the sample finished in its last four weeks, on this device.'
+                  : 'from what you finished in the last four weeks, on this device.'}
+              </div>
             </>
           )}
 
@@ -240,6 +250,7 @@ export function MemoryConsole({
             <>
               <div className="mono" style={LABEL}>
                 about to ask
+                {sample && <SampleMark label="from the sample" />}
               </div>
               {data.pending.map((p) => (
                 <div key={p.match} data-claim="support" className="set-row">
@@ -249,24 +260,28 @@ export function MemoryConsole({
                     </div>
                     <div className="rs">seen {p.support} times</div>
                   </div>
-                  <div className="rc" style={{ gap: 10 }}>
-                    <button
-                      type="button"
-                      className="mono"
-                      style={PRIMARY}
-                      onClick={() => onConfirm(p.rule)}
-                    >
-                      yes, always
-                    </button>
-                    <button
-                      type="button"
-                      className="mono"
-                      style={BTN}
-                      onClick={() => onForget(p.match)}
-                    >
-                      not a rule
-                    </button>
-                  </div>
+                  {/* task 87: no rule is kept from the sample's history, and
+                      "not a rule" would keep the owner's own word on it */}
+                  {!sample && (
+                    <div className="rc" style={{ gap: 10 }}>
+                      <button
+                        type="button"
+                        className="mono"
+                        style={PRIMARY}
+                        onClick={() => onConfirm(p.rule)}
+                      >
+                        yes, always
+                      </button>
+                      <button
+                        type="button"
+                        className="mono"
+                        style={BTN}
+                        onClick={() => onForget(p.match)}
+                      >
+                        not a rule
+                      </button>
+                    </div>
+                  )}
                 </div>
               ))}
             </>

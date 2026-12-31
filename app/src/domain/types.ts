@@ -54,7 +54,9 @@ export interface Block {
   /** Task 233: a block of the sample week a first run seeds carries its own
       print as seeded (domain/sampleWeek's samplePrint). While its print is
       still that one it is the sample's, and no calendar is sent it; a change
-      of the owner's makes it theirs. Task 87 shares this mark. */
+      of the owner's makes it theirs. Task 87 shares this mark: such a block
+      shows marked as a sample (domain/sampleMark's isSampleBlock), and
+      "clear the sample" takes it away. */
   sample?: string
   /** Set by "Start now" — a started block completes or gets interrupted; it
       never silently re-starts. */
@@ -591,9 +593,9 @@ export interface Settings {
       While the profile is still that untouched seed, a backup already on disk
       stays as it is. Absent ⇒ not seeded here, or the owner's now. */
   seedPrint?: string
-  /** Task 87: the demo week went here ("later — an empty week" ended
-      onboarding on it), so a later start that finds the week empty never
-      seeds it back. */
+  /** Task 87: the sample week went here (onboarding ended on it, or "clear
+      the sample" was tapped), so a later start that finds the week empty
+      never seeds it back. "show a sample week" still brings it. */
   sampleLetGo?: true
   /** DS-1: a seeded boot's restore offer holds the disk. 'offer': the offer
       is open and the profile is still the untouched seed, so no backup is

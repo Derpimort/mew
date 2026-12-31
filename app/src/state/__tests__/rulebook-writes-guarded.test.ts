@@ -69,18 +69,19 @@ const RULEBOOK = new Set(['learned_rule', 'dismissed_rule', 'preference'])
       bookkeeping by kind, when a done block opens again. Its callers guard
       it one level up: the checkbox and the card take a snapshot and a mark
       around it, and the floor's uncomplete runs through runChange.
-    - `openFirstWeek` (task 87) lets the demo week go when onboarding ends on
-      a profile that holds nothing of the owner's own. It runs only while no
-      rule is theirs (`nothingOwn`), so what it deletes is the demo's history
-      and MEW's own bookkeeping about it, never a rule; and "undo that" must
-      not bring the demo back. */
+    - `letSampleGo` (task 87) lets the demo week go when onboarding ends on
+      a profile that holds nothing of the owner's own, and the sample at
+      "clear the sample". Its callers pass every row only while no rule is
+      the owner's (`nothingOwn`), and otherwise the sample's rows alone, so
+      what it deletes is the sample's history and MEW's own bookkeeping
+      about it, never a rule; and "undo that" must not bring the demo back. */
 const EXEMPT = [
   'execRemember',
   'execUndo',
   'keepUndoneHere',
   'undoAdoption',
   'reopenDone',
-  'openFirstWeek',
+  'letSampleGo',
 ]
 
 /** PLANNER slice 2: the shared cores behind forget and reorder. A core writes

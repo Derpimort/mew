@@ -111,7 +111,9 @@ const offerText = await page.$$eval('.tui-nudge', (els) => {
   const el = els.find((e) => e.querySelector('.h')?.textContent?.includes('nudge/weekly-review'))
   return el?.textContent?.replace(/\s+/g, ' ') ?? ''
 })
-assert(/want your week in review/.test(offerText), 'the offer lost its invite copy')
+/* task 87 (review B3): the seeded week is the sample, and its review says so */
+assert(/want the sample week's review\?/.test(offerText), 'the offer lost its invite copy')
+assert(!/\bmews?\b|\byour week\b/i.test(offerText), "the sample's offer speaks as the owner's")
 assert(
   !/\b(missed|failed|behind|overdue|streak|broke|broken)\b/i.test(offerText),
   'voice law violated: a banned word reached the offer'
@@ -151,7 +153,7 @@ const surface = await page.evaluate(() => {
 })
 console.log('surface:', JSON.stringify({ ...surface, text: undefined }))
 assert(surface.role === 'dialog' && surface.modal === 'true', 'review is not an accessible dialog')
-assert(/your week in review/i.test(surface.title), 'review title missing')
+assert(/the sample week in review/i.test(surface.title), 'review title missing')
 assert(surface.carried >= 1, 'the carried multi-select rendered no candidates to roll')
 assert(surface.roll && surface.rollDisabled, 'roll must be present and disabled before a pick')
 assert(
@@ -201,7 +203,11 @@ console.log(
 )
 
 /* 4 · #19: the rolled block moved on. The reopened review no longer carries
-   it, so it can never roll twice, and every other carried block is still there */
+   it, so it can never roll twice. Task 87 (review B2): this week is the
+   sample's, and the roll is the owner's first act in it, so from the roll the
+   week is theirs: the reopened review reads their week alone, and none of the
+   sample's blocks is carried as theirs. (That every other carried block stays
+   on an owner's own week is the unit suite's: roll-forward.test.ts.) */
 phase = 'reopen'
 await page.evaluate(() => window.__mewOpenReview?.())
 await page.waitForSelector('.wkr', { timeout: 5000 })
@@ -209,9 +215,14 @@ const reopened = await page.$$eval('.wkr-carry input[type="checkbox"]', (els) =>
   els.map((el) => el.getAttribute('aria-label') ?? '')
 )
 assert(!reopened.includes(pickedLabel), `the rolled block is still carried: ${pickedLabel}`)
+const reopenedTitle = await page.$eval('.wkr-h', (el) => el.textContent ?? '')
 assert(
-  reopened.length === surface.carried - 1,
-  `carried went ${surface.carried}→${reopened.length}, expected exactly one fewer`
+  /your week in review/i.test(reopenedTitle),
+  `the reopened review is not the owner's: ${reopenedTitle}`
+)
+assert(
+  reopened.length === 0,
+  `the sample's blocks are carried as the owner's: carried went ${surface.carried}→${reopened.length}`
 )
 console.log(
   'reopen:',

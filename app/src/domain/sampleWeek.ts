@@ -22,6 +22,7 @@
 
 import { addDaysKey, fromDayKey, weekKeys } from './time'
 import type { Block, Tag } from './types'
+import { samplePrint } from './sampleMark'
 
 export interface DayPlan {
   title: string
@@ -138,28 +139,9 @@ export function slotBlock(s: SeedSlot): Omit<Block, 'id'> {
   }
 }
 
-/** What a block says that the owner can change: where and when it is, what
-    it is called and tagged, whether it is held, and whether and when it was
-    done. A field MEW writes by itself (its calendar refs, its estimate's
-    source) is not in it, so no change of MEW's makes a sample block the
-    owner's. */
-export function samplePrint(
-  b: Pick<
-    Block,
-    'title' | 'tag' | 'dayKey' | 'startMin' | 'endMin' | 'status' | 'protected' | 'completedAt'
-  >
-): string {
-  return JSON.stringify([
-    b.title,
-    b.tag,
-    b.dayKey,
-    b.startMin,
-    b.endMin,
-    b.status,
-    b.protected,
-    b.completedAt ?? null,
-  ])
-}
+/* task 87: the print lives in main (domain/sampleMark), where the views
+   read the same mark; the seed and the push take it from here as before */
+export { samplePrint }
 
 /** A seeded week explains at least this many unmarked blocks before any of
     them counts as the sample's. One or two blocks exactly like the sample's

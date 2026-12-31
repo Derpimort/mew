@@ -7,6 +7,7 @@
 
 import type { CSSProperties } from 'react'
 import { INSIGHTS_CARD_TITLE, type InsightsCardData } from '../../domain/insights'
+import { SampleMark } from '../primitives'
 
 const LABEL: CSSProperties = {
   fontSize: 10,
@@ -15,12 +16,25 @@ const LABEL: CSSProperties = {
   letterSpacing: '.12em',
 }
 
-export function NoticedCard({ card }: { card: InsightsCardData | null }) {
+export function NoticedCard({
+  card,
+  sample = false,
+}: {
+  card: InsightsCardData | null
+  /** task 87: the sample week is shown, so the history read is its own:
+      the card is marked and says whose it is */
+  sample?: boolean
+}) {
   return (
     <div className="set-card" data-card="noticed">
-      <h2>{card?.title ?? INSIGHTS_CARD_TITLE}</h2>
+      <h2>
+        {card?.title ?? INSIGHTS_CARD_TITLE}
+        {sample && <SampleMark />}
+      </h2>
       <div className="sub">
-        Weekly patterns from your own history — computed on this device, nothing sent anywhere.
+        {sample
+          ? "Weekly patterns from the sample week's history — computed on this device, nothing sent anywhere."
+          : 'Weekly patterns from your own history — computed on this device, nothing sent anywhere.'}
       </div>
       {card ? (
         card.rows.map((r) => (

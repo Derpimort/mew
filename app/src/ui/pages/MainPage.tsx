@@ -2,7 +2,7 @@
    (companion stage above the session). SurfaceMain in the handoff. */
 
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
-import { useMew } from '../../state/store'
+import { sampleShown, useMew } from '../../state/store'
 import { FocusView } from '../focus/FocusView'
 import { CompanionStage } from '../components/CompanionStage'
 import { SessionLog } from '../components/SessionLog'
@@ -36,7 +36,8 @@ const review = firstUse(() => import('../components/WeeklyReview'), 'WeeklyRevie
 function reviewMissing() {
   const s = useMew.getState()
   s.closeWeeklyReview()
-  s.noteNotLoaded(NOT_LOADED.review)
+  /* task 87: while the sample week is shown, the review is the sample's */
+  s.noteNotLoaded(sampleShown(s) ? NOT_LOADED.reviewSample : NOT_LOADED.review)
 }
 
 function WeeklyReviewHost() {

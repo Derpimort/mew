@@ -959,3 +959,43 @@ describe('DS-1: a seeded boot and the built-in brain, moved into already or not 
     expect(brainIds().filter((id) => isSeedRow({ id }))).toEqual([])
   })
 })
+
+/* Task 87: the sample week a tap brings back after onboarding stays on this
+   device. With records on and the owner planning in it, the brain runs and
+   holds the owner's rows, and none of the sample's. */
+describe('task 87: the sample week a tap brings stays off the brain', () => {
+  /* every row any page of the brain holds */
+  const brainRowsNow = () =>
+    [...h.pages.values()]
+      .filter((p) => p.deletedAt === null)
+      .flatMap((p) => {
+        const r = parseRecord(p.body)
+        return r && (r.rec === 'events' || r.rec === 'weekly_summary') ? r.events : []
+      })
+
+  it('with records on, the sample shown after onboarding and the owner planning in it: no sample row reaches the brain', async () => {
+    h.tauri = false // the web: no backup offer holds the brain
+    vi.setSystemTime(WED)
+    await freshStore(useMew, { at: WED, settings: settings(), pristine })
+    await run(0)
+    expect(memory().some(isSeedRow), 'the seed is in').toBe(true)
+
+    useMew.getState().dismissOnboarding() // "Skip all": the demo goes
+    await run(0)
+    const sampleMsg = useMew
+      .getState()
+      .chat.findLast((m) => m.choices?.some((c) => c.label === 'show a sample week'))
+    expect(sampleMsg, 'the sample a tap away').toBeDefined()
+    const chip = sampleMsg!.choices!.find((c) => c.label === 'show a sample week')!
+    await useMew.getState().pickChoice(sampleMsg!.id, chip.id)
+    await vi.dynamicImportSettled()
+    await run(0)
+    expect(memory().some(isSeedRow), 'the sample’s history').toBe(true)
+
+    await say('block 1h for the dentist tomorrow at 15') // the owner's own
+    await run(120_000)
+    expect(h.asked, 'the brain runs').toBeGreaterThan(0)
+    expect(brainRowsNow().filter(isSeedRow), 'no row of the sample').toEqual([])
+    expect(memory().some(isSeedRow), 'it stays on this device').toBe(true)
+  })
+})

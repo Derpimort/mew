@@ -8,11 +8,11 @@
    WeeklyReviewFromStore below (the MemoryConsoleFromStore pattern). */
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { useMew, activePrefsFrom } from '../../state/store'
+import { useMew, activePrefsFrom, ownHistory, ownWeek, sampleShown } from '../../state/store'
 import { weeklyReview, type WeeklyReview as WeeklyReviewData } from '../../domain/review'
 import type { Block, Tag } from '../../domain/types'
 import { addDaysKey, fmtDowLong, fmtShortDate, fmtTime, weekKey } from '../../domain/time'
-import { Button } from '../primitives'
+import { Button, SampleMark } from '../primitives'
 
 const TAG_LABEL: Record<Tag, string> = {
   work: 'work',
@@ -42,9 +42,18 @@ export interface WeeklyReviewProps {
   /** Roll the selected carried blocks forward; the owner's explicit act. */
   onRoll: (blockIds: string[]) => void
   onDismiss: () => void
+  /** task 87: the sample week is shown, so the review reads its history:
+      it is marked and says whose week it reviews */
+  sample?: boolean
 }
 
-export function WeeklyReview({ data, targetWeekKey, onRoll, onDismiss }: WeeklyReviewProps) {
+export function WeeklyReview({
+  data,
+  targetWeekKey,
+  onRoll,
+  onDismiss,
+  sample = false,
+}: WeeklyReviewProps) {
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const dialogRef = useRef<HTMLDivElement>(null)
 
@@ -89,22 +98,29 @@ export function WeeklyReview({ data, targetWeekKey, onRoll, onDismiss }: WeeklyR
         }}
       >
         <h2 id={titleId} className="wkr-h">
-          your week in review
+          {sample ? 'the sample week in review' : 'your week in review'}
         </h2>
+        {sample && <SampleMark label="sample week" />}
         <div className="wkr-sub">
-          celebrate what you finished, carry forward what you'd like — nothing moves unless you pick
-          it.
+          {sample
+            ? "the sample week's review: what it finished, and what it could carry forward — nothing moves unless you pick it."
+            : "celebrate what you finished, carry forward what you'd like — nothing moves unless you pick it."}
         </div>
 
         {data.empty ? (
           <div className="wkr-empty">a calm week — nothing to review yet. rest is earned.</div>
         ) : (
           <>
+            {/* task 87 (review B3): a mew is a completion of the owner's, so
+                the sample's finished blocks are what was finished there */}
             <div className="mono" style={LABEL}>
-              mews to celebrate
+              {sample ? 'finished there' : 'mews to celebrate'}
             </div>
             {data.mews.length ? (
-              <ul className="wkr-list" aria-label="mews this week">
+              <ul
+                className="wkr-list"
+                aria-label={sample ? 'finished in the sample week' : 'mews this week'}
+              >
                 {data.mews.map((b) => (
                   <li key={b.id} className="wkr-mew">
                     <span className="wkr-star" aria-hidden>
@@ -124,7 +140,8 @@ export function WeeklyReview({ data, targetWeekKey, onRoll, onDismiss }: WeeklyR
                 {(Object.entries(data.byTag) as [Tag, { mews: number; carried: number }][]).map(
                   ([tag, t]) => (
                     <span key={tag} className="wkr-chip" data-tag={tag}>
-                      <b>{TAG_LABEL[tag]}</b> {t.mews} mew{t.mews === 1 ? '' : 's'}
+                      <b>{TAG_LABEL[tag]}</b>{' '}
+                      {sample ? `${t.mews} done` : `${t.mews} mew${t.mews === 1 ? '' : 's'}`}
                       {t.carried > 0 ? ` · ${t.carried} to carry` : ''}
                     </span>
                   )
@@ -191,8 +208,12 @@ export function WeeklyReview({ data, targetWeekKey, onRoll, onDismiss }: WeeklyR
    Mounted once in MainPage; renders nothing until openWeeklyReview flips it on. */
 export function WeeklyReviewFromStore() {
   const open = useMew((s) => s.weeklyReviewOpen)
-  const blocks = useMew((s) => s.blocks)
+  /* task 87: the week and the history the review reads; the sample's only
+     while it is shown (review B2: its blocks too, once the owner acts) */
+  const blocks = useMew(ownWeek)
   const memory = useMew((s) => s.memory)
+  const history = useMew(ownHistory)
+  const sample = useMew(sampleShown)
   const nowMs = useMew((s) => s.nowMs)
   const rollForward = useMew((s) => s.rollForward)
   const close = useMew((s) => s.closeWeeklyReview)
@@ -200,8 +221,8 @@ export function WeeklyReviewFromStore() {
   const wk = weekKey(new Date(nowMs))
   const targetWeekKey = addDaysKey(wk, 7)
   const data = useMemo(
-    () => weeklyReview(blocks, memory, wk, activePrefsFrom(memory, null)),
-    [blocks, memory, wk]
+    () => weeklyReview(blocks, history, wk, activePrefsFrom(memory, null)),
+    [blocks, history, memory, wk]
   )
 
   if (!open) return null
@@ -211,6 +232,7 @@ export function WeeklyReviewFromStore() {
       targetWeekKey={targetWeekKey}
       onRoll={(ids) => rollForward(ids, targetWeekKey)}
       onDismiss={close}
+      sample={sample}
     />
   )
 }

@@ -25,6 +25,7 @@ import { useMotionCold } from '../motion/lazyFeatures'
 import { useMew, useLive, clockNow, takesSeat, wayBackHere, wayBackWords } from '../../state/store'
 import { isTauri } from '../../adapters/desktop'
 import { Button } from '../primitives/Button'
+import { SampleMark } from '../primitives'
 import { Markdown } from './Markdown'
 import type { ChatChoice, ChatMessage } from '../../domain/types'
 import { choicePicked, choicesLast, lastUserIndex } from '../../domain/choices'
@@ -759,6 +760,8 @@ export const LogLine = memo(function LogLine({
         className={isAside ? 'cm' : ''}
       >
         <span className="p-mew">mew</span> <span className="p-arr">❯</span>{' '}
+        {/* task 87: a line said about the sample week says so */}
+        {msg.sample && <SampleMark />}
         {isMew && <span className="mw">★ </span>}
         {isOk && <span className="ok">✓ </span>}
         <Markdown source={msg.body} linkable={msg.linkable} plain={msg.plain} />
@@ -823,6 +826,7 @@ export const LogLine = memo(function LogLine({
     >
       <div className="h">
         ▸ nudge/{msg.nudgeType} — {time}
+        {msg.sample && <SampleMark />}
       </div>
       <Markdown source={cardCase(msg.body)} />
       {showScience && msg.footnote && <div className="research"># {cardCase(msg.footnote)}</div>}

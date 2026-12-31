@@ -11,6 +11,7 @@
    ticks every 5 s and makes one nudge a tick, so the waits below are ticks. */
 
 import { expect, test, type Page } from '@playwright/test'
+import { showSample } from './helpers'
 
 const OFFSET_KEY = '__e2eClockOffset'
 const WED_NIGHT = new Date(2026, 8, 16, 23, 55).getTime() // a Wednesday
@@ -64,6 +65,7 @@ test('the morning after: what MEW queued overnight posts at 08:30 true that morn
   await expect(page.locator('.ob-scrim')).toBeVisible({ timeout: 15_000 })
   await page.getByRole('button', { name: 'Skip all' }).click()
   await expect(page.locator('.ob-scrim')).toHaveCount(0, { timeout: 5_000 })
+  await showSample(page) // task 87: "Skip all" leaves an empty week; this spec works in the sample
 
   /* Wednesday 23:55: letters waits at 21:00, open */
   await composer(page).fill('add letters at 9pm')

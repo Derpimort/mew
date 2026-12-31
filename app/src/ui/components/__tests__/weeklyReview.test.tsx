@@ -122,3 +122,25 @@ describe('WeeklyReview skin', () => {
     expect(empty).not.toMatch(/type="checkbox"/)
   })
 })
+
+/* Task 87 (review B3): the sample week's review says whose week it is. Its
+   title and its words name the sample week; nothing in it says "mew" (a
+   completion of the owner's) or "your week", in what shows or in what a
+   screen reader reads */
+describe('WeeklyReview skin — the sample week’s (task 87)', () => {
+  const html = renderToStaticMarkup(
+    <WeeklyReview data={DATA} targetWeekKey="2026-06-15" onRoll={noop} onDismiss={noop} sample />
+  )
+  const text = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
+  const labels = [...html.matchAll(/aria-label="([^"]*)"/g)].map((m) => m[1])
+
+  it('is titled for the sample week, and marked', () => {
+    expect(text).toContain('the sample week in review')
+    expect(text).toContain('sample week')
+    expect(text).toContain('Q3 deck')
+  })
+
+  it('says neither mew nor your week, shown or read', () => {
+    expect([text, ...labels].filter((t) => /\bmews?\b|\byour\b/i.test(t))).toEqual([])
+  })
+})

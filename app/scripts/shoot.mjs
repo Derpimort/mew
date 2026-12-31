@@ -69,6 +69,47 @@ const skipOnboarding = async () => {
   await page.waitForSelector('.ob-scrim', { state: 'detached', timeout: 5000 }).catch(() => {})
 }
 
+/* Task 87: MEW reads the sample week's history only while the sample is
+   shown and untouched, and this proof works in the seeded week as its owner
+   (the composer turns, the day-load meter, the drag, the remove). So the
+   seed's three weeks of history are made the owner's first, as a profile
+   that lived them holds them: each row under an id of its own, and the
+   owner's word for the sample history set (`sampleSent`), so the start's
+   sample pass leaves the rows as they are (the store suites' ownersWeek).
+   A reload reads them in. */
+const liveTheSeededWeeks = async () => {
+  await configure(page, { sampleSent: true })
+  await page.evaluate(async () => {
+    const db = await new Promise((resolve, reject) => {
+      const open = indexedDB.open('mew')
+      open.onsuccess = () => resolve(open.result)
+      open.onerror = () => reject(open.error)
+    })
+    const tx = db.transaction(['memory', 'kv'], 'readwrite')
+    const memory = tx.objectStore('memory')
+    const kv = tx.objectStore('kv')
+    memory.getAll().onsuccess = (e) => {
+      for (const row of e.target.result)
+        if (row.id.startsWith('seed-')) {
+          memory.delete(row.id)
+          memory.put({ ...row, id: `lived-${row.id.slice('seed-'.length)}` })
+        }
+    }
+    kv.get('settings').onsuccess = (e) => {
+      const row = e.target.result
+      if (row) kv.put({ ...row, value: { ...row.value, sampleSent: true } })
+    }
+    await new Promise((resolve, reject) => {
+      tx.oncomplete = resolve
+      tx.onerror = () => reject(tx.error)
+    })
+    db.close()
+  })
+  await page.reload()
+  await page.waitForSelector('.nx-stage', { timeout: 10000 })
+  await whenHydrated(page)
+}
+
 /* fail loudly so a broken contract turns the `pnpm shoot` gate red */
 const assert = (cond, msg) => {
   if (!cond) {
@@ -109,6 +150,7 @@ process.on('uncaughtException', (err) => {
 phase = 'dial-load'
 await page.goto(clockUrl(base, '9:40'))
 await skipOnboarding()
+await liveTheSeededWeeks()
 await page.waitForSelector('.nx-count', { timeout: 10000 })
 await page.waitForTimeout(1500)
 console.log('count:', await page.textContent('.nx-count'))

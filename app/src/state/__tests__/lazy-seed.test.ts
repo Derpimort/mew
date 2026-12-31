@@ -135,3 +135,69 @@ describe('PERF 1 — the seed chunk, cold', () => {
     expect(st().blocks.map((b) => b.title)).toEqual(['Plan the move'])
   })
 })
+
+/* Task 87 (review m1): onboarding ended on a profile the seed never reached
+   (its chunk was out at the first start) opens the same empty week as
+   everywhere else, with the sample a tap away: no later start seeds it
+   unasked, over the owner's inbox, their words, or nothing at all. A start
+   while onboarding is still open seeds as before (the 23:00 row above, and
+   task 199's inbox row in landing-settings.test.ts). */
+describe('task 87: once onboarding ends, a late seed never lands unasked', () => {
+  async function nextStart() {
+    await writesSettled()
+    vi.resetModules()
+    vi.doMock('../seed', countedChunk)
+    ;({ useMew } = await import('../store'))
+    await st().hydrate()
+  }
+  const sampleSaid = () => st().chat.filter((m) => /^Here.s a sample week/.test(m.body))
+  const chips = () => st().chat.flatMap((m) => (m.choices ?? []).map((c) => c.label))
+
+  it('onboarding ended with nothing else: the next start keeps the open week, and the sample is a tap away', async () => {
+    chunk.failNext = true
+    await st().hydrate()
+    expect(
+      st().chat.filter((m) => m.body === NOT_LOADED.seed),
+      '(premise) the reload line'
+    ).toHaveLength(1)
+    st().dismissOnboarding()
+    await nextStart()
+    expect(st().blocks, 'no sample block').toEqual([])
+    expect(sampleSaid(), 'no sample line').toEqual([])
+    expect(chips(), 'the sample, a tap away').toContain('show a sample week')
+    expect(
+      st().chat.filter((m) => m.body === NOT_LOADED.seed),
+      'no reload line promising the sample'
+    ).toEqual([])
+  })
+
+  it('an inbox item kept while the seed was away: the next start brings no sample over it', async () => {
+    chunk.failNext = true
+    await st().hydrate()
+    st().dismissOnboarding()
+    st().capture('Water the plants')
+    await writesSettled()
+    expect(fakeDb.memory.size, '(premise) no row of theirs').toBe(0)
+    expect(fakeDb.blocks.size, '(premise) no block of theirs').toBe(0)
+    await nextStart()
+    expect(st().blocks, 'no sample block').toEqual([])
+    expect(
+      st().captures.map((c) => c.title),
+      'the inbox item stays'
+    ).toEqual(['Water the plants'])
+    expect(sampleSaid(), 'no sample line').toEqual([])
+  })
+
+  it('a line of the owner’s said while the seed was away: the next start brings no sample over it', async () => {
+    chunk.failNext = true
+    await st().hydrate()
+    st().dismissOnboarding()
+    await st().speak('hello there')
+    await writesSettled()
+    expect(fakeDb.memory.size, '(premise) no row of theirs').toBe(0)
+    expect(fakeDb.blocks.size, '(premise) no block of theirs').toBe(0)
+    await nextStart()
+    expect(st().blocks, 'no sample block').toEqual([])
+    expect(sampleSaid(), 'no sample line').toEqual([])
+  })
+})

@@ -182,6 +182,8 @@ import {
   LINE_REST,
   listShort,
   livedMemory,
+  ownHistory,
+  ownWeek,
   loadDayPlanner,
   log,
   mewMsg,
@@ -671,7 +673,7 @@ export function createExecutors(ctx: ExecCtx) {
     const s = get()
     const lastFired = { ...s.engine.lastFired }
     if (lastFired[ESTIMATE_FIRED_KEY]?.key === todayKey) return // once per calendar day
-    const factors = estimateFactorByTag(s.memory, new Date(s.nowMs))
+    const factors = estimateFactorByTag(ownHistory(s), new Date(s.nowMs)) // task 87
     /* group the just-placed, non-stated blocks by kind, keep only kinds whose
        demonstrated factor clears the pad floor — this is where admin (factor ≈ 1)
        drops out and deep (factor > 1.1) stays */
@@ -1134,7 +1136,7 @@ export function createExecutors(ctx: ExecCtx) {
       let ordered: AskOrder | null = null
       /* task 73: the hour the owner's finished history keeps for this title
          (the day planner's chunk reads it) */
-      const habit = dayPlanner?.usualStart(s.memory, p.title, s.nowMs)
+      const habit = dayPlanner?.usualStart(ownHistory(s), p.title, s.nowMs) // task 87
       let atHabit = false
       if (start == null && !bg) {
         const occupied = existing ? blocks.filter((b) => b.id !== existing.id) : blocks
@@ -3969,7 +3971,8 @@ export function createExecutors(ctx: ExecCtx) {
 
     if (slug && name && !range.future) {
       const days = rangeDayKeys(range)
-      const r = week.rollup(s.blocks, days, (b) => slugify(b.title).includes(slug))
+      /* task 87 (review M1): the hours said as the owner's are theirs */
+      const r = week.rollup(ownWeek(s), days, (b) => slugify(b.title).includes(slug))
       if (r.plannedMin > 0 || r.rolled > 0) {
         const h = (min: number) =>
           min % 60 === 0 ? `${min / 60}h` : `${Math.round((min / 60) * 10) / 10}h`
@@ -4143,7 +4146,7 @@ export function createExecutors(ctx: ExecCtx) {
        ⇒ scenarios are byte-identical to today. */
     const estimateFactor =
       s.settings.estimateAutosize === 'always' && !requote // #81: never pre-size a quote twice
-        ? estimateFactorByTag(s.memory, now)
+        ? estimateFactorByTag(ownHistory(s), now) // task 87
         : undefined
     const all = generateScenarios(s.blocks, tasks, {
       nowMin: minOfDay(now),
@@ -4429,6 +4432,8 @@ export function createExecutors(ctx: ExecCtx) {
     const s = get()
     const inp = {
       blocks: s.blocks,
+      /* task 87 (review M1): the budget math counts the owner's week */
+      ownBlocks: ownWeek(s),
       prefs: activePrefsFrom(s.memory, brainIsOn(s.settings) ? s.brainPrefs : null),
       todayKey: dayKey(new Date(s.nowMs)),
       hours: plannableOf(s.settings),

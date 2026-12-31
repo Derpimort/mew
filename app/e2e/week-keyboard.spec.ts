@@ -70,7 +70,10 @@ test.describe('keyboard-first week (#303)', () => {
     await page.focus('.nxb-blk[tabindex="0"]')
     await expectFocus(page, /^Q3 deck/) // 9:40's now-block holds the roving stop
     await arrowTo(page, /^Reply to Sam/)
-    await expectFocus(page, /^Reply to Sam, 14:30 to 15:00$/)
+    /* a block of the sample week says so in its name (task 87), while it is as
+       seeded: a move or a resize makes it the owner's, and back where it was
+       seeded it is the sample's again (its print, task 233) */
+    await expectFocus(page, /^Reply to Sam, 14:30 to 15:00, sample$/)
 
     // ── move ±15 min: Shift+↓ commits through the drag door and announces
     await page.keyboard.press('Shift+ArrowDown')
@@ -79,14 +82,14 @@ test.describe('keyboard-first week (#303)', () => {
       'Reply to Sam, 14:30 to 15:00, moved to 14:45'
     )
     await page.keyboard.press('Shift+ArrowUp') // and it reverses cleanly
-    await expectFocus(page, /^Reply to Sam, 14:30 to 15:00$/)
+    await expectFocus(page, /^Reply to Sam, 14:30 to 15:00, sample$/)
 
     // ── resize: Alt+↓ grows the end a step, Alt+↑ takes it back
     await page.keyboard.press('Alt+ArrowDown')
     await expectFocus(page, /^Reply to Sam, 14:30 to 15:15$/)
     await expect(page.locator('[data-wk-live]')).toHaveText('Reply to Sam, now 14:30 to 15:15')
     await page.keyboard.press('Alt+ArrowUp')
-    await expectFocus(page, /^Reply to Sam, 14:30 to 15:00$/)
+    await expectFocus(page, /^Reply to Sam, 14:30 to 15:00, sample$/)
 
     // ── day hop: Shift+←/→ carries the block to the neighbour column, focus follows
     await arrowTo(page, /^Rest — earned, 18:00 to 19:00/)
