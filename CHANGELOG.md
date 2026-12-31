@@ -286,6 +286,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- A shape's piece put back by its chip is a set piece on its own day again, after a drag or a
+  named-time ask over held time. A piece that never had that mark gets none.
 - A time or a length you said for something ("gym is always at 9am", "deck review takes 90 min")
   holds when you capture it for later, as it does when you add it by name. The Inbox offers it at
   that time, on the first day it is free, for that length, and says it is your standing rule; "place

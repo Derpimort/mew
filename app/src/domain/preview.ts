@@ -89,6 +89,8 @@ export interface GhostBlock extends GhostSpan {
   tag: Tag
   /** move and resize: where the block stands now */
   from?: GhostSpan
+  /** a shape's piece, when the option returns it to the day that laid it */
+  setBy?: Block['setBy']
   /** the landing is a window, not a point (drawn hatched): the block starts
       somewhere between the two starts, and runs between the two lengths */
   range?: { earliestStartMin: number; latestStartMin: number; minMin: number; maxMin: number }
@@ -173,7 +175,13 @@ export function applyGhosts(blocks: Block[], p: OptionPreview): Block[] {
     if (!g) out.push(b)
     else if (g.restores) out.push(g.restores)
     else if (g.kind === 'move' || g.kind === 'resize')
-      out.push({ ...b, dayKey: g.dayKey, startMin: g.startMin, endMin: g.endMin })
+      out.push({
+        ...b,
+        dayKey: g.dayKey,
+        startMin: g.startMin,
+        endMin: g.endMin,
+        ...(g.setBy ? { setBy: g.setBy } : {}),
+      })
     /* a remove leaves the block out */
   }
   p.ghosts.forEach((g, i) => {

@@ -6516,7 +6516,8 @@ export const useMew = create<MewState>((set, get) => {
     link?: Block['external'],
     /* task 105 (rule 5): the block's own rule the drag took it away from,
        in owner words; the one message asks about it, the notes beside it */
-    bent?: string
+    bent?: string,
+    setBy?: Block['setBy']
   ): boolean {
     const s = get()
     const b = s.blocks.find((x) => x.id === blockId)
@@ -6527,6 +6528,7 @@ export const useMew = create<MewState>((set, get) => {
     const back = {
       ...ghostOf(resized ? 'resize' : 'move', b, from),
       ...(link ? { relinks: { ...link } } : {}),
+      ...(setBy ? { setBy } : {}),
     }
     /* task 105: what the way back would move out of its own way is named */
     const clearing =
@@ -8717,7 +8719,8 @@ export const useMew = create<MewState>((set, get) => {
             todayKey,
             backNotes,
             target.external,
-            bent ?? undefined
+            bent ?? undefined,
+            target.setBy
           )
         : false
     /* task 105: what the move cleared out of its way, one tap back (a drag
@@ -12510,7 +12513,7 @@ export const useMew = create<MewState>((set, get) => {
           true
         )
         const back = held.length
-          ? offerPutBack(target.id, from, todayKey, held, target.external)
+          ? offerPutBack(target.id, from, todayKey, held, target.external, undefined, target.setBy)
           : false
         /* the owner's gesture: owner words, one sentence, then the way back */
         const shared = dropOverlapNotes(
