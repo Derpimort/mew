@@ -194,7 +194,7 @@ describe('MemoryConsole — a planner rule whose words give no spec', () => {
       />
     )
     if (pref.value === 'after partner time') console.log(html)
-    expect(html.includes('kept as a note')).toBe(false)
+    expect(html).not.toContain('so I keep them as a note.')
   })
 })
 
