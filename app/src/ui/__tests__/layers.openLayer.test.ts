@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { openLayer } from '../layers'
+
+let openLayerNow: typeof import('../layers').openLayer
 
 class TestElement {
   children: TestElement[] = []
@@ -40,7 +41,9 @@ class TestElement {
 const closers: (() => void)[] = []
 let keydown: ((e: object) => void) | null = null
 
-beforeEach(() => {
+beforeEach(async () => {
+  vi.resetModules()
+  openLayerNow = (await import('../layers')).openLayer
   const body = new TestElement()
   vi.stubGlobal('document', {
     body,
@@ -65,7 +68,14 @@ afterEach(() => {
 })
 
 function open(root: TestElement, modal: boolean, close: () => void) {
-  closers.push(openLayer(() => ({ root: () => root as unknown as Element, modal, close })))
+  closers.push(
+    openLayerNow(() => ({
+      root: () => root as unknown as Element,
+      initial: () => root as unknown as Element,
+      modal,
+      close,
+    }))
+  )
 }
 
 function escape() {
