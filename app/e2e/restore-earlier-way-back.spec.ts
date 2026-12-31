@@ -35,7 +35,7 @@ import { boot } from './helpers'
 const RESTORED =
   'Restored — the week, captures, chat, and memory are back. Keys stay per-device; check Settings if the brain needs one.'
 const EARLIER_WEB =
-  ' What you had before these restores is kept in the tab where you restored them, while that tab stays open, and "put back the earlier copy" there brings it back.'
+  ' What you had before these restores is kept in the tab where you restored them, until that tab is reloaded or closed, and "put back the earlier copy" there brings it back.'
 const EARLIER_FILE = 'Documents/MEW/mew-backup-before-earlier-restore.json'
 const EARLIER_DESKTOP = ` What you had before these restores stays in ${EARLIER_FILE}, and "put back the earlier copy" brings it back.`
 /* backupLines.earlierReplaced: on the web, a restore in a tab that holds no copy of a way back
@@ -44,7 +44,7 @@ const EARLIER_REPLACED =
   ' The earlier restore\'s way back was kept in the tab where you made it; here, "put it back" brings back what you had just before this restore.'
 const PUT_BACK = 'Put back: your data is as it was before the restore.'
 const KEPT_IN_TAB =
-  ' What changed since is kept while this tab stays open, and one tap brings it back.'
+  ' What changed since is kept until this tab is reloaded or closed, and one tap brings it back.'
 const KEPT_ON_DISK =
   ' What changed since is kept in Documents/MEW/mew-backup-before-put-back.json, and one tap brings it back.'
 const ASK = 'Putting it back sets aside what changed here since the restore'

@@ -43,8 +43,9 @@ export interface WriteHooks {
       `settings`: the row a settings write puts */
   wrote(table: KeptTable, settings?: Settings): void
   /** a write went out for these rows (task 139: a later write outdates the
-      row a close's journal holds) */
-  sent?(table: KeptTable, ids: string[]): void
+      row a close's journal holds). `rows`: what it put for each, by id (the
+      settings, for settings; null for a delete), task 239 */
+  sent?(table: KeptTable, ids: string[], rows: Record<string, unknown>): void
   /** a restore or a wipe replaced the copy (task 139: a close's journal of
       the copy before goes with it, as what was held does) */
   replaced?(): void
@@ -121,7 +122,10 @@ export function keepWrites<S extends StoragePort>(
     if (intents.length)
       hooks.sent?.(
         table,
-        intents.map(([id]) => id)
+        intents.map(([id]) => id),
+        Object.fromEntries(
+          intents.map(([id, row]) => [id, row && table === 'settings' ? settingsOf(row) : row])
+        )
       )
     let p: Promise<void>
     try {

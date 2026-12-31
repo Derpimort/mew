@@ -44,10 +44,18 @@ export interface Block {
   /** Task 84: a day's shape laid this block (the store's setDay, on every
       piece it adds). "propose today again" reads the day's pieces from it:
       the ones a new shape may take back. A block the owner placed carries
-      none, also once MEW has rolled it to another day. */
+      none, also once MEW has rolled it to another day. The mark holds for
+      the day the shape laid the piece on: a piece that changes day (a roll,
+      a move, a batch move) leaves it behind and is the owner's on its new
+      day, and a move inside the day keeps it (week.onDay, task 245). */
   setBy?: 'shape'
   rolledToId?: string
   completedAt?: number
+  /** Task 233: a block of the sample week a first run seeds carries its own
+      print as seeded (domain/sampleWeek's samplePrint). While its print is
+      still that one it is the sample's, and no calendar is sent it; a change
+      of the owner's makes it theirs. Task 87 shares this mark. */
+  sample?: string
   /** Set by "Start now" — a started block completes or gets interrupted; it
       never silently re-starts. */
   startedAt?: number
@@ -852,6 +860,10 @@ export interface ScheduleIntent {
     /** task 161 (round 5): a plain series, made as typed; the chip that keeps
         its first day alone and takes the rest back */
     oneDay?: { label: string; body: string }
+    /** task 86 (e): a weekly time said as a standing fact ("team sync tuesdays
+        10:00"): its receipt names the length, and one already standing on that
+        day and time makes nothing new */
+    standing?: true
     /** the rest of a range past midnight: its bends are said on the first piece */
     continues?: boolean
     /** the day came from a date the owner said ("on the 3rd"): the receipt
@@ -903,9 +915,21 @@ export interface ScheduleIntent {
   reply?: string
   /* remember */
   pref?: PrefPayload
+  /** task 86 (d): more records the same words wrote ("fitness 3 times a
+      week, 40 min": the budget and the length), kept in the same step */
+  more?: PrefPayload[]
+  /** task 86: a rule said in plain talk; its receipt carries the way back */
+  plain?: true
+  /** task 86 (g): a sentence that reads as a standing rule and fits no kind,
+      kept in the owner's words with "make it a to-do" one tap away */
+  note?: true
   /** forget (PLANNER slice 2): the standing rule to let go of, by its match
       (every kind with that match when `kind` is absent) */
   forget?: { kind?: PrefKind; match: string }
+  /** task 86: a capture in place of the rule its words were kept as ("make
+      it a to-do"): that record, as its line wrote it, goes, and what stood
+      under its name before that line stands again */
+  letGo?: PrefPayload
   /** priorities (PLANNER slice 2): set the whole ranked list, show it, or move
       one entry to a rank (1 = first; 'last' = the end). `named: false` marks
       a move whose words name a rank alone ("put dinner last"): it moves an

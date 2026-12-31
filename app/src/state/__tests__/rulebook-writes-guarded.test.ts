@@ -90,15 +90,26 @@ const EXEMPT = [
     core, or inside a tool-path function. `reorderCore` is the reorder and its
     reply, shared by reorder_priorities and a ranked remember (review #255).
     `keepObserved` (slice 8) keeps a rule the owner confirmed from an offer;
-    the offer's tap takes the one snapshot around it. */
-const CORES = ['forgetPrefCore', 'keepPrefs', 'applyPriorityOrder', 'reorderCore', 'keepObserved']
+    the offer's tap takes the one snapshot around it. `dropPrefRows` (task 86)
+    takes back exactly the rows one line wrote, for its "make it a to-do" tap. */
+const CORES = [
+  'forgetPrefCore',
+  'keepPrefs',
+  'applyPriorityOrder',
+  'reorderCore',
+  'keepObserved',
+  'dropPrefRows',
+]
 /** reached only through runChange from the executor wrapper (execRemember's
-    reason above); the pin checks that every call to the two new ones sits
+    reason above); the pin checks that every call to the pinned ones sits
     inside runChange. (execRemember itself is also called by the console's
     saveStandingPref and a nudge action, older paths this slice leaves as
     they are.) */
-const TOOL_PATH = ['execRemember', 'execForget', 'execReorderPriorities']
-const PINNED_TOOL_PATH = ['execForget', 'execReorderPriorities']
+const TOOL_PATH = ['execRemember', 'execForget', 'execReorderPriorities', 'execRuleToTodo']
+/* task 86: execRuleToTodo ("make it a to-do") takes back its line's row
+   through the core and captures the words, under the one snapshot its
+   wrapper takes */
+const PINNED_TOOL_PATH = ['execForget', 'execReorderPriorities', 'execRuleToTodo']
 
 interface Site {
   file: string
