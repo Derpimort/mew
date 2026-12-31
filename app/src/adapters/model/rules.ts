@@ -409,6 +409,8 @@ export function runIntent(
         durationMin: p.durationMin,
         durationStated: p.durationMin != null || undefined,
         protected: p.protected,
+        /* task 90: "tonight: partner time" goes in the evening */
+        ...(p.window ? { window: p.window } : {}),
       }))
       return exec
         .proposeDay({

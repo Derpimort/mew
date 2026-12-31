@@ -58,6 +58,10 @@ export interface SlotCandidate {
   /** PLANNER 8: the block this slot follows by the owner's "X after Y" rule,
       on the one slot that keeps that order (the first after Y ends) */
   after?: string
+  /** task 83: the block this slot comes before by the owner's "X before Y"
+      rule, on the one slot that keeps that order (the last that ends as Y
+      starts) */
+  before?: string
 }
 
 export interface ScoreWeights {
@@ -346,7 +350,15 @@ export function scoreSlots(
   })
   /* PLANNER 8: on a day that holds what the owner does first, the item goes
      into the first slot after it */
-  return (terms?.order ? followOrder(scored, blocks, terms.order) : scored).sort(
+  return (
+    terms?.order
+      ? followOrder(scored, blocks, terms.order, {
+          dayKey: todayKey,
+          nowMin,
+          dayStartMin: hours.startMin,
+        })
+      : scored
+  ).sort(
     (a, b) =>
       b.score - a.score ||
       a.dayKey.localeCompare(b.dayKey) ||
