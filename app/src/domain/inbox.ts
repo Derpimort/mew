@@ -123,7 +123,10 @@ function preferredWindows(cls: FocusClass, profile: EnergyProfile): TimeWindow[]
 const STANDING = 'your standing rule'
 
 /** Task 254: the first day, today on, whose standing time is still ahead and
-    clear for the whole length: where a typed "add gym" lands it, offered clean */
+    clear for the whole length. The offer keeps the time and moves the day,
+    where a typed "add gym" keeps the day: with today's time gone, it lands
+    today at the next free time and offers the standing time tomorrow as its
+    one tap (executors.ts, task 144) */
 function standingDay(
   blocks: readonly Block[],
   todayKey: string,
@@ -212,8 +215,10 @@ export function offerBody(title: string, offer: InboxOffer, todayKey: string): s
     rule in `opts.prefs` speaks for is offered its clean placement from the
     typed ask's ranking instead (task 83). A time or a length the owner said
     for an item ("gym is always at 9am", "deck review takes 90 min") is read
-    as the typed ask reads it: the offer is that time, the next day it is
-    ahead and clear, for that length (task 254). */
+    with the typed ask's resolver: the offer is that time, on the first day
+    it is ahead and clear, for that length (task 254). Where the typed ask
+    keeps today and offers the time tomorrow, the offer goes to that day
+    (standingDay). */
 export function fitOffers(
   inbox: readonly InboxItem[],
   blocks: readonly Block[],

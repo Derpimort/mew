@@ -288,10 +288,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 - A time or a length you said for something ("gym is always at 9am", "deck review takes 90 min")
   holds when you capture it for later, as it does when you add it by name. The Inbox offers it at
-  that time, on the next day it is free, for that length, and says it is your standing rule; "place
-  at" lands it there. The when-and-where card after a capture in chat and the "place" beside a
-  loose thread offer what the Inbox offers, your work stop and planner rules included, and the
-  card's tap places the length it offered.
+  that time, on the first day it is free, for that length, and says it is your standing rule; "place
+  at" lands it there. When a rule of yours names the capture (a time or a length you said for it,
+  or a planner rule such as your work stop), the when-and-where card after a capture in chat and
+  the "place" beside a loose thread offer what the Inbox offers, and the card's tap places the
+  length it offered.
 - A work stop you say in plain words ("I stop work at 16:45") holds wherever MEW moves work for
   you, as the same stop taught through a model does: a move to another day, a block moved aside to
   make room, and the plans MEW offers end your work by it, and a drop past it asks before it stays
