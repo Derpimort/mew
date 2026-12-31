@@ -3000,6 +3000,19 @@ export function createExecutors(ctx: ExecCtx) {
         return `${base} runs ${fmtTime(t.startMin)}–${fmtTime(t.endMin)}; a split in two needs at least ${SPLIT_MIN_PIECE} min on each side, so it stays whole.`
       return splitRefusal(geo.reason, base, t, gap!, gapName, opts.tailMin)
     }
+    if (into && into !== 'halves' && week.duration(t) !== into.headMin * 2) {
+      const rest = week.duration(t) - into.headMin
+      return postChoices(
+        `${base} runs ${lengthText(week.duration(t))}; two ${into.headMin} min blocks would leave ${lengthText(rest)}. Split it ${into.headMin} min, then the rest?`,
+        [
+          {
+            label: `split ${into.headMin} min, then the rest`,
+            reply: again(t, opts.scope),
+          },
+          { label: 'leave it whole', reply: 'ok, keep it as it is' },
+        ]
+      )
+    }
     const prefs = activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
     const before = s.blocks
     /* PLANNER 1c: a calendar event splits as MEW's own copy; its event is
