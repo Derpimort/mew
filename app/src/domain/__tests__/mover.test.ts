@@ -421,4 +421,28 @@ describe('task 170 — wayBack reads each field three ways', () => {
     expect(back.get('plan')).toEqual({ ...was, protected: true })
     expect(since).toBe(' Your changes since stay: its protection.')
   })
+
+  /* task 245: a shape's mark stays on the day the shape laid it, so a move to
+     another day leaves it behind, and the way back brings it home with the slot */
+  it('a shape’s piece moved to another day comes back with its mark, with or without `left`, and names no edit', () => {
+    const piece = mk({
+      id: 'piece',
+      title: 'Paperwork',
+      startMin: h(9),
+      endMin: h(10),
+      setBy: 'shape',
+    })
+    const { setBy: _mark, ...unmarked } = piece
+    const moved: Block = { ...unmarked, dayKey: NEXT, startMin: h(11), endMin: h(12) }
+    const ghosts245 = restoreGhosts([piece], [moved])
+    const drift = ghosts245.map(({ left: _l, ...g }) => g)
+    for (const [why, gs] of [
+      ['with `left`', ghosts245],
+      ['a drift, no `left`', drift],
+    ] as const) {
+      const { back, since } = wayBack([moved], gs)
+      expect(back.get('piece'), why).toEqual(piece)
+      expect(since, why).toBe('')
+    }
+  })
 })
