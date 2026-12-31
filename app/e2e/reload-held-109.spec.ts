@@ -20,7 +20,8 @@ const reloadOffer = (page: Page) => page.locator('.tui-nudge', { hasText: 'nudge
 const LEAVE_LINE = new RegExp(
   '^your latest changes live in this window for now: a reload starts from ' +
     'this device.s copy, which is from before them\\. download a copy first, ' +
-    'then reload MEW\\.$'
+    'then reload MEW; once this device takes writes again, "restore…" under ' +
+    'backup & restore in settings brings that copy back\\.$'
 )
 const tile = (page: Page, label: string) => page.locator(`.nxb-blk[aria-label^="${label}"]`)
 

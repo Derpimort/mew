@@ -70,14 +70,18 @@ vi.mock('../../adapters/storage', () => {
 /* the desktop shell: off unless `desk.tauri`. Documents/MEW is `desk.disk`
    (file name → its text): every backup writes mew-backup.json, and the day's
    first one the dated copy too; a held copy takes its own name, the next free
-   one that day; its answer renames it to a kept name. `flush` is the store's
-   close flush, as the shell holds it. */
+   one that day; its answer renames it to a kept name. `closes` are this
+   start's close handlers, each as the shell holds it, and `flush` is the
+   window's close: as the shell does, it runs every handler that has work. */
 const desk = vi.hoisted(() => ({
   tauri: false,
   day: '',
   disk: new Map<string, string>(),
   latest: 0,
-  flush: async () => {},
+  closes: [] as [() => boolean, () => Promise<void>][],
+  flush: async (): Promise<void> => {
+    await Promise.allSettled(desk.closes.filter(([dirty]) => dirty()).map(([, run]) => run()))
+  },
 }))
 vi.mock('../../adapters/desktop', () => {
   const free = (stem: string) => {
@@ -109,8 +113,8 @@ vi.mock('../../adapters/desktop', () => {
       desk.disk.delete(file)
       return name
     },
-    registerCloseFlush: (_check: () => boolean, flush: () => Promise<void>) => {
-      desk.flush = flush
+    registerCloseFlush: (dirty: () => boolean, flush: () => Promise<void>) => {
+      desk.closes.push([dirty, flush])
     },
   }
 })
@@ -163,6 +167,7 @@ let onReload = () => {}
 
 async function start() {
   vi.resetModules()
+  desk.closes = [] // the page before it is gone, its handlers with it
   page = new EventTarget()
   vi.stubGlobal('addEventListener', page.addEventListener.bind(page))
   vi.stubGlobal('removeEventListener', page.removeEventListener.bind(page))
@@ -270,7 +275,7 @@ beforeEach(() => {
   desk.day = TODAY
   desk.disk = new Map()
   desk.latest = 0
-  desk.flush = async () => {}
+  desk.closes = []
   files.got = () => {}
   reloads = 0
   onReload = () => {}
