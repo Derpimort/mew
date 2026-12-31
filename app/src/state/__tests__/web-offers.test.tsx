@@ -949,6 +949,7 @@ const MODEL_WORDS = [
 const ACTING: Record<string, unknown> = {
   plan_blocks: { places: [{ title: 'reading', dayOffset: 0, startMin: 17 * 60, durationMin: 30 }] },
   complete_task: { query: 'Paperwork' },
+  uncomplete_task: { query: 'Paperwork' },
   move_task: { query: 'Q3 deck', toStartMin: 15 * 60 },
   capture_intention: { title: 'call the plumber' },
   edit_block: { query: 'Paperwork', title: 'Taxes', tag: 'private' },

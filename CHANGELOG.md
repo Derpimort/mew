@@ -331,6 +331,13 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- With a model key, "reopen X" opens that done block again, as it does without a key, and
+  "undo that" marks it done again.
+- Typing a chip's own words after its offer is answered does the act that still applies: keep memory
+  in your brain, make a kept note a to-do, use the shown day, or keep what you had. Acknowledgments
+  get one line, and answered offers name where that answer sits. Series and
+  rescue offers quote the chip's own command to type next. The labels and one-weekday series shapes
+  in MEW's no-chip backstop read as conversation, never as Inbox items or standing rules.
 - With your memory kept in the brain, a restore made while the brain is away says that what the
   brain holds beyond the backup comes back here as well, and "put it back" counts only what you
   changed since the restore, also after MEW restarts, so with only the brain's entries and its
@@ -396,6 +403,14 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   copy of its own is written first and named (`Documents/MEW/mew-backup-held-<day>.json`); every
   backup leaves it as it is, and each start offers every such copy back, the newest first, each with
   the time it was written, until you bring it back or keep it in the folder.
+- On the desktop, while this device refuses writes, the copy kept for a reload holds the newest
+  window: each write of it takes its turn, and a change you make while it is written goes in too,
+  so "reload MEW" goes once your latest changes are in the file. When this device refuses the copy
+  too, the page stays and a line says so, with "download a copy". Closing the window or quitting
+  MEW keeps that copy as well, and the next start offers it back. The storage line names that
+  copy, which each backup brings up to date while changes wait; once everything is saved, the copy
+  moves to a kept name in the folder and its lines read "saved on this device". When a restore
+  lands or another tab takes over first, the copy stays in the folder, and the next start offers it.
 - With your memory kept in the brain, a change still being saved as a restore or a put-back starts
   (a block ticked done a moment before, say) no longer lands in the copy that comes in.
 - A shape's piece put back by its chip is a set piece on its own day again, after a drag or a
@@ -921,6 +936,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Under the hood
 
+- The type check in CI now reads the end-to-end tests as well. Playwright strips their types when
+  it runs them, so a wrong type in one passed unseen. The one there was, a test's copy of a stored
+  rule that required a detail MEW keeps optional, is fixed by its type alone.
 - The boot curtain moves in CSS: its letters and its wipe draw the same frames on the same
   curve, with prefers-reduced-motion as before, and nothing on the first screen waits for
   Motion. Its exit machinery (AnimatePresence) leaves the first load, the four curtain

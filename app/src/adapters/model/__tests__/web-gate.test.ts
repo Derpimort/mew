@@ -298,6 +298,12 @@ describe('R3: the offer names every field the change sets', () => {
     expect(move(6)).toBe('move "dentist" to 6 days from today at 23:00')
   })
 
+  it('a reopen offer names a past day with on', () => {
+    expect(offerLine('uncomplete_task', { query: 'Paperwork', fromDayOffset: -1 }, TODAY)).toBe(
+      'reopen "Paperwork" on Tuesday'
+    )
+  })
+
   it('the review’s examples now name the whole change', () => {
     expect(
       offerLine(

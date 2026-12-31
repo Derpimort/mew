@@ -121,7 +121,7 @@ interface Rule {
     match: string
     value: string
     stated: string
-    spec: Record<string, unknown>
+    spec?: Record<string, unknown>
     source: 'stated'
   }
 }

@@ -412,6 +412,20 @@ describe('MEMORY S4 — reconcile', () => {
     expect(placed(/gym/i)?.startMin).toBe(7 * 60)
   })
 
+  it("a typed 'keep what I had' after the adoption chip is spent undoes the adoption, with no capture", async () => {
+    const { slug } = await gymAtSeven()
+    brainSide.edit(slug, (body) => body.replaceAll('starts 07:00', 'starts 08:00'))
+    await nextSync()
+    expect(activePrefsFrom(memory(), null)).toMatchObject([{ value: 'starts 08:00' }])
+    await say('thanks')
+    await say('keep what I had')
+    expect(activePrefsFrom(memory(), null)).toMatchObject([{ value: 'starts 07:00' }])
+    expect(lastSaid()).toBe(
+      'Kept what I had: I plan with it again, and your brain gets it back as the newest edit.'
+    )
+    expect(useMew.getState().captures).toEqual([])
+  })
+
   it("task 78 (M10): an adoption receipt leaves the undo of the owner's earlier remove in place", async () => {
     const { slug } = await gymAtSeven()
     /* the owner removes a block; its undo is pending */
