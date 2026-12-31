@@ -442,7 +442,7 @@ vi.mock('../../adapters/brain/gbrainHttp', () => {
 })
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
-import { activePrefsFrom, useMew, wayBackHere } from '../store'
+import { activePrefsFrom, records, useMew, wayBackHere } from '../store'
 import { setBrainRecords } from '../brainSync'
 import { createGbrainHttp } from '../../adapters/brain/gbrainHttp'
 import { NO_SYNC_STATE, createMemoryOutboxLedger } from '../../adapters/brain/syncStore'
@@ -3638,10 +3638,9 @@ describe("task 268 — what the brain's pass brings back after a restore is no c
     )
   })
 
-  /* review m1: an adoption that hands back a row made here with its content
-     unchanged brings nothing. A new device id's adoption (brainOutbox's
-     takeNewId) hands back every row made here, with only `by` moved, and
-     the store reads this device as that id from then on */
+  /* review m1: an adoption that hands back a row made here as it is brings
+     nothing. The new device id's adoption, which moves `by`, is the next
+     row (review m4) */
   it("an adoption that hands back the owner's own row unchanged leaves it the owner's change", async () => {
     await restoreWhileAway()
     useMew.getState().toggleComplete('b-old')
@@ -3655,5 +3654,45 @@ describe("task 268 — what the brain's pass brings back after a restore is no c
     expect(asked(), "the owner's change is asked about").toBe(true)
     const ask = chat().findLast((m) => m.choices?.some((c) => c.id.startsWith('set-aside-')))!
     expect(ask.body, 'one memory change: the done mark').toMatch(/\b1 memory change\b/)
+  })
+
+  /* review m4: a new device id's adoption (takeNewId) switches this device
+     to the new id first, then hands back each row made here with `by`
+     moved to it. The claims read the restore's copy: once the store reads
+     the new id, every row still under the old one leaves the put-back's
+     count, whatever this adoption did */
+  it("an adoption under a new device id that hands back the owner's row with only `by` moved leaves it out of the restore's copy", async () => {
+    await restoreWhileAway()
+    useMew.getState().toggleComplete('b-old')
+    await run(5_000)
+    const mark = memory().findLast((e) => e.kind === 'completed' && e.dayKey === '2026-06-10')
+    expect(mark, 'SPEC: the done mark').toBeDefined()
+    expect(mark!.by, 'SPEC: made under this device id').toBe(device())
+    const since = () =>
+      (
+        JSON.parse(useMew.getState().restoreSnapshot!.json) as {
+          restoreSnapshot: { since: { memory: Record<string, string> } }
+        }
+      ).restoreSnapshot.since.memory
+    expect(since()[mark!.id], "SPEC: the copy holds no print of the owner's mark").toBeUndefined()
+
+    /* the store reads the new id, as takeNewId leaves it (device = id) */
+    const NEW = 'device-new'
+    const origin = vi.spyOn(records, 'origin').mockReturnValue({ by: NEW })
+    try {
+      const fresh = { ...mark!, id: 'e-new', title: 'Fresh', by: NEW }
+      useMew.getState().adoptBrainRecords({ put: [{ ...mark!, by: NEW }, fresh], del: [] })
+      await run(5_000)
+      expect(
+        since()['e-new'],
+        'CONTROL: a row new here, under the new id, joins the copy'
+      ).toBeDefined()
+      expect(
+        since()[mark!.id],
+        "the owner's mark, back with only `by` moved, stays out"
+      ).toBeUndefined()
+    } finally {
+      origin.mockRestore()
+    }
   })
 })
