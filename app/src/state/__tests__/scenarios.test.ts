@@ -1991,7 +1991,9 @@ describe('brain senses', () => {
     useMew.getState().updateSettings({ brainEnabled: true })
     await useMew.getState().brainReady()
     await say('block 60m for Dock proof today at 15')
-    const block = useMew.getState().blocks.find((b) => b.title === 'Dock proof')!
+    const block = useMew.getState().blocks.find((b) => /^dock proof$/i.test(b.title))
+    expect(block, 'the owner-created block is present before the taps').toBeDefined()
+    if (!block) return
     brainFake.reset()
 
     expect(
