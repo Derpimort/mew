@@ -6,7 +6,7 @@ import { openLayer } from '../layers'
 const closers: (() => void)[] = []
 
 afterEach(() => {
-  while (closers.length) closers.pop()()
+  while (closers.length) closers.pop()?.()
   document.body.innerHTML = ''
 })
 
