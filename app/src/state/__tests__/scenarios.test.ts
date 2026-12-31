@@ -1066,9 +1066,11 @@ describe('a seeded Tuesday morning', () => {
         external: undefined,
       })
       expect(useMew.getState().settings.dismissedEvents).toContain('cal-a:evt-own')
-      expect(lastDoneOrMoved()).toContain(
-        'It is your own copy now; your calendar keeps the original.'
-      )
+      expect(
+        chat()
+          .filter((m) => m.role === 'mew')
+          .at(-1)!.body
+      ).toContain('It is your own copy now; your calendar keeps the original.')
       await settle()
       const offer = chat()
         .filter((m) => m.choices?.some((c) => c.id === 'back'))
