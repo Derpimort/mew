@@ -5733,9 +5733,7 @@ export const useMew = create<MewState>((set, get) => {
 
   /* task 94, B9: a declined kind stays quiet until undo drops that event */
   function nudgeMuted(type: NudgeId): boolean {
-    return get().memory.some(
-      (e) => e.kind === 'nudge_outcome' && e.nudgeType === type && e.outcome === 'declined'
-    )
+    return get().memory.some((e) => e.kind === 'nudge_mute' && e.nudgeType === type)
   }
 
   function markFired(n: NudgeInstance, nowMs: number) {

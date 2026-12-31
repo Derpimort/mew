@@ -142,6 +142,7 @@ describe('task 94 B6: clear my afternoon keeps everything else', () => {
       }),
       block({ id: 'done', title: 'Finished work', status: 'done' }),
     ])
+    expect(blocks().map((b) => b.id)).toEqual(['afternoon', 'calendar', 'done', 'morning'])
     await say('clear my afternoon')
     expect(blocks().map((b) => b.id)).toEqual(['calendar', 'done', 'morning'])
     expect(lastMew()).toMatch(/Cleared — 1 open block this afternoon removed/)
@@ -209,12 +210,9 @@ describe('task 94 B9: stop suggesting that quiets the last nudge kind', () => {
     }))
     await say('stop suggesting that')
     expect(lastMew()).toBe('Morning brief stays quiet. "undo that" brings it back.')
-    expect(
-      memory().some(
-        (e) =>
-          e.kind === 'nudge_outcome' && e.nudgeType === 'morning-brief' && e.outcome === 'declined'
-      )
-    ).toBe(true)
+    expect(memory().some((e) => e.kind === 'nudge_mute' && e.nudgeType === 'morning-brief')).toBe(
+      true
+    )
     const count = useMew.getState().chat.filter((m) => m.nudgeType === 'morning-brief').length
     await useMew.getState().tick()
     expect(useMew.getState().chat.filter((m) => m.nudgeType === 'morning-brief')).toHaveLength(
@@ -222,12 +220,9 @@ describe('task 94 B9: stop suggesting that quiets the last nudge kind', () => {
     )
     expect(inbox()).toEqual([])
     await say('undo that')
-    expect(
-      memory().some(
-        (e) =>
-          e.kind === 'nudge_outcome' && e.nudgeType === 'morning-brief' && e.outcome === 'declined'
-      )
-    ).toBe(false)
+    expect(memory().some((e) => e.kind === 'nudge_mute' && e.nudgeType === 'morning-brief')).toBe(
+      false
+    )
     expect(inbox()).toEqual([])
   })
 })

@@ -2837,20 +2837,27 @@ export function createExecutors(ctx: ExecCtx) {
   /** Task 94, B5: split into two without a named gap. The first piece keeps
       the start, the second takes the next clear slot on the same day. */
   function execSplitEven(args: SplitArgs): string {
+    const { around: _around, tailMin, dayOffset, scope } = args
     const s = get()
+    const onDay = dayOffset != null ? addDaysKey(dayKey(new Date(s.nowMs)), dayOffset) : undefined
     const r = resolvePrecise(
       args.query,
       'split',
       args.at,
       false,
-      (b) => `split ${baseOf(args.query)} at ${fmtTime(b.startMin)} in half`
+      (b) => `split ${baseOf(args.query)} at ${fmtTime(b.startMin)} in half`,
+      onDay
     )
     if ('reply' in r) return r.reply
     const t = r.block
     const base = t.title.split('—')[0].trim()
     if (t.status !== 'open') return `${base} is already done, so it stays whole.`
+    const membership = week.seriesMembership(s.blocks, t)
+    if (membership && membership.count > 1 && scope !== 'this')
+      return `${base} repeats — say "just this one" to split this occurrence alone.`
+    const pieces = args.pieces ?? 2
     const total = t.endMin - t.startMin
-    const each = args.eachMin ?? Math.floor(total / 2)
+    const each = args.eachMin ?? tailMin ?? Math.floor(total / pieces)
     const rest = total - each
     if (each < 15 || rest < 15) return `${base} stays whole: two pieces need at least 15 min each.`
     if (args.eachMin && args.eachMin * 2 !== total)
@@ -4541,10 +4548,9 @@ export function createExecutors(ctx: ExecCtx) {
     const type = last.nudgeType!
     const label = last.nudgeLabel ?? type
     logMemory({
-      kind: 'nudge_outcome',
+      kind: 'nudge_mute',
       dayKey: dayKey(new Date(get().nowMs)),
       nudgeType: type,
-      outcome: 'declined',
     })
     return `${label.charAt(0).toUpperCase()}${label.slice(1)} stays quiet. "undo that" brings it back.`
   }

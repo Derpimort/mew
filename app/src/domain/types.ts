@@ -429,6 +429,8 @@ export type MemoryKind =
   | 'drift'
   | 'interruption'
   | 'nudge_outcome'
+  /** task 94, B9: the owner quieted this nudge kind; undo drops the row */
+  | 'nudge_mute'
   | 'rest_kept'
   | 'rest_skipped'
   | 'preference' // a stated standing rule (the brain-off home for remember)

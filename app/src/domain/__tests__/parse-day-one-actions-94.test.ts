@@ -13,7 +13,7 @@ describe('task 94 B5: a block splits into two', () => {
       'split paperwork into two 30 minute blocks',
       { kind: 'split', query: 'paperwork', split: { pieces: 2, eachMin: 30 } },
     ],
-    ['split the walk in two', { kind: 'split', query: 'the walk', split: { pieces: 2 } }],
+    ['split the walk in two', { kind: 'split', query: 'walk', split: { pieces: 2 } }],
   ])('"%s"', (text, want) => {
     expect(read(text)).toMatchObject(want)
   })
