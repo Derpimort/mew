@@ -321,8 +321,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
-- With a model key, "reopen X" opens the named done block through the same door as the keyless
-  line, by its id or by title and day, with the same receipt and one undo.
+- With a model key, "reopen X" opens that done block again, as it does without a key: the same
+  line, and "undo that" marks it done again.
 - Quitting MEW from the tray or the app menu, or installing an update on Windows, waits for a
   change still on its way to the device's copy, so the backup it writes holds that change. On the
   web, a browser that keeps MEW's copy only as space allows is named on Settings' Backup & restore
