@@ -61,17 +61,34 @@ const h = vi.hoisted(() => ({
   waiting: 0,
   /* the memory rows each import left on the device, in order */
   imported: [] as string[][],
+  /* TRACE (scratch): the real clock and timer, kept before fake timers
+     take the globals; the test now running */
+  realNow: Date.now,
+  realTimeout: setTimeout,
+  t0: Date.now(),
+  test: '',
+  chunkOpenAt: 0,
 }))
+const trace = (what: string, data: Record<string, unknown> = {}) =>
+  console.warn(
+    `[137 trace] +${h.realNow() - h.t0}ms ${what} ${JSON.stringify({ test: h.test.slice(0, 48), ...data })}`
+  )
 
 /* the chunk, as the app loads it: on first use, here held until let go */
 vi.mock('../brainOutbox', async (importOriginal) => {
   const gate = h.chunk
+  trace('chunk asked', { gated: !!gate })
   if (gate) {
     h.chunkWaiting = true
     await gate
     h.chunkWaiting = false
   }
-  return importOriginal()
+  h.chunkOpenAt = h.realNow()
+  const slow = Number(process.env.MEW_137_SLOW ?? 0)
+  if (slow) await new Promise((r) => h.realTimeout(r, slow))
+  const mod = await importOriginal()
+  trace('chunk in', { loadMs: h.realNow() - h.chunkOpenAt, slow })
+  return mod
 })
 /* the backup shape: the week, captures, chat and memory; an import replaces
    them, and its settings come in as storage brings them (SEC 2) */
@@ -107,6 +124,7 @@ vi.mock('../../adapters/storage', () => {
           if (opts.putBack) h.kv.set(PUT_BACK_LANDED_KEY, opts.putBack)
           else h.kv.delete(PUT_BACK_LANDED_KEY)
           h.imported.push([...fakeDb.memory.keys()])
+          trace('import', { n: h.imported.length, memory: [...fakeDb.memory.keys()] })
         },
         putBackLanded: async () => (h.kv.get(PUT_BACK_LANDED_KEY) as string | undefined) ?? null,
         putBackSaid: async (id: string) => {
@@ -136,7 +154,9 @@ vi.mock('../../adapters/brain/syncStore', async (importOriginal) => {
       return {
         ...ledger,
         async deviceId() {
+          trace('deviceId', { held: !!h.device })
           await held(h.device)
+          trace('deviceId answered')
           return ledger.deviceId()
         },
         async eventMarks() {
@@ -290,6 +310,12 @@ const late = (chip: string) =>
   ` A change you made just before this was still being saved after 3 seconds, so the copy kept for "${chip}" lacks it, and so does your data here.`
 
 beforeEach(() => {
+  h.test = expect.getState().currentTestName ?? ''
+  trace('beforeEach, left from before', {
+    waiting: h.waiting,
+    chunkWaiting: h.chunkWaiting,
+    imports: h.imported.length,
+  })
   vi.useFakeTimers()
   vi.setSystemTime(WED)
   h.dirty.clear()
@@ -309,6 +335,7 @@ beforeEach(() => {
   h.pages.set(META_SLUG, { body: meta.body, updatedAt: 1, deletedAt: null })
 })
 afterEach(() => {
+  trace('afterEach', { waiting: h.waiting, chunkWaiting: h.chunkWaiting })
   setBrainRecords(false)
   vi.clearAllTimers()
   vi.useRealTimers()
@@ -336,6 +363,7 @@ describe('task 137: an import waits for the writes on their way, so a row saved 
     chunk.open()
     await loaded()
     await reachHold()
+    trace('row 1 premise', { waiting: h.waiting, sinceOpenMs: h.realNow() - h.chunkOpenAt })
     expect(h.waiting, 'SPEC: the save waits at its first step').toBeGreaterThan(0)
     await run(1_000)
     device.open()
