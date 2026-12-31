@@ -159,6 +159,14 @@ function mockExec(): ToolExecutor & { calls: string[] } {
       calls.push('split')
       return `Split ${args.query}.`
     }),
+    swap: vi.fn((args: { first: string; second: string }) => {
+      calls.push('swap')
+      return `Swapped ${args.first} and ${args.second}.`
+    }),
+    silence: vi.fn(() => {
+      calls.push('silence')
+      return 'Morning brief stays quiet.'
+    }),
   }
 }
 

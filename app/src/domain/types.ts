@@ -461,6 +461,8 @@ export type MemoryKind =
   | 'drift'
   | 'interruption'
   | 'nudge_outcome'
+  /** task 94, B9: the owner quieted this nudge kind; undo drops the row */
+  | 'nudge_mute'
   | 'rest_kept'
   | 'rest_skipped'
   | 'preference' // a stated standing rule (the brain-off home for remember)
@@ -799,7 +801,14 @@ export interface PixieInputs {
 
 /* The scopes a clear reads: one list for the tool's schema, its dispatch and the
    web gate, so a scope the tool clears is always one the gate offers (task 78, m8) */
-export const CLEAR_SCOPES = ['today', 'tomorrow', 'week', 'upcoming'] as const
+export const CLEAR_SCOPES = [
+  'today',
+  'tomorrow',
+  'week',
+  'upcoming',
+  'morning',
+  'afternoon',
+] as const
 export type ClearScope = (typeof CLEAR_SCOPES)[number]
 
 export interface ScheduleIntent {
@@ -819,6 +828,8 @@ export interface ScheduleIntent {
     | 'duplicate'
     | 'relmove'
     | 'split'
+    | 'swap'
+    | 'silence'
     | 'merge'
     | 'batch'
     | 'remember'
@@ -907,6 +918,13 @@ export interface ScheduleIntent {
   left?: { said: string; again?: string }[]
   /* complete / move / remove */
   query?: string
+  /** swap: two named blocks trade day and start, each keeping its own length */
+  swap?: {
+    first: string
+    second: string
+    firstAt?: string
+    secondAt?: string
+  }
   /** complete/move/edit: the TARGET block's start time ("19:45") pinning which
       of several same-named blocks to act on — name AND time together address
       exactly one (#334). Distinct from toStartMin (a move's new start) and from
@@ -943,6 +961,15 @@ export interface ScheduleIntent {
   /* capture / chat */
   title?: string
   reply?: string
+  /** keyless help: working asks, each one a chip (task 94, B2) */
+  help?: true
+  /** the keep-a-rule chip shows the form without writing it */
+  helpRule?: true
+  /** a correction captures nothing: undo first, and a wrong day also offers
+      tomorrow and a day pick (task 94, B3) */
+  correction?: 'wrong' | 'day'
+  /** the day-pick chip's own ask */
+  pickDay?: true
   /* remember */
   pref?: PrefPayload
   /** task 86 (d): more records the same words wrote ("fitness 3 times a
@@ -980,8 +1007,11 @@ export interface ScheduleIntent {
       ("propose today") */
   proposeDay?: { dayOffset: number; apply: boolean }
   /** list: which day(s) to itemize (a 0–13 day offset, or the whole week) and
-      an optional tag filter (#333) — read-only, mutates nothing. */
-  list?: { day: number | 'week'; tag?: Tag }
+      an optional tag filter (#333) — read-only, mutates nothing. `next` names
+      the block in progress or the next open one; `at` asks whether that minute
+      is free (task 94, B1). `progress` reads the day's done and open counts
+      (task 94, B8). */
+  list?: { day: number | 'week'; tag?: Tag; next?: true; at?: number; progress?: true }
   /** resize (#335): a duration-only change that keeps the block's start —
       durationMin sets an absolute length, relDurationMin a signed delta
       ("30 min longer" = +30). The executor keeps the start and moves only the
@@ -1012,6 +1042,10 @@ export interface ScheduleIntent {
     /** the rescue chip's explicit length to keep after the gap ("keep 45m after"),
         carried when a split chip re-asks; absent ⇒ the rest of the block's length */
     tailMin?: number
+    /** task 94, B5: split into two without a named gap; `eachMin` is the
+        stated piece length, otherwise each is half the block */
+    pieces?: 2
+    eachMin?: number
   }
   /** merge (#74): join the matched same-tag blocks on one day into one block —
       the first keeps its id and spans the run. The target is the `query`; `at`

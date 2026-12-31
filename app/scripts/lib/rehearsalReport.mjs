@@ -17,6 +17,7 @@ export const KINDS = [
   'drift',
   'interruption',
   'nudge_outcome',
+  'nudge_mute',
   'rest_kept',
   'rest_skipped',
   'preference',
