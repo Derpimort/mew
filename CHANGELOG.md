@@ -314,6 +314,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- A block that needs to move to tomorrow starts its search at the opening of your plannable day
+  (08:00 by default), in both the move itself and its shift option, so a free 08:00–09:00 hour is
+  used.
 - With your memory kept in the brain, a change still being saved as a restore or a put-back starts
   (a block ticked done a moment before, say) no longer lands in the copy that comes in.
 - A shape's piece put back by its chip is a set piece on its own day again, after a drag or a
