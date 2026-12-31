@@ -2183,7 +2183,9 @@ export interface MewState {
     blockId: string,
     toDayKey: string,
     toStartMin: number,
-    durationMin?: number
+    durationMin?: number,
+    /** Consecutive dock steps with one key update one receipt at its last state. */
+    receiptKey?: string
   ): 'moved' | 'resized' | 'external' | 'conflict' | 'noop'
   toggleProtected(blockId: string): void
   /** Delete a block outright from its detail card (#334) — the block-card remove
@@ -5909,6 +5911,7 @@ export const useMew = create<MewState>((set, get) => {
   let gathered: Partial<Record<OfferKind, ChatMessage[]>> | null = null
   /** the drag's one row of chips, for dragMove to post with its receipt */
   let dragRow: ChatChoice[] | null = null
+  const coalescedReceipts = new Map<string, string>()
   function postOffer(kind: OfferKind, msgs: ChatMessage[], pending: ChatMessage[]) {
     if (gathered) (gathered[kind] ??= []).push(...msgs)
     else if (turnInFlight) pending.push(...msgs)
@@ -12080,7 +12083,7 @@ export const useMew = create<MewState>((set, get) => {
         ),
       ])
     },
-    dragMove(blockId, toDayKey, toStartMin, durationMin) {
+    dragMove(blockId, toDayKey, toStartMin, durationMin, receiptKey) {
       const s = get()
       const target = s.blocks.find((b) => b.id === blockId)
       if (!target) return 'noop'
@@ -12153,7 +12156,22 @@ export const useMew = create<MewState>((set, get) => {
       /* task 105 (round 1): one drag, one message: the receipt and its row */
       const row = dragRow
       dragRow = null
-      post([row ? choicesMsg(reply, row) : mewMsg(reply)])
+      const msg = row ? choicesMsg(reply, row) : mewMsg(reply)
+      const previousId = receiptKey ? coalescedReceipts.get(receiptKey) : undefined
+      const previous = previousId ? get().chat.find((m) => m.id === previousId) : undefined
+      if (previous && get().chat.at(-1)?.id === previous.id) {
+        const updated = {
+          ...msg,
+          id: previous.id,
+          ts: previous.ts,
+          sample: previous.sample ?? msg.sample,
+        }
+        set((s) => ({ chat: s.chat.map((m) => (m.id === previous.id ? updated : m)) }))
+        persistChat([updated])
+      } else {
+        post([msg])
+        if (receiptKey) coalescedReceipts.set(receiptKey, msg.id)
+      }
       return resized ? 'resized' : 'moved'
     },
     setAttention(blockId, attention) {

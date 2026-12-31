@@ -95,9 +95,9 @@ type PreviewSlot = ReturnType<typeof previewSlot>
 
 /* task 89: a grip is one 24 px target straddling its edge. GRIP_IN_PX of it lie
    inside the tile (.nxb-resize, above the body) and GRIP_OUT_PX beyond it
-   (.nxb-grip-out, under every tile, so it reaches only free space). A tile shorter
-   than GRIP_TILE_MIN keeps its whole body for the carry and the click, and resizes
-   by Alt+arrows */
+   (.nxb-grip-out, under every tile, so it reaches only free space). Neighbours
+   split a shared band at its midpoint. A tile shorter than GRIP_TILE_MIN keeps
+   its whole body for the carry and the click, and resizes by Alt+arrows */
 const GRIP_IN_PX = 6
 const GRIP_OUT_PX = 24 - GRIP_IN_PX
 const GRIP_TILE_MIN = 3 * GRIP_IN_PX
@@ -313,9 +313,9 @@ export function WeekColumns() {
       announce: setAnnounce,
     })
   }
-  /* the dock's 'longer' and 'shorter' (task 89): the pointer's other way to
-     resize, through the same dragMove door; the live region speaks the result,
-     and a hold hands its short reason back to the card */
+  /* the dock's longer/shorter: the pointer's other way to resize through the
+     same dragMove door. Consecutive taps on one block update one receipt; the
+     live region speaks each result, and a hold hands its reason to the card */
   const stepDocked = (id: string) => (dir: 1 | -1) => {
     const b = allBlocks.find((x) => x.id === id)
     if (!b) return null
@@ -325,7 +325,11 @@ export function WeekColumns() {
       return step.why
     }
     setAnnounce(
-      commitAnnouncement(b, step, dragMove(b.id, b.dayKey, b.startMin, step.toDurationMin))
+      commitAnnouncement(
+        b,
+        step,
+        dragMove(b.id, b.dayKey, b.startMin, step.toDurationMin, `dock:${b.id}`)
+      )
     )
     return null
   }
@@ -543,8 +547,29 @@ export function WeekColumns() {
                 if (b.external || done || blkH < GRIP_TILE_MIN) return null
                 const { lane, lanes } = slots.get(b.id) ?? { lane: 0, lanes: 1 }
                 const tileTop = nxwY(b.startMin / 60, H) + 1.5
-                const outTop = Math.min(GRIP_OUT_PX, tileTop)
-                const outBottom = Math.max(0, Math.min(GRIP_OUT_PX, H - tileTop - blkH))
+                const previousEnd = day.reduce(
+                  (end, o) =>
+                    o.id !== b.id && o.endMin <= b.startMin ? Math.max(end, o.endMin) : end,
+                  -Infinity
+                )
+                const nextStart = day.reduce(
+                  (start, o) =>
+                    o.id !== b.id && o.startMin >= b.endMin ? Math.min(start, o.startMin) : start,
+                  Infinity
+                )
+                const topShare =
+                  previousEnd === -Infinity
+                    ? GRIP_OUT_PX
+                    : Math.max(0, (nxwY(b.startMin / 60, H) - nxwY(previousEnd / 60, H) + 4) / 2)
+                const bottomShare =
+                  nextStart === Infinity
+                    ? GRIP_OUT_PX
+                    : Math.max(0, (nxwY(nextStart / 60, H) - nxwY(b.endMin / 60, H) + 4) / 2)
+                const outTop = Math.max(0, Math.min(GRIP_OUT_PX, tileTop, topShare))
+                const outBottom = Math.max(
+                  0,
+                  Math.min(GRIP_OUT_PX, H - tileTop - blkH, bottomShare)
+                )
                 const gripBox = {
                   left: `calc(${(lane / lanes) * 100}% + 4px)`,
                   width: `calc(${100 / lanes}% - ${lanes > 1 ? 6 : 8}px)`,

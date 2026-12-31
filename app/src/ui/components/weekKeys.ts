@@ -10,7 +10,7 @@ import type { Block } from '../../domain/types'
 import { addDaysKey, fmtDowLong, fmtTime } from '../../domain/time'
 import { blocksForDay, duration, isAllDay } from '../../domain/week'
 import { layoutAllDay, type LaneChip } from './allDayLane'
-import { SNAP_MIN, snapMin } from './dragGeometry'
+import { snapMin } from './dragGeometry'
 import { DAY_MIN } from './orbitGeometry'
 
 /** One Shift+arrow nudges this many minutes (the issue's 15-min step). */
@@ -345,12 +345,10 @@ export function applyWeekKey(
 
 /* ── the dock card's 'longer' and 'shorter' (task 89) ───────────────────────
    On a laptop Week an hour is about 23 px tall, so the dock's card is the
-   pointer's other way to resize. One tap moves the block's end by one step of
-   the drag's own snap, to where a bottom-edge drag of one grid line lands it
-   (an end off the grid steps to the next line in that direction), through the
-   same dragMove door: one 'undo that' takes one step back. Only midnight and the
-   15-minute floor hold it. A neighbour shares the time as the owner asked, with
-   the drag's receipt and way back. */
+   pointer's other way to resize. One tap moves the block's end by the keys'
+   15-minute step through the same dragMove door: one 'undo that' takes the last
+   step back. Only midnight and the 15-minute floor hold it. A neighbour shares
+   the time as the owner asked, with the drag's receipt and way back. */
 
 export type DockStep =
   | { kind: 'resize'; toDurationMin: number }
@@ -367,10 +365,12 @@ export function dockStep(b: Block, dir: 1 | -1, _blocks: Block[]): DockStep {
   if (dir < 0) {
     if (duration(b) <= MIN_BLOCK_MIN)
       return hold('min-length', `already at its smallest, ${MIN_BLOCK_MIN} min`)
-    const end = (Math.ceil(b.endMin / SNAP_MIN) - 1) * SNAP_MIN
-    return { kind: 'resize', toDurationMin: Math.max(MIN_BLOCK_MIN, end - b.startMin) }
+    return {
+      kind: 'resize',
+      toDurationMin: Math.max(MIN_BLOCK_MIN, duration(b) - RESIZE_STEP_MIN),
+    }
   }
   if (b.endMin >= DAY_MIN) return hold('max-length', 'it runs to the end of the day')
-  const end = Math.min(DAY_MIN, (Math.floor(b.endMin / SNAP_MIN) + 1) * SNAP_MIN)
+  const end = Math.min(DAY_MIN, b.endMin + RESIZE_STEP_MIN)
   return { kind: 'resize', toDurationMin: end - b.startMin }
 }
