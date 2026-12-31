@@ -74,6 +74,7 @@ import { type SlotQuery, type TimeWindow, moveBlockedBy, scoreSlots } from '../d
 import { eveningStartOf, plannableLabel, plannableOf } from '../domain/plannable'
 import { correctMeal, mealClassOf } from '../domain/sustenance'
 import { CAPTURE_NUDGE_NOTE } from '../adapters/model/modelNotes'
+import { NUDGES } from '../domain/nudges/library'
 import { brainRecordsOn } from './brainSync'
 import type { BrainPage } from '../adapters/brain/types'
 import type { StateRef } from '../domain/memorySync'
