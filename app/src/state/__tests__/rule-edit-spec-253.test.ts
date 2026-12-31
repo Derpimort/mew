@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { priorityOrder } from '../../domain/planPrefs'
 import { orderFor, workStopMin } from '../../domain/plannerTerms'
-import type { PrefPayload } from '../../domain/types'
+import type { Block, PrefPayload } from '../../domain/types'
 import {
   aiAdapterMock,
   brainMock,
@@ -99,6 +99,29 @@ describe('a standing rule edited in the console', () => {
     expect(rules()[0]?.spec).toEqual(original.spec)
   })
 
+  it('reads an edited anchor duration, tolerance and pm time', async () => {
+    const original: PrefPayload = {
+      ...workStop(16 * 60 + 45),
+      value: 'at 16:45 for 1h, give or take 30 min',
+      spec: {
+        t: 'anchor',
+        atMin: 16 * 60 + 45,
+        durationMin: 60,
+        toleranceMin: 30,
+        weekendToleranceMin: 60,
+      },
+    }
+    await save(original)
+    await save({ ...original, value: 'at 5:30pm for 2h, give or take 10 min' })
+    expect(rules()[0]?.spec).toEqual({
+      t: 'anchor',
+      atMin: 17 * 60 + 30,
+      durationMin: 120,
+      toleranceMin: 10,
+      weekendToleranceMin: 60,
+    })
+  })
+
   it('moves the other priority up when the first is edited to second', async () => {
     const a = priority('a', 1)
     const b = priority('b', 2)
@@ -134,6 +157,63 @@ describe('a standing rule edited in the console', () => {
     })
   })
 
+  it('reads both ends of an edited budget range', async () => {
+    const original: PrefPayload = {
+      ...budget(3),
+      value: '2–4 sessions a week',
+      spec: { t: 'budget', unit: 'count', floor: 2, cap: 4 },
+    }
+    await save(original)
+    await save({ ...original, value: '3–5 sessions a week' })
+    expect(rules()[0]?.spec).toEqual({ t: 'budget', unit: 'count', floor: 3, cap: 5 })
+  })
+
+  it('reads a float window and keeps its day assignment while its uses stay unchanged', async () => {
+    const original: PrefPayload = {
+      kind: 'float',
+      match: 'evening',
+      value: 'reading or gaming, 20:30–21:15',
+      stated: 'evening reading or gaming, 20:30–21:15',
+      spec: {
+        t: 'float',
+        startMin: 20 * 60 + 30,
+        endMin: 21 * 60 + 15,
+        uses: ['reading', 'gaming'],
+        useByDay: { tue: 'reading' },
+      },
+      source: 'stated',
+    }
+    await save(original)
+    await save({ ...original, value: 'reading or gaming, 19:00–20:00' })
+    expect(rules()[0]?.spec).toEqual({
+      t: 'float',
+      startMin: 19 * 60,
+      endMin: 20 * 60,
+      uses: ['reading', 'gaming'],
+      useByDay: { tue: 'reading' },
+    })
+  })
+
+  it('reads a window-only flex edit without losing its unspoken lengths', async () => {
+    const original: PrefPayload = {
+      kind: 'flex',
+      match: 'reading',
+      value: 'starts 19:00 to 21:00',
+      stated: 'reading starts 19:00 to 21:00',
+      spec: { t: 'flex', minMin: 30, maxMin: 60, earliestStartMin: 1140, latestStartMin: 1260 },
+      source: 'stated',
+    }
+    await save(original)
+    await save({ ...original, value: 'starts 20:00 to 22:00' })
+    expect(rules()[0]?.spec).toEqual({
+      t: 'flex',
+      minMin: 30,
+      maxMin: 60,
+      earliestStartMin: 1200,
+      latestStartMin: 1320,
+    })
+  })
+
   it('moves a learned ordering to the block named by the edit', async () => {
     const original: PrefPayload = {
       kind: 'ordering',
@@ -149,17 +229,32 @@ describe('a standing rule edited in the console', () => {
     expect(orderFor('paperwork', rules())).toEqual({ match: 'paperwork', after: 'gym' })
   })
 
-  it('undo restores the earlier words and spec together', async () => {
+  it('keeps the edited words and spec when undo takes back the Week change before them', async () => {
     const original = budget(3)
     await save(original)
+    const paper: Block = {
+      id: 'paper',
+      title: 'Paperwork',
+      tag: 'work',
+      dayKey: '2026-06-10',
+      startMin: 10 * 60,
+      endMin: 11 * 60,
+      protected: false,
+      status: 'open',
+      calendarRefs: [],
+      estimateSource: 'user',
+    }
+    useMew.setState({ blocks: [paper] })
+    expect(useMew.getState().dragMove('paper', paper.dayKey, 15 * 60)).toBe('moved')
     await save({
       ...original,
       value: 'about 4 sessions a week',
       stated: 'fitness about 4 sessions a week',
     })
     await useMew.getState().speak('undo that')
-    const restored = rules().find((p) => p.match === 'fitness')
-    expect(restored?.value).toBe(original.value)
-    expect(restored?.spec).toEqual(original.spec)
+    expect(useMew.getState().blocks[0]?.startMin).toBe(10 * 60)
+    const kept = rules().find((p) => p.match === 'fitness')
+    expect(kept?.value).toBe('about 4 sessions a week')
+    expect(kept?.spec).toEqual({ t: 'budget', unit: 'count', target: 4 })
   })
 })

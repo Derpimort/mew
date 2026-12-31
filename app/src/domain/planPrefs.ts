@@ -391,6 +391,10 @@ const DAY_MIN = 24 * 60
     whose spec is missing or partial still stores its words; a priority reads
     its rank from the words ("priority 2") when the spec leaves it out. The
     older kinds carry no spec. */
+export function specFromWords(pref: PrefPayload): PrefSpec | undefined {
+  return normalizeSpec(pref.kind, undefined, pref.value)
+}
+
 export function normalizeSpec(kind: PrefKind, raw: unknown, value: string): PrefSpec | undefined {
   const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
   switch (kind) {

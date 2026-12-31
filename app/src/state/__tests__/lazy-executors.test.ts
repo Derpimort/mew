@@ -601,6 +601,28 @@ describe("PERF 25 — the executors' other doors, cold", () => {
     }
   )
 
+  it('a rule edited while the chunk is on its way has its spec re-derived when the chunk lands', async () => {
+    const original: MemoryEvent = {
+      id: 'reading-original',
+      ts: AT.getTime() - 60_000,
+      kind: 'preference',
+      dayKey: TODAY,
+      pref: READING,
+    }
+    const chunk = onItsWay()
+    const { store, st, flush } = await boot(chunk.answer, { memory: [original] })
+    const saving = st().saveStandingPref({ ...READING, value: 'priority 3' })
+    await flush()
+    expect(store.standingRulebook(st()).prefs[0]?.spec).toEqual({ t: 'priority', rank: 2 })
+    chunk.open()
+    await saving
+    await flush()
+    expect(store.standingRulebook(st()).prefs[0]).toMatchObject({
+      value: 'priority 3',
+      spec: { t: 'priority', rank: 3 },
+    })
+  })
+
   it('"update" on a rule that drifted, while the chunk stays out: the reload line in the chat, the nudge stays open and memory as it is; once it is in, the same tap updates the rule once', async () => {
     const DRIFT: ChatMessage = {
       id: 'drift',
