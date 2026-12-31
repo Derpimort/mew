@@ -8,8 +8,10 @@ import { describe, expect, it } from 'vitest'
 import { ritualTasks } from '../nudges/weekly'
 import { parseBudget, priorityPref } from '../planPrefs'
 import { orderFor, plannerTermsFor, rankFor } from '../plannerTerms'
+import { seriesNamed } from '../seriesNamed'
 import { weightOf } from '../standing'
 import type { PrefPayload } from '../types'
+import { block } from './referenceDay'
 
 const words = (kind: PrefPayload['kind'], match: string, value: string): PrefPayload => ({
   kind,
@@ -68,26 +70,51 @@ describe('task 256 (8b): an ordering in other words is read from its words', () 
   it('(guard) words that name no order give none', () => {
     expect(orderFor('paperwork', [words('ordering', 'paperwork', 'whenever it suits')])).toBeNull()
   })
+
+  /* review n3: the verbs skipped before "after"/"before" hold no negation */
+  it.each(['should not go before lunch', 'never after walk'])(
+    '(guard) "%s" gives none',
+    (value) => {
+      expect(orderFor('paperwork', [words('ordering', 'paperwork', value)])).toBeNull()
+    }
+  )
 })
 
-describe('task 256 (8c): a priority with no number takes the next rank', () => {
+describe('task 256 (8c): a priority with no number reads its words: first words are rank 1, others the next rank', () => {
   const MOST = words('priority', 'gym', 'matters most')
+  /** newest first, as the rulebook comes: the words-only rule beside two numbered ones */
+  const beside = (p: PrefPayload) => [
+    p,
+    priorityPref('paperwork', 1, 'paperwork first'),
+    priorityPref('reading', 2, 'reading second'),
+  ]
 
   it('alone, it is first', () => {
     expect(rankFor(GYM, [MOST])).toBe(1)
   })
 
-  it('after the numbered ones, it is the next', () => {
-    const prefs = [
-      MOST,
-      priorityPref('paperwork', 1, 'paperwork first'),
-      priorityPref('reading', 2, 'reading second'),
-    ]
-    expect(rankFor(GYM, prefs)).toBe(3)
+  /* review G1: this row read 3 (the next rank) before; "matters most" says first */
+  it('"matters most", after the numbered ones, is rank 1', () => {
+    const prefs = beside(MOST)
+    expect(rankFor(GYM, prefs)).toBe(1)
     /* (guard) the numbered ones keep their numbers */
     expect(rankFor({ title: 'paperwork', tag: 'work' }, prefs)).toBe(1)
     expect(rankFor({ title: 'reading', tag: 'private' }, prefs)).toBe(2)
   })
+
+  it.each(['is my top priority', 'comes first', 'is my number one', 'above all else'])(
+    '"gym %s", after the numbered ones, is rank 1',
+    (value) => {
+      expect(rankFor(GYM, beside(words('priority', 'gym', value)))).toBe(1)
+    }
+  )
+
+  it.each(['is a priority', 'matters least'])(
+    '(guard) "gym %s", with no first word, takes the next rank',
+    (value) => {
+      expect(rankFor(GYM, beside(words('priority', 'gym', value)))).toBe(3)
+    }
+  )
 
   it('(guard) a number in the words is its rank, as before', () => {
     expect(rankFor(GYM, [words('priority', 'gym', 'priority 2')])).toBe(2)
@@ -113,5 +140,39 @@ describe('task 256 (8d): an anchor standing time is a habit for "plan my week"',
   it('(guard) the work stop is no habit in either form', () => {
     expect(titles([anchor('work stop', '16:45', 1005)])).not.toContain('Work stop')
     expect(titles([words('time-default', 'work stop', 'starts 16:45')])).not.toContain('Work stop')
+  })
+})
+
+/* review n1: a series on the five weekdays is said as the owner says it
+   ("standup every weekday at 9"), and one on all seven days as every day */
+describe('task 256 (7): a series on the weekdays or every day says so', () => {
+  const MON = '2026-06-08'
+  const DAYS = ['2026-06-08', '2026-06-09', '2026-06-10', '2026-06-11', '2026-06-12']
+  const series = (byday: ('MO' | 'TU' | 'WE' | 'TH' | 'FR' | 'SA' | 'SU')[], days: string[]) =>
+    days.map((dayKey) =>
+      block('standup', 540, 555, {
+        dayKey,
+        recurringBlockId: 'standup-series',
+        rrule: { freq: 'WEEKLY', interval: 1, byday },
+      })
+    )
+
+  it('Monday to Friday reads "each weekday"', () => {
+    expect(seriesNamed(series(['MO', 'TU', 'WE', 'TH', 'FR'], DAYS), MON)).toEqual([
+      'standup each weekday at 9:00',
+    ])
+  })
+
+  it('all seven days read "every day"', () => {
+    const week = [...DAYS, '2026-06-13', '2026-06-14']
+    expect(seriesNamed(series(['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'], week), MON)).toEqual([
+      'standup every day at 9:00',
+    ])
+  })
+
+  it('(guard) a series on some days names them, as before', () => {
+    expect(seriesNamed(series(['MO', 'WE'], [DAYS[0], DAYS[2]]), MON)).toEqual([
+      'standup each Monday and Wednesday at 9:00',
+    ])
   })
 })
