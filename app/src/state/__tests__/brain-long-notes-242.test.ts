@@ -436,10 +436,10 @@ describe('task 242: a brain MEW has not moved into, switch off (the older pages)
     async (_, failReads) => {
       /* an earlier version wrote the first note at the cut slug */
       brainSide.put(OLD, prefPage(noteOf(A)).body!, OLDER_TAGS)
-      await bootOff([taught(A, 'note-a')])
+      await bootOff()
       expect(holding(A), 'SPEC: the page an older MEW wrote holds the first note').toEqual([OLD])
 
-      /* its reads go wrong while writes land; the note is taught again */
+      /* its reads go wrong while a brain-only note's first local write lands */
       failReads(OLD)
       h.writes.length = 0
       await say(A)
