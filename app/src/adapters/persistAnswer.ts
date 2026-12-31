@@ -3,15 +3,23 @@
    createDexieStorage); a browser that answers false may clear IndexedDB
    under storage pressure, and Settings then offers a copy. */
 
-/** Asks the browser to keep MEW's copy. */
+let asked: Promise<boolean | null> | null = null
+
+/** Asks the browser to keep MEW's copy, once a launch: a second storage
+    reads the first ask's answer. */
 export function askToKeep(): void {
-  if (typeof navigator !== 'undefined' && navigator.storage?.persist) {
-    navigator.storage.persist().catch(() => {})
-  }
+  if (asked) return
+  asked =
+    typeof navigator !== 'undefined' && navigator.storage?.persist
+      ? navigator.storage.persist().then(
+          (kept) => kept,
+          () => null
+        )
+      : Promise.resolve(null)
 }
 
 /** The browser's answer: true it keeps the copy, false it may clear it under
     storage pressure, null when it was not asked or gave no answer. */
 export function keptAnswer(): Promise<boolean | null> {
-  return Promise.resolve(null)
+  return asked ?? Promise.resolve(null)
 }
