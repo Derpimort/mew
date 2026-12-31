@@ -37,6 +37,7 @@ const LABELS = [
 const ask = (label: string): ChatMessage => ({
   id: 'offer',
   role: 'mew',
+  body: label,
   ts: 1,
   choices: [{ id: 'act', label, reply: label }],
 })
