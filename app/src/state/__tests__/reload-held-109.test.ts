@@ -25,10 +25,20 @@ import {
 import { memStorage } from './memStorage'
 
 /* storage: block and settings writes refuse while `io.refuse` is set, as a
-   full disk does. A page gone (a later start made its own port) writes
-   nothing more, so a closed page's retries never reach the next page's
-   storage or the next test's. `landed` hears each block write that lands. */
-const io = vi.hoisted(() => ({ refuse: false, page: 0, landed: () => {} }))
+   full disk does, and a restore's import while `io.refuseImport` is. A page
+   gone (a later start made its own port) writes nothing more, so a closed
+   page's retries never reach the next page's storage or the next test's.
+   `landed` hears each block write that lands. While `io.gate` is set, a
+   refused write waits on it first (a retry round on its way), and `asked`
+   hears it start. */
+const io = vi.hoisted(() => ({
+  refuse: false,
+  refuseImport: false,
+  page: 0,
+  landed: () => {},
+  gate: null as Promise<void> | null,
+  asked: () => {},
+}))
 vi.mock('../../adapters/storage', () => {
   const real = storageMock()
   return {
@@ -37,11 +47,18 @@ vi.mock('../../adapters/storage', () => {
       const page = ++io.page
       const port = real.createDexieStorage() as unknown as Record<string, unknown>
       for (const [k, v] of Object.entries(port))
-        if (typeof v === 'function' && /^(put|delete|fold)/.test(k))
+        if (typeof v === 'function' && /^(put|delete|fold|importJson)/.test(k))
           port[k] = async (...a: unknown[]) => {
             if (page !== io.page) return new Promise(() => {})
-            if (io.refuse && /^(putBlocks|deleteBlocks|putSettings)$/.test(k))
+            if (io.refuseImport && k === 'importJson')
               throw new DOMException('the disk is full', 'QuotaExceededError')
+            if (io.refuse && /^(putBlocks|deleteBlocks|putSettings)$/.test(k)) {
+              if (io.gate) {
+                io.asked()
+                await io.gate
+              }
+              throw new DOMException('the disk is full', 'QuotaExceededError')
+            }
             const out: unknown = await (v as (...x: unknown[]) => unknown)(...a)
             if (/Blocks$/.test(k)) io.landed()
             return out
@@ -50,21 +67,53 @@ vi.mock('../../adapters/storage', () => {
     },
   }
 })
-/* the desktop shell: off unless `desk.tauri`; its backups are kept here */
+/* the desktop shell: off unless `desk.tauri`. Documents/MEW is `desk.disk`
+   (file name → its text): every backup writes mew-backup.json, and the day's
+   first one the dated copy too; a held copy takes its own name, the next free
+   one that day; its answer renames it to a kept name. `flush` is the store's
+   close flush, as the shell holds it. */
 const desk = vi.hoisted(() => ({
   tauri: false,
-  backups: [] as string[],
-  path: 'Documents/MEW/mew-backup.json',
+  day: '',
+  disk: new Map<string, string>(),
+  latest: 0,
+  flush: async () => {},
 }))
-vi.mock('../../adapters/desktop', () => ({
-  ...desktopMock(),
-  isTauri: () => desk.tauri,
-  writeBackup: async (json: string) => {
-    desk.backups.push(json)
-    return true
-  },
-  backupPath: () => desk.path,
-}))
+vi.mock('../../adapters/desktop', () => {
+  const free = (stem: string) => {
+    let name = `${stem}.json`
+    for (let n = 2; desk.disk.has(name); n++) name = `${stem}-${n}.json`
+    return name
+  }
+  return {
+    ...desktopMock(),
+    isTauri: () => desk.tauri,
+    backupPath: (file = 'mew-backup.json') => `Documents/MEW/${file}`,
+    writeBackup: async (json: string, opts: { dated?: boolean } = {}) => {
+      desk.disk.set('mew-backup.json', json)
+      desk.latest++
+      if (opts.dated !== false) desk.disk.set(`mew-backup-${desk.day}.json`, json)
+      return true
+    },
+    readBackup: async (file = 'mew-backup.json') => desk.disk.get(file) ?? null,
+    hasBackup: async (file = 'mew-backup.json') => desk.disk.has(file),
+    keepHeldCopy: async (json: string, own?: string) => {
+      const name = own ?? free(`mew-backup-held-${desk.day}`)
+      desk.disk.set(name, json)
+      return name
+    },
+    heldCopies: async () => [...desk.disk.keys()].filter((f) => f.startsWith('mew-backup-held-')),
+    endHeldCopy: async (file: string) => {
+      const name = free(`mew-backup-kept-${desk.day}`)
+      desk.disk.set(name, desk.disk.get(file)!)
+      desk.disk.delete(file)
+      return name
+    },
+    registerCloseFlush: (_check: () => boolean, flush: () => Promise<void>) => {
+      desk.flush = flush
+    },
+  }
+})
 /* the files "download a copy" handed the browser */
 const files = vi.hoisted(() => ({ got: (_json: string) => {} }))
 vi.mock('../../adapters/download', () => ({
@@ -77,7 +126,7 @@ vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 const AT = new Date(2026, 11, 30, 9, 0) // a Wednesday, 09:00
 const TODAY = dayKey(AT)
 const NEXT = addDaysKey(TODAY, 1)
-const BACKUP = desk.path
+const HELD = `mew-backup-held-${TODAY}.json`
 const TOKEN = 'brain-token-109'
 const JOURNAL = 'mew-close-journal'
 const block = (id: string, title: string, startMin: number): Block => ({
@@ -94,11 +143,18 @@ const block = (id: string, title: string, startMin: number): Block => ({
 })
 const WEEK = [block('walk', 'Walk', 12 * 60), block('deck', 'Q3 deck', 10 * 60)]
 
-/** the line the tap says while localStorage refuses the journal */
+/** the line the tap says while localStorage refuses the journal: where the
+    changes are, and how the copy comes back after the reload (review m1) */
 const LINE =
-  "Your latest changes live in this window for now: a reload starts from this device's copy, which is from before them. Download a copy first, then reload MEW."
-/** ... on the desktop, once the backup is written */
-const DESKTOP_LINE = `Your latest changes live in this window for now, and everything from this window is safe in ${BACKUP}, written just now. A reload starts from this device's copy, which is from before them.`
+  'Your latest changes live in this window for now: a reload starts from this device\'s copy, which is from before them. Download a copy first, then reload MEW; once this device takes writes again, "restore…" under Backup & restore in Settings brings that copy back.'
+/** ... on the desktop, once a copy of its own is written (review M1) */
+const DESKTOP_LINE = `Your latest changes live in this window for now, and everything from this window is safe in Documents/MEW/${HELD}, written just now. A reload starts from this device's copy, which is from before them, and the next start offers that file back.`
+/** the start's offer of a held copy, and its two answers */
+const OFFER = (file: string) =>
+  `Your changes from before the last reload are kept in Documents/MEW/${file}. Bringing them back restores that copy, with a way back to this one.`
+const KEPT = (file: string) => `Kept in the folder as Documents/MEW/${file}.`
+const STAYS = (file: string) =>
+  `Documents/MEW/${file} stays in the folder as it is, and the next start offers it again.`
 
 let ls: ReturnType<typeof memStorage>
 let page: EventTarget
@@ -171,15 +227,50 @@ const button = async () => {
   return reloadMew(writesSettled)
 }
 
+/** the file a desktop line says the changes are safe in */
+const named = (line: ChatMessage) =>
+  /safe in Documents\/MEW\/(\S+?\.json),/.exec(line.body)?.[1] ?? ''
+/** a turn's promises and the store's own short waits, run out */
+const settle = async () => {
+  await vi.dynamicImportSettled()
+  await new Promise<void>((r) => setTimeout(r, 50))
+}
+/** the start's offers of a held copy: a line whose chips answer it */
+const offersIn = (s: Store) =>
+  s
+    .getState()
+    .chat.filter((m) => m.actions?.some((x) => x.label === 'keep it in the folder') && !m.resolved)
+/** the line's own "reload MEW", then the next start */
+async function reloadFrom(a: Store, line: ChatMessage): Promise<Store> {
+  const reloaded = new Promise<void>((r) => (onReload = r))
+  void a.getState().nudgeAction(line.id, idOf(line, 'reload MEW'))
+  await reloaded
+  return start()
+}
+/** rows held, the journal refused, the line's own reload: the next start */
+async function reloadedAfterLeave(): Promise<Store> {
+  const a = await held()
+  ls.refuse = true
+  const line = (await after(a, chipOn('palette'))) as ChatMessage
+  expect(line, 'SPEC: the tap waits').not.toBe('reload')
+  return reloadFrom(a, line)
+}
+
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(AT)
   ls = memStorage()
   vi.stubGlobal('localStorage', ls)
   io.refuse = false
+  io.refuseImport = false
   io.landed = () => {}
+  io.gate = null
+  io.asked = () => {}
   desk.tauri = false
-  desk.backups = []
+  desk.day = TODAY
+  desk.disk = new Map()
+  desk.latest = 0
+  desk.flush = async () => {}
   files.got = () => {}
   reloads = 0
   onReload = () => {}
@@ -203,6 +294,8 @@ beforeEach(() => {
 })
 afterEach(() => {
   io.refuse = false
+  io.refuseImport = false
+  io.gate = null
   io.page++ // the last page writes nothing more
   vi.unstubAllGlobals()
   vi.useRealTimers()
@@ -218,6 +311,7 @@ describe('task 109: "reload MEW" with rows the write keeper holds', () => {
     expect(journal).not.toContain(TOKEN)
     const b = await start()
     bothMoved(b.getState().blocks)
+    expect(b.getState().settings.mewName).toBe('Pixie Two')
     expect(stored('walk')?.startMin, 'SPEC: still refused at the start').toBe(12 * 60)
     /* the keeper holds them again, and its next round lands them */
     const landed = new Promise<void>((r) => {
@@ -273,7 +367,7 @@ describe('task 109: "reload MEW" with rows the write keeper holds', () => {
     expect(reloads).toBe(0)
   })
 
-  it('the line\'s "reload MEW" reloads, the copy taken', async () => {
+  it('the line\'s "reload MEW" reloads', async () => {
     const a = await held()
     ls.refuse = true
     const line = (await after(a, chipOn('palette'))) as ChatMessage
@@ -284,7 +378,7 @@ describe('task 109: "reload MEW" with rows the write keeper holds', () => {
     expect(reloads).toBe(1)
   })
 
-  it('on the desktop the backup is written first, holding both changes; the line names it', async () => {
+  it('on the desktop a copy of its own is written first, holding both changes; the line names it', async () => {
     desk.tauri = true
     const a = await held()
     ls.refuse = true
@@ -293,9 +387,141 @@ describe('task 109: "reload MEW" with rows the write keeper holds', () => {
     const line = said as ChatMessage
     expect(line.body).toBe(DESKTOP_LINE)
     expect(line.actions?.map((x) => x.label)).toEqual(['open the folder', 'reload MEW'])
-    const backup = desk.backups.at(-1)!
-    bothMoved((JSON.parse(backup) as { blocks: Block[] }).blocks)
-    expect(backup).not.toContain(TOKEN)
+    bothMoved((JSON.parse(desk.disk.get(HELD) ?? '{"blocks":[]}') as { blocks: Block[] }).blocks)
     expect(reloads).toBe(0)
+  })
+
+  it('(guard) on the desktop the copy the line names holds the settings change and no key or token', async () => {
+    desk.tauri = true
+    const a = await held()
+    ls.refuse = true
+    const line = (await after(a, chipOn('palette'))) as ChatMessage
+    expect(line, 'SPEC: the tap waits').not.toBe('reload')
+    const copy = desk.disk.get(named(line))
+    expect(copy, 'SPEC: the file the line names is there').toBeDefined()
+    expect(copy).toContain('Pixie Two')
+    expect(copy).not.toContain(TOKEN)
+  })
+
+  it("on the desktop the copy the line names outlives the next start's first backup, holding both changes", async () => {
+    desk.tauri = true
+    const a = await held()
+    ls.refuse = true
+    const line = (await after(a, chipOn('palette'))) as ChatMessage
+    expect(line, 'SPEC: the tap waits').not.toBe('reload')
+    const file = named(line)
+    const b = await reloadFrom(a, line)
+    /* the next start's first backup: a change, then the close's flush */
+    const before = desk.latest
+    b.getState().updateSettings({ mewName: 'Pixie Three' })
+    await desk.flush()
+    expect(desk.latest, "SPEC: the next start's backup is written").toBe(before + 1)
+    bothMoved((JSON.parse(desk.disk.get(file) ?? '{"blocks":[]}') as { blocks: Block[] }).blocks)
+  })
+
+  it('on the desktop the next start offers that copy back in one line, with its two answers', async () => {
+    desk.tauri = true
+    const a = await held()
+    ls.refuse = true
+    const line = (await after(a, chipOn('palette'))) as ChatMessage
+    expect(line, 'SPEC: the tap waits').not.toBe('reload')
+    const b = await reloadFrom(a, line)
+    const offers = offersIn(b)
+    expect(offers.map((m) => m.body)).toEqual([OFFER(HELD)])
+    expect(offers[0].actions?.map((x) => x.label)).toEqual([
+      'bring them back',
+      'keep it in the folder',
+    ])
+  })
+
+  it('of two held copies, a start offers the newer one', async () => {
+    desk.tauri = true
+    desk.disk.set(HELD, '{"blocks":[]}')
+    desk.disk.set(`mew-backup-held-${TODAY}-2.json`, '{"blocks":[]}')
+    const a = await start()
+    expect(offersIn(a).map((m) => m.body)).toEqual([OFFER(`mew-backup-held-${TODAY}-2.json`)])
+  })
+
+  it('"bring them back" restores the copy, with both changes; the copy is kept under a kept name, and the next start offers none', async () => {
+    desk.tauri = true
+    const b = await reloadedAfterLeave()
+    io.refuse = false // this device takes writes again
+    const offer = offersIn(b)[0]
+    expect(offer, 'SPEC: the start offers the copy').toBeDefined()
+    await b.getState().nudgeAction(offer.id, idOf(offer, 'bring them back'))
+    await settle()
+    bothMoved(b.getState().blocks)
+    bothMoved([...(fakeDb.blocks as Map<string, Block>).values()])
+    expect(desk.disk.has(HELD)).toBe(false)
+    bothMoved(
+      (
+        JSON.parse(desk.disk.get(`mew-backup-kept-${TODAY}.json`) ?? '{"blocks":[]}') as {
+          blocks: Block[]
+        }
+      ).blocks
+    )
+    expect(offersIn(await start())).toEqual([])
+  })
+
+  it('"keep it in the folder" renames the copy to a kept name, says so, and the next start offers none', async () => {
+    desk.tauri = true
+    const b = await reloadedAfterLeave()
+    const offer = offersIn(b)[0]
+    expect(offer, 'SPEC: the start offers the copy').toBeDefined()
+    await b.getState().nudgeAction(offer.id, idOf(offer, 'keep it in the folder'))
+    await settle()
+    const kept = `mew-backup-kept-${TODAY}.json`
+    expect(b.getState().chat.at(-1)?.body).toBe(KEPT(kept))
+    expect(desk.disk.has(HELD)).toBe(false)
+    bothMoved((JSON.parse(desk.disk.get(kept) ?? '{"blocks":[]}') as { blocks: Block[] }).blocks)
+    expect(offersIn(await start())).toEqual([])
+  })
+
+  it('a restore that cannot land leaves the copy as it is, says so, and the next start offers it again', async () => {
+    desk.tauri = true
+    const b = await reloadedAfterLeave()
+    const offer = offersIn(b)[0]
+    expect(offer, 'SPEC: the start offers the copy').toBeDefined()
+    io.refuseImport = true
+    await b.getState().nudgeAction(offer.id, idOf(offer, 'bring them back'))
+    await settle()
+    expect(b.getState().chat.at(-1)?.body).toBe(STAYS(HELD))
+    expect(desk.disk.has(HELD)).toBe(true)
+    expect(offersIn(await start()).map((m) => m.body)).toEqual([OFFER(HELD)])
+  })
+
+  it('(guard) a start with no held copy offers none, on the desktop and on the web', async () => {
+    desk.tauri = true
+    expect(offersIn(await start())).toEqual([])
+    desk.tauri = false
+    desk.disk.set(HELD, '{"blocks":[]}')
+    expect(offersIn(await start())).toEqual([])
+  })
+
+  it('(guard) a tap while a retry round is on its way waits for the round, then says the line', async () => {
+    const a = await held()
+    ls.refuse = true
+    /* the keeper's next round sends what it holds: its writes on their way */
+    let release = () => {}
+    io.gate = new Promise<void>((r) => (release = r))
+    await new Promise<void>((r) => (io.asked = r))
+    const said = after(a, chipOn('palette'))
+    await settle()
+    expect(reloads, 'the tap waits for the round').toBe(0)
+    release()
+    const line = await said
+    expect(line, 'the tap waits').not.toBe('reload')
+    expect((line as ChatMessage).payload?.leave, 'the line').toBe(1)
+  })
+
+  it('the line is said once while it is open: two misses and two taps give one line', async () => {
+    const a = await held()
+    ls.refuse = true
+    const first = await after(a, chipOn('palette'))
+    expect(first, 'SPEC: the tap waits').not.toBe('reload')
+    await chipOn('brain')(a)
+    await settle()
+    expect(reloads, 'SPEC: the second tap waits too').toBe(0)
+    expect(a.getState().chat.filter((m) => m.payload?.leave)).toHaveLength(1)
   })
 })
