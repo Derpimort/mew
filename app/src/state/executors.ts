@@ -21,6 +21,7 @@ import type {
   ChatMessage,
   Settings,
   StoredScenario,
+  WhyAsk,
 } from '../domain/types'
 import {
   addDaysKey,
@@ -76,6 +77,7 @@ import { eveningStartOf, plannableLabel, plannableOf } from '../domain/plannable
 import { correctMeal, mealClassOf } from '../domain/sustenance'
 import { CAPTURE_NUDGE_NOTE } from '../adapters/model/modelNotes'
 import { NUDGES } from '../domain/nudges/library'
+import { wayBackFor, whyHolds, whyLine, whyMissing, whyTarget } from '../domain/whyAnswer'
 import { brainRecordsOn } from './brainSync'
 import type { BrainPage } from '../adapters/brain/types'
 import type { StateRef } from '../domain/memorySync'
@@ -137,7 +139,8 @@ import {
   priorityOrder,
   rankOf,
 } from '../domain/planPrefs'
-import { budgetsReply, fitReply, planningContextText } from '../domain/planningContext'
+import { specFromWords } from '../domain/specWords'
+import { budgetsReply, budgetsTap, fitReply, planningContextText } from '../domain/planningContext'
 import { REMOVE_NAMED, choicePicked } from '../domain/choices'
 import type { DayCtx, DayProposal, WeekLine, WeekPiece } from '../domain/dayProposal'
 import { spanText } from '../domain/ledger'
@@ -314,7 +317,9 @@ export interface ExecCtx {
     todayKey: string,
     notes: PlacementNote[],
     link?: Block['external'],
-    bent?: string
+    bent?: string,
+    /* task 107 (review Y2): the reason the block had where it stood */
+    whyThere?: Block['why'] | null
   ) => boolean
   /** a set day's other shapes as chips, each taking the set pieces back (task 84) */
   otherShapesMsg: (
@@ -838,6 +843,8 @@ export function createExecutors(ctx: ExecCtx) {
       id: string
       from: { dayKey: string; startMin: number; endMin: number }
       notes: PlacementNote[]
+      /* task 107 (review Y2): the reason it had there, for its way back */
+      why: Block['why'] | null
     }[] = []
     let placedDeep: Block | null = null
     const touchedDays = new Set<string>() // days a rest-pacing pass should re-check (#103)
@@ -1285,6 +1292,7 @@ export function createExecutors(ctx: ExecCtx) {
                 endMin: existing.endMin,
               },
               notes: held,
+              why: existing.why ?? null,
             })
         }
         if (mealAlt) alternatives.push({ placedId: moved.id, ...mealAlt })
@@ -1405,6 +1413,30 @@ export function createExecutors(ctx: ExecCtx) {
       const grant = p.allowOverlap
         ? grantedOverlap(blocks, key, placed.startMin, placed.endMin, placed.id, prefs)
         : null
+      /* task 107: the place keeps its reason: the owner's words that asked
+         for it, the standing time it follows when it landed there, and what
+         the landing cost */
+      const asked = ctx.turnInFlight
+        ? get()
+            .chat.findLast((m) => m.role === 'user')
+            ?.body.trim()
+        : undefined
+      const ruled = applied.find(
+        (r) => r.kind === 'time-default' && prefd.startMin === placed!.startMin
+      )
+      placed = {
+        ...placed,
+        why: {
+          by: 'mew',
+          act: 'placed',
+          on: todayKey,
+          day: placed.dayKey,
+          start: placed.startMin,
+          ...(asked ? { ask: asked } : {}),
+          ...(ruled ? { rule: ruled.match } : {}),
+          ...(landNotes.length ? { notes: [notesText(landNotes)] } : {}),
+        },
+      }
       /* slice 1b: a named time over held time lands as asked, and the nearest
          clean place for it waits as the one-tap alternative */
       blocks = [...blocks, placed]
@@ -1625,7 +1657,8 @@ export function createExecutors(ctx: ExecCtx) {
       if (ctx.turnInFlight) ctx.pendingAltMsgs.push(rest)
       else post([rest])
     }
-    for (const b of putBacks) offerPutBack(b.id, b.from, todayKey, b.notes)
+    for (const b of putBacks)
+      offerPutBack(b.id, b.from, todayKey, b.notes, undefined, undefined, b.why)
     if (driftWas.size) offerDriftBack(driftWas, driftFor, todayKey)
     /* #12: any own flexible block left overlapping gets a real choice (chips) */
     const driftAsk = stuckDrifts.length ? offerDriftChoices(stuckDrifts, todayKey) : false
@@ -3610,14 +3643,21 @@ export function createExecutors(ctx: ExecCtx) {
   function execRemember(
     said: PrefPayload,
     more: readonly PrefPayload[] = [],
-    place?: RuleFitPlace
+    place?: RuleFitPlace,
+    edited = false
   ): string {
     /* SEC 5b: a match that repeats outside text keeps where its words came from */
     const marked = (p: PrefPayload): PrefPayload => {
       const marks = marksFor(p.match)
       return marks.takenFrom == null && !marks.fromBrain ? p : { ...p, ...marks }
     }
-    const pref = marked(said)
+    const next = { ...said }
+    if (edited) {
+      const spec = specFromWords(said)
+      if (spec) next.spec = spec
+      else delete next.spec
+    }
+    const pref = marked(next)
     /* the standing times before the change, for its receipt (task 100) */
     const before = standingNow()
     /* a priority at a rank is a move: the others shift around it in the same
@@ -4279,7 +4319,11 @@ export function createExecutors(ctx: ExecCtx) {
       joinHuman(ks.map((k) => (k === todayKey ? 'today' : fmtDowLong(k))))
     const lineOf = (l: WeekLine) =>
       `• ${l.title} ${l.unit === 'count' ? `${l.got} session${l.got === 1 ? '' : 's'}` : spanText(l.got)}${l.days.length ? `: ${days(l.days)}` : ''}${l.long ? `, with ${spanText(l.long.endMin - l.long.startMin)} on ${fmtDowLong(l.long.dayKey)}` : ''}`
-    const what = args.only ? joinHuman(args.items.map((i) => i.title)) : 'your week'
+    const what = !args.only
+      ? 'your week'
+      : bare
+        ? 'what your budgets still ask'
+        : joinHuman(args.items.map((i) => i.title))
     const head =
       live.length > 1
         ? `${opening(lead.picker)}Here's ${what} from today to Sunday: your whole week, with each day's rules, or ${asked}. One tap places either.`
@@ -4542,9 +4586,38 @@ export function createExecutors(ctx: ExecCtx) {
     /* task 101: the week's answer rides the planner chunk */
     if (args.reply === 'week')
       return dayPlanner ? dayPlanner.weekFitReply(inp) : plannerReload('your week')
-    if (args.reply === 'budgets') return budgetsReply(inp, args.about)
+    if (args.reply === 'budgets') {
+      /* task 102: a budget still short offers one tap that plans what the
+         budgets ask; reading changes nothing */
+      const read = budgetsReply(inp, args.about)
+      const tap = budgetsTap(inp, args.about)
+      return tap ? postChoices(read, [tap]) : read
+    }
     const span = Math.min(7, Math.max(1, Math.round(args.span ?? 1)))
     return planningContextText(inp, dayOffset, span)
+  }
+
+  /* task 107: "why is X there?" — what placed the block, read-only: the
+     reason it keeps, the steps that laid it, or the rule it sits by. A move
+     of MEW's whose way back still applies but has left the screen is offered
+     again on the answer, as a copy of its chip; one still on screen is
+     named. "It" then points at the block explained. */
+  function execExplain(ask: WhyAsk): string {
+    const s = get()
+    const now = new Date(s.nowMs)
+    const todayKey = dayKey(now)
+    const prefs = activePrefsFrom(s.memory, brainIsOn(s.settings) ? s.brainPrefs : null)
+    const b = whyTarget(s.blocks, ask, todayKey, minOfDay(now), s.lastReferent?.blockId, prefs)
+    if (!b) return whyMissing(ask.query)
+    noteReferentId(b.id)
+    const back =
+      whyHolds(b) && b.why!.by === 'mew' && b.why!.act === 'moved'
+        ? wayBackFor(s.chat, s.blocks, b, todayKey)
+        : null
+    const line = whyLine({ b, prefs, todayKey, back })
+    if (!back || back.live) return line
+    post([choicesMsg(line, [{ ...back.choice, picked: undefined }])])
+    return `${CHOICES_POSTED}: ${line}`
   }
 
   /* list_blocks (#333): MEW's eyes on the calendar — the itemized, addressable
@@ -5236,6 +5309,7 @@ export function createExecutors(ctx: ExecCtx) {
 
   return {
     execAnalyze,
+    execExplain,
     execBatch,
     execCapture,
     execClear,

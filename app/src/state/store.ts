@@ -81,6 +81,7 @@ import {
   type TaskDuration,
 } from '../domain/insights'
 import { consoleSummary, memoryConsole } from '../domain/console'
+import { stampNew, withWhy } from '../domain/blockWhy'
 import { isRollCandidate, weeklyReview, type WeeklyReview } from '../domain/review'
 import { composeReviewOffer, shouldOfferReview } from '../domain/nudges/review'
 import { pixieInputs } from '../domain/pixie'
@@ -3351,8 +3352,17 @@ export function driftReply(
     const name = d.block.title.split('—')[0].trim()
     const where = d.toDayKey === placed.dayKey ? '' : `${dayInWords(d.toDayKey, todayKey)} `
     /* task 105 round 1: a move that bends the block's own rule says so */
-    const bend =
-      d.offUsual != null ? ` (off its usual ${fmtTime(d.offUsual)})` : d.bent ? ` (${d.bent})` : ''
+    const bent = d.offUsual != null ? `off its usual ${fmtTime(d.offUsual)}` : (d.bent ?? '')
+    const bend = bent ? ` (${bent})` : ''
+    /* task 107: the block keeps why MEW moved it, and from where */
+    next = withWhy(next, d.block.id, {
+      by: 'mew',
+      act: 'moved',
+      on: todayKey,
+      cleared: placedBase,
+      from: { day: d.block.dayKey, start: d.block.startMin },
+      ...(bent ? { notes: [bent] } : {}),
+    })
     moved.push(`${name} to ${where}${fmtTime(d.toStartMin)}${bend}`)
   }
   const driftPart = moved.length ? ` — moved ${moved.join(', ')} to clear ${placedBase}` : ''
@@ -3365,7 +3375,7 @@ export function driftReply(
     ? ` — ${stuckNames.join(' and ')} still ${stuckNames.length === 1 ? 'shares' : 'share'} that time`
     : ''
   /* task 105: a block with a usual time is never moved to clear anything */
-  const heldPart = mover && res.held ? mover.heldNote(res.held) : ''
+  const heldPart = mover && res.held ? mover.heldNote(res.held, prefs) : ''
   /* #122: work over a protected rest stays where it was asked and the rest
      stays too, so the reply names the time it runs over; a rest the owner kept
      after protect-rest's one ask would otherwise go unmentioned */
@@ -3455,6 +3465,12 @@ function weekContext(
   const referent = refBlock
     ? `${modelTitle(refBlock, s.settings.calendars, refBlock.title.split('—')[0].trim())} — ${refBlock.dayKey === todayKey ? 'today' : fmtDowLong(refBlock.dayKey)} ${fmtTime(refBlock.startMin)}`
     : undefined
+  const known = memoryConsole({
+    events: s.memory,
+    ...standingRulebook(s), // #71: the card's rulebook, brain rows only once it answered
+    insights,
+    energy: energyProfile(lived, agg, now), // #15: rhythm rows, parity with the card
+  })
   return {
     todayKey,
     todayLabel: fmtLongDate(now),
@@ -3474,14 +3490,10 @@ function weekContext(
        me?" reply renders these — the SAME presenter the Settings console
        shows, over LOCAL memory (brain-off by law), so reply and card are one
        summary. Computed here so runIntent stays a pure render of ctx. */
-    knownLines: consoleSummary(
-      memoryConsole({
-        events: s.memory,
-        ...standingRulebook(s), // #71: the card's rulebook, brain rows only once it answered
-        insights,
-        energy: energyProfile(lived, agg, now), // #15: rhythm rows, parity with the card
-      })
-    ),
+    knownLines: consoleSummary(known),
+    /* task 107: the rules MEW learned and the owner confirmed, as the
+       console names them, for "what are my rules" */
+    learnedRules: known.taskRules.map((r) => ({ title: r.title, label: r.label })),
     recallLines,
     recallDegraded,
     brainOn: brainOn(),
@@ -4091,6 +4103,19 @@ export const useMew = create<MewState>((set, get) => {
     get,
     set,
     say: (body) => post([mewMsg(body)]),
+    offer: (body, calId) =>
+      post([
+        {
+          id: uid(),
+          role: 'nudge',
+          body,
+          ts: nowFn(),
+          nudgeType: 'storage',
+          nudgeLabel: 'calendar cleanup',
+          actions: [{ id: 'retry-disconnect', label: 'try again', kind: 'primary' }],
+          payload: { calId },
+        },
+      ]),
     persistSettings,
     persistBlocks,
     dismissedSet,
@@ -6604,7 +6629,10 @@ export const useMew = create<MewState>((set, get) => {
     link?: Block['external'],
     /* task 105 (rule 5): the block's own rule the drag took it away from,
        in owner words; the one message asks about it, the notes beside it */
-    bent?: string
+    bent?: string,
+    /* task 107 (review Y2): the reason the block had where it stood, which
+       the way back brings back with the place (null: it had none) */
+    whyThere?: Block['why'] | null
   ): boolean {
     const s = get()
     const b = s.blocks.find((x) => x.id === blockId)
@@ -6616,6 +6644,7 @@ export const useMew = create<MewState>((set, get) => {
     const back = {
       ...ghostOf(resized ? 'resize' : 'move', b, from),
       ...(link ? { relinks: { ...link } } : {}),
+      ...(whyThere !== undefined && !resized && !link ? { backWhy: whyThere } : {}),
     }
     /* task 105: what the way back would move out of its own way is named */
     const clearing =
@@ -6828,12 +6857,15 @@ export const useMew = create<MewState>((set, get) => {
       const line = runChange('move', { query: 'put it back' }, () => {
         const restored = [...back.values(), ...adds]
         outOfInbox(adds)
-        setBlocks([
-          ...get()
-            .blocks.filter((b) => !gone.has(b.id))
-            .map((b) => back.get(b.id) ?? b),
-          ...adds,
-        ])
+        setBlocks(
+          [
+            ...get()
+              .blocks.filter((b) => !gone.has(b.id))
+              .map((b) => back.get(b.id) ?? b),
+            ...adds,
+          ],
+          adds
+        )
         const links = restored.flatMap((b) => linkKeys(b.external))
         if (links.length) liftTombstones(links)
         const first = restored[0]
@@ -6964,7 +6996,23 @@ export const useMew = create<MewState>((set, get) => {
       })
       /* task 84: the day's pieces carry what laid them, so a later "propose
          today again" takes back these and nothing the owner placed */
-      if (made) blocks = [...blocks, { ...made, setBy: 'shape' }]
+      if (made)
+        blocks = [
+          ...blocks,
+          {
+            ...made,
+            setBy: 'shape',
+            /* task 107: MEW placed it, setting the day */
+            why: {
+              by: 'mew',
+              act: 'placed',
+              on: todayKey,
+              day: made.dayKey,
+              start: made.startMin,
+              shape: true,
+            },
+          },
+        ]
     }
     setBlocks(blocks)
     /* setBlocks only writes what is there; the pieces taken back leave storage
@@ -7235,7 +7283,8 @@ export const useMew = create<MewState>((set, get) => {
           const lifts = new Set(fates.flatMap((f) => (f.lift ? [f.lift] : [])))
           const back = fates.filter((f) => f.back).map((f) => f.b)
           const plain = fates.filter((f) => f.back && !f.lift).map((f) => f.b)
-          setBlocks([...get().blocks.filter((b) => !lifts.has(b.id)), ...back])
+          /* task 107 (review Y1): each comes back as it stood, its reason with it */
+          setBlocks([...get().blocks.filter((b) => !lifts.has(b.id)), ...back], back)
           outOfInbox(back)
           const spans = plain.map(
             (b) =>
@@ -7296,7 +7345,18 @@ export const useMew = create<MewState>((set, get) => {
               return `Back as it was — ${b.title.split('—')[0].trim()} runs ${fmtTime(g.startMin)}–${fmtTime(g.endMin)} again.`
             }
             /* the way back is the owner's own earlier time: it offers no way back of its own */
-            return moveResolved(b, g.dayKey, g.startMin, undefined, false, 'none', bendsOf(p, lead))
+            const line = moveResolved(
+              b,
+              g.dayKey,
+              g.startMin,
+              undefined,
+              false,
+              'none',
+              bendsOf(p, lead)
+            )
+            /* task 107 (review Y2): and the block has the reason it had there */
+            if (g.backWhy !== undefined) whyBack(b.id, g)
+            return line
           })
           .filter(Boolean)
           .join(' ')
@@ -7309,6 +7369,18 @@ export const useMew = create<MewState>((set, get) => {
     return true
   }
 
+  /** task 107 (review Y2): "put it back" on the owner's own move: the block,
+      back where the ghost puts it, has the reason it had there again (none,
+      when it had none). Landed anywhere else, the move's own reason stands. */
+  function whyBack(id: string, g: GhostBlock): void {
+    const blocks = get().blocks
+    const now = blocks.find((x) => x.id === id)
+    if (!now || now.dayKey !== g.dayKey || now.startMin !== g.startMin) return
+    const { why: _moved, ...rest } = now
+    const back: Block = g.backWhy ? { ...rest, why: g.backWhy } : rest
+    setBlocks(blocks.map((x) => (x.id === id ? back : x)))
+  }
+
   /** "put it back" on a calendar event the owner moved: the block returns to
       the event's span, takes its calendar link back, and the tombstone lifts,
       so the next sync follows the event again (the state undo restores). */
@@ -7317,9 +7389,15 @@ export const useMew = create<MewState>((set, get) => {
     to: { dayKey: string; startMin: number; endMin: number },
     link: NonNullable<Block['external']>
   ): string {
+    /* task 107: the calendar's event again, so the calendar has its place
+       and the drag's reason goes */
     const back = week
       .move(get().blocks, b.id, to.dayKey, to.startMin, to.endMin - to.startMin)
-      .map((x) => (x.id === b.id ? relink(x, link) : x))
+      .map((x) => {
+        if (x.id !== b.id) return x
+        const { why: _why, ...own } = relink(x, link)
+        return own
+      })
     setBlocks(back)
     liftTombstones(linkKeys(link))
     noteReferentId(b.id)
@@ -7924,7 +8002,11 @@ export const useMew = create<MewState>((set, get) => {
     }
   }
 
-  function setBlocks(blocks: Block[]) {
+  function setBlocks(next: Block[], returning: readonly Block[] = []) {
+    /* task 107: a block new to the week that comes with no reason gets the
+       day it came, so it never reads as one placed before reasons were kept;
+       one a way back brings back (`returning`) comes as it stood */
+    const blocks = stampNew([...get().blocks, ...returning], next, dayKey(new Date(nowFn())))
     /* refresh the clock with the mutation so liveNow, the now-line, and the
        dial reflect the change this frame instead of waiting for the next tick */
     set({ blocks, nowMs: nowFn() })
@@ -8506,6 +8588,14 @@ export const useMew = create<MewState>((set, get) => {
   function noteReferentId(id: string) {
     set({ lastReferent: { blockId: id, ts: nowFn() } })
   }
+  /** task 107: the owner's words that asked for the step running now: their
+      newest line, while a turn is in flight */
+  function askNow(): string | undefined {
+    if (!turnInFlight) return undefined
+    return get()
+      .chat.findLast((m) => m.role === 'user')
+      ?.body.trim()
+  }
   function clearReferent() {
     if (get().lastReferent) set({ lastReferent: null })
   }
@@ -8715,6 +8805,24 @@ export const useMew = create<MewState>((set, get) => {
       }
     }
     let moved = week.move(blocks, target.id, landKey, start)
+    /* task 107: a time the owner named, or a drag, is the owner's move; a
+       place MEW picked for the ask is MEW's, with the ask and what it cost */
+    const from = { day: target.dayKey, start: target.startMin }
+    const asked = askNow()
+    moved = withWhy(
+      moved,
+      target.id,
+      toStartMin != null || relStartMin != null || offerBack === 'gesture'
+        ? { by: 'owner', act: 'moved', on: todayKey, from }
+        : {
+            by: 'mew',
+            act: 'moved',
+            on: todayKey,
+            from,
+            ...(asked ? { ask: asked } : {}),
+            ...(landNotes.length ? { notes: [notesText(landNotes)] } : {}),
+          }
+    )
     const landedBlock = moved.find((b) => b.id === target.id)!
     /* #324: an explicit-time move of WORK onto the user's own flexible blocks
        drifts them clear in the same pass and names what moved; other moves keep
@@ -8809,7 +8917,8 @@ export const useMew = create<MewState>((set, get) => {
             todayKey,
             backNotes,
             target.external,
-            bent ?? undefined
+            bent ?? undefined,
+            target.why ?? null
           )
         : false
     /* task 105: what the move cleared out of its way, one tap back (a drag
@@ -9550,6 +9659,8 @@ export const useMew = create<MewState>((set, get) => {
           ex().execListBlocks(args)
         )
       },
+      /* task 107: "why is X there?" — read-only, no undo snapshot */
+      explainBlock: (args) => ex().execExplain(args),
       findSlot: (args) =>
         /* #325: an identical slot query this turn returns the cached answer —
            no second run, no duplicate card. The dedup key still names every
@@ -10078,7 +10189,8 @@ export const useMew = create<MewState>((set, get) => {
            records wait for the pass from their first look */
         samplePass = sampleOwed(loaded.memory, settings) ? ++samplePasses : 0
         set({
-          blocks: filled.blocks,
+          /* task 107: the days a series filled at launch are new to the week */
+          blocks: stampNew(loaded.blocks, filled.blocks, bootDay),
           captures: loaded.captures,
           chat: cards.msgs,
           chatHasEarlier: chatTotal > loaded.chat.length,
@@ -12443,6 +12555,16 @@ export const useMew = create<MewState>((set, get) => {
         case 'storage:folder':
           void openBackupFolder()
           break
+        case 'storage:retry-disconnect': {
+          const calId = String(payload.calId)
+          if (calId)
+            answered = withCalendar(
+              (c) => c.actions.retryCalendarDisconnect(calendarDeps, calId),
+              NOT_LOADED.calendarSettings,
+              true
+            )
+          break
+        }
         default:
           decline()
       }
@@ -12956,7 +13078,10 @@ export const useMew = create<MewState>((set, get) => {
       const save = (): void | Promise<void> => {
         if (!exReady()) return tapOnceIn(save, true)
         set({ ruleFitHere: null })
-        ex().execRemember(pref, [], place)
+        const edited = rulebookNow().some(
+          (p) => prefKey(p) === prefKey(pref) && p.value !== pref.value
+        )
+        ex().execRemember(pref, [], place, edited)
       }
       return save()
     },

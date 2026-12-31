@@ -5,13 +5,16 @@
 
 import type { Block, CalendarLink, ConnectedCalendar } from './types'
 
-/** Every link of a calendar block, the followed copy first. */
+/** Every link of a calendar block, the followed copy first, each with the
+    UID it holds (task 263). */
 export function linksOf(external: Block['external']): CalendarLink[] {
   if (!external) return []
-  return [
-    { calId: external.calId, eventId: external.eventId },
-    ...(external.alsoOn ?? []).map(({ calId, eventId }) => ({ calId, eventId })),
-  ]
+  const link = ({ calId, eventId, iCalUID }: CalendarLink): CalendarLink => ({
+    calId,
+    eventId,
+    ...(iCalUID ? { iCalUID } : {}),
+  })
+  return [link(external), ...(external.alsoOn ?? []).map(link)]
 }
 
 /** `calId:eventId` for each link: the key the sync's tombstones use. */

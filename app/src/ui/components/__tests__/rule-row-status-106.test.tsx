@@ -92,6 +92,15 @@ describe('task 106 with task 234: a rule speaks in one live region', () => {
     expect(both, 'the held line alone').not.toContain(COUNT)
   })
 
+  it('a no-spec note waits whenever the count and its taps have a fit to show', () => {
+    const note = 'I read no flexible window in these words, so I keep them as a note.'
+    const html = renderToStaticMarkup(<FitInPlace fit={FIT} onPick={noop} note={note} />)
+    expect(regions(html), 'one status region').toBe(1)
+    expect(html).toContain(COUNT)
+    expect(html).toContain('fit them to it')
+    expect(html).not.toContain(note)
+  })
+
   it('GUARD: with no held line, the region holds the count as before', () => {
     const html = renderToStaticMarkup(<FitInPlace fit={FIT} onPick={noop} />)
     expect(regions(html)).toBe(1)

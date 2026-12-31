@@ -55,7 +55,10 @@ function kindFields(e: RemoteEvent): Pick<Block, 'allDay' | 'endDayKey'> {
    merge keeps those, and a meeting such a block holds joins it (`hosts`). A
    block of the merge that such a block hosts folds into it, so a pair made
    before that rule, or a meeting moved on two calendars that catch up one
-   merge at a time, ends as one block (round 2). */
+   merge at a time, ends as one block (round 2). A block from a live calendar
+   keeps its event's iCalUID on the link (task 263), so a file meets it by UID
+   as it meets a file's block; a link pulled before that holds none, and is
+   met by title until the next pull stores it. */
 interface Meeting {
   members: RemoteEvent[]
 }
@@ -102,48 +105,64 @@ function groupMeetings(events: RemoteEvent[], calendars: ConnectedCalendar[]): M
     (task 99): the same span, and the same UID where both say one, else the
     same title, as `sameMeeting`. A file's event id is its UID (with
     "|<occurrence>" for a series' instance and MORNING_PIECE for a morning
-    piece), so a block from a file says its meeting's UID. */
+    piece), so a block from a file says its meeting's UID, and a block from a
+    live calendar says the UID its link holds (task 263). */
 function hosts(b: Block, e: RemoteEvent): boolean {
   if (spanKey(b) !== spanKey(e)) return false
-  const uids = linksOf(b.external)
-    .filter((l) => l.calId.startsWith('ics:'))
-    .map((l) =>
-      l.eventId.endsWith(MORNING_PIECE) ? l.eventId.slice(0, -MORNING_PIECE.length) : l.eventId
-    )
-    .filter((id) => id && !id.startsWith('|'))
+  const uids = linksOf(b.external).flatMap((l) => {
+    if (!isFile(l)) return l.iCalUID ? [l.iCalUID] : []
+    const id = l.eventId.endsWith(MORNING_PIECE)
+      ? l.eventId.slice(0, -MORNING_PIECE.length)
+      : l.eventId
+    return id && !id.startsWith('|') ? [id] : []
+  })
   if (e.iCalUID && uids.length)
     return uids.some((id) => id === e.iCalUID || id.startsWith(`${e.iCalUID}|`))
   return titleKey(b.title) === titleKey(e.title)
 }
 
+const isFile = (l: Pick<CalendarLink, 'calId'>): boolean => l.calId.startsWith('ics:')
+
+/** A block's link to one event. A live calendar's holds the event's iCalUID
+    (task 263); a file's event id is its UID already. */
+function linkOf(e: RemoteEvent): CalendarLink {
+  return {
+    calId: e.calId,
+    eventId: e.eventId,
+    ...(e.iCalUID && !isFile(e) ? { iCalUID: e.iCalUID } : {}),
+  }
+}
+
+/** A block's links as a merge compares them: each copy and the UID it holds. */
+const linkSigns = (external: Block['external']): string[] =>
+  linksOf(external).map((l) => JSON.stringify([keyOf(l), l.iCalUID ?? '']))
+
 /** The link a block keeps for a meeting, following `followed`. */
 function linkFor(followed: RemoteEvent, m: Meeting): NonNullable<Block['external']> {
-  const alsoOn = m.members
-    .filter((e) => e !== followed)
-    .map((e) => ({ calId: e.calId, eventId: e.eventId }))
-  return {
-    calId: followed.calId,
-    eventId: followed.eventId,
-    ...(alsoOn.length ? { alsoOn } : {}),
-  }
+  const alsoOn = m.members.filter((e) => e !== followed).map(linkOf)
+  return { ...linkOf(followed), ...(alsoOn.length ? { alsoOn } : {}) }
 }
 
 const sameList = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === b.length && a.every((x, i) => x === b[i])
 
 /** A block's links once a merge has read `m`: its copies outside the merge
-    stay in their place, its copies here are the meeting's, and it follows its
-    own copy while it has one, else `e`. */
+    stay in their place, its copies here are the meeting's (with the UID each
+    event holds now), and it follows its own copy while it has one, else `e`. */
 function withCopies(
   external: NonNullable<Block['external']>,
   m: Meeting,
   e: RemoteEvent,
   here: (l: CalendarLink) => boolean
 ): NonNullable<Block['external']> {
-  const listed = new Set(m.members.map(keyOf))
-  const kept = linksOf(external).filter((l) => !here(l) || listed.has(keyOf(l)))
-  for (const x of m.members)
-    if (!kept.some((l) => keyOf(l) === keyOf(x))) kept.push({ calId: x.calId, eventId: x.eventId })
+  const listed = new Map(m.members.map((x) => [keyOf(x), x]))
+  const kept = linksOf(external)
+    .filter((l) => !here(l) || listed.has(keyOf(l)))
+    .map((l) => {
+      const x = listed.get(keyOf(l))
+      return x ? linkOf(x) : l
+    })
+  for (const x of m.members) if (!kept.some((l) => keyOf(l) === keyOf(x))) kept.push(linkOf(x))
   const lead =
     kept.find((l) => keyOf(l) === keyOf(external)) ?? kept.find((l) => keyOf(l) === keyOf(e))!
   const rest = kept.filter((l) => l !== lead)
@@ -283,8 +302,11 @@ export function mergePull(
     const calendarRefs = keeps
       ? [...new Set(linksOf(external).map((l) => l.calId))]
       : m.members.map((x) => x.calId)
+    /* a UID the link now holds is a change too: the next pull stores it on a
+       link pulled before task 263, and moves nothing */
     const relinked =
-      !sameList(linkKeys(b.external), linkKeys(external)) || !sameList(b.calendarRefs, calendarRefs)
+      !sameList(linkSigns(b.external), linkSigns(external)) ||
+      !sameList(b.calendarRefs, calendarRefs)
     /* a block that follows a copy outside this merge keeps its own words and
        time; only the copies it names can change */
     if (!here(own)) {
@@ -350,9 +372,7 @@ export function mergePull(
         ? [out[hostAt], out[mineAt]]
         : [out[mineAt], out[hostAt]]
     const has = new Set(linkKeys(keep.external))
-    const more = linksOf(gone.external)
-      .filter((l) => !has.has(keyOf(l)))
-      .map((l) => ({ calId: l.calId, eventId: l.eventId }))
+    const more = linksOf(gone.external).filter((l) => !has.has(keyOf(l)))
     out[out.indexOf(keep)] = {
       ...keep,
       external: { ...keep.external!, alsoOn: [...(keep.external!.alsoOn ?? []), ...more] },
@@ -373,7 +393,7 @@ export function mergePull(
     const at = out.findIndex((b) => b.external && !linksOf(b.external).some(here) && hosts(b, e))
     if (at >= 0) {
       const host = out[at]
-      const copies = m.members.map((x) => ({ calId: x.calId, eventId: x.eventId }))
+      const copies = m.members.map(linkOf)
       out[at] = {
         ...host,
         external: { ...host.external!, alsoOn: [...(host.external!.alsoOn ?? []), ...copies] },

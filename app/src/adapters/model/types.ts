@@ -4,7 +4,7 @@
    model so replies are grounded in what actually happened, never guessed. */
 
 import type { Insights } from '../../domain/insights'
-import type { PrefPayload, Tag, TimeWindow, WeekItem } from '../../domain/types'
+import type { PrefPayload, Tag, TimeWindow, WeekItem, WhyAsk } from '../../domain/types'
 import { quoted } from '../../domain/quoted'
 
 export interface WeekContext {
@@ -60,6 +60,10 @@ export interface WeekContext {
       route derives habit tasks from time-default rules. Optional — absent
       reads as none; contextBlock never renders it (prefLines already do). */
   prefs?: PrefPayload[]
+  /** Task 107: the rules MEW learned and the owner confirmed, as the memory
+      console names them, for the keyless "what are my rules". Optional:
+      absent reads as none; never rendered into the model context. */
+  learnedRules?: { title: string; label: string }[]
   /** Open (unplaced) capture titles, oldest first (#304): the ritual route's
       standing "top priority" answers. Optional and never rendered into the
       model context — the capture rail already shows them to the user. */
@@ -626,6 +630,13 @@ export interface ToolExecutor {
   /** Read-only (PLANNER slice 3): priorities, the week's budget ledger, and
       each day's calendar load and fit, in one read. No undo snapshot. */
   planningContext(args: PlanningContextArgs): string
+  /** Read-only (task 107): what placed a block, for the keyless "why is X
+      there?": the reason it keeps, the steps that laid it, or the standing
+      rule it sits by. A move of MEW's whose way back left the screen is
+      offered again on the answer (the result then leads with
+      CHOICES_POSTED). Optional: an executor without it reads the ask as
+      chat. No undo snapshot. */
+  explainBlock?(args: WhyAsk): string
   /** PLANNER 6: propose (or, asked, set) a day from the owner's shapes and
       meals. Async: the day planner loads in its own chunk on first use. */
   proposeDay(args: ProposeDayArgs): Promise<string>
