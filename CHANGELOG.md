@@ -268,6 +268,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- An order that puts something after another says true words at the end of your day too. When the
+  thing it follows closes your hours, MEW places it earlier and says so ("before run, since run
+  closes your hours"); when the run ends past your hours, or leaves less time than the item needs,
+  the line gives the run's end. A calendar event's meeting buffer counts in that time, as it does
+  when MEW looks for room, and when the item's own deadline comes first, the line names the deadline.
+  "Your hours after it are full" stays for hours your blocks hold.
 - After MEW starts again, the chat reads in the order you saw it. An offer MEW made while it was
   answering you comes back under the reply it followed, and lines said in the same moment keep
   their order. Lines saved before this version stay in the order they were saved, and a line said
