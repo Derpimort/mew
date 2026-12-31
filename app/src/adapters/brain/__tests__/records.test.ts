@@ -220,6 +220,7 @@ const EVENT_CASES: Record<MemoryKind, MemoryEvent> = {
   drift: ev('e-drift', 'drift'),
   interruption: ev('e-interruption', 'interruption'),
   nudge_outcome: ev('e-nudge', 'nudge_outcome', { nudgeType: 'guard', outcome: 'declined' }),
+  nudge_mute: ev('e-nudge-mute', 'nudge_mute', { nudgeType: 'morning-brief' }),
   rest_kept: ev('e-rest-kept', 'rest_kept'),
   rest_skipped: ev('e-rest-skipped', 'rest_skipped'),
   preference: ev('e-pref', 'preference', { pref: PREF_CASES['time-default'] }),
