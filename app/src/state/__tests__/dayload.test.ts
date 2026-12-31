@@ -307,7 +307,7 @@ describe('placing past the throughput line (#301)', () => {
   it('an anchored block is never the trim and the line names its overlap', async () => {
     await fresh(
       [
-        block({ id: 'reading', title: 'reading', startMin: 9 * 60, endMin: 13 * 60 }),
+        block({ id: 'budget-review', title: 'budget review', startMin: 9 * 60, endMin: 13 * 60 }),
         block({
           id: 'workshop',
           title: 'Workshop',
@@ -325,9 +325,9 @@ describe('placing past the throughput line (#301)', () => {
           dayKey: TODAY,
           pref: {
             kind: 'anchor',
-            match: 'reading',
+            match: 'budget review',
             value: '20:30',
-            stated: 'reading at 20:30',
+            stated: 'budget review at 20:30',
             spec: { t: 'anchor', atMin: 20 * 60 + 30, toleranceMin: 15 },
           },
         },
@@ -337,11 +337,10 @@ describe('placing past the throughput line (#301)', () => {
     )
     await useMew.getState().speak('block 30m for Design sync tomorrow at 18')
     await settle()
-    console.log('trim-debug-anchor', JSON.stringify({ blocks: blocks(), offers: meterMsgs() }))
     const offers = meterMsgs()
     expect(offers).toHaveLength(1)
     expect(offers[0].choices?.some((c) => c.id === 'trim') ?? false).toBe(false)
-    expect(offers[0].body).toContain('reading')
+    expect(offers[0].body).toContain('budget review')
   })
 
   it('a calendar event is never the trim and the line names its overlap', async () => {
