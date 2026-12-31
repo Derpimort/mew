@@ -2150,8 +2150,8 @@ export function createExecutors(ctx: ExecCtx) {
       const days = weekKeys(new Date(s.nowMs))
       const onDay = args.fromDayOffset != null ? addDaysKey(todayKey, args.fromDayOffset) : null
       const atMin = at ? parseTimeValue(at) : null
-      const courtesyQuery = query.replace(/\s+(?:please|pls|thanks)$/i, '')
-      const exactTitle = courtesyQuery.replace(/^"(.*)"$/, '$1')
+      const wholeTitle = query.replace(/^"(.*)"$/, '$1')
+      const courtesyTitle = wholeTitle.replace(/\s+(?:please|pls|thanks)$/i, '')
       const candidates = (q: string) =>
         week
           .titleMatches(s.blocks, q)
@@ -2162,10 +2162,10 @@ export function createExecutors(ctx: ExecCtx) {
               (onDay == null || b.dayKey === onDay)
           )
           .sort((a, b) => b.dayKey.localeCompare(a.dayKey) || a.startMin - b.startMin)
-      let named = candidates(exactTitle)
+      let named = candidates(wholeTitle)
       let pinned = atMin == null ? named : named.filter((b) => b.startMin === atMin)
-      if (!pinned.length && exactTitle !== query) {
-        named = candidates(exactTitle)
+      if (!pinned.length && courtesyTitle !== wholeTitle) {
+        named = candidates(courtesyTitle)
         pinned = atMin == null ? named : named.filter((b) => b.startMin === atMin)
       }
       if (pinned.length === 1) target = pinned[0]
@@ -2173,7 +2173,7 @@ export function createExecutors(ctx: ExecCtx) {
       else {
         /* no done block answers: an open one by that name says so */
         const r = resolvePrecise(
-          exactTitle,
+          courtesyTitle,
           'complete',
           at,
           true,

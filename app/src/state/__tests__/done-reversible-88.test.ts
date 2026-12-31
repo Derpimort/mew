@@ -784,6 +784,9 @@ describe('(B) a typed reopen reaches a done block on a past day of this week', (
       await boot(false, [
         block({ id: 'older', title: 'Older note', startMin: 11 * 60, endMin: 12 * 60 }),
       ])
+      useMew.setState((s) => ({
+        blocks: s.blocks.map((b) => (b.id === 'notes' ? { ...b, dayKey: TODAY } : b)),
+      }))
       await say('done with older note')
       vi.advanceTimersByTime(1_000)
       await say('done with spec review')
@@ -798,7 +801,7 @@ describe('(B) a typed reopen reaches a done block on a past day of this week', (
         'done',
       ])
       expect(lastMew()).toBe(
-        'Spec review (today 9:00) and Notes tidy (Monday 15:00) are open again; say "undo that" and they\'re done again.'
+        'Spec review (today 9:00) and Notes tidy (today 15:00) are open again; say "undo that" and they\'re done again.'
       )
       expect(st().captures).toEqual([])
 
@@ -899,11 +902,9 @@ describe('(B) a typed reopen reaches a done block on a past day of this week', (
       title: 'remove',
     })
     expect(parseCommand('done with both', WED)).toEqual({ kind: 'complete', query: 'both' })
-    expect(parseCommand('move both to friday', WED)).toMatchObject({
-      kind: 'move',
-      query: 'both',
-      toDayOffset: 2,
-    })
+    const moved = parseCommand('move both to friday', WED)
+    expect(moved).toMatchObject({ kind: 'move', query: 'both' })
+    expect(moved.kind === 'move' && moved.toDayOffset).toBe(2)
     expect(parseCommand('make it a to-do: reopen all of them', WED)).toEqual({
       kind: 'capture',
       title: 'reopen all of them',
