@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest'
 import { RITUAL_ASK } from '../chipEffect'
 import { parseCommand } from '../parse'
+import { replyPreview } from '../replyPreview'
 
 const NOW = new Date(2026, 5, 9, 9, 40)
 const read = (text: string) => parseCommand(text, NOW)
@@ -29,6 +30,15 @@ describe('task 93 part 2 guards: what the day-one reads leave alone', () => {
   ])('"%s" reads as before', (text, want) => {
     expect(read(text)).toMatchObject(want)
   })
+
+  /* the day-one moves need a day or a clock time after them, and "I'll do"
+     needs "instead": these read as they did */
+  it.each(["I'll do fitness tomorrow", 'I meant the dentist', 'push the deck to the client'])(
+    '"%s" is no move',
+    (text) => {
+      expect(read(text).kind).not.toBe('move')
+    }
+  )
 
   it('"plan my week" is still the week ritual', () => {
     expect(RITUAL_ASK.test('plan my week')).toBe(true)
@@ -64,8 +74,20 @@ describe('task 93 group 4: the title and the length are what was said', () => {
 
   it('"add paperwork this afternoon" is inside the afternoon at its usual length', () => {
     const p = read('add paperwork this afternoon').places![0]
-    expect([p.startMin, p.endMin]).toEqual([13 * 60, 17 * 60])
-    expect(p.durationMin).toBeUndefined()
+    /* the afternoon is the window it lands in, never a time or a length said */
+    expect(p.window).toBe('afternoon')
+    expect([p.startMin, p.endMin, p.durationMin]).toEqual([undefined, undefined, undefined])
+  })
+
+  it('its chip draws the afternoon: a range from 13:00 to 17:00 at its usual length', () => {
+    const p = replyPreview([], 'add paperwork tomorrow afternoon', NOW, { lengthOf: () => 45 })
+    expect(p.ghosts).toEqual([
+      expect.objectContaining({
+        kind: 'add',
+        dayKey: '2026-06-10',
+        range: { earliestStartMin: 13 * 60, latestStartMin: 17 * 60 - 45, minMin: 45, maxMin: 45 },
+      }),
+    ])
   })
 
   it('"block 1h for email this afternoon" is titled email', () => {
@@ -107,9 +129,10 @@ describe('task 93 group 7: the rest of the first week', () => {
     ['what fits today?', { kind: 'fit', fit: { dayOffset: 0 } }],
     ['how much free time do I have today?', { kind: 'fit', fit: { dayOffset: 0 } }],
     ['do I have time for a 2 hour session today?', { kind: 'fit', fit: { dayOffset: 0 } }],
+    /* running late moves what is still to come: the blocks from now (9:40) */
     [
       "I'm running late, push everything by 30 minutes",
-      { kind: 'batch', batch: { op: 'shift', deltaMin: 30 } },
+      { kind: 'batch', batch: { op: 'shift', deltaMin: 30, afterMin: 9 * 60 + 40 } },
     ],
     ['push all my blocks back 30 min', { kind: 'batch', batch: { op: 'shift', deltaMin: 30 } }],
     [

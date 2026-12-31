@@ -3,7 +3,7 @@
    produces the same ScheduleIntent through strict tool use. */
 
 import type { Rrule, Weekday } from './recurrence'
-import type { ScheduleIntent, Tag } from './types'
+import type { ScheduleIntent, Tag, TimeWindow } from './types'
 import {
   addDaysKey,
   dayKey,
@@ -11,6 +11,7 @@ import {
   fmtShortDate,
   fmtTime,
   fromDayKey,
+  minOfDay,
   weekdayOffset,
 } from './time'
 import { parseClockRange } from './split'
@@ -892,7 +893,16 @@ function parsePlannerAsk(text: string, now: Date): ScheduleIntent | null {
     t.match(
       /^(?:is|will)\s+(today|tomorrow|[a-z]+day)\s+(?:too\s+full|overbooked|over\s*full)\??$/i
     ) ??
-    t.match(/^fit\s+check(?:\s+(?:for\s+)?(today|tomorrow|[a-z]+day))?\??$/i)
+    t.match(/^fit\s+check(?:\s+(?:for\s+)?(today|tomorrow|[a-z]+day))?\??$/i) ??
+    /* task 93: "what fits today?" · "how much free time do I have today?" ·
+       "do I have time for a 2 hour session today?" */
+    t.match(/^what\s+(?:still\s+)?fits\s+(today|tonight|tomorrow|[a-z]+day)\??$/i) ??
+    t.match(
+      /^how\s+much\s+(?:free\s+)?time\s+do\s+i\s+have(?:\s+left)?\s+(today|tonight|tomorrow|[a-z]+day)\??$/i
+    ) ??
+    t.match(
+      /^do\s+i\s+have\s+(?:the\s+)?time\s+for\s+.+?\s+(today|tonight|tomorrow|[a-z]+day)\??$/i
+    )
   if (fitM) {
     const dayOffset = dayWordOffset(fitM[1] ?? 'today', now)
     if (dayOffset != null) return { kind: 'fit', fit: { dayOffset } }
@@ -900,14 +910,22 @@ function parsePlannerAsk(text: string, now: Date): ScheduleIntent | null {
   /* PLANNER slice 6: "plan my day" · "shape tomorrow" · "set up thursday"
      set the day; "propose today" (a chip's reply: "propose today again")
      offers it */
-  const dayM = t.match(
-    /^(plan(?:\s+out)?|shape|set\s+up|lay\s+out|propose)\s+(?:my\s+|the\s+)?(today|tonight|tomorrow|day|[a-z]+day)(?:\s+again)?\??$/i
-  )
+  const dayM = t
+    /* task 93: "help me plan my day" is "plan my day" */
+    .replace(/^(?:(?:can|could|will)\s+you\s+)?help\s+me\s+(?:to\s+)?(?=plan\b)/i, '')
+    .match(
+      /^(plan(?:\s+out)?|shape|set\s+up|lay\s+out|propose)\s+(?:my\s+|the\s+)?(today|tonight|tomorrow|day|[a-z]+day)(?:\s+again)?\??$/i
+    )
   if (dayM) {
     const dayOffset = dayWordOffset(/^day$/i.test(dayM[2]) ? 'today' : dayM[2], now)
     if (dayOffset != null)
       return { kind: 'proposeDay', proposeDay: { dayOffset, apply: !/^propose$/i.test(dayM[1]) } }
   }
+  /* task 93: "what should I do today?" asks for the day's shape: offered */
+  const whatM = t.match(/^what\s+should\s+i\s+(?:do|work\s+on)\s+(today|tomorrow|[a-z]+day)\??$/i)
+  const whatOffset = whatM ? dayWordOffset(whatM[1], now) : null
+  if (whatOffset != null)
+    return { kind: 'proposeDay', proposeDay: { dayOffset: whatOffset, apply: false } }
   /* "plan my day: paperwork 1h, call the bank, gym" sets the day, and the
      braindump after the colon goes in on it: one place per task, each with
      the length or time it was given, so every task the owner named lands */
@@ -1114,7 +1132,8 @@ const DESCRIPTIVE_HEAD = /^(?:the|that|this)\s+(?:one|block|thing)$/i
 const DEICTIC =
   /^(it|that|this|that one|this one|the one|the block|the thing|it again|the same( one)?|the last (one|thing)( i (added|made|placed|created|did))?|the (one|thing) i just (added|made|placed|created|did))$/i
 const NEXT_ONE = /^(my |the )?next( (block|one|thing|task|up|meeting|event))?$/i
-const AT_TIME = /^the (\d{1,2})(:(\d{2}))?\s*(am|pm)?( (block|one|meeting|thing|slot|event))?$/i
+const AT_TIME =
+  /^(?:the|my) (\d{1,2})(:(\d{2}))?\s*(am|pm)?( (block|one|meeting|thing|slot|event))?$/i
 const AFTER_ONE =
   /^(the )?(one |block |task |thing |meeting |event )*(right )?after (the |my )?(.+)$/i
 const BEFORE_ONE =
@@ -1175,7 +1194,7 @@ const BATCH_YES = /\s*[—–-]+\s*yes,?\s+all\s+(\d+)(?:\s*·\s*([a-z0-9]+))?\s
 const BATCH_CLOCK = String.raw`noon|\d{1,2}(?::\d{2})?\s*(?:am|pm)?`
 const BATCH_WINDOW = String.raw`(?:\s+after\s+(${BATCH_CLOCK}))?(?:\s+(?:and\s+)?before\s+(${BATCH_CLOCK}))?`
 const BATCH_SHIFT = new RegExp(
-  String.raw`^(?:push|move|shift|bring|pull)\s+(everything|all(?:\s+(work|private|health|rest))?(?:\s+"([^"]*)")?(?:\s+(blocks))?)` +
+  String.raw`^(?:push|move|shift|bring|pull)\s+(everything|all(?:\s+my)?(?:\s+(work|private|health|rest))?(?:\s+"([^"]*)")?(?:\s+(blocks))?)` +
     BATCH_WINDOW +
     String.raw`(?:\s+(today|tomorrow|on\s+(?:[a-z]+|\d{4}-\d{2}-\d{2})))?\s+(.+)$`
 )
@@ -1250,7 +1269,13 @@ function parseBatch(text: string, now: Date): ScheduleIntent | null {
     confirmToken = yes[2]
     lower = lower.slice(0, yes.index).trim()
   }
-  lower = betweenAsEdges(lower)
+  /* task 93: "I'm running late, push everything by 30 minutes": what is
+     still to come today goes later by that much */
+  const late = lower.match(/^i['’]?m\s+running\s+(?:late|behind)\W+/)
+  lower = betweenAsEdges(lower.slice(late?.[0].length ?? 0)).replace(
+    /^(push\s+(?:everything|all(?:\s+my)?(?:\s+blocks)?))\s+by\s+/,
+    '$1 back by '
+  )
   const confirm = {
     ...(confirmCount != null ? { confirmCount } : {}),
     ...(confirmToken ? { confirmToken } : {}),
@@ -1295,7 +1320,14 @@ function parseBatch(text: string, now: Date): ScheduleIntent | null {
   const deltaMin = shiftM ? parseTimeShift(shiftM[8]) : null
   if (shiftM && deltaMin != null) {
     const [, who, tag, quoted, blocks, after, before, dayBefore, tail] = shiftM
-    if (who === 'all' && !tag && quoted == null && !blocks && after == null && before == null)
+    if (
+      /^all(?: my)?$/.test(who) &&
+      !tag &&
+      quoted == null &&
+      !blocks &&
+      after == null &&
+      before == null
+    )
       return null
     const win = windowOf(after, before)
     if (!win) return null
@@ -1313,6 +1345,7 @@ function parseBatch(text: string, now: Date): ScheduleIntent | null {
       kind: 'batch',
       batch: {
         ...(dayOffset != null ? { dayOffset } : {}),
+        ...(late && !dayOffset && !after ? { afterMin: minOfDay(now) } : {}),
         ...win.window,
         ...(tag ? { tag: tag as Tag } : {}),
         ...(quoted?.trim() ? { titleQuery: quoted.trim() } : {}),
@@ -1411,8 +1444,10 @@ function parseBatch(text: string, now: Date): ScheduleIntent | null {
 /** "undo", "undo that", "no, put it back", "take that back", "revert it" —
     the whole message, with an optional lead-in ("no", "oops", "actually") and a
     closing "please" (#118). */
-const UNDO_ASK =
-  /^(?:(?:no|oops|actually|wait|hmm)[,.!]*\s+)?(?:undo(?:\s+(?:that|it|this|the\s+last\s+(?:one|change|step)))?|put\s+(?:it|that|them)\s+back|take\s+(?:it|that)\s+back|revert\s+(?:that|it))(?:[,\s]+please)?[.!]*$/
+const OOPS = String.raw`(?:no|oops|actually|wait|hmm)[,.!]*\s+`
+const UNDO_ASK = new RegExp(
+  String.raw`^(?:${OOPS})?(?:undo(?:\s+(?:that|it|this|the\s+last\s+(?:one|change|step)))?|put\s+(?:it|that|them)\s+back|take\s+(?:it|that)\s+back|revert\s+(?:that|it))(?:[,\s]+please)?[.!]*$`
+)
 
 /** A relative TIME shift for move — signed minutes, needing both an amount
     ("30 min", "an hour", "half an hour") and a direction (earlier/later, push
@@ -1777,15 +1812,32 @@ function plainCompletion(text: string): ScheduleIntent | null {
   return query ? { kind: 'complete', query, ...(at ? { at } : {}) } : null
 }
 
+/** a day said on its own: "tomorrow", "on friday", "next monday" */
+const DAY_SAID = String.raw`(?:on\s+)?(?:today|tomorrow|(?:next\s+)?(?:mon|tues|wednes|thurs|fri|satur|sun)day)`
 /** "fitness at 6pm", "team sync tomorrow at 10", "I have a dentist
     appointment on friday at 10am", "personal time after dinner": a block said
     by its name and when, with no verb. The name is one to three words that
     read as one, outside a rule's words, and nothing follows the time but a
     day ("call the bank at 5 about the loan" stays the inbox's) */
 const VERBLESS = new RegExp(
-  String.raw`^(?:i\s+have\s+(?:an?\s+)?)?(.+?)(?:\s+(?:on\s+)?(?:today|tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day))?\s+(?:at\s+\d{1,2}(?::\d\d)?\s*(?:am|pm)?|after\s+dinner|tonight|this\s+evening)(?:\s+(?:on\s+)?(?:today|tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day))?$`,
+  String.raw`^(?:i\s+have\s+(?:an?\s+)?)?(.+?)(?:\s+${DAY_SAID})?\s+(?:at\s+\d{1,2}(?::\d\d)?\s*(?:am|pm)?|after\s+dinner|tonight|this\s+evening)(?:\s+${DAY_SAID})?$`,
   'i'
 )
+/* task 93: a move said the day-one way, to a day or a clock time, reads as
+   "move X to Y": "push paperwork to tomorrow", "reschedule the dentist to next
+   monday", "change it to 3pm", "make it 4pm", "no, I meant tomorrow", "I'll do
+   fitness tomorrow instead". A clock needs its am or pm: after "make" or
+   "change", "to 1:30" is a length (lineReads.ts reword) */
+const TO_SAID = String.raw`(${DAY_SAID}|(?:at\s+)?\d{1,2}(?::\d\d)?\s*[ap]m)`
+const MOVE_SAID = new RegExp(
+  String.raw`^(?:${OOPS})?(?:(?:push|reschedule|change)\s+(.+?)\s+to|make\s+(it|that|this)|i\s+meant|i['’]?ll\s+do\s+(.+?))\s+${TO_SAID}(?:\s+instead)?$`
+)
+function asMove(lower: string): string {
+  const m = lower.match(MOVE_SAID)
+  return m && (m[3] == null || /instead$/.test(lower))
+    ? `move ${m[1] ?? m[2] ?? m[3] ?? 'it'} to ${m[4]}`
+    : lower
+}
 function verblessBlock(clause: string, line: string): boolean {
   if (/\?\s*$/.test(line)) return false
   const name = clause
@@ -2079,7 +2131,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
 
   /* targeted removal: "drop the prod release" · "remove both doc reviews" ·
      "remove the sleep block 22:30-5" (a start time pins which of several) */
-  const dropM = lower.match(/^(?:drop|remove|delete|cancel|scrap)\s+(.+)$/)
+  const dropM = lower.match(/^(?:drop|remove|delete|cancel|scrap|skip)\s+(.+)$/)
   if (dropM && !/\bfree\b/.test(dropM[1])) {
     /* "drop it" / "delete that one" / "remove the one after lunch" — a referent
        removal carries no time/all pins; hand the sentinel straight through */
@@ -2251,7 +2303,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
   /* move: "move the deck to thursday [at 9]" · "move the one after lunch to 4pm" ·
      "move the release at 19:45 to friday" — the target time pins which (#334),
      distinct from the destination time after "to" */
-  const moveM = lower.match(/^move\s+(.+?)\s+to\s+(.+)$/)
+  const moveM = asMove(lower).match(/^move\s+(.+?)\s+to\s+(.+)$/)
   if (moveM) {
     const day = parseDayOffset(moveM[2], now)
     const time = parseDestTime(moveM[2]) ?? parsePart(moveM[2])?.start ?? undefined
@@ -2324,10 +2376,11 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
     const cl = clause.toLowerCase()
 
     /* "keep friday afternoon free" / "keep friday free" */
-    const freeM = cl.match(/^(?:keep|hold)\s+(.+?)\s+free$/)
+    const freeM = cl.match(/^(?:keep|hold)\s+(.+?)\s+free$|^free\s+up\s+(.+)$/)
     if (freeM) {
-      const day = parseDayOffset(freeM[1], now)
-      const part = parsePart(freeM[1]) ?? PARTS.afternoon
+      const span = freeM[1] ?? freeM[2]
+      const day = parseDayOffset(span, now)
+      const part = parsePart(span) ?? PARTS.afternoon
       if (day) {
         frees.push({
           dayOffset: day.offset,
@@ -2346,7 +2399,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
     const verbM = st.rest
       .trim()
       .toLowerCase()
-      .match(/^(block|schedule|add|hold|plan|repeat)(?:\s+(.+))?$/)
+      .match(/^(block|schedule|add|hold|plan|repeat|fit\s+in)(?:\s+(.+))?$/)
     /* round 3: "repeat" is the series chip's verb, so a line that names no
        series ("repeat that") reads as it did before the verb */
     const blockM =
@@ -2397,6 +2450,10 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
       /* an evening cue with no clock time is the evening window (#117) */
       const evening = eveningM != null && time == null
       const part = evening ? null : parsePart(clause)
+      /* task 93: "add paperwork this afternoon" is paperwork inside the
+         afternoon at its usual length; "block thursday morning" holds it all */
+      const inPart =
+        part != null && time == null && /^(?:add|schedule|plan|fit)/.test(blockM?.[1] ?? '')
       const due = parseDue(clause)
       const background = BG_CUE.test(clause)
       const dur = st.dur ?? parseDuration(rest) ?? parseDuration(clause)
@@ -2430,13 +2487,17 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
            fires on truly un-pinned items. Every consumer defaults absent to 0
            (runIntent `?? 0`), so classic placement is byte-unchanged. */
         dayOffset,
-        startMin: time ?? part?.start,
-        endMin: time != null || part == null ? undefined : part.end,
-        durationMin: dur ?? (part && time == null ? part.end - part.start : undefined), // unstated stays open for duration prefs; place() still defaults 60
+        startMin: time ?? (inPart ? undefined : part?.start),
+        endMin: time != null || part == null || inPart ? undefined : part.end,
+        durationMin: dur ?? (part && time == null && !inPart ? part.end - part.start : undefined), // unstated stays open for duration prefs; place() still defaults 60
         protected: true,
         ...(background ? { attention: 'background' as const } : {}),
         ...(due != null ? { due } : {}),
-        ...(evening ? { window: 'evening' as const } : {}),
+        ...(evening
+          ? { window: 'evening' as const }
+          : inPart
+            ? { window: part.matched as TimeWindow }
+            : {}),
         ...(evening && /after\s+dinner/i.test(eveningM![0]) ? { afterDinner: true } : {}),
         ...(dayP?.aWeekOn ? { aWeekOn: true } : {}),
         ...(halfDay ? { halfDay: true } : {}),

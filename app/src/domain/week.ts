@@ -38,6 +38,14 @@ export function allDayOn(blocks: Block[], dayKey: string): Block[] {
    it. Placement reads the plannable hours instead (#22) — the evening exists. */
 export const DAY_START = 8 * 60
 export const DAY_END = 18 * 60 + 30
+/** task 93: the span a place said with a part of the day lands inside ("add
+    paperwork this afternoon"): the morning until 12:00, the afternoon 13:00
+    to 17:00, as "block this afternoon" holds it. The evening starts where
+    the owner's day says (#117). */
+export const PART_SPAN = {
+  morning: { from: 0, until: 12 * 60 },
+  afternoon: { from: 13 * 60, until: 17 * 60 },
+}
 export const LOAD_SCALE_MIN = 10 * 60 // week-rail bars are % of a 10h day
 
 export function blocksForDay(blocks: Block[], dayKey: string): Block[] {

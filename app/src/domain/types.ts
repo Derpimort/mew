@@ -828,8 +828,9 @@ export interface ScheduleIntent {
         block per occurrence, all linked by recurringBlockId (#159). */
     rrule?: Rrule
     /** #117: "tonight" / "this evening" / "after dinner" with no clock time —
-        placed in the evening, from the classic day's end */
-    window?: 'evening'
+        placed in the evening, from the classic day's end; "add X this
+        afternoon" (task 93) inside the afternoon */
+    window?: TimeWindow
     /** #117: "after dinner" — the evening, and after that day's dinner too */
     afterDinner?: boolean
     /** "next friday" said on a Friday: a week on, with today one tap away */
