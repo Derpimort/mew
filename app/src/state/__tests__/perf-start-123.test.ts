@@ -46,6 +46,13 @@ vi.mock('../../adapters/storage', async (orig) => {
   }
 })
 
+/* the profile's own rows (MEW's own lines carry other ids, some of them
+   starting with m), and the ids the boot window should hold */
+const ownIds = (chat: readonly ChatMessage[]) =>
+  chat.flatMap((m) => (/^m\d{5}$/.test(m.id) ? [m.id] : []))
+const ids = (from: number, to: number) =>
+  Array.from({ length: to - from }, (_, k) => `m${String(from + k).padStart(5, '0')}`)
+
 const msg = (i: number): ChatMessage => ({
   id: `m${String(i).padStart(5, '0')}`,
   role: 'user',
@@ -100,7 +107,7 @@ describe('PERF 10: a start knows whether older chat waits without counting it', 
     await profile(205)
     const { s, page } = await start()
     expect(page).toBe(200)
-    expect(s.chat.filter((m) => m.id.startsWith('m'))).toHaveLength(200)
+    expect(ownIds(s.chat), 'the premise: the newest 200 rows').toEqual(ids(5, 205))
     expect(s.chatHasEarlier).toBe(true)
     expect(counted.n).toBe(0)
   })
@@ -108,7 +115,7 @@ describe('PERF 10: a start knows whether older chat waits without counting it', 
   it('a profile whose chat fits the window: the flag is down, and no count is asked', async () => {
     await profile(200)
     const { s } = await start()
-    expect(s.chat.filter((m) => m.id.startsWith('m'))).toHaveLength(200)
+    expect(ownIds(s.chat), 'the premise: all 200 rows').toEqual(ids(0, 200))
     expect(s.chatHasEarlier).toBe(false)
     expect(counted.n).toBe(0)
   })
