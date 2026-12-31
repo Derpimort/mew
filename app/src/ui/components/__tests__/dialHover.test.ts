@@ -7,7 +7,7 @@
    e2e/motion-features-after-lift.spec.ts. */
 
 import { describe, expect, it, vi } from 'vitest'
-import { dialHoverOff, dialHoverOn } from '../dialHover'
+import { dialHoverOff, dialHoverOn, dialStage } from '../dialHover'
 
 const ARC = { on: 'an arc of the dial' }
 const PAGE = { on: 'the page beside the dial' }
@@ -55,7 +55,7 @@ describe("task 248: the dial's hover look ends once the pointer is off the dial"
     const { stage, doc, move, watching } = dial()
     dialHoverOn(stage, doc)
     dialHoverOn(stage, doc)
-    expect(watching(), 'an enter after an enter: one watch').toBeLessThanOrEqual(1)
+    expect(watching(), 'an enter after an enter: one watch').toBe(1)
     dialHoverOff(stage)
     expect(stage.dataset.dialHover).toBe('false')
     expect(watching(), 'the leave ends the watch').toBe(0)
@@ -64,5 +64,17 @@ describe("task 248: the dial's hover look ends once the pointer is off the dial"
     expect(watching(), 'the move off the dial ends the watch').toBe(0)
     move(PAGE)
     expect(stage.dataset.dialHover, 'the move off the dial ended the look').toBe('false')
+  })
+
+  /* review Y1: React sends no leave for a node it removes. The stage's ref is a module function,
+     so React calls it once per stage, and the cleanup it returns runs when the stage unmounts
+     (React 19), for example when the view changes by a key with the pointer still on the dial */
+  it('(4) the stage unmounts while the look is on: its ref ends the watch with it', () => {
+    const { stage, doc, watching } = dial()
+    const unmount = dialStage(stage)
+    dialHoverOn(stage, doc)
+    expect(watching(), '(precondition) the look is on, and watched').toBe(1)
+    unmount?.()
+    expect(watching(), 'no document listener is left once the stage is gone').toBe(0)
   })
 })

@@ -25,3 +25,8 @@ export function dialHoverOff(stage: HTMLElement): void {
   watches.get(stage)?.()
   watches.delete(stage)
 }
+
+/** The stage's ref (review Y1). Red first: its cleanup does nothing yet. */
+export function dialStage(stage: HTMLElement | null): (() => void) | undefined {
+  return stage ? () => {} : undefined
+}

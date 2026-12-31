@@ -49,7 +49,7 @@ import { clearFocusLit, letGoFocusLit, setFocusLit } from '../focus/focusLink'
 import { onFocusOpen } from '../focus/focusOpen'
 import { useReturnFocus } from '../focus/useReturnFocus'
 import { calloutId } from '../focus/revealSheet'
-import { dialHoverOff, dialHoverOn } from './dialHover'
+import { dialHoverOff, dialHoverOn, dialStage } from './dialHover'
 import {
   dayLine,
   dayRelation,
@@ -509,6 +509,7 @@ export function FocusOrbit({
   return (
     <div
       className="nx-stage"
+      ref={dialStage}
       style={{
         width: `calc(${OG.w}px * var(--dial-s, 1))`,
         height: `calc(${OG.h}px * var(--dial-s, 1))`,
