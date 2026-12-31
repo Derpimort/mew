@@ -1,0 +1,196 @@
+/* Task 255: one reader gives a meal's taught window from each stored shape,
+   and every meal placer reads it. The three shapes, newest first as the
+   rulebook comes:
+   - a time ("lunch is always at 11:00", a time-default): today's window,
+     recentred on that time;
+   - a window ("lunch between 11:00 and 11:45 for 45 min", a flex rule): its
+     starts, from the first to the last, with the meal at its shortest after
+     the last, so no length it takes starts past it;
+   - an anchor with a length (the model writes one, and Settings' meal row
+     writes it again): its time with its room either side, and its length.
+   The placers: the scorer's meal seam (the typed ask, scenarios, the
+   morning pass), the morning pass's own said time, drift's own starts, and
+   the move's window note. A meal no rule names keeps today's window. The
+   real store's rows are in state/__tests__/meal-window-255.test.ts. Neutral
+   fixtures: lunch and dinner, an empty Tuesday. */
+
+import { describe, expect, it } from 'vitest'
+import { DEFAULT_SUSTENANCE_MEALS, type Block, type PrefPayload, type PrefSpec } from '../types'
+import { taughtMeal } from '../mealRule'
+import { ownStarts } from '../mover'
+import { parseFlex, specValueText } from '../planPrefs'
+import { scoreSlots } from '../scheduler'
+import { MEAL_WINDOWS, mealWindowFor, mealWindowNote, scaffoldDay } from '../sustenance'
+
+const TODAY = '2026-06-09' // a Tuesday
+const h = (hh: number, mm = 0) => hh * 60 + mm
+
+/* a time, as the keyless floor writes "lunch is always at 11am" */
+const TIME: PrefPayload = {
+  kind: 'time-default',
+  match: 'lunch',
+  value: 'starts 11:00',
+  stated: 'lunch is always at 11am',
+}
+/* a window, as the keyless floor writes it (the board's row) */
+const WINDOW = parseFlex('lunch between 11:00 and 11:45 for 45 min')!
+/* a window with a length range: 45 to 60 minutes, starting 11:00 to 13:30 */
+const RANGE = parseFlex('lunch between 11:00 and 13:30 for 45-60 min')!
+const anchor = (atMin: number, toleranceMin: number): PrefPayload => {
+  const spec: PrefSpec = { t: 'anchor', atMin, durationMin: 45, toleranceMin }
+  return { kind: 'anchor', match: 'lunch', value: specValueText(spec), stated: 'lunch', spec }
+}
+/* an anchor with a length, as the model writes one: 11:00, 15 minutes either side */
+const ANCHOR = anchor(h(11), 15)
+
+const block = (title: string, startMin: number, endMin: number): Block => ({
+  id: title,
+  title,
+  tag: 'private',
+  dayKey: TODAY,
+  startMin,
+  endMin,
+  protected: false,
+  status: 'open',
+  calendarRefs: [],
+  estimateSource: 'user',
+})
+
+const lunchOf = (prefs: PrefPayload[], blocks: Block[] = []) =>
+  scaffoldDay(blocks, TODAY, {
+    prefs,
+    meals: DEFAULT_SUSTENANCE_MEALS,
+    nowMin: h(8),
+  }).find((p) => p.title === 'Lunch')
+
+describe('task 255: the board’s two rows', () => {
+  it('a typed lunch reads a taught window: "lunch between 11:00 and 11:45 for 45 min" starts by 11:45', () => {
+    const [best] = scoreSlots([], { title: 'lunch', tag: 'private', durationMin: 45 }, TODAY, 480, [
+      WINDOW,
+    ])
+    expect(best.startMin).toBeLessThanOrEqual(h(11, 45))
+    expect(best.startMin).toBeGreaterThanOrEqual(h(11))
+  })
+
+  it('the Settings meal row’s reader reads a taught time: "lunch is always at 11am" is lunch’s rule', () => {
+    expect(taughtMeal([TIME], 'lunch')).toEqual(TIME)
+  })
+})
+
+describe('task 255: the one reader, each shape', () => {
+  it('(premise) the fixtures are the shapes the floor and the model write', () => {
+    expect(WINDOW.spec).toEqual({
+      t: 'flex',
+      minMin: 45,
+      maxMin: 45,
+      earliestStartMin: h(11),
+      latestStartMin: h(11, 45),
+    })
+    expect(RANGE.spec).toMatchObject({ minMin: 45, maxMin: 60, latestStartMin: h(13, 30) })
+  })
+
+  it('a window: its starts, with the meal at its shortest after the last', () => {
+    expect(mealWindowFor('lunch', [WINDOW])).toEqual([{ startMin: h(11), endMin: h(12, 30) }])
+    /* 45 to 60 minutes: a 45-minute lunch still starts by 13:30, a longer one earlier */
+    expect(mealWindowFor('lunch', [RANGE])).toEqual([{ startMin: h(11), endMin: h(14, 15) }])
+  })
+
+  it('an anchor with a length: its room either side, and its length', () => {
+    expect(mealWindowFor('lunch', [ANCHOR])).toEqual([{ startMin: h(10, 45), endMin: h(12) }])
+    /* one that stays put: its time, and its length */
+    expect(mealWindowFor('lunch', [anchor(h(11), 0)])).toEqual([
+      { startMin: h(11), endMin: h(11, 45) },
+    ])
+  })
+
+  it('the newest rule holds, whichever its shape', () => {
+    expect(mealWindowFor('lunch', [WINDOW, TIME])).toEqual([{ startMin: h(11), endMin: h(12, 30) }])
+    expect(mealWindowFor('lunch', [ANCHOR, TIME])).toEqual([{ startMin: h(10, 45), endMin: h(12) }])
+  })
+
+  it('a taught window outranks the Settings window it is handed (the morning pass)', () => {
+    const settings = [{ startMin: h(12), endMin: h(14) }]
+    expect(mealWindowFor('lunch', [WINDOW], settings)).toEqual([
+      { startMin: h(11), endMin: h(12, 30) },
+    ])
+  })
+
+  it('(guard) a time: today’s window, recentred on it', () => {
+    expect(mealWindowFor('lunch', [TIME])).toEqual([{ startMin: h(10), endMin: h(12) }])
+  })
+
+  it('(guard) a meal no rule names keeps today’s window, the default or the one handed in', () => {
+    expect(mealWindowFor('lunch', [])).toEqual(MEAL_WINDOWS.lunch)
+    expect(mealWindowFor('dinner', [WINDOW, ANCHOR, TIME])).toEqual(MEAL_WINDOWS.dinner)
+    const settings = [{ startMin: h(12, 30), endMin: h(14, 30) }]
+    expect(mealWindowFor('lunch', [], settings)).toEqual(settings)
+    /* a rule on another title that starts with no meal word */
+    expect(mealWindowFor('lunch', [{ ...WINDOW, match: 'order lunch' }])).toEqual(
+      MEAL_WINDOWS.lunch
+    )
+  })
+})
+
+describe('task 255: the morning pass places lunch by the taught rule', () => {
+  it('a window: lunch starts in it', () => {
+    const lunch = lunchOf([WINDOW])
+    expect(lunch?.startMin).toBeGreaterThanOrEqual(h(11))
+    expect(lunch?.startMin).toBeLessThanOrEqual(h(11, 45))
+  })
+
+  it('an anchor with a length: lunch at its time', () => {
+    expect(lunchOf([ANCHOR])?.startMin).toBe(h(11))
+  })
+
+  it('(guard) a time: lunch at it', () => {
+    expect(lunchOf([TIME])?.startMin).toBe(h(11))
+  })
+
+  it('(guard) no rule: lunch in the Settings window', () => {
+    const lunch = lunchOf([])
+    expect(lunch?.startMin).toBeGreaterThanOrEqual(h(12))
+    expect(lunch!.startMin + lunch!.durationMin).toBeLessThanOrEqual(h(14))
+  })
+})
+
+describe('task 255: drift moves a lunch inside its taught window', () => {
+  const lunch = block('Lunch', h(11), h(11, 45))
+
+  it('a window: its own starts are the window’s starts', () => {
+    expect(ownStarts(lunch, [WINDOW])).toEqual([{ from: h(11), to: h(11, 45) }])
+  })
+
+  it('(guard) a time: today’s recentred window', () => {
+    expect(ownStarts(lunch, [TIME])).toEqual([{ from: h(10), to: h(11, 15) }])
+  })
+
+  it('(guard) an anchor holds it where it sits', () => {
+    expect(ownStarts(lunch, [ANCHOR])).toBe('held')
+  })
+
+  it('(guard) no rule: today’s window', () => {
+    expect(ownStarts(lunch, [])).toEqual([{ from: h(12), to: h(13, 15) }])
+  })
+})
+
+describe('task 255: a moved lunch’s window note reads the taught rule', () => {
+  it('a lunch moved inside its taught window gets no note', () => {
+    expect(mealWindowNote('Lunch', h(11), h(11, 45), [WINDOW])).toBeNull()
+    expect(mealWindowNote('Lunch', h(11), h(11, 45), [ANCHOR])).toBeNull()
+  })
+
+  it('a lunch moved outside it names the taught window', () => {
+    expect(mealWindowNote('Lunch', h(13), h(13, 45), [WINDOW])).toEqual({
+      kind: 'window',
+      text: "sits outside lunch's usual window, 11:00–12:30",
+    })
+  })
+
+  it('(guard) no rule: today’s window and note', () => {
+    expect(mealWindowNote('Lunch', h(12), h(12, 45), [])).toBeNull()
+    expect(mealWindowNote('Lunch', h(11), h(11, 45), [])).toEqual({
+      kind: 'window',
+      text: "sits outside lunch's usual window, 12:00–14:00",
+    })
+  })
+})
