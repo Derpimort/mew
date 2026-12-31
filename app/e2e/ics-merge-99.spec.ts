@@ -40,6 +40,32 @@
      Each CONTROL reads RED at the tip (no join), so each test reads red there
      for the reason it should.
 
+   Task 263, the last describe: a file's meeting and a Google meeting join by
+   UID. Google is the stand-in (googleStandIn.ts). Its calendar holds one
+   meeting made outside MEW, "Weekly team sync" on Friday at 14:00 to 14:30,
+   whose iCalUID is the file's UID; Settings connects it as an owner does, and
+   its first sync reads it. The file's title is "Team sync", so only the UID
+   can join the two.
+   7. Google first, then the Work file: the Google copy keeps its UID on disk;
+      the file's receipt says its event joined a meeting already in the week;
+      one block, on disk and on screen, holds both copies; its card says "on
+      Stand-in and Work". Re-importing the file and the next sync keep that
+      block as it is.
+   8. The Work file first, then Google: one block holds both copies, the Google
+      copy with its UID; its card says "on Work and Stand-in". Re-importing the
+      file and the next sync keep that block as it is.
+   In both, nothing about the meeting is written to Google, and every request
+   for Google's two hosts is answered or aborted by the stand-in.
+
+   What the release (v2026.12-rc2 without task 263) reads:
+   - 7: RED at the Google copy's UID (its link holds none), at the receipt
+     ("1 event in this window landed in the week"), at one block (two: the
+     titles differ, and the Google block has no UID to meet the file's by), at
+     one tile and at the card. The claims after the join wait on it: "unread"
+     there, so red.
+   - 8: RED at the Google copy's UID alone: the pull joins the file's block by
+     the file's UID there too (#444), but the copy it adds holds no UID.
+
    "SPEC" marks a premise of this file: the clock, the seed, the first file
    landing as it does at the tip, the right Settings row. A red there is the
    spec's or the seed's, and the claims after it mean nothing. "CLAIM (APP)"
@@ -53,6 +79,12 @@
 
 import { expect, test, type BrowserContext, type Page } from '@playwright/test'
 import { boot } from './helpers'
+import {
+  googleStandIn,
+  STAND_IN_CALENDAR,
+  STAND_IN_CLIENT,
+  type GoogleStandIn,
+} from './googleStandIn'
 
 const AT = '?d=2027-01-13&t=09:40'
 const TODAY = '2027-01-13'
@@ -91,10 +123,12 @@ function icsFile(cal: Cal, uid: string, slot: Slot) {
 }
 type IcsFile = ReturnType<typeof icsFile>
 
-async function localOnly(context: BrowserContext) {
+/** every host but this machine is refused and kept; `leave` names hosts a stand-in answers */
+async function localOnly(context: BrowserContext, leave: string[] = []) {
+  const here = ['localhost', '127.0.0.1', '[::1]', ...leave]
   const refused: string[] = []
   await context.route(
-    (url) => !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname),
+    (url) => !here.includes(url.hostname),
     (route) => {
       refused.push(route.request().url())
       return route.abort()
@@ -108,6 +142,7 @@ async function localOnly(context: BrowserContext) {
 interface Link {
   calId: string
   eventId: string
+  iCalUID?: string
 }
 interface Stored {
   id: string
@@ -244,11 +279,11 @@ const tileLabels = async (p: Page) => {
 }
 const tileAt = (slot: Slot) => `${TITLE}, ${slot} to ${END[slot]}, from your calendar`
 
-/** the card's time line for the block at `slot`, opened by its tile */
-async function cardLine(p: Page, slot: Slot): Promise<string> {
+/** the card's time line for the block titled `title` at `slot`, opened by its tile */
+async function cardLine(p: Page, slot: Slot, title = TITLE): Promise<string> {
   await toWeek(p)
   const tile = p.locator(
-    `.wk-grid [data-daykey="${FRIDAY}"] .nxb-blk[aria-label^="${TITLE}, ${slot} to "]`
+    `.wk-grid [data-daykey="${FRIDAY}"] .nxb-blk[aria-label^="${title}, ${slot} to "]`
   )
   if ((await tile.count()) === 0) return `no ${slot} tile to open`
   await tile.first().click()
@@ -451,6 +486,21 @@ async function apartWalk(
     .toEqual(joined)
 }
 
+/** the premises of every case: the clock, a clear Friday afternoon, no meeting yet */
+async function weekReady(page: Page) {
+  await boot(page, { at: AT })
+  await toWeek(page)
+  await expect(
+    page.locator('.wk-grid .nxb-col.today'),
+    'SPEC: the app clock reads Wednesday 2027-01-13'
+  ).toHaveAttribute('data-daykey', TODAY)
+  const friday = (await blocksOnDisk(page))
+    .filter((b) => b.dayKey === FRIDAY && b.startMin < 15 * 60 + 30 && b.endMin > 14 * 60)
+    .map((b) => b.title)
+  expect(friday, 'SPEC: the sample week holds nothing on Friday, 14:00 to 15:30').toEqual([])
+  expect(await shapes(page), `SPEC: no ${TITLE} before the first file`).toEqual([])
+}
+
 test.describe('one meeting in two .ics files is one block that names both (task 99)', () => {
   test.describe.configure({ timeout: 180_000 })
   let refused: string[] = []
@@ -459,17 +509,7 @@ test.describe('one meeting in two .ics files is one block that names both (task 
     refused = await localOnly(context)
     pageErrors.length = 0
     page.on('pageerror', (e) => pageErrors.push(e.message))
-    await boot(page, { at: AT })
-    await toWeek(page)
-    await expect(
-      page.locator('.wk-grid .nxb-col.today'),
-      'SPEC: the app clock reads Wednesday 2027-01-13'
-    ).toHaveAttribute('data-daykey', TODAY)
-    const friday = (await blocksOnDisk(page))
-      .filter((b) => b.dayKey === FRIDAY && b.startMin < 15 * 60 + 30 && b.endMin > 14 * 60)
-      .map((b) => b.title)
-    expect(friday, 'SPEC: the sample week holds nothing on Friday, 14:00 to 15:30').toEqual([])
-    expect(await shapes(page), `SPEC: no ${TITLE} before the first file`).toEqual([])
+    await weekReady(page)
   })
   test.afterEach(() => {
     expect(pageErrors, 'SPEC: no page errors').toEqual([])
@@ -510,5 +550,265 @@ test.describe('one meeting in two .ics files is one block that names both (task 
     page,
   }) => {
     await apartWalk(page, { uid: UID, slot: '15:00' }, { slot: '15:00', joins: 'Family' })
+  })
+})
+
+/* ── task 263: a file's meeting and a Google meeting, by UID ─────────── */
+
+const GOOGLE_HOSTS = ['accounts.google.com', 'www.googleapis.com']
+const GOOGLE_TITLE = 'Weekly team sync'
+const GOOGLE_NAME = `Google · ${STAND_IN_CALENDAR.summary} (primary)`
+/** the meeting on the stand-in's calendar, made outside MEW: the file's UID, another title */
+const GOOGLE_MEETING = {
+  id: 'weekly-team-sync',
+  iCalUID: UID,
+  summary: GOOGLE_TITLE,
+  start: { dateTime: `${FRIDAY}T14:00:00` },
+  end: { dateTime: `${FRIDAY}T14:30:00` },
+}
+/** the copies as `copyLine` writes them */
+const GOOGLE_COPY = `${STAND_IN_CALENDAR.id} ${GOOGLE_MEETING.id} uid ${UID}`
+const WORK_COPY = `ics:Work ${UID}`
+const SYNCED = /^synced \d{1,2}:\d{2}$/
+
+/** the meeting's blocks, under either title */
+const syncBlocks = async (p: Page) =>
+  (await blocksOnDisk(p)).filter((b) => /team sync/i.test(b.title))
+/** a copy as one line, with the UID its link holds */
+const copyLine = (l: Link) => `${l.calId} ${l.eventId}${l.iCalUID ? ` uid ${l.iCalUID}` : ''}`
+/** a stored block as one line: title, span, each copy with its UID, the calendars it names */
+const uidShape = (b: Stored) =>
+  `${b.title} ${b.dayKey} ${hm(b.startMin)}-${hm(b.endMin)} copies ${linksOf(b)
+    .map(copyLine)
+    .sort()
+    .join(' + ')} names ${[...(b.calendarRefs ?? [])].sort().join(' + ')}`
+const uidShapes = async (p: Page) => (await syncBlocks(p)).map(uidShape).sort()
+const uidIdShapes = async (p: Page) =>
+  (await syncBlocks(p)).map((b) => `${b.id} ${uidShape(b)}`).sort()
+
+/** the line one block reads as: titled `title`, at 14:00, holding `copies` */
+function wantUid(title: string, copies: string[]) {
+  const names = copies.map((c) => c.split(' ')[0]).sort()
+  const held = [...copies].sort().join(' + ')
+  return `${title} ${FRIDAY} 14:00-14:30 copies ${held} names ${names.join(' + ')}`
+}
+
+/** the Week's tiles for the meeting on Friday, under either title */
+async function syncTileLabels(p: Page) {
+  await toWeek(p)
+  const labels = await p
+    .locator(`.wk-grid [data-daykey="${FRIDAY}"] .nxb-blk`)
+    .evaluateAll((els) => els.map((e) => e.getAttribute('aria-label') ?? ''))
+  return labels.filter((l) => /team sync, /i.test(l)).sort()
+}
+
+/** the card's sync status line, whichever of its states it is in */
+const syncStatus = (p: Page) =>
+  calendarsCard(p).getByText(
+    /^(sync pending…|syncing…|synced \d{1,2}:\d{2}|sync hiccup: .*|sync paused — .*)$/
+  )
+/** how many times a sync read a calendar's events from the stand-in */
+const listReads = (google: GoogleStandIn) =>
+  google.calls.filter((c) => /^GET .*\/calendars\/[^/]+\/events$/.test(c)).length
+
+async function backToWeek(p: Page) {
+  await p.getByRole('button', { name: '← back to your week', exact: true }).click()
+  await expect(settingsLink(p), 'SPEC: back on the week').toBeVisible()
+}
+
+/** Settings: "+ connect a calendar", the stand-in's client ID, "+ Stand-in"; its first sync
+    runs on the next tick and ends; back to the week */
+async function connectGoogle(p: Page, google: GoogleStandIn) {
+  await settingsLink(p).click()
+  const card = calendarsCard(p)
+  await card.getByRole('button', { name: '+ connect a calendar', exact: true }).click()
+  const clientId = card.getByPlaceholder('xxxxxxxx.apps.googleusercontent.com', { exact: true })
+  await clientId.fill(STAND_IN_CLIENT)
+  await clientId.press('Enter')
+  const pick = card.getByRole('button', { name: `+ ${STAND_IN_CALENDAR.summary}`, exact: true })
+  await expect(pick, 'SPEC: the sign-in ran and the calendar list came back').toHaveCount(1)
+  await pick.click()
+  await expect(syncStatus(p), 'SPEC: the calendar is connected (its status line)').toHaveCount(1)
+  await expect(syncStatus(p), 'SPEC: its first sync runs and ends').toHaveText(SYNCED, {
+    timeout: 20_000,
+  })
+  const reads = listReads(google)
+  expect(reads, "SPEC: the sync read the calendar's events from the stand-in").toBeGreaterThan(0)
+  await backToWeek(p)
+}
+
+/** the Google calendar's own "sync now" (its edit panel): a new read of its events, the end */
+async function syncGoogleNow(p: Page, google: GoogleStandIn) {
+  await settingsLink(p).click()
+  const card = calendarsCard(p)
+  const names = card.locator('span[title^="Google · "], span[title^="ICS · "]')
+  await expect(names.first(), 'SPEC: Settings lists the calendars').toBeVisible()
+  const at = (await names.allTextContents()).map((n) => n.trim()).indexOf(GOOGLE_NAME)
+  expect(at, `SPEC: Settings lists ${GOOGLE_NAME}`).toBeGreaterThanOrEqual(0)
+  await card.getByRole('button', { name: 'edit', exact: true }).nth(at).click()
+  const syncNow = card.getByRole('button', { name: 'sync now', exact: true })
+  await expect(syncNow, `SPEC: the open row is a live calendar's`).toHaveCount(1)
+  const before = listReads(google)
+  await syncNow.click()
+  await expect
+    .poll(() => listReads(google), { message: "SPEC: the sync read the calendar's events" })
+    .toBeGreaterThan(before)
+  /* while it runs, the button reads "syncing…" as the status line does: the status is read
+     once the button reads "sync now" again */
+  await expect(syncNow, 'SPEC: the sync ends (the button reads "sync now" again)').toBeVisible()
+  await expect(syncStatus(p), 'SPEC: the sync ends').toHaveText(SYNCED)
+  await backToWeek(p)
+}
+
+/** every write the stand-in was asked for about the meeting: its Google event, a block of
+    it, or its title */
+function meetingWrites(google: GoogleStandIn, blockIds: Set<string>) {
+  return google.writes
+    .filter(
+      (w) =>
+        w.eventId === GOOGLE_MEETING.id ||
+        (w.mewBlockId !== undefined && blockIds.has(w.mewBlockId)) ||
+        /team sync/i.test(w.summary ?? '')
+    )
+    .map((w) => `${w.method} ${w.calId} ${w.eventId} "${w.summary ?? ''}"`)
+}
+
+/** 7 and 8, the end: re-importing the file and the next sync keep the block as it is, and
+    nothing about the meeting is written to Google */
+async function keptAsIs(page: Page, google: GoogleStandIn, joinedId: string | undefined) {
+  const ids = new Set((await syncBlocks(page)).map((b) => b.id))
+  const kept = (await uidIdShapes(page)).filter((s) => s.startsWith(`${joinedId} `))
+
+  const again = await importFile(page, icsFile('Work', UID, '14:00'))
+  expect
+    .soft(gate(joinedId, again), 'CLAIM (APP): re-importing Work says it is up to date')
+    .toBe(`Imported Work — its 1 event in this window is already in the week, up to date.${TAIL}`)
+  const afterImport = await settle(page, () => uidIdShapes(page), kept)
+  expect
+    .soft(gate(joinedId, afterImport), 'CLAIM (APP): re-importing Work keeps the block as it is')
+    .toEqual(kept)
+
+  await syncGoogleNow(page, google)
+  const afterSync = await settle(page, () => uidIdShapes(page), kept)
+  expect
+    .soft(gate(joinedId, afterSync), 'CLAIM (APP): the next sync keeps the block as it is')
+    .toEqual(kept)
+  const one = (await syncTileLabels(page)).length
+  expect.soft(gate(joinedId, one), 'CLAIM (APP): on screen, still one block').toBe(1)
+
+  for (const b of await syncBlocks(page)) ids.add(b.id)
+  test.info().annotations.push({
+    type: 'writes to the stand-in',
+    description: google.writes.length
+      ? google.writes.map((w) => `${w.method} ${w.eventId} "${w.summary ?? ''}"`).join(' / ')
+      : 'none',
+  })
+  expect
+    .soft(meetingWrites(google, ids), 'CLAIM (APP): nothing about the meeting is written to Google')
+    .toEqual([])
+}
+
+/** 7: Google first, then the Work file of the same UID under another title */
+async function googleFirstWalk(page: Page, google: GoogleStandIn) {
+  google.seed(STAND_IN_CALENDAR.id, GOOGLE_MEETING)
+  await connectGoogle(page, google)
+  const plain = async () => (await syncBlocks(page)).map((b) => `${b.title} ${shape(b)}`).sort()
+  const landed = [
+    `${GOOGLE_TITLE} ${FRIDAY} 14:00-14:30 copies ${STAND_IN_CALENDAR.id} ${GOOGLE_MEETING.id} names ${STAND_IN_CALENDAR.id}`,
+  ]
+  expect(
+    await settle(page, plain, landed),
+    "SPEC: Google's meeting lands as a block of its own, as it does at the tip"
+  ).toEqual(landed)
+  const pulled = [wantUid(GOOGLE_TITLE, [GOOGLE_COPY])]
+  expect
+    .soft(await uidShapes(page), "CLAIM (APP): its Google copy holds the meeting's UID")
+    .toEqual(pulled)
+
+  const receipt = await importFile(page, icsFile('Work', UID, '14:00'))
+  expect
+    .soft(receipt, "CLAIM (APP): Work's receipt says its event joined the meeting")
+    .toBe(`Imported Work — its 1 event in this window joined a meeting already in the week.${TAIL}`)
+  const both = [wantUid(GOOGLE_TITLE, [GOOGLE_COPY, WORK_COPY])]
+  expect
+    .soft(
+      await settle(page, () => uidShapes(page), both),
+      'CLAIM (APP): on disk, one block holds both copies'
+    )
+    .toEqual(both)
+  const one = [`${GOOGLE_TITLE}, 14:00 to 14:30, from your calendar`]
+  expect
+    .soft(await settle(page, () => syncTileLabels(page), one), 'CLAIM (APP): on screen, one block')
+    .toEqual(one)
+  expect
+    .soft(
+      await cardLine(page, '14:00', GOOGLE_TITLE),
+      "CLAIM (APP): its card names both, in Settings' order"
+    )
+    .toBe('14:00 – 14:30 · 30 min · on Stand-in and Work')
+
+  /* what the claims below stand on: the one block that named both */
+  const joined = await syncBlocks(page)
+  const joinedId = joined.length === 1 && linksOf(joined[0]).length === 2 ? joined[0].id : undefined
+  await keptAsIs(page, google, joinedId)
+}
+
+/** 8: the Work file first, then Google's meeting of the same UID under another title */
+async function fileFirstWalk(page: Page, google: GoogleStandIn) {
+  await firstLands(page, icsFile('Work', UID, '14:00'), '14:00')
+  google.seed(STAND_IN_CALENDAR.id, GOOGLE_MEETING)
+  await connectGoogle(page, google)
+
+  const both = [wantUid(TITLE, [GOOGLE_COPY, WORK_COPY])]
+  expect
+    .soft(
+      await settle(page, () => uidShapes(page), both),
+      "CLAIM (APP): on disk, one block holds both copies, the Google copy with the meeting's UID"
+    )
+    .toEqual(both)
+  const one = [`${TITLE}, 14:00 to 14:30, from your calendar`]
+  expect
+    .soft(await settle(page, () => syncTileLabels(page), one), 'CLAIM (APP): on screen, one block')
+    .toEqual(one)
+  expect
+    .soft(await cardLine(page, '14:00'), "CLAIM (APP): its card names both, in Settings' order")
+    .toBe('14:00 – 14:30 · 30 min · on Work and Stand-in')
+
+  const joined = await syncBlocks(page)
+  const joinedId = joined.length === 1 && linksOf(joined[0]).length === 2 ? joined[0].id : undefined
+  await keptAsIs(page, google, joinedId)
+}
+
+test.describe("a file's meeting and a Google meeting join by UID (task 263)", () => {
+  test.describe.configure({ timeout: 180_000 })
+  let refused: string[] = []
+  let google: GoogleStandIn
+  const pageErrors: string[] = []
+  test.beforeEach(async ({ context, page }) => {
+    refused = await localOnly(context, GOOGLE_HOSTS)
+    google = await googleStandIn(context)
+    pageErrors.length = 0
+    page.on('pageerror', (e) => pageErrors.push(e.message))
+    await weekReady(page)
+    expect(await syncBlocks(page), 'SPEC: no team sync in the week before the case').toEqual([])
+  })
+  test.afterEach(() => {
+    expect(pageErrors, 'SPEC: no page errors').toEqual([])
+    expect(google.unanswered(), "SPEC: every request for Google's hosts was answered here").toEqual(
+      []
+    )
+    expect(refused, 'SPEC: no request left this machine').toEqual([])
+  })
+
+  test('Google first, then a file of the same UID under another title: one block names both', async ({
+    page,
+  }) => {
+    await googleFirstWalk(page, google)
+  })
+
+  test("a file first, then Google's meeting of the same UID: one block, the copy keeps the UID", async ({
+    page,
+  }) => {
+    await fileFirstWalk(page, google)
   })
 })
