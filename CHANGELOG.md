@@ -907,6 +907,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Under the hood
 
+- The type check in CI now reads the end-to-end tests as well. Playwright strips their types when
+  it runs them, so a wrong type in one passed unseen. The one there was, a test's copy of a stored
+  rule that required a detail MEW keeps optional, is fixed by its type alone.
 - The boot curtain moves in CSS: its letters and its wipe draw the same frames on the same
   curve, with prefers-reduced-motion as before, and nothing on the first screen waits for
   Motion. Its exit machinery (AnimatePresence) leaves the first load, the four curtain
