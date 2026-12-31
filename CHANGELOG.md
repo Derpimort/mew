@@ -296,8 +296,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
-- Passing remarks such as "back at 3" and "I have a check-up at 10" stay captures for later; only
-  an actual move ask changes a block's time.
+- Passing remarks such as "back at 3" and "I have a check-up at 10" keep their ordinary capture
+  or plan reading; only an actual move ask changes a block's time.
 - A card's button typed while the card is open does what the button does ("not now", "yes,
   always", "Done", "bring it back"), and MEW says which card the words answered; with two open
   cards that share a button, the newest answers and the others stay open. A plan's shape typed
