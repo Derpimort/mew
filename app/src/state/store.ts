@@ -77,7 +77,6 @@ import {
   normTitle,
   proposeKinderPlan,
   taskDurations,
-  trimMove,
   type TaskDuration,
 } from '../domain/insights'
 import { consoleSummary, memoryConsole } from '../domain/console'
@@ -6616,6 +6615,7 @@ export const useMew = create<MewState>((set, get) => {
     const lived = livedMemory(s)
     const throughput = dayThroughputMin(lived, aggregates(lived, now), todayKey)
     if (throughput == null) return spoke // data floor: no meter, no claims
+    const prefs = activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
     const lastFired = { ...s.engine.lastFired }
     const msgs: ChatMessage[] = []
     for (const k of [...days].sort()) {
@@ -6624,14 +6624,68 @@ export const useMew = create<MewState>((set, get) => {
       if (!a?.over) continue // zero nagging under the line
       const slot = dayLoadFiredKey(k)
       if (lastFired[slot]?.key === todayKey) continue // once per day per day-key
-      const trim = trimMove(s.blocks, k, todayKey, minOfDay(now), throughput)
-      /* no honest keyless trim → no chips faked; the density tint still
-         carries the truth (the rescue offers' zero-viable-options rule) */
-      if (!trim) continue
+      const trim =
+        dayPlanner?.trimMove(
+          s.blocks,
+          k,
+          todayKey,
+          minOfDay(now),
+          throughput,
+          prefs,
+          plannableOf(s.settings),
+          s.settings.meetingBufferMin ?? 0
+        ) ?? null
+      /* no honest keyless trim → no chip faked. The line belongs only to a
+         day whose every candidate is held, and it burns the same once-a-day key */
+      if (!trim) {
+        const held = (b: Block) =>
+          !!b.external ||
+          week.isFixedTime(b, prefs) ||
+          dayPlanner?.ownStarts(b, prefs, plannableOf(s.settings), {
+            dayKey: k,
+            blocks: s.blocks,
+          }) === 'held'
+        const openWork = (b: Block) =>
+          b.dayKey === k &&
+          b.tag === 'work' &&
+          b.status === 'open' &&
+          !b.optional &&
+          !week.isBackground(b) &&
+          !week.isAllDay(b) &&
+          (k !== todayKey || b.startMin >= minOfDay(now))
+        const names = [
+          ...new Set(
+            s.blocks.filter((b) => openWork(b) && held(b)).map((b) => b.title.split('—')[0].trim())
+          ),
+        ]
+        if (names.length && !s.blocks.some((b) => openWork(b) && !held(b))) {
+          msgs.push(
+            mewMsg(
+              `${a.line.replace(' — want me to keep it kind?', '')}; ${andList(names)} ${names.length === 1 ? 'stays as it is' : 'stay as they are'}.`
+            )
+          )
+          lastFired[slot] = { ts: s.nowMs, key: todayKey }
+          spoke.add(k)
+        }
+        continue
+      }
+      const block = s.blocks.find((b) => b.id === trim.blockId)
+      if (!block) continue
       msgs.push(
         choicesMsg(a.line, [
           { id: 'keep', label: 'keep it as planned', reply: 'ok, keep it as planned' },
-          { id: 'trim', label: 'trim to my usual', reply: trim.reply },
+          {
+            id: 'trim',
+            label: `move ${trim.title} to ${dayWord(trim.toDayKey, todayKey)} ${fmtTime(trim.toStartMin)}`,
+            reply: trim.reply,
+            preview: previewOf(todayKey, [
+              ghostOf('move', block, {
+                dayKey: trim.toDayKey,
+                startMin: trim.toStartMin,
+                endMin: trim.toEndMin,
+              }),
+            ]),
+          },
         ])
       )
       lastFired[slot] = { ts: s.nowMs, key: todayKey }
@@ -11887,6 +11941,37 @@ export const useMew = create<MewState>((set, get) => {
         previewFresh(s.blocks, choice.preview, dayKey(new Date(s.nowMs)))
       ) {
         applyRestore(choice.preview, true)
+        return
+      }
+      /* #301: a fresh trim keeps the spoken move, then offers the exact way
+         back from its ghost. A day-relative stale pick falls through to the
+         ordinary chip guard below; it never re-targets a learned held block. */
+      if (
+        choice.id === 'trim' &&
+        choice.preview &&
+        previewFresh(s.blocks, choice.preview, dayKey(new Date(s.nowMs)))
+      ) {
+        await get().speak(choice.reply, { tap: true })
+        const g = choice.preview.ghosts[0]
+        const b = g.blockId ? get().blocks.find((x) => x.id === g.blockId) : undefined
+        if (
+          b &&
+          g.from &&
+          b.dayKey === g.dayKey &&
+          b.startMin === g.startMin &&
+          b.endMin === g.endMin
+        ) {
+          offerPutBack(
+            b.id,
+            { dayKey: g.from.dayKey, startMin: g.from.startMin, endMin: g.from.endMin },
+            dayKey(new Date(get().nowMs)),
+            [{ kind: 'other-day', text: 'keeps the day to your usual' }],
+            undefined,
+            undefined,
+            b.setBy,
+            b.why ?? null
+          )
+        }
         return
       }
       /* PLANNER slice 1 (design 1.5): an alternative MEW offered beside what it
