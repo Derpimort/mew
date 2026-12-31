@@ -99,8 +99,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   on your tap.
 - "Propose today again" on a day MEW already set says what is set and offers the other shapes, as
   a tap on the morning proposal does; each one swaps out MEW's pieces and leaves what you placed
-  yourself, and one undo brings the first shape back. When the day planner is a reload away, its
-  line carries the "reload MEW" chip.
+  yourself, and any piece carried or moved there from another day, and one undo brings the first
+  shape back. When the day planner is a reload away, its line carries the "reload MEW" chip.
 - On the desktop, Settings can connect an eligible ChatGPT plan: you sign in with OpenAI in your
   browser, the renewal stays in protected storage on this device, and MEW's tools run through the
   plan.
@@ -114,6 +114,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Changed
 
+- "later — an empty week" at the end of the first-run steps now gives an empty week of your own:
+  the demo week, its three weeks of sample history and what MEW said about it make way, and MEW
+  says the week is yours and open. A profile that already holds something of yours (a block you
+  moved, an inbox item, a rule) keeps everything. The key step says what is true: MEW plans keyless
+  right now, a model is optional, and Settings connects one whenever you like. In the desktop app
+  that is your Claude plan, your ChatGPT plan or a key of your own; on the web, a key of your own.
 - The desktop window now goes down to 520 × 360, as small as the Focus view holds, so MEW can sit
   beside your work as a strip with what is on now. The Week shows in any size of window, and on a
   window too narrow for the whole week it says that Focus fits the window, with a tap that opens it.
@@ -268,6 +274,16 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- An order that puts something after another says true words at the end of your day too. When the
+  thing it follows closes your hours, MEW places it earlier and says so ("before run, since run
+  closes your hours"); when the run ends past your hours, or leaves less time than the item needs,
+  the line gives the run's end. A calendar event's meeting buffer counts in that time, as it does
+  when MEW looks for room, and when the item's own deadline comes first, the line names the deadline.
+  "Your hours after it are full" stays for hours your blocks hold.
+- After MEW starts again, the chat reads in the order you saw it. An offer MEW made while it was
+  answering you comes back under the reply it followed, and lines said in the same moment keep
+  their order. Lines saved before this version stay in the order they were saved, and a line said
+  while your clock is behind the chat's last line (a clock set back, say) is placed by its own time.
 - The chat stays at its newest line through a whole reply. When lines landed within a moment of each
   other (your line, a step's card, a long reply and an offer after it), the chat could stop
   following and leave the newest lines below the view, with the "↓ new" button up. While you point
