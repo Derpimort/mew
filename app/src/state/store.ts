@@ -4419,7 +4419,7 @@ export const useMew = create<MewState>((set, get) => {
     get,
     set,
     say: (body) => post([mewMsg(body)]),
-    offer: (body, calId) =>
+    offer: (body, calId, signedOut = false) =>
       post([
         {
           id: uid(),
@@ -4428,7 +4428,12 @@ export const useMew = create<MewState>((set, get) => {
           ts: nowFn(),
           nudgeType: 'storage',
           nudgeLabel: 'calendar cleanup',
-          actions: [{ id: 'retry-disconnect', label: 'try again', kind: 'primary' }],
+          actions: signedOut
+            ? [
+                { id: 'retry-disconnect', label: 'sign in and remove', kind: 'primary' },
+                { id: 'leave-disconnect', label: 'leave them', kind: 'secondary' },
+              ]
+            : [{ id: 'retry-disconnect', label: 'try again', kind: 'primary' }],
           payload: { calId },
         },
       ]),
@@ -13040,6 +13045,16 @@ export const useMew = create<MewState>((set, get) => {
           if (calId)
             answered = withCalendar(
               (c) => c.actions.retryCalendarDisconnect(calendarDeps, calId),
+              NOT_LOADED.calendarSettings,
+              true
+            )
+          break
+        }
+        case 'storage:leave-disconnect': {
+          const calId = String(payload.calId)
+          if (calId)
+            answered = withCalendar(
+              (c) => c.actions.leaveCalendarDisconnect(calendarDeps, calId),
               NOT_LOADED.calendarSettings,
               true
             )
