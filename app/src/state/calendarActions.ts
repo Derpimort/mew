@@ -256,12 +256,12 @@ export function disconnectCalendar(d: CalendarDeps, calId: string): void {
       failure = e
     }
     if (failure instanceof ReauthRequiredError)
-      d.say(`Signed out — ${count} event${count === 1 ? '' : 's'} stay on the calendar.`)
+      d.say(`Signed out — ${count} ${count === 1 ? 'event stays' : 'events stay'} on the calendar.`)
     else if (failure) {
       /* A failed sign-in or delete is not proof that every event is gone: keep
          every row so the owner's retry can finish the cleanup. */
       d.offer(
-        `${count ? `${count} event${count === 1 ? '' : 's'}` : "MEW's events"} stay on the calendar while sign-in cannot be checked. The record is kept on this device — "try again" removes it.`,
+        `${count ? `${count} ${count === 1 ? 'event stays' : 'events stay'}` : "MEW's events stay"} on the calendar while sign-in cannot be checked. The record is kept on this device — "try again" removes it.`,
         calId
       )
       return
