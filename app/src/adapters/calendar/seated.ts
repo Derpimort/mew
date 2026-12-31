@@ -19,8 +19,13 @@ export function seatedAccount(
         })
       return call(...a)
     }
+  /* each call named, not spread: GoogleAccount's calls live on its class,
+     and a spread copies only the object's own fields, none of them */
   return {
-    ...account,
+    authorize: (interactive) => account.authorize(interactive),
+    listCalendars: () => account.listCalendars(),
+    listEvents: (calId, timeMinISO, timeMaxISO) =>
+      account.listEvents(calId, timeMinISO, timeMaxISO),
     createEvent: seated(account.createEvent.bind(account)),
     updateEvent: seated(account.updateEvent.bind(account)),
     deleteEvent: seated(account.deleteEvent.bind(account)),
