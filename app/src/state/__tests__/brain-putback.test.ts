@@ -3787,15 +3787,15 @@ describe('task 272 — one restore at a time, and the way back from before the f
     await lands()
     return first
   }
-  /** what the owner finds of restore 1's way back once both are done: the
-      newest line offering its chip, tapped (and the ask's chip, as the
-      second restore changed everything) */
-  const putBackFirst = async (id: string) => {
+  /** what the owner finds of a restore's way back (`id`) once both are
+      done: the newest line offering its chip, tapped (and the ask's chip,
+      when the tap asks first) */
+  const putBackOf = async (id: string) => {
     const choice = `put-back-${id}`
     const msg = chat()
       .map(shown)
       .findLast((m) => m.choices?.some((c) => c.id === choice))
-    expect(msg, "restore 1's way back is still offered").toBeDefined()
+    expect(msg, 'its way back is still offered').toBeDefined()
     await useMew.getState().pickChoice(msg!.id, choice)
     await lands()
     const ask = chat().at(-1)!
@@ -3841,7 +3841,7 @@ describe('task 272 — one restore at a time, and the way back from before the f
     expect
       .soft(fromFirstImport(), 'the second restore starts once the first is done')
       .toEqual(ONE_THEN_THE_OTHER)
-    await putBackFirst(first)
+    await putBackOf(first)
     expect(
       week(await exported()),
       'and one tap brings back the week from before the first'
@@ -3879,7 +3879,7 @@ describe('task 272 — one restore at a time, and the way back from before the f
     expect
       .soft(fromFirstImport(), 'the second restore starts once the first is done')
       .toEqual(ONE_THEN_THE_OTHER)
-    await putBackFirst(first)
+    await putBackOf(first)
     expect(
       week(await exported()),
       'and one tap brings back the week from before the first'
@@ -3903,7 +3903,7 @@ describe('task 272 — one restore at a time, and the way back from before the f
     expect
       .soft(fromFirstImport(), 'the second restore starts once the first is done')
       .toEqual(ONE_THEN_THE_OTHER)
-    await putBackFirst(first)
+    await putBackOf(first)
     expect(
       week(await exported()),
       'and one tap brings back the week from before the first'
@@ -3942,11 +3942,29 @@ describe('task 272 — one restore at a time, and the way back from before the f
     expect
       .soft(fromFirstImport(), 'the second restore starts once the first is done')
       .toEqual(ONE_THEN_THE_OTHER)
-    await putBackFirst(first)
+    await putBackOf(first)
     expect(
       week(await exported()),
       'and one tap brings back the week from before the first'
     ).toEqual(week(before))
+  })
+
+  /* on the tip before this task, the first restore's last copy landed after
+     the second's, so the way back the second restore offered was gone */
+  it("from Settings: the second restore's own way back brings back the week from before it", async () => {
+    await boot(false)
+    const first = await restoreWithSecond(() => useMew.getState().importData(OTHER))
+    const second = h.wrote.find((id) => id !== first)
+    expect(second, 'SPEC: the second restore wrote a copy of its own').toBeDefined()
+    expect(
+      memory().map((e) => e.id),
+      'SPEC: the second file came in'
+    ).toContain('p-chess')
+    await putBackOf(second!)
+    expect(
+      useMew.getState().blocks.map((b) => b.title),
+      "and one tap brings back the week from before it: the first restore's"
+    ).toEqual(['Old review'])
   })
 
   /* the manager's note on the task: an id check. A restore's copy with what
