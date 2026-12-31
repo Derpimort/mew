@@ -332,8 +332,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 ### Fixed
 
 - Keyless reopen requests accept a trailing "please", "pls" or "thanks". "Reopen all of them" and
-  "reopen both" reopen exactly the blocks in the completion just named, say each one, and take one
-  undo to complete them again; an empty completion history brings chip choices instead of a capture.
+  "reopen both" reopen the blocks a completion or chooser just named, with each one's day and time
+  and one undo to complete them again. An empty list of named blocks brings a titled chooser instead
+  of a capture.
 - With a model key, "reopen X" opens that done block again, as it does without a key, and
   "undo that" marks it done again.
 - Typing a chip's own words after its offer is answered does the act that still applies: keep memory

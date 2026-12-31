@@ -1765,6 +1765,7 @@ export function createExecutors(ctx: ExecCtx) {
       and each chip's line pins its day and time */
   function askWhichReopen(query: string, cands: Block[], todayKey: string): string {
     const base = baseOf(query)
+    set({ lastDoneIds: cands.map((b) => b.id) })
     const oneDay = cands.every((b) => b.dayKey === cands[0].dayKey)
     const shown = oneDay ? [...cands].sort((a, b) => a.startMin - b.startMin) : cands
     const dayOf = (b: Block) =>
@@ -2008,6 +2009,8 @@ export function createExecutors(ctx: ExecCtx) {
     } finally {
       ctx.chatCompletion = false
     }
+    const recent = get().lastDoneIds.filter((id) => id !== target.id)
+    set({ lastDoneIds: [target.id, ...recent].slice(0, 2) })
     const after = get()
     const live = liveNow(after.blocks, todayKey, minOfDay(new Date(after.nowMs)))
     const tail =
@@ -2028,7 +2031,8 @@ export function createExecutors(ctx: ExecCtx) {
      name and day. An open block there says so, and otherwise MEW asks */
   function pickDoneByPin(
     args: UncompleteArgs,
-    todayKey: string
+    todayKey: string,
+    alwaysAsk = false
   ): { block: Block } | { reply: string } {
     const s = get()
     const days = weekKeys(new Date(s.nowMs))
@@ -2041,7 +2045,8 @@ export function createExecutors(ctx: ExecCtx) {
     const done = s.blocks
       .filter((b) => b.status === 'done' && fits(b))
       .sort((a, b) => b.dayKey.localeCompare(a.dayKey) || a.startMin - b.startMin)
-    if (done.length === 1) return { block: done[0] }
+    if (done.length === 1 && !alwaysAsk) return { block: done[0] }
+    if (done.length >= 2) set({ lastDoneIds: done.map((b) => b.id) })
     const dayName = (k: string) => (k === todayKey ? 'today' : fmtDowLong(k))
     const where =
       (onDay == null ? '' : onDay === todayKey ? ' today' : ` on ${fmtDowLong(onDay)}`) +
@@ -2056,9 +2061,11 @@ export function createExecutors(ctx: ExecCtx) {
         ].join(' ')
       const names = done.map(name)
       const tail =
-        names.length === 2
-          ? `${names[0]} or ${names[1]}`
-          : `${names.slice(0, -1).join(', ')}, or ${names[names.length - 1]}`
+        names.length === 1
+          ? names[0]
+          : names.length === 2
+            ? `${names[0]} or ${names[1]}`
+            : `${names.slice(0, -1).join(', ')}, or ${names[names.length - 1]}`
       const pin = (b: Block) => (b.dayKey === todayKey ? ' today' : ` on ${fmtDowLong(b.dayKey)}`)
       return {
         reply: postChoices(
@@ -2076,14 +2083,16 @@ export function createExecutors(ctx: ExecCtx) {
     return { reply: `I'm looking for a done block${where} — name it, and I'll open it again.` }
   }
 
-  function latestCompletionBatch(): Block[] {
+  function namedDoneBatch(onDay: string | null): Block[] {
     const s = get()
-    const completed = s.memory.filter((e) => e.kind === 'completed' && e.blockId)
-    const latest = completed.reduce((max, e) => Math.max(max, e.ts), -1)
-    if (latest < 0) return []
-    const ids = new Set(completed.filter((e) => e.ts === latest).map((e) => e.blockId))
     const days = weekKeys(new Date(s.nowMs))
-    return s.blocks.filter((b) => ids.has(b.id) && b.status === 'done' && days.includes(b.dayKey))
+    return s.blocks.filter(
+      (b) =>
+        s.lastDoneIds.includes(b.id) &&
+        b.status === 'done' &&
+        days.includes(b.dayKey) &&
+        (onDay == null || b.dayKey === onDay)
+    )
   }
 
   /* task 88: "not done with the deck", "reopen the deck": the named done block
@@ -2093,20 +2102,26 @@ export function createExecutors(ctx: ExecCtx) {
     const s = get()
     const todayKey = dayKey(new Date(s.nowMs))
     if (query === '@done-all' || query === '@done-both') {
-      const batch = latestCompletionBatch()
+      const onDay = args.fromDayOffset != null ? addDaysKey(todayKey, args.fromDayOffset) : null
+      const batch = namedDoneBatch(onDay)
       const exact = query === '@done-all' ? batch.length >= 2 : batch.length === 2
       if (exact) {
         for (const b of batch) {
           noteReferentId(b.id)
           reopenDone(b)
         }
-        return `${andList(batch.map((b) => baseOf(b.title)))} are open again; say "undo that" and they're done again.`
+        set({ lastDoneIds: [] })
+        const named = batch.map(
+          (b) =>
+            `${baseOf(b.title)} (${b.dayKey === todayKey ? 'today' : fmtDowLong(b.dayKey)} ${fmtTime(b.startMin)})`
+        )
+        return `${andList(named)} are open again; say "undo that" and they're done again.`
       }
       const days = weekKeys(new Date(s.nowMs))
       const done = s.blocks
         .filter((b) => b.status === 'done' && days.includes(b.dayKey))
         .sort((a, b) => b.dayKey.localeCompare(a.dayKey) || a.startMin - b.startMin)
-      if (done.length) return askWhichReopen('done', done, todayKey)
+      if (done.length) return pickDoneByPin(args, todayKey, true)
       return "Which done blocks do you mean? Name them, and I'll open them again."
     }
     /* parse.ts's DONE_PICK: a description by day and time, read before the
@@ -2116,6 +2131,7 @@ export function createExecutors(ctx: ExecCtx) {
       if ('reply' in pick) return pick.reply
       noteReferentId(pick.block.id)
       reopenDone(pick.block)
+      set({ lastDoneIds: [] })
       return reopenedLine(pick.block)
     }
     const res = resolveTarget(query, 'complete')
@@ -2129,20 +2145,29 @@ export function createExecutors(ctx: ExecCtx) {
       const days = weekKeys(new Date(s.nowMs))
       const onDay = args.fromDayOffset != null ? addDaysKey(todayKey, args.fromDayOffset) : null
       const atMin = at ? parseTimeValue(at) : null
-      const named = week
-        .titleMatches(s.blocks, query)
-        .filter(
-          (b) =>
-            b.status === 'done' && days.includes(b.dayKey) && (onDay == null || b.dayKey === onDay)
-        )
-        .sort((a, b) => b.dayKey.localeCompare(a.dayKey) || a.startMin - b.startMin)
-      const pinned = atMin == null ? named : named.filter((b) => b.startMin === atMin)
+      const courtesyQuery = query.replace(/\s+(?:please|pls|thanks)$/i, '')
+      const candidates = (q: string) =>
+        week
+          .titleMatches(s.blocks, q)
+          .filter(
+            (b) =>
+              b.status === 'done' &&
+              days.includes(b.dayKey) &&
+              (onDay == null || b.dayKey === onDay)
+          )
+          .sort((a, b) => b.dayKey.localeCompare(a.dayKey) || a.startMin - b.startMin)
+      let named = candidates(query)
+      let pinned = atMin == null ? named : named.filter((b) => b.startMin === atMin)
+      if (!pinned.length && courtesyQuery !== query) {
+        named = candidates(courtesyQuery)
+        pinned = atMin == null ? named : named.filter((b) => b.startMin === atMin)
+      }
       if (pinned.length === 1) target = pinned[0]
       else if (pinned.length) return askWhichReopen(query, pinned, todayKey)
       else {
         /* no done block answers: an open one by that name says so */
         const r = resolvePrecise(
-          query,
+          courtesyQuery,
           'complete',
           at,
           true,
@@ -2159,6 +2184,7 @@ export function createExecutors(ctx: ExecCtx) {
     if (target.status !== 'done')
       return `${baseOf(target.title)} is open already, so everything stays as it is.`
     reopenDone(target)
+    set({ lastDoneIds: [] })
     return reopenedLine(target)
   }
 

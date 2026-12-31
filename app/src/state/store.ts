@@ -2376,6 +2376,9 @@ export interface MewState {
       wrong-block mutation is worse than a kind "which one?", so an absent or
       removed referent asks rather than guesses. */
   lastReferent: { blockId: string; ts: number } | null
+  /** Non-persisted: the done blocks the last completion or chooser named,
+      for a plural reopen. Newest first; never a completion timestamp. */
+  lastDoneIds: string[]
   /** Non-persisted: the desktop sidecar brain's lifecycle, live from the
       shell's mew://brain-status beats ('off' on the web, or before the first
       beat). Settings renders it so a dead built-in brain is visibly dead —
@@ -10648,6 +10651,7 @@ export const useMew = create<MewState>((set, get) => {
     promptDraft: '',
     queuedSpeak: null,
     lastReferent: null,
+    lastDoneIds: [],
     brainSidecar: 'off',
     restoreSnapshot: null,
     restoreEarlier: null,
