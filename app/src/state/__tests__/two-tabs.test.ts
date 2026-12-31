@@ -1802,11 +1802,9 @@ describe('two-tabs: with brain records on, one tab keeps the brain', () => {
     ).toHaveLength(1)
   })
 
-  /* task 111: a start counts the copy as new, so a save read before it lands
-     nothing after it; a tab that starts to follow replaces no copy (the
-     seat refuses its writes), so its owner's save on its way still meets
-     the seat, and the line says the change is not in the week */
-  it("an owner's memory save on its way when the tab starts to follow meets the seat, and the tab says so (task 111)", async () => {
+  /* task 271: a tab that starts to follow waits for the owner's outbox save,
+     so the row meets the seat and no loss line is needed */
+  it('"use MEW here" waits for an owner\'s memory save on its way, and the row meets the seat', async () => {
     vi.stubGlobal('window', new EventTarget())
     const { a } = await writerWithRule()
     /* the owner ticks a block done in A: its save waits at its read of the
@@ -1818,19 +1816,21 @@ describe('two-tabs: with brain records on, one tab keeps the brain', () => {
     await until(() => br.marksHold?.reached === true, "A's save waits at its read")
 
     const b = await openTab()
-    await b.getState().takeOverHere()
-    await until(() => a.getState().writerSeat === 'follower', 'A follows')
+    const taking = b.getState().takeOverHere()
     await landed()
+    expect(a.getState().writerSeat, 'the seat waits for the outbox save').not.toBe('follower')
     expect(a.getState().seatLostWrite, 'SPEC: A has said nothing yet').toBe(false)
 
     answer()
+    await taking
     await landed()
     const kept = await stored()
     expect(
       kept.memory.map((e) => e.id),
-      'SPEC: the row is not in the week'
-    ).not.toContain(row.id)
-    expect(a.getState().seatLostWrite, "the owner's tick did not land: A says so").toBe(true)
+      'the row landed before the hand-over'
+    ).toContain(row.id)
+    expect(a.getState().writerSeat).toBe('follower')
+    expect(a.getState().seatLostWrite, 'the save landed, so A says nothing of a loss').toBe(false)
   })
 })
 
