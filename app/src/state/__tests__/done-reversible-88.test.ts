@@ -789,6 +789,7 @@ describe('(B) a typed reopen reaches a done block on a past day of this week', (
       await say('done with spec review')
       vi.advanceTimersByTime(5_000)
       await say('done with notes tidy')
+      expect(st().lastDoneIds).toEqual(['notes', 'spec'])
 
       await say(line)
       expect([of('spec').status, of('notes').status, of('older').status]).toEqual([

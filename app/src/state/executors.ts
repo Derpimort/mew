@@ -2086,13 +2086,15 @@ export function createExecutors(ctx: ExecCtx) {
   function namedDoneBatch(onDay: string | null): Block[] {
     const s = get()
     const days = weekKeys(new Date(s.nowMs))
-    return s.blocks.filter(
-      (b) =>
-        s.lastDoneIds.includes(b.id) &&
-        b.status === 'done' &&
-        days.includes(b.dayKey) &&
-        (onDay == null || b.dayKey === onDay)
-    )
+    return s.lastDoneIds
+      .map((id) => s.blocks.find((b) => b.id === id))
+      .filter(
+        (b): b is Block =>
+          !!b &&
+          b.status === 'done' &&
+          days.includes(b.dayKey) &&
+          (onDay == null || b.dayKey === onDay)
+      )
   }
 
   /* task 88: "not done with the deck", "reopen the deck": the named done block
@@ -2149,6 +2151,7 @@ export function createExecutors(ctx: ExecCtx) {
       const onDay = args.fromDayOffset != null ? addDaysKey(todayKey, args.fromDayOffset) : null
       const atMin = at ? parseTimeValue(at) : null
       const courtesyQuery = query.replace(/\s+(?:please|pls|thanks)$/i, '')
+      const exactTitle = courtesyQuery.replace(/^"(.*)"$/, '$1')
       const candidates = (q: string) =>
         week
           .titleMatches(s.blocks, q)
@@ -2159,10 +2162,10 @@ export function createExecutors(ctx: ExecCtx) {
               (onDay == null || b.dayKey === onDay)
           )
           .sort((a, b) => b.dayKey.localeCompare(a.dayKey) || a.startMin - b.startMin)
-      let named = candidates(query)
+      let named = candidates(exactTitle)
       let pinned = atMin == null ? named : named.filter((b) => b.startMin === atMin)
-      if (!pinned.length && courtesyQuery !== query) {
-        named = candidates(courtesyQuery)
+      if (!pinned.length && exactTitle !== query) {
+        named = candidates(exactTitle)
         pinned = atMin == null ? named : named.filter((b) => b.startMin === atMin)
       }
       if (pinned.length === 1) target = pinned[0]
@@ -2170,7 +2173,7 @@ export function createExecutors(ctx: ExecCtx) {
       else {
         /* no done block answers: an open one by that name says so */
         const r = resolvePrecise(
-          courtesyQuery,
+          exactTitle,
           'complete',
           at,
           true,
