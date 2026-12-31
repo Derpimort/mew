@@ -7423,9 +7423,6 @@ export const useMew = create<MewState>((set, get) => {
   function runLearnPass() {
     const s = get()
     if (!s.hydrated) return
-    /* task 87: no rule is offered from the sample week's history; the owner's
-       own history is read once the week is theirs */
-    if (sampleShown(s)) return
     const todayKey = dayKey(new Date(s.nowMs))
     if (s.engine.lastFired['learn-offer']?.key === todayKey) return // one offer/day
     const rulebook = activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
@@ -7438,8 +7435,10 @@ export const useMew = create<MewState>((set, get) => {
         (m) =>
           m.nudgeType === 'learn-offer' && m.payload?.match === match && m.payload.relearn == null
       )
-    /* task 87: what the owner did (the sample's never reaches here, above) */
-    const history = ownHistory(s)
+    /* task 87: what the owner did. No rule is offered from a sample's
+       history, even while the sample is shown (its rows reach the readers
+       then, marked); the owner's own rows are read as ever */
+    const history = ownHistory(s).filter((e) => !onNoPage(e))
     const candidate = detectTaskRules(history, covered, dismissed).find((c) => !offered(c.match))
     if (candidate) {
       post([learnOfferMsg(candidate)])
