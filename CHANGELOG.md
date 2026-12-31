@@ -322,6 +322,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - The day-load "trim to my usual" chip names the block, day and time it moves, shows that move
   before the tap, and offers put-back and undo. It never trims a block the owner said stays put,
   an anchored block or a calendar event; the line names the overlap instead.
+- Passing remarks such as "back at 3" and "I have a check-up at 10" keep their ordinary capture
+  or plan reading; only an actual move ask changes a block's time.
 - A meal you taught MEW is placed by that rule everywhere MEW places a meal, whichever way you
   taught it: a time ("lunch is always at 11am"), a window ("lunch between 11:00 and 11:45 for 45
   min"), or a time with a length that the model kept for you. "Add lunch", the morning's day
