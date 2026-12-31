@@ -138,8 +138,14 @@ async function weekOf(page: Page, context: BrowserContext) {
           const store = tx.objectStore('blocks')
           const all = store.getAll()
           all.onsuccess = () => {
-            for (const b of all.result as { id: string; dayKey: string }[])
-              if (b.dayKey === day) store.delete(b.id)
+            for (const b of all.result as { id: string; dayKey: string; title: string }[])
+              if (
+                b.dayKey === day ||
+                b.title === 'Walk' ||
+                b.title === 'Stretch' ||
+                b.title === 'Imported review'
+              )
+                store.delete(b.id)
             for (const b of seeded) store.put(b)
             const kv = tx.objectStore('kv')
             const get = kv.get('settings')
