@@ -3,7 +3,9 @@
    SEC 5b. The doors change only what the model reads, so each row's screen hashes the
    same with them. To record again (a later copy change in these rows):
    MEW_SCREENS_OUT=<file.json> npx vitest run src/state/__tests__/outside-text-doors.test.ts
-   and paste the file's entries here. */
+   and paste the file's entries here. Task 97: four rows' undo card reads "taking
+   that back"; their hashes come from CI's printed screens, each of which hashes to
+   the entry before it with "putting it back" in its place. */
 export const BASE_SCREENS: Record<string, string> = {
   'SEC 5b: what a change returns, on the key route > a place over the event: the clash note (clashNote)':
     'af00ef1a25eddc57',
@@ -28,7 +30,7 @@ export const BASE_SCREENS: Record<string, string> = {
   'SEC 5b: what a change returns, on the key route > a change made to the event itself: its receipt':
     'fc3813fcc7fb386a',
   "SEC 5b: what a change returns, on the key route > undo's decline names what changed since: the event that came in (changedSince)":
-    'f3a20efd5e8e44b5',
+    '27112782507c2c8d',
   'SEC 5b: what a change returns, on the plan route > a place over the event: the clash note (clashNote)':
     'af00ef1a25eddc57',
   'SEC 5b: what a change returns, on the plan route > a place the owner let share time: "as you said" (sharedTimeNote)':
@@ -52,7 +54,7 @@ export const BASE_SCREENS: Record<string, string> = {
   'SEC 5b: what a change returns, on the plan route > a change made to the event itself: its receipt':
     'fc3813fcc7fb386a',
   "SEC 5b: what a change returns, on the plan route > undo's decline names what changed since: the event that came in (changedSince)":
-    'f3a20efd5e8e44b5',
+    '27112782507c2c8d',
   'SEC 5b: the thread, on the key route > (a) the event ends: the post-buffer nudge reaches the next turn with its title quoted':
     '4e004a63ab490570',
   'SEC 5b: the thread, on the key route > (a) the nudge keeps its quote after the calendar drops the event':
@@ -104,7 +106,7 @@ export const BASE_SCREENS: Record<string, string> = {
   'SEC 5b: the property, no run of 12 characters of outside text reaches the model unquoted > a change or read through offer_choices, and the next turn':
     '50b4fcb490f7d793',
   'SEC 5b: the property, no run of 12 characters of outside text reaches the model unquoted > a change or read through undo_last_action, and the next turn':
-    'd1255cd43029e0f5',
+    'c226d0d8c5af3a3c',
   'SEC 5b: the property, no run of 12 characters of outside text reaches the model unquoted > a change or read through list_blocks, and the next turn':
     'e8e9e56bc6497dbe',
   'SEC 5b: the property, no run of 12 characters of outside text reaches the model unquoted > a change or read through resize_block, and the next turn':
@@ -134,5 +136,5 @@ export const BASE_SCREENS: Record<string, string> = {
   'SEC 5b: the property, no run of 12 characters of outside text reaches the model unquoted > every nudge kind about each hostile event, from its saved copy and as a line saved before it had one':
     'c27537297a5d4ebb',
   "SEC 5b: the property, no run of 12 characters of outside text reaches the model unquoted > the keyless floor's lines about the hostile week reach a later keyed turn quoted":
-    '1c3fc3f09b8aff03',
+    '2fd046dba53b9e4d',
 }

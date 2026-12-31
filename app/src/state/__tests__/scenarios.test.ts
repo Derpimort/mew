@@ -6258,7 +6258,7 @@ describe('tool-call activity cards (#282)', () => {
     await say('plan tomorrow morning')
 
     expect(toolCards().map((m) => m.tool!.name)).toEqual(['plan', 'undoLast'])
-    expect(toolCards()[1].tool).toMatchObject({ verb: 'putting it back', state: 'done' })
+    expect(toolCards()[1].tool).toMatchObject({ verb: 'taking that back', state: 'done' })
     expect(chat().some((m) => m.choices?.length === 2)).toBe(true) // the chips message itself
   })
 
