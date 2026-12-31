@@ -173,7 +173,10 @@ describe('the owner’s plannable hours thread through every domain path', () =>
       dayKey: D,
       startMin: 19 * 60 + 30,
     })
-    expect(nextSlotAfter([wall, flex], flex, 19 * 60 + 30, early)!.dayKey).toBe(NEXT)
+    expect(nextSlotAfter([wall, flex], flex, 19 * 60 + 30, early)).toEqual({
+      dayKey: NEXT,
+      startMin: 7 * 60,
+    })
 
     const spec = { title: 'Walk', tag: 'private' as const, dayKey: D, durationMin: 60 }
     expect(place([wall], spec, early)).toBeNull()

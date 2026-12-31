@@ -319,6 +319,26 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- A rule MEW keeps in your own words now shapes your plans: a weekly budget in words ("fitness 3
+  sessions a week"), an ordering with a verb ("paperwork comes after the walk"), and a priority in
+  words. "Gym matters most" puts gym first, in your plans, in "what are my priorities" and in the
+  memory console; beside a priority you numbered 1 the two tie in your plans, and the newer is
+  listed first. "Gym is not my top priority" or "gym matters least" places gym after your numbered
+  priorities, and with none numbered it stays a note, unranked. "What are my rules" and "what do you
+  know about me?" name a weekly series made in plain talk ("team sync tuesdays 10:00") as a
+  repeating block, with "each weekday" or "every day" when it covers them.
+- A block that needs to move to tomorrow starts its search at the opening of your plannable day
+  (08:00 by default), in both the move itself and its shift option, so a free 08:00–09:00 hour is
+  used.
+- On the web, Brain says, "The desktop app reaches your gbrain; here MEW uses on-device memory"
+  when the desktop's own policy reaches that address, with its download one tap away. Any other
+  blocked address is named as outside this build's connection policy, and the page asks only an
+  address its own policy allows.
+- Passing remarks such as "back at 3" and "I have a check-up at 10" keep their ordinary capture
+  or plan reading; only an actual move ask changes a block's time.
+- A move with a number in its title reads the amount beside the direction word: "push Sprint 2
+  review back 30" moves Sprint 2 review by 30 minutes, and "push it back 2 hrs" reads two hours.
+  A number right after "the", as in "push the 3 later", stays the target.
 - A meal you taught MEW is placed by that rule everywhere MEW places a meal, whichever way you
   taught it: a time ("lunch is always at 11am"), a window ("lunch between 11:00 and 11:45 for 45
   min"), or a time with a length that the model kept for you. "Add lunch", the morning's day

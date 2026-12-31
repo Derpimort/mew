@@ -122,6 +122,13 @@ describe('task 105 — the mover keeps each block to its own rules (the two repo
           protected: true,
         }),
         block({ id: 'spec', title: 'Spec review', startMin: h(11, 30), endMin: h(18) }),
+        block({
+          id: 'tomorrow-early',
+          title: 'Offsite',
+          dayKey: TOMORROW,
+          startMin: h(8),
+          endMin: h(9),
+        }),
       ],
       [WORK_STOP]
     )
@@ -272,6 +279,13 @@ describe('task 105 — one tap puts the moved blocks back', () => {
         }),
         event('w', 'Workshop', h(12), h(18)),
         event('e', 'Dinner out', h(18), h(23, 55)),
+        block({
+          id: 'thu-early',
+          title: 'Offsite',
+          dayKey: THURSDAY,
+          startMin: h(8),
+          endMin: h(9),
+        }),
       ],
       [],
       TUE(15, 30),
@@ -316,6 +330,7 @@ describe('task 105 — one tap puts the moved blocks back', () => {
        paperwork is private and fitness is health, and neither clears) */
     await boot([
       block({ id: 'v2', title: 'Q3 deck v2', dayKey: TOMORROW, startMin: h(8), endMin: h(12) }),
+      block({ id: 'thu-early', title: 'Offsite', dayKey: THURSDAY, startMin: h(8), endMin: h(9) }),
       block({
         id: 'ws',
         title: 'Workshop',

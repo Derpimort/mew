@@ -112,6 +112,11 @@ export interface MemoryConsoleData {
   priorities?: PriorityView[]
   budgets?: BudgetView[]
   shapes?: ShapeView[]
+  /** task 256: the series the owner made, blocks that repeat, each in words
+      (seriesNamed). Only the spoken console carries them: the keyless reply
+      adds them to this data (adapters/model/rules.ts), so the Settings card
+      shows no series row and seriesNamed stays off the app's main chunk */
+  series?: string[]
   pending: PendingOfferView[]
   /** matches on the won't-learn list (dismissed offers + forgotten rules),
       each re-enablable */
@@ -312,6 +317,8 @@ export function consoleSummary(data: MemoryConsoleData): string[] {
   for (const r of data.rhythm) lines.push(`• ${r.label}: ${r.value}`)
   for (const r of data.standingRules)
     lines.push(`• ${ruleSource(r)}: ${saysOnce(r.pref) ? r.match : `${r.match} → ${r.value}`}`)
+  /* task 256: a series is blocks, not a rule, said once as such */
+  if (data.series?.length) lines.push(`• repeating blocks: ${data.series.join(' · ')}`)
   if (data.pending.length)
     lines.push(`about to ask about: ${data.pending.map((p) => p.match).join(', ')}`)
   if (data.dismissed.length) lines.push(`not learning (your call): ${data.dismissed.join(', ')}`)
