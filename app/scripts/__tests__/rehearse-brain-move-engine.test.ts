@@ -12,7 +12,13 @@
 import 'fake-indexeddb/auto'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MemoryEvent } from '../../src/domain/types'
-import { aiAdapterMock, desktopMock, notifyMock } from '../../src/state/__tests__/storeHarness'
+import {
+  aiAdapterMock,
+  desktopMock,
+  fencePerTest,
+  fenceStorage,
+  notifyMock,
+} from '../../src/state/__tests__/storeHarness'
 import {
   desktopFakes,
   launchPort,
@@ -30,8 +36,14 @@ const h = vi.hoisted(() => ({
   world: null as ReturnType<typeof newWorld> | null,
   brain: null as ReturnType<typeof memoryBrain> | null,
 }))
+/* each launch's store gets the storage fenced to its test (storeHarness):
+   a launch an earlier test left puts nothing back into this test's
+   database. The rehearsal command sets no such step */
 function world() {
-  return (h.world ??= newWorld('http://rehearsal.invalid', 'rehearsal-token'))
+  return (h.world ??= {
+    ...newWorld('http://rehearsal.invalid', 'rehearsal-token'),
+    afterReset: fenceStorage,
+  })
 }
 function brain() {
   return (h.brain ??= memoryBrain())
@@ -53,6 +65,7 @@ vi.mock('../../src/adapters/brain/gbrainHttp', async (importOriginal) => ({
 /* the in-memory brain answers at once, so a launch settles fast */
 const FAST: Timing = { quietMs: 300, moveCapMs: 60_000, launchCapMs: 30_000 }
 
+fencePerTest()
 beforeEach(async () => {
   /* a fresh machine for each run: no profile, no brain */
   h.world = null
