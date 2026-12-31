@@ -2458,7 +2458,8 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
     lower.match(/^mark\s+(.+?)\s+(?:as\s+)?(?:not\s+done|undone|open)$/)
   if (undoneM) {
     const plural = trimCourtesy(undoneM[1])
-    if (/^all\s+(?:of\s+)?them$/i.test(plural)) return { kind: 'uncomplete', query: '@done-all' }
+    if (plural === 'all of them' || plural === 'all them')
+      return { kind: 'uncomplete', query: '@done-all' }
     if (/^both$/i.test(plural)) return { kind: 'uncomplete', query: '@done-both' }
     /* finding B: a day of this week pins which done block opens again. The
        pointer is read after each thing that comes off the line, the day
