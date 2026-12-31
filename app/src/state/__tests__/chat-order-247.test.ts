@@ -17,7 +17,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { dayKey } from '../../domain/time'
-import type { ChatMessage } from '../../domain/types'
+import type { Block, ChatMessage } from '../../domain/types'
 import {
   aiAdapterMock,
   brainMock,
@@ -207,5 +207,121 @@ describe('task 247: a restore keeps the stamps it brought', () => {
     expect(line, 'the restore’s line').toBeDefined()
     expect(line!.ts, 'stamped by the clock').toBeLessThanOrEqual(Date.now())
     expect(stamps(chat()), 'the lines brought keep theirs').toEqual(stamps(rows))
+  })
+})
+
+/* review M1 (as ruled): a line keeps the moment it was made unless a later
+   line is already in the chat, and then it takes the next millisecond after
+   that line. The later-day recheck of a chip (#94) reads a line's stamp as
+   the day its words were made on, so a card that waited out the quiet hours
+   (18:30-08:30) keeps that day.
+
+   The tick queues only nudge cards, and their taps read no stamp; no card
+   with chips waits in the queue today. These rows put one there at 23:00 on
+   Wednesday, as the tick queues its cards, so the rule is pinned for the day
+   one does. Its chip moves Thursday's gym "to tomorrow": read on Thursday,
+   those words name another day, so the tap is rechecked and spent. */
+describe('task 247: a card that waited out the quiet hours keeps the day it was made on', () => {
+  const WED = '2026-06-10'
+  const THU = '2026-06-11'
+  const at = (day: string, h: number, m = 0) => {
+    const d = new Date(`${day}T00:00:00`)
+    d.setHours(h, m)
+    return d
+  }
+  const GYM: Block = {
+    id: 'gym-thu',
+    title: 'gym',
+    tag: 'health',
+    dayKey: THU,
+    startMin: 18 * 60,
+    endMin: 19 * 60,
+    protected: false,
+    status: 'open',
+    calendarRefs: [],
+    estimateSource: 'user',
+  }
+  const card = (): ChatMessage => ({
+    id: 'held-card',
+    role: 'mew',
+    body: 'Gym could go to tomorrow evening.',
+    ts: at(WED, 23).getTime(),
+    choices: [{ id: 'gym-tomorrow', label: 'move it to tomorrow', reply: 'move gym to tomorrow' }],
+  })
+  const posted = () => chat().find((m) => m.id === 'held-card')
+  /** the line shown just before the card */
+  const shownBefore = () => chat()[chat().findIndex((m) => m.id === 'held-card') - 1]
+  const gymDay = () => useMew.getState().blocks.find((b) => b.id === GYM.id)?.dayKey
+  const OFFERED_WED = /^That choice was offered on Wednesday /
+
+  /** Wednesday 22:00, inside quiet hours; the card is queued at 23:00 */
+  async function night() {
+    vi.setSystemTime(at(WED, 22))
+    await load()
+    await freshStore(useMew, {
+      at: at(WED, 22),
+      blocks: [GYM],
+      settings: { sustenance: 'off' },
+      pristine: useMew.getState(),
+    })
+    await vi.dynamicImportSettled()
+    await flush()
+    vi.setSystemTime(at(WED, 23))
+    useMew.setState((s) => ({ queuedNudges: [...s.queuedNudges, card()] }))
+  }
+  /** a tick at `d`, the owner at the screen */
+  const tickAt = async (d: Date) => {
+    vi.setSystemTime(d)
+    useMew.setState({ lastActivityMs: d.getTime() })
+    useMew.getState().tick()
+    await flush()
+  }
+  /** the quiet hours end, then the owner taps the card's chip */
+  async function morningTap() {
+    await tickAt(at(THU, 8, 30))
+    expect(posted(), 'the card, posted as the quiet hours end').toBeDefined()
+    vi.setSystemTime(at(THU, 8, 31))
+    await useMew.getState().pickChoice('held-card', 'gym-tomorrow')
+    await vi.dynamicImportSettled()
+    await flush()
+  }
+
+  it('with no line since, the card keeps the moment it was made, and its tap is rechecked as a later day’s', async () => {
+    await night()
+    await morningTap()
+    expect(posted()!.ts, 'stamped when it was made').toBe(at(WED, 23).getTime())
+    expect(
+      chat().some((m) => m.role === 'mew' && OFFERED_WED.test(m.body)),
+      'the tap is spent, and the line says when it was offered'
+    ).toBe(true)
+    expect(gymDay(), 'gym stays on Thursday').toBe(THU)
+  })
+
+  it('with a line since on the same day, the card takes the next millisecond after it, and its tap is still rechecked', async () => {
+    await night()
+    vi.setSystemTime(at(WED, 23, 30))
+    await say('add call with sam on friday at 15:00')
+    await morningTap()
+    expect(dayKey(new Date(shownBefore().ts)), 'the line before it, on Wednesday').toBe(WED)
+    expect(posted()!.ts, 'the next millisecond after that line').toBe(shownBefore().ts + 1)
+    expect(
+      chat().some((m) => m.role === 'mew' && OFFERED_WED.test(m.body)),
+      'the tap is spent, and the line says when it was offered'
+    ).toBe(true)
+    expect(gymDay(), 'gym stays on Thursday').toBe(THU)
+  })
+
+  it('the narrow case: with a line typed after midnight, the card lands on the new day, and its tap is read on that day', async () => {
+    await night()
+    vi.setSystemTime(at(THU, 0, 30))
+    await say('add call with sam on friday at 15:00')
+    await morningTap()
+    expect(dayKey(new Date(shownBefore().ts)), 'the line before it, on Thursday').toBe(THU)
+    expect(posted()!.ts, 'the next millisecond after that line').toBe(shownBefore().ts + 1)
+    expect(dayKey(new Date(posted()!.ts)), 'on Thursday').toBe(THU)
+    expect(
+      chat().some((m) => m.role === 'mew' && OFFERED_WED.test(m.body)),
+      'no recheck: read as offered on Thursday'
+    ).toBe(false)
   })
 })
