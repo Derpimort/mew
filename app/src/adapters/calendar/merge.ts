@@ -160,9 +160,10 @@ export interface PullResult {
       merge (task 99), for the import's receipt to name */
   joined: number
   /** task 99 (round 2): the blocks a moved copy left behind, each holding
-      the meeting's copies on calendars outside this merge at the old time
-      (the import's receipt says where each stays) */
-  stayed: Block[]
+      the meeting's copies on calendars outside this merge at the old time,
+      with the day the moved copy went to (the import's receipt says where
+      each stays, and names its day when the two differ) */
+  stayed: { block: Block; movedTo: string }[]
 }
 
 export function mergePull(
@@ -222,7 +223,7 @@ export function mergePull(
   let removed = 0
   let joined = 0
   const out: Block[] = []
-  const stayed: Block[] = []
+  const stayed: { block: Block; movedTo: string }[] = []
   /* the blocks that follow a copy in this merge, at that copy's time: each
      may host a block from outside the merge for the same meeting */
   const followed: { id: string; e: RemoteEvent; counted: boolean }[] = []
@@ -256,7 +257,10 @@ export function mergePull(
       out.push(left)
       /* its copy here moved: the moved copy lands (or joins) on its own and
          counts there, once; this block stays at its time on the others */
-      if (linkKeys(b.external).some((k) => meetingOf.has(k))) stayed.push(left)
+      const moved = linkKeys(b.external)
+        .map((k) => meetingOf.get(k))
+        .find((x): x is Meeting => x != null)
+      if (moved) stayed.push({ block: left, movedTo: moved.members[0].dayKey })
       else removed++
       continue
     }
@@ -272,7 +276,7 @@ export function mergePull(
       /* the move counts once, as this block's update below */
       const left = { ...awayOnly(b)!, id: uid() }
       out.push(left)
-      stayed.push(left)
+      stayed.push({ block: left, movedTo: e.dayKey })
     }
     const keeps = others && !split
     const external = keeps ? withCopies(own, m, e, here) : linkFor(e, m)
@@ -404,7 +408,9 @@ export function mergePull(
     removed,
     joined,
     /* what a fold took in is no longer a block of its own */
-    stayed: stayed.flatMap((b) => out.filter((x) => x.id === b.id)),
+    stayed: stayed.flatMap(({ block, movedTo }) =>
+      out.filter((x) => x.id === block.id).map((b) => ({ block: b, movedTo }))
+    ),
   }
 }
 
