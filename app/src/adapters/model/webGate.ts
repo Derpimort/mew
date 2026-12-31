@@ -195,6 +195,13 @@ export function offerLine(name: string, input: unknown, today?: string): string 
     }
     case 'complete_task':
       return join(['mark', target(o), 'done'])
+    case 'uncomplete_task':
+      return join([
+        'reopen',
+        words(o.blockId) && `id ${words(o.blockId)}`,
+        target(o),
+        onDay(int(o.fromDayOffset, -6, 6), today),
+      ])
     case 'move_task': {
       const day = dayName(int(o.toDayOffset, 0, 13), today)
       const at = hhmm(int(o.toStartMin, 0, 1439))

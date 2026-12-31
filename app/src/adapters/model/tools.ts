@@ -270,6 +270,35 @@ export const MEW_TOOLS: NeutralTool[] = [
     },
   },
   {
+    name: 'uncomplete_task',
+    description:
+      'Open a done block again when the user asks to reopen it or undo its completion. Pass blockId from list_blocks when available; otherwise pass query with fromDayOffset or at as needed to identify exactly one. Its receipt counts the open block, and one undo_last_action call marks it done again.',
+    parameters: {
+      type: 'object',
+      properties: {
+        blockId: {
+          type: 'string',
+          description: 'Exact block id from list_blocks; takes priority over title matching',
+        },
+        query: {
+          type: 'string',
+          description: "A few words from the done block's title, with day or start if it repeats",
+        },
+        fromDayOffset: {
+          type: 'integer',
+          description: "The done block's day, days from today; past days use negative values",
+        },
+        at: {
+          type: 'string',
+          description:
+            'Start time of the intended done block ("9:00", "9am") — pins which when several share the title',
+        },
+      },
+      required: [],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'move_task',
     description:
       'Reschedule an existing block to another day and/or time when the user asks to move, push, or shift it. Omit the time to land in the first free slot.',
@@ -957,6 +986,17 @@ function callTool(name: string, input: unknown, exec: ToolExecutor): string | Pr
     }
     case 'complete_task':
       return exec.complete({ query: String(o.query ?? ''), at: atArg(o.at) })
+    case 'uncomplete_task': {
+      const blockId = atArg(o.blockId)
+      const query = String(o.query ?? '').trim()
+      if (!blockId && !query) return 'to reopen, pass blockId or query'
+      return exec.uncomplete({
+        blockId,
+        query,
+        at: atArg(o.at),
+        fromDayOffset: optInt(o.fromDayOffset, -6, 6),
+      })
+    }
     case 'move_task':
       return exec.move({
         query: String(o.query ?? ''),
