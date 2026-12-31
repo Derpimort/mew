@@ -25,6 +25,8 @@ const TIMEOUT_MS = 3000
 const SYNC_TIMEOUT_MS = 10_000
 const PAGE_LIMIT = 100
 const CURSOR_LOOKBACK_MS = 60_000
+/** after a handshake that failed, the next waits this long (task 97) */
+const HANDSHAKE_BACKOFF_MS = 5_000
 /** the longest snippet or plain line a recall hands the prompt */
 const RECALL_SNIPPET = 120
 /* A refusal that a resend would only repeat. At the pin (eefe8b5) gbrain sends
@@ -47,6 +49,13 @@ export function createGbrainHttp(cfg: GbrainConfig): BrainPort {
   let sessionId: string | null = null
   let rpcId = 0
   let warned = false
+  /* task 97 (N1a): one handshake at a time. Switching the brain on reaches
+     it from many callers at once: they share the one under way, and after
+     one fails, the next waits a moment. Both are for one address and key:
+     a changed one tries at once */
+  let shaking: { to: string; done: Promise<void> } | null = null
+  let failed: { to: string; at: number } | null = null
+  const target = () => `${cfg.url()}\n${cfg.token()}`
 
   const warnOnce = (err: unknown) => {
     sessionId = null // a fresh session next time the brain comes back
@@ -97,8 +106,7 @@ export function createGbrainHttp(cfg: GbrainConfig): BrainPort {
     return text ? JSON.parse(text) : {}
   }
 
-  const ensureSession = async (timeoutMs = TIMEOUT_MS): Promise<void> => {
-    if (sessionId) return
+  const handshake = async (timeoutMs: number): Promise<void> => {
     const { res } = await post(
       {
         jsonrpc: '2.0',
@@ -119,6 +127,31 @@ export function createGbrainHttp(cfg: GbrainConfig): BrainPort {
     await post({ jsonrpc: '2.0', method: 'notifications/initialized' }, {}, timeoutMs).catch(
       () => {}
     )
+  }
+
+  const ensureSession = (timeoutMs = TIMEOUT_MS): Promise<void> => {
+    if (sessionId) return Promise.resolve()
+    const to = target()
+    if (shaking?.to === to) return shaking.done
+    const since = failed?.to === to ? Date.now() - failed.at : null
+    if (since !== null && since >= 0 && since < HANDSHAKE_BACKOFF_MS)
+      return Promise.reject(new Error('initialize waits a moment after one that failed'))
+    const done = handshake(timeoutMs).then(
+      () => {
+        failed = null
+      },
+      (err: unknown) => {
+        failed = { to, at: Date.now() }
+        throw err
+      }
+    )
+    const mine = { to, done }
+    shaking = mine
+    const settle = () => {
+      if (shaking === mine) shaking = null
+    }
+    void done.then(settle, settle)
+    return done
   }
 
   const unwrapRpc = (

@@ -142,7 +142,9 @@ describe('#282 — per-tool verbs and targets', () => {
   })
 
   it('undoLast is verb-only — the card is the receipt of the reversal itself', () => {
-    expect(toolCardLabel('undoLast')).toEqual({ verb: 'putting it back' })
+    /* task 97 (N3): a restore's chip is "put it back"; the undo's card reads
+       otherwise */
+    expect(toolCardLabel('undoLast')).toEqual({ verb: 'taking that back' })
   })
 })
 

@@ -1265,11 +1265,12 @@ const BRING_BACK = 'bring-back-'
 export const takesSeat = (choiceId: string) =>
   [PUT_BACK, SET_ASIDE, BRING_BACK].some((p) => choiceId.startsWith(p))
 /* task 118: MEW's own lines about a put-back carry ids of their own: its
-   end, the step it has waiting, the chip offered again, and (task 141) a
-   tap whose copy is out of reach. A start says each once, and a tap counts
-   none of them as a change since the restore */
+   end, the step it has waiting, the chip offered again, (task 141) a tap
+   whose copy is out of reach, and (task 97) the ask before a bring-back,
+   whose chip confirms. A start says each once, and a tap counts none of
+   them as a change since the restore */
 const PUT_BACK_LINE = 'putback-'
-const putBackLineId = (which: 'said' | 'wait' | 'again' | 'unread', id: string) =>
+const putBackLineId = (which: 'said' | 'wait' | 'again' | 'unread' | 'bring', id: string) =>
   `${PUT_BACK_LINE}${which}-${id}`
 /** task 132: the tap that moves a series off what it shares time with */
 export const SERIES_CLASH = 'series-clash-'
@@ -1329,6 +1330,9 @@ export interface WayBackHeld {
 const TAB_KEPT =
   ' What changed since is kept until this tab is reloaded or closed, and one tap brings it back.'
 const ASK_KEPT = ', until this tab is reloaded or closed, and one tap brings it back.'
+/** task 97: the same, in the ask before a bring-back (its way back is a
+    restore's: "put it back") */
+const BRING_KEPT = ', until this tab is reloaded or closed, and one tap puts it back.'
 /** Task 77 (H8): a row with a way back, as this tab shows it. On the web a
     restore's copy, and what a put-back set aside, live in the memory of the
     tab that made them, so a chip shows only in the tab that holds its copy
@@ -1358,7 +1362,9 @@ export function wayBackHere(
   const gone = msg.choices.filter((c) => !servedHere(c.id))
   if (!gone.length) return msg
   const has = (p: string) => gone.some((c) => c.id.startsWith(p))
-  let body = msg.body
+  /* task 97: the ask before a bring-back keeps its copy in the tab that
+     holds the put-back's: another tab says nothing of its own */
+  let body = has(BRING_BACK) ? msg.body.replace(BRING_KEPT, '.') : msg.body
   if (words)
     body = words(
       body,
@@ -1378,13 +1384,17 @@ export function wayBackHere(
 }
 
 /** The local data just after a restore, so a put-back can say what changed
-    here since: each row printed, and the restore line (chat after it is new). */
+    here since: each row printed, and the restore line (chat after it is new).
+    A put-back's copy keeps the same for a bring-back (task 97). */
 interface SinceRestore {
   at: number
   msg: string
   blocks: Record<string, string>
   captures: Record<string, string>
   memory: Record<string, string>
+  /** task 97 (N2): the chat lines there then, by id (a copy kept before
+      task 97 has none, and counts chat by time) */
+  chat?: string[]
 }
 
 interface RestoreSnapshot {
@@ -1424,21 +1434,22 @@ function printRows(rows: readonly { id: string }[]): Record<string, string> {
   return out
 }
 
-/** The chat messages after the restore line (by time, when that line is no
-    longer loaded). */
-/** The chat messages since the restore line, yours and MEW's, by time: a
-    reload orders chat by time, and lines of the same moment may change places.
-    A nudge is left out: a restore and a put-back replace chat, so hydrate
-    posts today's nudges again where their card is gone, with nothing anyone
-    did. So is the line a tap on "put it back" asks with, and so are MEW's
-    own lines about the put-back (task 118), and the seat's line a take-over
-    says (sayHere): a tab that takes the seat changes nothing of the owner's.
-    Task 247 stamps each line after the one before it, so a line said in the
-    restore line's millisecond is after it too, and counts like any other. */
+/** The chat messages since the restore line, yours and MEW's: each line
+    that was not there then, by id (task 97, N2), so a line the backup
+    brought counts as none, whatever its clock says. A nudge is left out: a
+    restore and a put-back replace chat, so hydrate posts today's nudges
+    again where their card is gone, with nothing anyone did. So is the line
+    a tap on "put it back" (or, task 97, "bring it back") asks with, and so
+    are MEW's own lines about the put-back (task 118), and the seat's line a
+    take-over says (sayHere): a tab that takes the seat changes nothing of
+    the owner's. A copy kept before task 97 counts by time: task 247 stamps
+    each line after the one before it, so a line said in the restore line's
+    millisecond is after it too, and counts like any other. */
 function chatAfter(chat: readonly ChatMessage[], since: SinceRestore): number {
+  const there = since.chat && new Set(since.chat)
   return chat.filter(
     (m) =>
-      m.ts > since.at &&
+      (there ? !there.has(m.id) : m.ts > since.at) &&
       m.id !== since.msg &&
       m.role !== 'nudge' &&
       m.body !== SEAT_HERE_LINE &&
@@ -4490,6 +4501,7 @@ export const useMew = create<MewState>((set, get) => {
       memory: printRows(
         s.memory.filter((e) => !me || !e.by || e.by === me).map(({ by: _by, ...row }) => row)
       ),
+      chat: s.chat.map((m) => m.id),
     }
   }
 
@@ -4534,6 +4546,17 @@ export const useMew = create<MewState>((set, get) => {
     return isTauri()
       ? `${lead} in ${restoreSnapshotPath('put-back')}, and one tap brings it back.`
       : `${lead}${ASK_KEPT}`
+  }
+
+  /** Task 97 (N6): the line a tap on "bring it back" gets when it would set
+      something aside. What it sets aside is kept as a restore keeps its
+      copy, and the restore's "put it back" brings it. */
+  function bringAsideLine(aside: ReturnType<typeof setAsideSince>): string {
+    const what = asideWhat(aside)
+    const lead = `Bringing it back sets aside what changed here since the put-back${what ? `: ${what}` : ''}. I keep a copy of that first`
+    return isTauri()
+      ? `${lead} in ${restoreSnapshotPath('restore')}, and one tap puts it back.`
+      : `${lead}${BRING_KEPT}`
   }
 
   /** A tap on a way back whose copy is on disk and out of reach: the week
@@ -4814,7 +4837,10 @@ export const useMew = create<MewState>((set, get) => {
   }
 
   /** A tap on "bring it back": what a put-back set aside comes back as a
-      restore of that copy, with its own line and its own way back. */
+      restore of that copy, with its own line and its own way back. Task 97
+      (N6): with something changed here since the put-back, the first tap
+      names it and asks once more, as a put-back asks; the ask's own chip
+      (its line's id says so) brings it back. */
   async function bringBack(msgId: string, id: string) {
     const snap = await snapshotFor(id, get().putBackSnapshot, 'put-back').catch((err: unknown) =>
       keptUnread(err, { id, which: 'put-back' })
@@ -4822,14 +4848,29 @@ export const useMew = create<MewState>((set, get) => {
     if (snap === UNREAD) return
     if (!snap) return isTauri() ? dropPutBackChip(msgId, id) : undefined
     if (snap === 'unread') return snapshotUnread('put-back')
+    const ask = putBackLineId('bring', id)
+    if (!msgId.startsWith(`${ask}-`)) {
+      /* task 139: a close's journal still waiting is the owner's last
+         edits, laid first, as the put-back lays it before it counts */
+      if (cutBySeat()) return
+      await layWaitingJournal()
+      if (cutBySeat()) return
+      const aside = setAsideSince(snap)
+      if (!aside || aside.blocks + aside.captures + aside.chat + aside.memory > 0)
+        return post([
+          { ...choicesMsg(bringAsideLine(aside), [bringBackChoice(id)]), id: `${ask}-${uid()}` },
+        ])
+    }
     const outcome = await restoreFrom(
       snap.json,
       (brain) =>
         `Brought back what the put-back set aside${snap.what ? `: ${snap.what}` : ''}.${brain ? ` ${brain}` : ''}`
     )
-    /* G1: it waits for its way back; the chip stays for the next tap */
+    /* G1: it waits for its way back; the chip stays for the next tap, and
+       (task 97) the line is MEW's own about the put-back, no change since */
     if (outcome === 'needs-reload') get().noteNotLoaded(NOT_LOADED.desktop)
-    else if (outcome === 'copy-waits') post([mewMsg(RESTORE_WAITS)])
+    else if (outcome === 'copy-waits')
+      post([{ ...mewMsg(RESTORE_WAITS), id: `${putBackLineId('wait', id)}-${uid()}` }])
   }
 
   /** the way-back copies this tab holds, for the chips it shows (H8) */
@@ -5203,6 +5244,7 @@ export const useMew = create<MewState>((set, get) => {
             : mewMsg(putBackLine(kept))
       post([{ ...line, id: said }])
       if (copy === 'unread' && !lines) get().noteNotLoaded(NOT_LOADED.backupLines)
+      if (copy && copy !== 'unread' && copy.changed) keepPutBackSince(copy.id, line.ts, said)
     }
     await storage.putBackSaid?.(id)
     /* task 113, R1: after the put-back's line, an offer on a kept copy whose
@@ -5218,6 +5260,20 @@ export const useMew = create<MewState>((set, get) => {
       void backupToDisk().catch((err: unknown) =>
         log.warn('backup/write', { note: 'will retry on the next change' }, err)
       )
+  }
+
+  /** Task 97 (N6): what changes from the put-back's line on is what "bring
+      it back" would set aside, so the copy this session holds keeps the data
+      as it is now, printed, as a restore's copy does. The file on the
+      desktop stays what the put-back's first tap wrote, byte for byte (task
+      118), so after a reload the tap asks, naming nothing. */
+  function keepPutBackSince(asideId: string, at: number, msg: string) {
+    const held = get().putBackSnapshot
+    if (held?.id !== asideId) return
+    const got = JSON.parse(held.json) as { restoreSnapshot?: Record<string, unknown> }
+    const since: SinceRestore = { at, msg, ...printsNow() }
+    const json = JSON.stringify({ ...got, restoreSnapshot: { ...got.restoreSnapshot, since } })
+    set({ putBackSnapshot: { id: asideId, json } })
   }
 
   /** PERF 6 with task 118: a read that needs MEW's desktop side while it is
@@ -13531,7 +13587,8 @@ function keptAsideLine(report: ImportReport | void): string {
 }
 
 /** SEC 2: what a restore left with this device rather than take from the
-    backup, said once in the restore line. Settings is where it changes. */
+    backup, said once in the restore line. Settings is where it changes.
+    Keys are the restore line's own to say, once (task 97, N4). */
 function restoreAsideLine(aside: RestoreAside): string {
   const every = (parts: string[]) =>
     parts.length <= 1 ? (parts[0] ?? '') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`
@@ -13552,7 +13609,7 @@ function restoreAsideLine(aside: RestoreAside): string {
   /* task 184: the switches that describe this device */
   kept.push(...(aside.device ?? []))
   const own = kept.length
-    ? ` This device keeps its own ${every([...kept, 'keys'])}${theirs.length ? `; the backup's ${every(theirs)}` : ''}.`
+    ? ` This device keeps its own ${every(kept)}${theirs.length ? `; the backup's ${every(theirs)}` : ''}.`
     : ''
   const ready = aside.brainReady
     ? ` Settings holds the backup's brain address, ${aside.brainReady}, ready to switch on with its token.`

@@ -113,7 +113,7 @@ const BASE_VERB: Record<string, string> = {
   reorderPriorities: 'ranking your priorities', // PLANNER slice 2
   planningContext: 'reading your plan', // PLANNER slice 3
   proposeDay: 'shaping the day', // PLANNER slice 6
-  undoLast: 'putting it back',
+  undoLast: 'taking that back', // task 97: a restore's chip is "put it back"
   resize: 'resizing it',
   duplicate: 'duplicating it',
   merge: 'merging them',
