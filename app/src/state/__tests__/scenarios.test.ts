@@ -1070,7 +1070,9 @@ describe('a seeded Tuesday morning', () => {
         chat()
           .filter((m) => m.role === 'mew')
           .at(-1)!.body
-      ).toContain('It is your own copy now; your calendar keeps the original.')
+      ).toBe(
+        'Synced review is your own copy now, still today at 20:00; your calendar keeps the original. Handing it back to your calendar is one tap away.'
+      )
       await settle()
       const offer = chat()
         .filter((m) => m.choices?.some((c) => c.id === 'back'))
