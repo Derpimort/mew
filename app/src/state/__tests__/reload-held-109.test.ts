@@ -30,7 +30,9 @@ import { memStorage } from './memStorage'
    page's retries never reach the next page's storage or the next test's.
    `landed` hears each block write that lands. While `io.gate` is set, a
    refused write waits on it first (a retry round on its way), and `asked`
-   hears it start. */
+   hears it start. The export holds every table, as a backup does (settings
+   without the brain's token), and an import writes the backup's tables as
+   they came, each cleared first, as storage.ts importJson does. */
 const io = vi.hoisted(() => ({
   refuse: false,
   refuseImport: false,
@@ -46,6 +48,19 @@ vi.mock('../../adapters/storage', () => {
     createDexieStorage: () => {
       const page = ++io.page
       const port = real.createDexieStorage() as unknown as Record<string, unknown>
+      const TABLES = ['blocks', 'captures', 'chat', 'memory'] as const
+      port.exportJson = async () => {
+        const { brainToken: _token, ...settings } = fakeDb.settings ?? DEFAULT_SETTINGS
+        const tables = Object.fromEntries(TABLES.map((t) => [t, [...fakeDb[t].values()]]))
+        return JSON.stringify({ ...tables, settings })
+      }
+      port.importJson = async (json: string) => {
+        const backup = JSON.parse(json) as Record<(typeof TABLES)[number], { id: string }[]>
+        for (const t of TABLES) {
+          fakeDb[t].clear()
+          for (const row of backup[t] ?? []) fakeDb[t].set(row.id, row)
+        }
+      }
       for (const [k, v] of Object.entries(port))
         if (typeof v === 'function' && /^(put|delete|fold|importJson)/.test(k))
           port[k] = async (...a: unknown[]) => {
