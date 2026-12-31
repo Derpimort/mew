@@ -157,8 +157,22 @@ describe('task 107: rulesLines, the rules by kind', () => {
     ])
   })
 
+  it('rules MEW learned and the owner confirmed come last, as the console words them; with only those, the rulebook holds them', () => {
+    const learned = [{ title: 'Q3 deck', label: '90 min of deep work, mornings' }]
+    expect(rulesLines([PAPERWORK_AT], learned)).toEqual([
+      'Your rules, by kind:',
+      'Fixed times: paperwork → starts 20:30',
+      'Learned and confirmed: Q3 deck → 90 min of deep work, mornings',
+    ])
+    expect(rulesLines([], learned)).toEqual([
+      'Your rules, by kind:',
+      'Learned and confirmed: Q3 deck → 90 min of deep work, mornings',
+    ])
+  })
+
   it('an empty rulebook has no lines (the reply says so in its own words)', () => {
     expect(rulesLines([])).toEqual([])
+    expect(rulesLines([], [])).toEqual([])
   })
 })
 
