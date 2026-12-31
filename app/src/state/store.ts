@@ -320,6 +320,7 @@ import {
   trackWrites,
   writesInFlight,
   writesLanded,
+  writesLandedWithin,
   writesSettled,
 } from './pendingWrites'
 import { reloadMew, reloadOffer } from './reloadMew'
@@ -754,6 +755,10 @@ const letHeldGo = () => {
   heldName = null
   heldLineIds.clear()
 }
+/** Task 276 (review M1): a row is on its way, held for a retry or sent and
+    not landed. A round sends every held row, so `held()` alone reads 0
+    while that round's writes are out */
+const onItsWay = () => Object.keys(storage.keeper.pending()).length > 0
 /** Task 109 (review M1): the window as it is now, with what the keeper
     holds, in a copy of its own on the desktop (task 273: on the held line,
     under this window's name). Its name, or null when none was written. */
@@ -4126,10 +4131,10 @@ export const useMew = create<MewState>((set, get) => {
       () => {
         backupTimer = null
         void flushBackup()
-        /* task 273: the window's copy follows it while rows are held, and
-           ends once none is (the keeper says "Saved" only after its
-           trouble line) */
-        if (heldName) void (storage.keeper.held() ? keepHeldWindow() : heldEnds())
+        /* task 273: the window's copy follows it while rows are on their
+           way (held, or a round's sent: task 276), and ends once none is
+           (the keeper says "Saved" only after its trouble line) */
+        if (heldName) void (onItsWay() ? keepHeldWindow() : heldEnds())
       },
       Math.max(0, due - now)
     )
@@ -4143,9 +4148,17 @@ export const useMew = create<MewState>((set, get) => {
      exit carry the same check (task 188, the second of the two to land). A
      write already under way still lands first (m4). */
   /* task 117: a write still on its way lands first, so the backup holds it;
-     the shell's exit waits 3 s at most */
-  const flushOnTheWayOut = async () => {
-    await writesLanded()
+     the shell's exit waits 3 s at most. Task 276: the exit gives that wait
+     `writesWithin` ms of them (desktopShell's WRITES_SHARE). A write still
+     out then rides the backup as sent: every export lays what is on its
+     way over this device's copy (the write keeper), so the backup holds all
+     the window held when the wait began. A write sent after the last
+     backup began asked for this one (backupDirty); one sent before rode
+     that backup. This device's copy has the write only once it lands */
+  const flushOnTheWayOut = async (writesWithin?: number) => {
+    if (writesWithin == null) await writesLanded()
+    else if (!(await writesLandedWithin(writesWithin)))
+      log.warn('backup/exit-time', { note: 'a write still on its way rides this backup' })
     await (get().settings.backupHold ? backupsLanded() : flushBackup())
     /* task 273 (review m2): rows that landed by now, during the backup's
        write included, end the copy */
@@ -4162,10 +4175,16 @@ export const useMew = create<MewState>((set, get) => {
       (backupDirty && !get().settings.backupHold) ||
       storage.keeper.held() > 0 ||
       heldName != null,
-    async () => {
-      await writesLanded()
-      if (storage.keeper.held()) await keepHeldWindow()
-      return flushOnTheWayOut()
+    async (writesWithin?: number) => {
+      /* task 276: the exit's share for writes on their way is measured
+         once, across this wait and the backup's; the held copy's write
+         comes out of the rest. Past the share, a copy this window kept is
+         written again while its rows are still sent (review M1) */
+      const until = Date.now() + (writesWithin ?? 0)
+      if (writesWithin == null) await writesLanded()
+      else await writesLandedWithin(writesWithin)
+      if (storage.keeper.held() || (heldName && onItsWay())) await keepHeldWindow()
+      return flushOnTheWayOut(writesWithin == null ? undefined : Math.max(0, until - Date.now()))
     }
   )
   beforeLeave(flushOnTheWayOut)
@@ -4217,8 +4236,10 @@ export const useMew = create<MewState>((set, get) => {
     settleHeldLines('saved on this device')
     return endHeldWindow()
   }
-  /* review m2: a copy whose rows have all landed ends on the way out too */
-  const heldLandedEnds = () => (heldName && !storage.keeper.held() ? heldEnds() : undefined)
+  /* review m2: a copy whose rows have all landed ends on the way out too
+     (task 276, review M1: none is held or sent; past the exit's share a
+     sent row has not landed) */
+  const heldLandedEnds = () => (heldName && !onItsWay() ? heldEnds() : undefined)
   const landedGoes = async () => {
     await heldLandedEnds()
     return true
