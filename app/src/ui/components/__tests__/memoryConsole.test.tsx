@@ -166,6 +166,35 @@ describe('MemoryConsole — a planner rule whose words give no spec', () => {
     expect(html).toContain('I read no weekly budget in these words, so I keep them as a note.')
     expect(html.match(/role="status"/g)).toHaveLength(1)
   })
+
+  it.each([
+    { kind: 'ordering', match: 'paperwork', value: 'after partner time' },
+    { kind: 'ordering', match: 'admin', value: 'batch my admin' },
+    { kind: 'ordering', match: 'paperwork', value: 'before partner time' },
+    { kind: 'priority', match: 'work', value: 'priority 1' },
+  ] as const)('the planner reads $kind by its words, so no note shows: $value', (pref) => {
+    const html = renderToStaticMarkup(
+      <MemoryConsole
+        data={{
+          ...DATA,
+          standingRules: [
+            {
+              match: pref.match,
+              value: pref.value,
+              stated: `${pref.match} ${pref.value}`,
+              pref: { ...pref, stated: `${pref.match} ${pref.value}` },
+            },
+          ],
+        }}
+        onConfirm={noop}
+        onForget={noop}
+        onReEnable={noop}
+        onSavePref={noop}
+        onForgetPref={noop}
+      />
+    )
+    expect(html).not.toContain('kept as a note')
+  })
 })
 
 describe('MemoryConsole — empty (#330)', () => {
