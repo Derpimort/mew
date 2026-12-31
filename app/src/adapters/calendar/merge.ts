@@ -290,7 +290,7 @@ export function mergePull(
     /* task 99: the copy it follows here moved, so the block goes with it, and
        its copies outside this merge stay at their time, a block of their own */
     const others = away(b).length > 0
-    const different = away(b).some((l) => l.iCalUID && l.iCalUID !== e.iCalUID)
+    const different = away(b).some((l) => l.iCalUID && l.iCalUID !== own.iCalUID)
     const split = others && ((here(own) && spanKey(e) !== spanKey(b)) || different)
     if (split) {
       /* the move counts once, as this block's update below */
