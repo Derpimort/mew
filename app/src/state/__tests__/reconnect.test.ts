@@ -324,13 +324,13 @@ describe('the reconnect pause (#25)', () => {
       chat: [...s.chat, standInDisconnectOffer()],
       settings: { ...s.settings, calendars: s.settings.calendars.filter((c) => c.id !== CAL) },
     }))
-    fakeDb.forgetError = Object.assign(new Error('writer seat moved'), { name: 'SeatMoved' })
+    fakeDb.forgetError = new TypeError('record write failed')
     await expect(
       st().nudgeAction('stand-in-disconnect-offer', 'leave-disconnect')
     ).resolves.toBeUndefined()
     expect(fakeDb.sync).toHaveLength(1)
     expect(st().chat.map((m) => m.body)).toContain(
-      'The record is kept on this device because MEW is open in another tab.'
+      'The record is kept on this device because it could not be forgotten.'
     )
   })
 
