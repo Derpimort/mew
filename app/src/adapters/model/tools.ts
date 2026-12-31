@@ -486,7 +486,7 @@ export const MEW_TOOLS: NeutralTool[] = [
           type: 'string',
           enum: [...CLEAR_SCOPES],
           description:
-            '"week" = the rest of this week; "upcoming" = everything from today forward (default for "clean up my calendar")',
+            '"today"/"tomorrow" = that day; "week" = the rest of this week; "upcoming" = everything from today forward (default for "clean up my calendar"); "morning" = today before 12:00; "afternoon" = today from 12:00 to 17:00',
         },
       },
       required: ['scope'],

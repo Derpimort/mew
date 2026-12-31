@@ -92,12 +92,30 @@ const BLOCK: Block = {
   estimateSource: 'user',
 }
 
-/* the window's listeners and the animation frames, by hand */
-let listeners: Map<string, Set<(e: unknown) => void>>
+/* the window's listeners and the animation frames, by hand. Capture listeners
+   run first, as a browser's do, and stopImmediatePropagation ends the round
+   (the layers' Escape handler listens in the capture phase) */
+type Listener = (e: unknown) => void
+let listeners: Map<string, Set<Listener>>
+let captures: Map<string, Set<Listener>>
 let frames: Map<number, () => void>
 let nextFrame = 0
-const fire = (type: string, e: object = {}) =>
-  [...(listeners.get(type) ?? [])].forEach((fn) => fn({ preventDefault() {}, ...e }))
+const fire = (type: string, e: object = {}) => {
+  let stopped = false
+  const event = {
+    preventDefault() {},
+    stopPropagation: () => void (stopped = true),
+    stopImmediatePropagation: () => void (stopped = true),
+    ...e,
+  }
+  for (const fn of [...(captures.get(type) ?? []), ...(listeners.get(type) ?? [])]) {
+    if (stopped) return
+    fn(event)
+  }
+}
+const onceOf = new WeakMap<Listener, Listener>()
+const capturing = (opts: unknown) =>
+  opts === true || (typeof opts === 'object' && !!(opts as { capture?: boolean })?.capture)
 const runFrame = () => {
   const due = [...frames.values()]
   frames.clear()
@@ -131,14 +149,24 @@ const move = (y: number) => fire('mousemove', { clientX: 50, clientY: y })
 
 beforeEach(() => {
   listeners = new Map()
+  captures = new Map()
   frames = new Map()
   vi.stubGlobal('window', {
-    addEventListener: (type: string, fn: (e: unknown) => void) => {
-      if (!listeners.has(type)) listeners.set(type, new Set())
-      listeners.get(type)!.add(fn)
+    addEventListener: (type: string, fn: Listener, opts?: unknown) => {
+      const on = capturing(opts) ? captures : listeners
+      if (!on.has(type)) on.set(type, new Set())
+      const once = typeof opts === 'object' && !!(opts as { once?: boolean })?.once
+      const run: Listener = once
+        ? (e) => {
+            on.get(type)?.delete(run)
+            fn(e)
+          }
+        : fn
+      if (once) onceOf.set(fn, run)
+      on.get(type)!.add(run)
     },
-    removeEventListener: (type: string, fn: (e: unknown) => void) =>
-      listeners.get(type)?.delete(fn),
+    removeEventListener: (type: string, fn: Listener, opts?: unknown) =>
+      (capturing(opts) ? captures : listeners).get(type)?.delete(onceOf.get(fn) ?? fn),
   })
   vi.stubGlobal('requestAnimationFrame', (fn: () => void) => {
     frames.set(++nextFrame, fn)
@@ -195,5 +223,138 @@ describe('PERF 13: the grid drag works once a frame, on the last pointer positio
     expect(frames.size).toBe(0)
     fire('mouseup')
     expect(store.dragMove).not.toHaveBeenCalled()
+  })
+})
+
+/* task 89 (the walk's F5): a real drag swallows the click that trails it, and only that one. A
+   drop that carries the block to another column remounts its tile, so the trailing click lands
+   on the grid, never on the block whose onClick takes the swallow back. */
+describe('task 89: a drag swallows the one click that trails it, never a later one', () => {
+  it('the click right after the drop is the one swallowed', () => {
+    const drag = mount(1440)
+    press(drag)
+    move(10 * 60)
+    runFrame()
+    fire('mouseup')
+    expect(drag.consumeSuppressedClick()).toBe(true)
+    expect(drag.consumeSuppressedClick()).toBe(false)
+  })
+
+  it('when no block takes the trailing click, the next click on a block opens it', async () => {
+    const drag = mount(1440)
+    press(drag)
+    move(10 * 60)
+    runFrame()
+    fire('mouseup')
+    expect(store.dragMove).toHaveBeenCalledExactlyOnceWith(BLOCK.id, DAY, 10 * 60)
+    /* the trailing click went to the grid; the input's turn ends */
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    runFrame()
+    expect(drag.consumeSuppressedClick()).toBe(false)
+  })
+
+  it('a press that never crosses the threshold swallows nothing', () => {
+    const drag = mount(1440)
+    press(drag)
+    fire('mouseup')
+    expect(drag.consumeSuppressedClick()).toBe(false)
+  })
+})
+
+describe('a resize keeps where on the grip the press began', () => {
+  it('a threshold move from the outer part does not leap; an hour carried from there adds an hour', () => {
+    const drag = mount(1440)
+    const pressBottom = (offset: number) =>
+      drag.beginResize(BLOCK, 'bottom', {
+        button: 0,
+        clientX: 50,
+        clientY: BLOCK.endMin + offset,
+        preventDefault() {},
+        stopPropagation() {},
+        currentTarget: { closest: () => ({ focus() {} }) },
+      } as unknown as React.MouseEvent)
+
+    pressBottom(15)
+    move(BLOCK.endMin + 19)
+    runFrame()
+    fire('mouseup')
+    expect(
+      store.dragMove,
+      'the threshold move adds only the snap step, never the old outer-grip leap'
+    ).toHaveBeenCalledExactlyOnceWith(BLOCK.id, DAY, BLOCK.startMin, 65)
+
+    pressBottom(15)
+    move(BLOCK.endMin + 15 + 60)
+    runFrame()
+    fire('mouseup')
+    expect(store.dragMove).toHaveBeenNthCalledWith(2, BLOCK.id, DAY, BLOCK.startMin, 120)
+  })
+})
+
+/* Task 89: the tile is drawn 1.5 px below its start line. At a 560 px day that is
+   about 4 minutes, and the 5-minute snap rounded a grab measured from the tile's box
+   into a 5-minute shift: a block carried straight across landed 5 minutes late */
+describe('task 89: a level carry lands where the pointer put it', () => {
+  it('at a 560 px day, a press on the tile and a level move land the block where it was', () => {
+    const H = 560
+    const drag = h.render(() => useGridDrag(H, () => {}))
+    drag.gridRef.current = grid as unknown as HTMLDivElement
+    const line = (BLOCK.startMin / (24 * 60)) * H
+    drag.beginPress(BLOCK, {
+      button: 0,
+      clientX: 50,
+      clientY: line + 8,
+      preventDefault() {},
+      currentTarget: { focus() {}, getBoundingClientRect: () => ({ top: line + 1.5 }) },
+    } as unknown as React.MouseEvent)
+    fire('mousemove', { clientX: 60, clientY: line + 8 })
+    runFrame()
+    fire('mouseup')
+    expect(store.dragMove, 'a level carry within its day moves nothing').not.toHaveBeenCalled()
+  })
+})
+
+/* Review B1 (task 91): the Week dock is a layer whose scope is the whole week,
+   and a press focuses the pressed block, so Escape mid-drag reached the dock
+   first (the layers' handler runs in the capture phase and ends the round):
+   the dock closed, the drag stayed armed, and the release moved the block. The
+   live gesture is the top layer: from the press to the release, Escape is its
+   own, and the release's click acts on nothing. */
+describe('task 91: a live drag is the top layer for Escape', () => {
+  it('with the dock open over the week, Escape mid-drag cancels the drag and only the drag; the release moves nothing and its click reaches nothing; the next Escape closes the dock', async () => {
+    vi.resetModules()
+    const { openLayer } = await import('../../layers')
+    const fresh = (await import('../useGridDrag')).useGridDrag
+    /* the pressed block has focus, and the dock's scope holds it */
+    const block = { isConnected: true }
+    vi.stubGlobal('document', { activeElement: block, body: {}, addEventListener() {} })
+    const dockClosed = vi.fn()
+    const letGo = openLayer(() => ({
+      root: () => null,
+      close: dockClosed,
+      scope: () => [block as unknown as Element],
+    }))
+    const page = vi.fn()
+    window.addEventListener('click', page)
+
+    const drag = h.render(() => fresh(1440, () => {}))
+    drag.gridRef.current = grid as unknown as HTMLDivElement
+    press(drag)
+    move(10 * 60)
+    runFrame()
+    fire('keydown', { key: 'Escape' })
+    expect(dockClosed, 'the Escape cancelled the drag, not the dock').not.toHaveBeenCalled()
+    move(11 * 60)
+    fire('mouseup')
+    fire('click')
+    expect(store.dragMove, 'the release moved nothing').not.toHaveBeenCalled()
+    expect(page, "the release's click reached nothing").not.toHaveBeenCalled()
+
+    await new Promise((r) => setTimeout(r, 0))
+    fire('keydown', { key: 'Escape' })
+    expect(dockClosed, 'the next Escape closes the dock').toHaveBeenCalledOnce()
+    fire('click')
+    expect(page, 'a later click acts as ever').toHaveBeenCalledOnce()
+    letGo()
   })
 })

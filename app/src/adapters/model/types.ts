@@ -4,7 +4,7 @@
    model so replies are grounded in what actually happened, never guessed. */
 
 import type { Insights } from '../../domain/insights'
-import type { PrefPayload, Tag, TimeWindow } from '../../domain/types'
+import type { PrefPayload, Tag, TimeWindow, WeekItem, WhyAsk } from '../../domain/types'
 import { quoted } from '../../domain/quoted'
 
 export interface WeekContext {
@@ -23,6 +23,8 @@ export interface WeekContext {
   referent?: string
   realisticBestH: number | null
   mewsToday: number
+  /** Whether "undo that" can act now; help and corrections offer it only then */
+  undoOpen?: boolean
   /** Local pattern lines — the user's own history, computed on-device
       (domain/insights.ts). No brain I/O behind these, ever. */
   insightLines: string[]
@@ -58,6 +60,10 @@ export interface WeekContext {
       route derives habit tasks from time-default rules. Optional — absent
       reads as none; contextBlock never renders it (prefLines already do). */
   prefs?: PrefPayload[]
+  /** Task 107: the rules MEW learned and the owner confirmed, as the memory
+      console names them, for the keyless "what are my rules". Optional:
+      absent reads as none; never rendered into the model context. */
+  learnedRules?: { title: string; label: string }[]
   /** Open (unplaced) capture titles, oldest first (#304): the ritual route's
       standing "top priority" answers. Optional and never rendered into the
       model context — the capture rail already shows them to the user. */
@@ -248,7 +254,11 @@ export interface SplitArgs {
   query: string
   /** the gap to split around: a clock range, or another block (its title words
       plus `at`, e.g. the 1pm call) */
-  around: { startMin: number; endMin: number } | { query: string; at?: string }
+  around?: { startMin: number; endMin: number } | { query: string; at?: string }
+  /** a split into two, with no gap to name (task 94, B5) */
+  pieces?: 2
+  /** the length of each piece when the owner states it; otherwise half */
+  eachMin?: number
   /** the start time pinning which of several same-named blocks */
   at?: string
   /** how long the second piece runs — the rescue chip's "keep Nm after"; without
@@ -259,6 +269,20 @@ export interface SplitArgs {
   /** how a RECURRING block's split lands; omit on a series block and the
       executor asks with this/following/series chips */
   scope?: 'this' | 'following' | 'series'
+  /** the owner's whole ask, for the inbox when no block answers to the name */
+  orCapture?: string
+}
+
+/** Everything `swap` needs, by name: two blocks trade day and start in one
+    step, each keeping its own length. */
+export interface SwapArgs {
+  first: string
+  second: string
+  firstAt?: string
+  secondAt?: string
+  scope?: 'this'
+  /** the owner's whole ask, for the inbox when neither name finds a block */
+  orCapture?: string
 }
 
 /** Everything `remove` needs, by name (#165). The opts bag is flattened in, so
@@ -286,6 +310,12 @@ export interface ListBlocksArgs {
   day: number | 'week'
   /** only blocks with this tag */
   tag?: import('../../domain/types').Tag
+  /** the block in progress or the next open one, with the free time (task 94) */
+  next?: boolean
+  /** whether this minute of today is free, and the next block after it */
+  at?: number
+  /** the day's done and open counts (task 94, B8) */
+  progress?: boolean
   /** the model's read (SEC 5): a calendar's event reads quoted, with its calendar */
   forModel?: boolean
 }
@@ -296,6 +326,14 @@ export interface OfferChoicesArgs {
   prompt: string
   /** the chips, in the order they read */
   options: ChoiceOption[]
+}
+
+/** Everything `proposeWeek` needs, by name (#165): a WeekAsk, field by field. */
+export interface ProposeWeekArgs {
+  /** what the week should hold, each with its own amount */
+  items: WeekItem[]
+  /** true when these items are all the ask names ("plan fitness this week") */
+  only?: boolean
 }
 
 /** Everything `proposeScenarios` needs, by name (#165). */
@@ -590,9 +628,22 @@ export interface ToolExecutor {
   /** Read-only (PLANNER slice 3): priorities, the week's budget ledger, and
       each day's calendar load and fit, in one read. No undo snapshot. */
   planningContext(args: PlanningContextArgs): string
+  /** Read-only (task 107): what placed a block, for the keyless "why is X
+      there?": the reason it keeps, the steps that laid it, or the standing
+      rule it sits by. A move of MEW's whose way back left the screen is
+      offered again on the answer (the result then leads with
+      CHOICES_POSTED). Optional: an executor without it reads the ask as
+      chat. No undo snapshot. */
+  explainBlock?(args: WhyAsk): string
   /** PLANNER 6: propose (or, asked, set) a day from the owner's shapes and
       meals. Async: the day planner loads in its own chunk on first use. */
   proposeDay(args: ProposeDayArgs): Promise<string>
+  /** Task 102: offer the week a week ask places, from today to Sunday ("plan
+      my week: paperwork 4h, gaming 3 sessions", "plan fitness this week"), as
+      one picker with a preview on each option. Proposing mutates nothing; the
+      pick applies, as proposeScenarios' does. Async: the planner loads in its
+      own chunk. The keyless floor's route; no model tool calls it. */
+  proposeWeek(args: ProposeWeekArgs): Promise<string>
   /** Chat-only (#254): post `prompt` as a mew message carrying clickable
       choice chips — MEW's ask-a-question and suggestions engine in one. It
       mutates NOTHING on the week; a pick posts the option's reply as an
@@ -677,6 +728,10 @@ export interface ToolExecutor {
       split puts it, the reply naming what it shares time with and a one-tap way
       back waiting on screen (PLANNER 1c). `at` pins which of several same-named blocks; `dayOffset` the day. */
   split(args: SplitArgs): string
+  /** Two named blocks trade times in one step, with one undo (task 94, B7). */
+  swap(args: SwapArgs): string
+  /** Silence the last nudge's kind in memory, so "undo that" unmutes it (task 94, B9). */
+  silence(): string
   /** Give the just-placed blocks of one focus class room (#322) — resize them
       LONGER, in place, by the factor the user's OWN completion history shows for
       that kind (deep work vs admin). This is what the "give them room?" chip

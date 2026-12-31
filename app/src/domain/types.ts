@@ -20,6 +20,11 @@ export type TimeWindow = 'morning' | 'afternoon' | 'evening'
 export interface CalendarLink {
   calId: string
   eventId: string
+  /** task 263: a live calendar's event names its meeting by this (Google's
+      iCalUID), so a file's copy meets it by UID. An .ics file's event id is
+      its UID already, so a file's link holds none; a link pulled before this
+      holds none until its next pull. */
+  iCalUID?: string
 }
 
 export interface Block {
@@ -97,6 +102,11 @@ export interface Block {
   /** Optional hard deadline (minutes from midnight), independent of endMin.
       With duration it yields latest-start math for the start-by nudge. */
   due?: number
+  /** Task 107: why the block stands where it is, kept when MEW places or
+      moves it and when the owner moves it, so "why is X there?" answers
+      after the receipt has scrolled away. A block found away from the place
+      its reason explains has moved since, by a step that keeps none. */
+  why?: BlockWhy
   /** Links every block expanded from one user-created recurring rule (#159), so
       the whole series can be removed together while a single occurrence still
       deletes alone. Absent ⇒ a one-off block. */
@@ -105,6 +115,42 @@ export interface Block {
       save/load cycle preserves the series and a UI can show "repeats weekly".
       DAILY/WEEKLY only; recurrence is MEW's, never pushed to a calendar. */
   rrule?: Rrule
+}
+
+/** Task 107: a block's reason, in the owner's words where it has them. */
+export interface BlockWhy {
+  /** who set the place: MEW, or the owner (a drag, a typed move). Absent
+      when the step that placed it keeps no reason yet */
+  by?: 'mew' | 'owner'
+  act: 'placed' | 'moved'
+  /** the day of the act (YYYY-MM-DD) */
+  on: string
+  /** the place the reason explains */
+  day: string
+  start: number
+  /** a move: where the block stood before it */
+  from?: { day: string; start: number }
+  /** the standing rule it follows, by its match ("paperwork") */
+  rule?: string
+  /** the owner's words that asked for it */
+  ask?: string
+  /** the bends its receipt named, in owner words */
+  notes?: string[]
+  /** a move MEW made to make room: what it cleared the way for */
+  cleared?: string
+  /** a day's shape laid it ("plan my day", a day proposal) */
+  shape?: true
+}
+
+/** Task 107: "why is X there?" as the keyless floor reads it: the block as
+    the owner named it, the place they named, and whether they asked about a
+    move. `weekday` is 0 (Sunday) to 6. */
+export interface WhyAsk {
+  query: string
+  moved?: boolean
+  dayOffset?: number
+  weekday?: number
+  startMin?: number
 }
 
 export interface Capture {
@@ -251,6 +297,33 @@ export interface StoredScenario extends Scenario {
   /** the scenario's places as ghosts (domain/preview.ts scenarioPreview) —
       every scenario MEW posts carries one */
   preview?: OptionPreview
+  /** task 102: the week ask this option answers. A stale pick works it out
+      again from the week as it stands, rather than re-quoting the places */
+  week?: WeekAsk
+}
+
+/** One thing a week ask names (task 102): "paperwork 4h", "gaming 3
+    sessions", "partner time long block", or a bare "fitness". */
+export interface WeekItem {
+  /** as the owner said it, without the amount or the scope words */
+  title: string
+  /** the minutes asked for the week */
+  minutes?: number
+  /** the sessions asked for the week */
+  sessions?: number
+  /** "long block": one longer block on the weekend */
+  long?: boolean
+  /** a session's or a single block's length, when no rule gives one (the
+      executor resolves it as a plan's length is resolved) */
+  lengthMin?: number
+}
+
+/** "plan my week: …" (`only` unset: the day rules and the budgets too) or
+    "plan X this week" (`only`: just the items). No items: what the budgets
+    still ask. */
+export interface WeekAsk {
+  items: WeekItem[]
+  only?: boolean
 }
 
 /** A tool card's lifecycle (#282). `running` is only ever live — hydration maps
@@ -434,6 +507,8 @@ export type MemoryKind =
   | 'drift'
   | 'interruption'
   | 'nudge_outcome'
+  /** task 94, B9: the owner quieted this nudge kind; undo drops the row */
+  | 'nudge_mute'
   | 'rest_kept'
   | 'rest_skipped'
   | 'preference' // a stated standing rule (the brain-off home for remember)
@@ -772,12 +847,21 @@ export interface PixieInputs {
 
 /* The scopes a clear reads: one list for the tool's schema, its dispatch and the
    web gate, so a scope the tool clears is always one the gate offers (task 78, m8) */
-export const CLEAR_SCOPES = ['today', 'tomorrow', 'week', 'upcoming'] as const
+export const CLEAR_SCOPES = [
+  'today',
+  'tomorrow',
+  'week',
+  'upcoming',
+  'morning',
+  'afternoon',
+] as const
 export type ClearScope = (typeof CLEAR_SCOPES)[number]
 
 export interface ScheduleIntent {
   /** insights: read-only — surface what local memory computed (#287); no fields.
-      list: read-only — itemize the day/week's blocks (#333); carries `list`. */
+      list: read-only — itemize the day/week's blocks (#333); carries `list`.
+      rules: read-only — the standing rules, grouped (task 107); no fields.
+      why: read-only — what placed a block (task 107); carries `why`. */
   kind:
     | 'plan'
     | 'complete'
@@ -792,6 +876,8 @@ export interface ScheduleIntent {
     | 'duplicate'
     | 'relmove'
     | 'split'
+    | 'swap'
+    | 'silence'
     | 'merge'
     | 'batch'
     | 'remember'
@@ -804,6 +890,8 @@ export interface ScheduleIntent {
     | 'insights'
     | 'list'
     | 'giveRoom'
+    | 'rules'
+    | 'why'
   /** clear: which open MEW-placed blocks to remove (mews + calendar events never) */
   scope?: ClearScope
   /** edit: changes to apply to the matched block */
@@ -880,6 +968,13 @@ export interface ScheduleIntent {
   left?: { said: string; again?: string }[]
   /* complete / move / remove */
   query?: string
+  /** swap: two named blocks trade day and start, each keeping its own length */
+  swap?: {
+    first: string
+    second: string
+    firstAt?: string
+    secondAt?: string
+  }
   /** complete/move/edit: the TARGET block's start time ("19:45") pinning which
       of several same-named blocks to act on — name AND time together address
       exactly one (#334). Distinct from toStartMin (a move's new start) and from
@@ -916,6 +1011,15 @@ export interface ScheduleIntent {
   /* capture / chat */
   title?: string
   reply?: string
+  /** keyless help: working asks, each one a chip (task 94, B2) */
+  help?: true
+  /** the keep-a-rule chip shows the form without writing it */
+  helpRule?: true
+  /** a correction captures nothing: undo first, and a wrong day also offers
+      tomorrow and a day pick (task 94, B3) */
+  correction?: 'wrong' | 'day'
+  /** the day-pick chip's own ask */
+  pickDay?: true
   /* remember */
   pref?: PrefPayload
   /** task 86 (d): more records the same words wrote ("fitness 3 times a
@@ -948,13 +1052,18 @@ export interface ScheduleIntent {
   /** budgets (PLANNER slice 3): how the week stands against one budget (by
       its match) or all of them — read-only */
   budgets?: { about?: string }
+  /** why (task 107): the block a "why is X there?" asks about — read-only */
+  why?: WhyAsk
   /** proposeDay (PLANNER slice 6): shape one day (0–6 days out); `apply`
       sets it at once ("plan my day"), otherwise it is offered as chips
       ("propose today") */
   proposeDay?: { dayOffset: number; apply: boolean }
   /** list: which day(s) to itemize (a 0–13 day offset, or the whole week) and
-      an optional tag filter (#333) — read-only, mutates nothing. */
-  list?: { day: number | 'week'; tag?: Tag }
+      an optional tag filter (#333) — read-only, mutates nothing. `next` names
+      the block in progress or the next open one; `at` asks whether that minute
+      is free (task 94, B1). `progress` reads the day's done and open counts
+      (task 94, B8). */
+  list?: { day: number | 'week'; tag?: Tag; next?: true; at?: number; progress?: true }
   /** resize (#335): a duration-only change that keeps the block's start —
       durationMin sets an absolute length, relDurationMin a signed delta
       ("30 min longer" = +30). The executor keeps the start and moves only the
@@ -985,6 +1094,10 @@ export interface ScheduleIntent {
     /** the rescue chip's explicit length to keep after the gap ("keep 45m after"),
         carried when a split chip re-asks; absent ⇒ the rest of the block's length */
     tailMin?: number
+    /** task 94, B5: split into two without a named gap; `eachMin` is the
+        stated piece length, otherwise each is half the block */
+    pieces?: 2
+    eachMin?: number
   }
   /** merge (#74): join the matched same-tag blocks on one day into one block —
       the first keeps its id and spans the run. The target is the `query`; `at`

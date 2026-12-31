@@ -3,7 +3,7 @@
    produces the same ScheduleIntent through strict tool use. */
 
 import type { Rrule, Weekday } from './recurrence'
-import type { ScheduleIntent, Tag, TimeWindow } from './types'
+import type { ScheduleIntent, Tag, TimeWindow, WhyAsk } from './types'
 import {
   addDaysKey,
   dayKey,
@@ -15,9 +15,10 @@ import {
   weekdayOffset,
 } from './time'
 import { parseClockRange } from './split'
-import { parseBudget, parseFlex, parsePlannerPref, parsePriorityList } from './planPrefs'
+import { clockMin, parseBudget, parseFlex, parsePlannerPref, parsePriorityList } from './planPrefs'
 import { plainRule, TODO_VERB } from './plainRules'
 import { inferTag } from './parseWords'
+import { UNDO_MENU_ASK } from './dayOneAsks'
 import { PART_SPAN } from './week'
 
 /* PERF 8 (task 119): the root tag and the onboarding box's ask stay in the
@@ -884,6 +885,102 @@ function listRead(text: string, now: Date): ScheduleIntent | null {
 const NOT_A_BUDGET =
   /^(?:it|things|everything|the\s+week|my\s+week|week|today|my\s+day|the\s+day)$/i
 
+/* task 107: "what are my rules" · "show my rules" · "what do you know
+   about my week" ask for the standing rules, grouped */
+const RULES_ASK =
+  /^(?:(?:what(?:'s|’s|\s+is|\s+are)|show(?:\s+me)?|list|tell\s+me|remind\s+me\s+of)\s+(?:all\s+)?my\s+(?:standing\s+)?rules|(?:my\s+)?(?:standing\s+)?rules|what\s+do\s+you\s+know\s+about\s+my\s+week)\??$/i
+
+/* task 107: what a "why" may name instead of a block: the day, the week,
+   everything (each has its own readers, or none) */
+const NOT_A_BLOCK =
+  /^(?:everything|anything|something|nothing|all(?:\s+of\s+(?:it|this|them))?|things|stuff|today|tonight|tomorrow|(?:the|my|this)\s+(?:day|week|calendar|schedule|plan))$/i
+const WHY_WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']
+
+/** task 107: the place a "why" names after the block: "there", "at 21:15
+    on friday", "to 15:30 tomorrow". Null when the words name no place. */
+function whyPlace(words: string): Omit<WhyAsk, 'query' | 'moved'> | null {
+  const w = words.trim().toLowerCase()
+  if (/^(?:there|here|where\s+it\s+is)$/.test(w)) return {}
+  const out: Omit<WhyAsk, 'query' | 'moved'> = {}
+  const at = w.match(/(?:^|\s)(?:at|to|for)\s+(\d{1,2}(?:[:.]\d{2})?\s*(?:am|pm)?|noon)(?=\s|$)/)
+  const atMin = at ? clockMin(at[1]) : null
+  if (atMin != null) out.startMin = atMin
+  const day = w.match(
+    /(?:^|\s)(today|tonight|tomorrow|(?:on\s+)?(?:mon|tues|wednes|thurs|fri|satur|sun)day)(?=\s|$)/
+  )
+  if (day) {
+    const d = day[1].replace(/^on\s+/, '')
+    if (d === 'tomorrow') out.dayOffset = 1
+    else if (d === 'today' || d === 'tonight') out.dayOffset = 0
+    else out.weekday = WHY_WEEKDAYS.indexOf(d.slice(0, 3))
+  }
+  /* every word is the place's: a time, a day, and the words that join them */
+  const rest = w
+    .replace(/(?:^|\s)(?:at|to|for)\s+(?:\d{1,2}(?:[:.]\d{2})?\s*(?:am|pm)?|noon)(?=\s|$)/, ' ')
+    .replace(
+      /(?:^|\s)(?:on\s+)?(?:today|tonight|tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day)(?=\s|$)/,
+      ' '
+    )
+    .replace(/\b(?:there|here|again)\b/g, ' ')
+    .trim()
+  return Object.keys(out).length && !rest ? out : null
+}
+
+/** task 107: "why is paperwork there?" · "why is budget review at 21:15 on
+    friday?" · "why did you move gaming?" · "why was lunch moved to 15:30
+    tomorrow" · "why did the report move?": the block named, the place
+    named, and whether the ask is about a move. A "why" about anything but a
+    block of the week reads as it does without this. */
+function parseWhyAsk(t: string): WhyAsk | null {
+  const q = t.replace(/\s*\?+$/, '')
+  let moved = false
+  let said: string | null = null
+  let placeNeeded = false
+  const youM = q.match(
+    /^why\s+(?:did|have|would)\s+you\s+(move|moved|put|place|placed|schedule|scheduled|add|added|plan|planned|book|booked)\s+(.+)$/i
+  )
+  const didM = q.match(
+    /^why\s+(?:did|does|has)\s+(.+?)\s+(?:move|get\s+moved|been\s+moved)(?:\s+(.+))?$/i
+  )
+  const wasM = q.match(
+    /^why\s+(?:was|were|is|are|has|have)\s+(.+?)\s+(?:been\s+)?moved(?:\s+(.+))?$/i
+  )
+  const isM = q.match(/^why\s+(?:is|are|’s|'s)\s+(.+)$/i)
+  if (youM) {
+    moved = /^move/i.test(youM[1])
+    said = youM[2]
+  } else if (didM) {
+    moved = true
+    said = didM[2] ? `${didM[1]} ${didM[2]}` : didM[1]
+  } else if (wasM) {
+    moved = true
+    said = wasM[2] ? `${wasM[1]} ${wasM[2]}` : wasM[1]
+  } else if (isM) {
+    said = isM[1]
+    placeNeeded = true
+  }
+  if (!said) return null
+  /* the block's name, then the place: the first split whose tail is a place */
+  const words = said.trim().split(/\s+/)
+  let name = said.trim()
+  let place: Omit<WhyAsk, 'query' | 'moved'> | null = null
+  for (let i = 1; i < words.length; i++) {
+    const p = whyPlace(words.slice(i).join(' '))
+    if (p) {
+      name = words.slice(0, i).join(' ')
+      place = p
+      break
+    }
+  }
+  if (placeNeeded && !place) return null
+  const query = name
+    .replace(/^(?:my|the|your)\s+(?=\S+\s*\S)/i, '')
+    .replace(/\s+(?:block|session|slot|one)$/i, '')
+    .trim()
+  if (!query || NOT_A_BLOCK.test(query)) return null
+  return { query, ...(moved ? { moved: true } : {}), ...place }
+}
+
 function parsePlannerAsk(text: string, now: Date): ScheduleIntent | null {
   const t = text.trim().replace(/[.!]+$/, '')
   /* task 101 item 5: "does my week fit?" · "is my week too full?" · "fit
@@ -976,6 +1073,10 @@ function parsePlannerAsk(text: string, now: Date): ScheduleIntent | null {
     /^(?:my\s+)?priorities\??$/i.test(t)
   )
     return { kind: 'priorities', priorities: { op: 'show' } }
+  /* task 107: the rules by kind, and what placed a block */
+  if (RULES_ASK.test(t)) return { kind: 'rules' }
+  const why = parseWhyAsk(t)
+  if (why) return { kind: 'why', why }
   /* a move names its rank in words ("first", "last") or as a number; a
      number counts only beside "priority", "place" or "on my priorities", so
      "put the review on 12th" stays a date. A bare word rank ("put dinner
@@ -1716,6 +1817,22 @@ const SPLIT_DAY =
   /\s+(?:on\s+)?(today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)$/i
 
 function parseSplit(text: string, now: Date): ScheduleIntent | null {
+  /* task 94, B5: halves and two stated pieces, ahead of "around" */
+  const even = text.match(
+    /^split\s+(.+?)\s+(?:in half|in two|into two(?:\s+(\d+)\s*(?:minute|minutes|min|mins)\s+blocks?)?)\.?$/i
+  )
+  if (even) {
+    const target = extractTargetAt(even[1])
+    const query = cleanTitle(stripTimeWords(target.rest))
+    if (!query) return null
+    return {
+      kind: 'split',
+      query,
+      ...(target.at ? { at: target.at } : {}),
+      split: { pieces: 2, ...(even[2] ? { eachMin: Number(even[2]) } : {}) },
+      orCapture: text,
+    }
+  }
   const m = text.match(/^split\s+(.+?)\s+around\s+(.+?)\.?$/i)
   if (!m) return null
   let around = m[2].trim()
@@ -1963,6 +2080,7 @@ function parseSaid(text: string, now: Date): ScheduleIntent {
       cmd.kind === 'remove' ||
       cmd.kind === 'resize' ||
       cmd.kind === 'split' ||
+      cmd.kind === 'swap' ||
       /* #75 slice 3: a sweep takes the same answer, so the scope chips can
          re-issue a batch ask ("push all work after 5pm back 30 min just this one") */
       cmd.kind === 'batch')
@@ -1979,6 +2097,59 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
      for the inbox. Whole-message phrases only, so "put it back at 3" stays a
      move and "undo the laundry" stays whatever it was. */
   if (UNDO_ASK.test(lower)) return { kind: 'undo' }
+
+  /* task 94, B1-B3: day-one asks that read or converse, with no capture.
+     These ride ahead of every rule or placement reader on purpose. */
+  if (/^(?:what(?:'s|’s| is) next|what now)[?.!]*$/.test(lower))
+    return { kind: 'list', list: { day: 0, next: true } }
+  if (/^am i free\s+at\s+/.test(lower)) {
+    const at = parseTime(lower)
+    const day = parseDayOffset(lower, now)
+    if (at != null) {
+      /* the floor's bare due-hour rule: 1–7 read as afternoon */
+      const bare = lower.match(/\bat\s+(\d{1,2})(?::\d{2})?\s*(?:am|pm)?\b/)
+      const afternoon =
+        bare && !/(?:am|pm)\b/.test(bare[0]) && Number(bare[1]) >= 1 && Number(bare[1]) <= 7
+      return {
+        kind: 'list',
+        list: { day: day?.offset ?? 0, at: at + (afternoon ? 12 * 60 : 0) },
+      }
+    }
+  }
+  if (UNDO_MENU_ASK.test(lower)) {
+    if (/^(?:help|what can you do)[?.!]*$/.test(lower)) return { kind: 'chat', help: true }
+    if (lower.startsWith('wrong day')) return { kind: 'chat', correction: 'day' }
+    return { kind: 'chat', correction: 'wrong' }
+  }
+  if (/^show me how to keep a rule[?.!]*$/.test(lower)) return { kind: 'chat', helpRule: true }
+  if (/^pick a day[?.!]*$/.test(lower)) return { kind: 'chat', pickDay: true }
+
+  /* task 94, B6-B9: the other day-one acts and readouts */
+  if (/^clear (?:my|this) afternoon(?: blocks)?[?.!]*$/.test(lower))
+    return { kind: 'clear', scope: 'afternoon' }
+  if (/^clear my morning[?.!]*$/.test(lower)) return { kind: 'clear', scope: 'morning' }
+  if (/^clear my day[?.!]*$/.test(lower)) return { kind: 'clear', scope: 'today' }
+  const swap = trimmed.match(/^swap\s+(.+?)\s+and\s+(.+?)[?.!]*$/i)
+  if (swap) {
+    const first = extractTargetAt(swap[1])
+    const second = extractTargetAt(swap[2])
+    const firstName = cleanTitle(stripTimeWords(first.rest))
+    const secondName = cleanTitle(stripTimeWords(second.rest))
+    if (firstName && secondName)
+      return {
+        kind: 'swap',
+        swap: {
+          first: firstName,
+          second: secondName,
+          ...(first.at ? { firstAt: first.at } : {}),
+          ...(second.at ? { secondAt: second.at } : {}),
+        },
+        orCapture: text,
+      }
+  }
+  if (/^(?:what did i get done today|how am i doing today)[?.!]*$/.test(lower))
+    return { kind: 'list', list: { day: 0, progress: true } }
+  if (/^stop suggesting that[?.!]*$/.test(lower)) return { kind: 'silence' }
 
   /* task 86: "make it a to-do: <words>", the one tap on a note or an order
      said bare: the words go to the inbox, and the record their line wrote

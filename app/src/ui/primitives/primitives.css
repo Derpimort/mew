@@ -537,6 +537,13 @@
 .tui-acts .tui-btn.pri:hover {
   filter: brightness(1.07);
 }
+/* a card a newer card asks again (task 92): its chips stay, inert, as the
+   option chips of a passed question do (.btn:disabled) */
+.tui-acts .tui-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+  pointer-events: none;
+}
 
 .prompt-card {
   background: var(--panel2);
@@ -550,18 +557,27 @@
     border-color 0.25s ease,
     box-shadow 0.25s ease;
 }
-/* focus reads through the caret (caret-color, set on the textarea below) plus
-   a border brighten — no ring box. WCAG 2.4.7 asks for a VISIBLE focus
-   indicator, not specifically a ring: for a text field the blinking caret is
-   an accepted primary indicator (the card is only focusable via its field —
-   :focus-within can't fire without the caret being live), and the border lift
-   20%→45% ice mix is the secondary cue. Verified in both themes in the PR
-   shots — against light --line #e7dfcd the 45% mix reads as a clearly defined
-   accent edge (--ice is pet-tinted, so its hue follows the palette). The
+/* Focus on the composer: the card's edge turns the ring's colour and doubles
+   to 2 px (its border plus a 1 px ring hugging it, no offset). Task 92: the
+   keyboard walk measured the old cue, a border lift from a 20% to a 45% ice
+   mix, at 1.82:1 focused against unfocused in carbon and 1.37:1 in white,
+   under the 3:1 a focus indicator needs. --ice is the app ring's colour
+   (9.2-11.2:1 carbon, 4.5-5.0:1 white), so both edge pixels change by more
+   than that. It stays an edge, not the 2 px ring at a 4 px offset the app
+   draws elsewhere, which read as a thick ring around a field being typed in.
+   The caret (caret-color, below) still marks where the text goes. The
    composer is the .keyfield precedent again: the WRAPPER carries the focus
    indication, the inner field stays quiet (below). */
 .prompt-card:focus-within {
-  border-color: color-mix(in srgb, var(--ice) 45%, var(--line));
+  border-color: var(--ice);
+  box-shadow:
+    inset 0 1.5px 4px rgba(0, 0, 0, 0.35),
+    0 0 0 1px var(--ice);
+}
+.sys--light .prompt-card:focus-within {
+  box-shadow:
+    inset 0 1.5px 4px rgba(80, 60, 20, 0.08),
+    0 0 0 1px var(--ice);
 }
 /* Suppress the app-wide ring ON THE TEXTAREA ONLY. The global `.stl
    :focus-visible` (tokens.css) out-specifics the plain `outline: none` in
@@ -836,6 +852,8 @@
   right: 10px;
   font-size: 16px;
   line-height: 1;
+  min-width: 24px;
+  min-height: 24px;
   padding: 4px 6px;
   color: var(--muted);
   background: none;
@@ -846,6 +864,11 @@
 .nx-card .cx:hover {
   color: var(--ink);
   background: var(--panel2);
+}
+.nx-card.dock .cx {
+  position: static;
+  grid-area: close;
+  justify-self: end;
 }
 
 /* docked variants — details render in reserved space, never over other blocks */
@@ -867,15 +890,20 @@
      this, a line that names two long calendar names (#80) grew the card past
      the week and over the chat. With it, the line ends in its ellipsis. */
   min-width: 0;
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 24px;
+  grid-template-areas:
+    'body steps close'
+    'acts acts acts';
   align-items: center;
-  gap: 18px;
+  gap: 8px 18px;
   padding: 12px 18px;
   box-shadow: none;
   border-color: var(--line);
   border-radius: 14px;
 }
 .nx-card.dock .cbody {
+  grid-area: body;
   min-width: 0;
 }
 .nx-card.dock .ct {
@@ -894,9 +922,47 @@
   margin-top: 7px;
 }
 .nx-card.dock .cacts {
+  grid-area: acts;
   margin-top: 0;
-  margin-left: auto;
-  flex-wrap: nowrap;
+  margin-left: 0;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+/* task 89: the dock's 'longer' and 'shorter', the pointer's other way to resize
+   where an hour is about 23 px tall: tinted rounded chips, 24 px targets or
+   more, no border on any one edge. The title, chips and close each have their
+   own first-row cell; the actions take the second row. */
+.nx-card .csteps {
+  grid-area: steps;
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  gap: 4px;
+}
+.nx-card .ca.step {
+  min-height: 24px;
+  padding: 4px 12px;
+  border: none;
+  border-radius: 999px;
+  /* ink on the accent's tint clears 4.5:1 in every theme and pet (the memory
+     card's kept rows read the same pair, colorContrast.test.ts) */
+  color: var(--ink);
+  background: var(--ice-soft);
+}
+.nx-card .ca.step:hover {
+  box-shadow: inset 0 0 0 1px var(--ice-bd);
+}
+/* why a step held, in the tag's place and at the tag's height */
+.nx-card .cwhy {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  line-height: 13px;
+  padding: 3px 0;
+  margin-top: 7px;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .wk-dock {
