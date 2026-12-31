@@ -225,3 +225,19 @@ export function typedRemoveAnswer(
   if (time) return pick(one(options.filter((c) => label(c).endsWith(time[1]))))
   return null
 }
+
+/** Task 258: an open nudge's button, typed (stub: the red rows come first). */
+export function typedNudgeAction(
+  _chat: ChatMessage[],
+  _text: string
+): { msgId: string; actionId: string; others: number } | null {
+  return null
+}
+
+/** Task 258: a shown scenario's name, typed (stub: the red rows come first). */
+export function typedScenarioName(
+  _chat: ChatMessage[],
+  _text: string
+): { msgId: string; scenarioId: string } | null {
+  return null
+}
