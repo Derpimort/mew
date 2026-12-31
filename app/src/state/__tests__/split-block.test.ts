@@ -460,7 +460,7 @@ describe('#73 — split the deck around the 1pm call', () => {
       startMin: 540,
       endMin: 630,
     })
-    expect(lastMew()).toContain("Wednesday's Walk runs 90 min, so it stays whole.")
+    expect(lastMew()).toContain("Wednesday's Walk runs 1.5h, so it stays whole.")
   })
 
   it('the dock splits its resolved block in two, with one receipt and undo', async () => {
