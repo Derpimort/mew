@@ -640,6 +640,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   had cleared. Every later start keeps it as you restored it, and a calendar it syncs with gets your
   own blocks only. A first start still brings the sample week, with an inbox kept from before it in
   view.
+- A window where MEW is open in another window, and which cannot read your week, says so: "Your
+  week did not read in this tab", with the one tap that reads it here and makes this window the one
+  that writes it, and the line goes once your week reads. A window that opens that way, with no
+  week on screen yet, shows the line a week out of reach shows, in place of the loading screen
+  ("Your week on this device is out of reach just now"), and its "try again now" reads your week in
+  that window, which then writes it.
 
 ### Under the hood
 
