@@ -740,4 +740,298 @@ describe('(B) a typed reopen reaches a done block on a past day of this week', (
     expect(lastMew()).toBe('Spec review is open already, so everything stays as it is.')
     expect(of('spec').status).toBe('open')
   })
+
+  it.each(['please', 'pls', 'thanks'])(
+    'a trailing %s leaves a reopen description unchanged',
+    (word) => {
+      expect(parseCommand(`reopen the 9am one ${word}`, WED)).toEqual({
+        kind: 'uncomplete',
+        query: '@done',
+        at: '9:00',
+      })
+      expect(parseCommand(`reopen it ${word}`, WED)).toEqual({
+        kind: 'uncomplete',
+        query: '@referent',
+      })
+      expect(parseCommand(`reopen them ${word}`, WED)).toEqual({
+        kind: 'uncomplete',
+        query: '@them',
+      })
+    }
+  )
+
+  it('a trailing please on the title opens the same done block', async () => {
+    await boot()
+    st().toggleComplete('spec')
+    await tick()
+    await say('reopen spec review please')
+    expect(of('spec').status).toBe('open')
+    expect(lastMew()).toBe(
+      'Spec review (today 9:00) is open again: zero mews today; say "undo that" and it\'s done again.'
+    )
+  })
+
+  it.each([
+    ['reopen all of them', '@done-all'],
+    ['reopen both', '@done-both'],
+  ])('"%s" reads the whole completion just named', (line, query) => {
+    expect(parseCommand(line, WED)).toEqual({ kind: 'uncomplete', query })
+  })
+
+  const completeThree = async () => {
+    await boot(false, [
+      block({ id: 'older', title: 'Older note', startMin: 11 * 60, endMin: 12 * 60 }),
+    ])
+    useMew.setState((s) => ({
+      blocks: s.blocks.map((b) => (b.id === 'notes' ? { ...b, dayKey: TODAY } : b)),
+    }))
+    await say('done with older note')
+    vi.advanceTimersByTime(1_000)
+    await say('done with spec review')
+    vi.advanceTimersByTime(5_000)
+    await say('done with notes tidy')
+  }
+
+  it('"reopen both" reopens two blocks named on a moving clock, with day and time and one undo', async () => {
+    await boot()
+    useMew.setState((s) => ({
+      blocks: s.blocks.map((b) => (b.id === 'notes' ? { ...b, dayKey: TODAY } : b)),
+    }))
+    await say('done with spec review')
+    vi.advanceTimersByTime(5_000)
+    await say('done with notes tidy')
+    expect(st().lastDoneIds).toEqual(['notes', 'spec'])
+
+    await say('reopen both')
+    expect([of('spec').status, of('notes').status]).toEqual(['open', 'open'])
+    expect(lastMew()).toBe(
+      'Notes tidy (today 15:00) and Spec review (today 9:00) are open again; say "undo that" and they\'re done again.'
+    )
+    expect(st().captures).toEqual([])
+
+    await say('undo that')
+    expect([of('spec').status, of('notes').status]).toEqual(['done', 'done'])
+    expect(completions()).toHaveLength(2)
+  })
+
+  it('"reopen all of them" reopens the whole consecutive completion run', async () => {
+    await completeThree()
+    await say('reopen all of them')
+    expect([of('older').status, of('spec').status, of('notes').status]).toEqual([
+      'open',
+      'open',
+      'open',
+    ])
+    expect(lastMew()).toContain('Older note (today 11:00)')
+    await say('undo that')
+    expect([of('older').status, of('spec').status, of('notes').status]).toEqual([
+      'done',
+      'done',
+      'done',
+    ])
+  })
+
+  it('"reopen both" after three completions asks and leaves all three done', async () => {
+    await completeThree()
+    await say('reopen both')
+    expect([of('older').status, of('spec').status, of('notes').status]).toEqual([
+      'done',
+      'done',
+      'done',
+    ])
+    expect(chooser().body).toContain('Which ones?')
+  })
+
+  it('the day turn clears a plural reopen referent', async () => {
+    await boot()
+    useMew.setState((s) => ({
+      blocks: s.blocks.map((b) => (b.id === 'notes' ? { ...b, dayKey: TODAY } : b)),
+    }))
+    await say('done with spec review')
+    vi.advanceTimersByTime(5_000)
+    await say('done with notes tidy')
+    expect([of('spec').status, of('notes').status]).toEqual(['done', 'done'])
+    vi.setSystemTime(new Date(2026, 5, 11, 9, 40))
+    st().tick()
+    expect(st().lastDoneIds).toEqual([])
+    await say('reopen both')
+    expect([of('spec').status, of('notes').status]).toEqual(['done', 'done'])
+    expect(chooser().body).toContain('Which ones?')
+  })
+
+  it('a completion after a chooser starts a fresh plural referent', async () => {
+    await boot(false, [tuesday])
+    st().toggleComplete('notes')
+    vi.advanceTimersByTime(5_000)
+    st().toggleComplete('notes-tue')
+    await tick()
+    await say('reopen notes tidy')
+    expect(chooser().choices).toHaveLength(2)
+    await say('done with spec review')
+    expect(st().lastDoneIds).toEqual(['spec'])
+
+    await say('reopen both')
+    expect([of('spec').status, of('notes').status, of('notes-tue').status]).toEqual([
+      'done',
+      'done',
+      'done',
+    ])
+    expect(chooser().body).toContain('Which ones?')
+  })
+
+  it('an unrelated command clears a plural reopen referent', async () => {
+    await boot(false, [block({ id: 'gym', title: 'Gym', startMin: 12 * 60, endMin: 13 * 60 })])
+    useMew.setState((s) => ({
+      blocks: s.blocks.map((b) => (b.id === 'notes' ? { ...b, dayKey: TODAY } : b)),
+    }))
+    await say('done with spec review')
+    vi.advanceTimersByTime(5_000)
+    await say('done with notes tidy')
+    expect([of('spec').status, of('notes').status]).toEqual(['done', 'done'])
+    await say('move gym to 5')
+    expect(of('gym').startMin).toBe(17 * 60)
+    expect(st().lastDoneIds).toEqual([])
+
+    await say('reopen both')
+    expect([of('spec').status, of('notes').status]).toEqual(['done', 'done'])
+    expect(chooser().body).toContain('Which ones?')
+  })
+
+  it('"reopen both" takes the two options MEW just named, through the real chooser', async () => {
+    await boot(false, [tuesday])
+    st().toggleComplete('notes')
+    vi.advanceTimersByTime(5_000)
+    st().toggleComplete('notes-tue')
+    await tick()
+    await say('reopen notes tidy')
+    expect(chooser().choices).toHaveLength(2)
+
+    await say('reopen both')
+    expect([of('notes').status, of('notes-tue').status]).toEqual(['open', 'open'])
+    expect(lastMew()).toBe(
+      'Notes tidy (Tuesday 15:00) and Notes tidy (Monday 15:00) are open again; say "undo that" and they\'re done again.'
+    )
+
+    await say('undo that')
+    expect([of('notes').status, of('notes-tue').status]).toEqual(['done', 'done'])
+  })
+
+  it.each([0, 1])('a plural fallback chip opens the block it names (chip %i)', async (index) => {
+    await boot()
+    useMew.setState((s) => ({ blocks: s.blocks.map((b) => ({ ...b, status: 'done' as const })) }))
+    await say('reopen both')
+    const msg = chooser()
+    expect(msg.body).toBe(
+      'two done blocks this week — Spec review today 9:00 or Notes tidy Monday 15:00? Which ones? "reopen all of them" takes every one.'
+    )
+    expect(msg.choices!.map((c) => [c.label, c.reply])).toEqual([
+      ['Spec review today 9:00', 'reopen Spec review today at 9:00'],
+      ['Notes tidy Monday 15:00', 'reopen Notes tidy on Monday at 15:00'],
+    ])
+
+    await st().pickChoice(msg.id, msg.choices![index].id)
+    await tick()
+    expect([of('spec').status, of('notes').status]).toEqual(
+      index === 0 ? ['open', 'done'] : ['done', 'open']
+    )
+    expect(st().captures).toEqual([])
+  })
+
+  it('the plural fallback uses singular for one done block', async () => {
+    await boot()
+    useMew.setState((s) => ({
+      blocks: s.blocks.map((b) => (b.id === 'spec' ? { ...b, status: 'done' as const } : b)),
+    }))
+    await say('reopen both')
+    expect(chooser().body).toBe('one done block this week — Spec review today 9:00? Which one?')
+    expect(of('spec').status).toBe('done')
+  })
+
+  it('the plural fallback names five blocks and says how many more', async () => {
+    await boot(false, [
+      block({ id: 'extra-1', title: 'Extra 1', startMin: 12 * 60, endMin: 13 * 60 }),
+      block({ id: 'extra-2', title: 'Extra 2', startMin: 13 * 60, endMin: 14 * 60 }),
+      block({ id: 'extra-3', title: 'Extra 3', startMin: 14 * 60, endMin: 15 * 60 }),
+      block({ id: 'extra-4', title: 'Extra 4', startMin: 16 * 60, endMin: 17 * 60 }),
+    ])
+    useMew.setState((s) => ({ blocks: s.blocks.map((b) => ({ ...b, status: 'done' as const })) }))
+    await say('reopen both')
+    const msg = chooser()
+    expect(msg.body).toBe(
+      'six done blocks this week — Spec review today 9:00, Extra 1 today 12:00, Extra 2 today 13:00, Extra 3 today 14:00, Extra 4 today 16:00, and one more? Which ones? "reopen all of them" takes every one.'
+    )
+    expect(msg.choices).toHaveLength(5)
+
+    await say('reopen all of them')
+    expect(
+      ['spec', 'notes', 'extra-1', 'extra-2', 'extra-3', 'extra-4'].map((id) => of(id).status)
+    ).toEqual(['open', 'open', 'open', 'open', 'open', 'open'])
+  })
+
+  it('"done with it thanks" keeps the old completion reading', async () => {
+    await boot()
+    await say('done with it thanks')
+    expect(of('spec').status).toBe('open')
+    expect(completions()).toEqual([])
+  })
+
+  it.each(['remove it please', 'skip the next one please', 'cancel the 3pm thanks'])(
+    'the destructive verb keeps its old reading: %s',
+    async (line) => {
+      await boot(false, [
+        block({ id: 'three', title: 'Three check', startMin: 15 * 60, endMin: 16 * 60 }),
+      ])
+      await say('move spec review to today at 10')
+      await say(line)
+      expect(of('spec').status).toBe('open')
+      expect(of('three').status).toBe('open')
+    }
+  )
+
+  it('a reopen tries the whole title before trimming courtesy', async () => {
+    await boot(false, [
+      block({ id: 'send-thanks', title: 'Send thanks', status: 'done' }),
+      block({ id: 'send-invoice', title: 'Send invoice', status: 'done' }),
+    ])
+    await say('reopen send thanks')
+    expect(of('send-thanks').status).toBe('open')
+    expect(of('send-invoice').status).toBe('done')
+  })
+
+  it('a quoted plural title stays a title', async () => {
+    await boot(false, [block({ id: 'both', title: 'Both', status: 'done' })])
+    await say('reopen "Both"')
+    expect(of('both').status).toBe('open')
+  })
+
+  it('a plural reopen with a day pin is never a capture', () => {
+    expect(parseCommand('reopen all of them on Monday', WED)).toEqual({
+      kind: 'uncomplete',
+      query: '@done-all',
+      fromDayOffset: -2,
+    })
+  })
+
+  it('other verbs and the to-do door keep their old plural readings', () => {
+    expect(parseCommand('remove all of them', WED)).toEqual({
+      kind: 'capture',
+      title: 'remove',
+    })
+    expect(parseCommand('done with both', WED)).toEqual({ kind: 'complete', query: 'both' })
+    const moved = parseCommand('move both to friday', WED)
+    expect(moved).toMatchObject({ kind: 'move', query: 'both' })
+    expect((moved as { toDayKey?: string }).toDayKey).toBe('2')
+    expect(parseCommand('make it a to-do: reopen all of them', WED)).toEqual({
+      kind: 'capture',
+      title: 'reopen',
+    })
+  })
+
+  it.each([
+    ['un-complete spec review', { kind: 'uncomplete', query: 'spec review' }],
+    ['mark spec review as not done', { kind: 'uncomplete', query: 'spec review' }],
+    ['undo done on spec review', { kind: 'uncomplete', query: 'spec review' }],
+  ])('the established reopen spelling "%s" is unchanged', (line, want) => {
+    expect(parseCommand(line, WED)).toEqual(want)
+  })
 })

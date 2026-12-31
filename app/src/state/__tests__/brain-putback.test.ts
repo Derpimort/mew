@@ -2547,7 +2547,10 @@ describe('task 118 — a resume finishes only a landed import', () => {
     expect(onBrain(prefSlug(pref('yoga', '')))).toMatchObject({ status: 'active' })
     expect(mewSaid(WAITING)).toHaveLength(1)
     expect(chip()?.msg.id).toBe(chat().at(-1)!.id)
-  })
+    /* under v8 coverage (the desktop workflow's coverage job) this row took 1,113 ms in
+       run 53035824599 and 2,732 ms in run 53039154253. The run varies about 2.2x between
+       runners, so 30 s is about 11x the slower one */
+  }, 30_000)
 
   it("the tap's import fails and letting go of the plan fails too: one line; a minute later the plan is let go, a rule told meanwhile reaches the brain, and the chip is the newest line's (reviewer-mem, #303)", async () => {
     await restored()

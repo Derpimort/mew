@@ -802,6 +802,23 @@ describe('desktop adapter', () => {
     )
     expect(flush).toHaveBeenCalledOnce()
   })
+
+  /* task 276: the shell waits 3 s at most; the exit gives each flush the
+     first 1.5 s for writes still on their way, the rest for its backup. The
+     window's close sets no bound: the app lives on */
+  it('exit flush: each flush gets 1.5 s of the 3 s for writes on their way; the close sets no bound', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    const flush = vi.fn(async () => {})
+    registerCloseFlush(() => true, flush)
+    await Promise.resolve()
+    shell.listeners.get('mew://flush-backup')!({ payload: null })
+    expect(flush).toHaveBeenCalledOnce()
+    expect(flush).toHaveBeenLastCalledWith(1_500)
+    await shell.closeHandlers[0]({ preventDefault: () => {} })
+    expect(flush).toHaveBeenCalledTimes(2)
+    expect(flush).toHaveBeenLastCalledWith()
+  })
 })
 
 /* Task 109 (review M1): the copy a reload's line keeps while this device

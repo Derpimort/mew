@@ -1256,13 +1256,18 @@ export const REFERENT = '@referent'
     answers with its own question. */
 export const PLURAL_REFERENT = '@them'
 const PLURAL_POINTER = /^(?:them|these|those)(?:\s+(?:ones|blocks))?$/i
-function pluralQuery(phrase: string): string | null {
-  const p = phrase
+function trimCourtesy(phrase: string): string {
+  return phrase
     .trim()
     .replace(/^please\s+/i, '')
     .replace(/[?.!]+$/, '')
+    .replace(/\s+(?:please|pls|thanks)$/i, '')
+    .replace(/[?.!]+$/, '')
     .trim()
-  return PLURAL_POINTER.test(p) ? PLURAL_REFERENT : null
+}
+
+function pluralQuery(phrase: string): string | null {
+  return PLURAL_POINTER.test(trimCourtesy(phrase)) ? PLURAL_REFERENT : null
 }
 
 /** Done-pick sentinel (task 88, review r1 on #345): "the one", "the block"
@@ -2106,6 +2111,26 @@ function verblessBlock(clause: string, line: string): boolean {
 }
 
 export function parseCommand(text: string, now: Date): ScheduleIntent {
+  const pluralReopen = trimCourtesy(text).toLowerCase()
+  const pluralDay = reopenDayPin(pluralReopen, now)
+  const pluralHead =
+    pluralDay == null
+      ? pluralReopen
+      : stripRemoveDayPhrases(pluralReopen)
+          .replace(/\b(?:today|yesterday|tomorrow)\b/g, ' ')
+          .trim()
+  if (pluralHead === 'reopen all of them' || pluralHead === 'reopen all them')
+    return {
+      kind: 'uncomplete',
+      query: '@done-all',
+      ...(pluralDay != null ? { fromDayOffset: pluralDay } : {}),
+    }
+  if (pluralHead === 'reopen both')
+    return {
+      kind: 'uncomplete',
+      query: '@done-both',
+      ...(pluralDay != null ? { fromDayOffset: pluralDay } : {}),
+    }
   /* "2.30pm" is 2:30pm (ruling 3988); "7:30 a.m." is 7:30am (ruling 4329) */
   const said = text
     /* "7:30p.m." and "7p.m." too: a digit gives no word boundary (aab12ed) */
@@ -2499,7 +2524,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
         ? undoneM[1]
         : stripRemoveDayPhrases(undoneM[1]).replace(/\b(?:today|yesterday|tomorrow)\b/g, ' ')
     const { at, rest } = extractTargetAt(named)
-    const whole = referentQuery(named)
+    const whole = referentQuery(trimCourtesy(named))
     const atRef = whole?.match(/^@at:(\d+)$/)
     const head = rest
       .trim()
