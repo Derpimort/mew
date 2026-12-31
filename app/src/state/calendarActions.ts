@@ -245,13 +245,14 @@ async function cleanupCalendarEvents(
      sync after its week has ended, so a disconnect before that skips it */
   const { startKey } = syncWindow(new Date(d.get().nowMs))
   let failure: unknown = null
-  let stage: 'check' | 'remove' = 'check'
+  let stage: 'read' | 'check' | 'remove' = 'read'
   let count = 0
   try {
     const map = (await d.storage.loadSyncMap()).filter(
       (e) => e.calId === calId && ledgerDay(e.hash) >= startKey
     )
     count = map.length
+    stage = 'check'
     if (!count) {
       await d.storage.deleteSyncForCalendar(calId).catch(() => {})
       return
@@ -274,12 +275,14 @@ async function cleanupCalendarEvents(
        every row so the owner's interactive retry can finish the cleanup. */
     const reason =
       failure instanceof Error && failure.name === 'SeatMoved'
-        ? 'another MEW window holds the writer seat'
+        ? 'MEW is open in another tab'
         : stage === 'remove'
-          ? 'removal could not finish'
-          : 'sign-in cannot be checked'
+          ? 'removal did not finish'
+          : stage === 'check'
+            ? 'sign-in cannot be checked'
+            : 'the calendar record could not be read'
     d.offer(
-      `${count ? `${count} ${count === 1 ? 'event stays' : 'events stay'}` : "MEW's events stay"} on the calendar while ${reason}. The record is kept on this device — "try again" removes it.`,
+      `${count ? `${count} ${count === 1 ? 'event stays' : 'events stay'}` : "MEW's events stay"} on the calendar because ${reason}. The record is kept on this device — "try again" removes it.`,
       calId
     )
     return
