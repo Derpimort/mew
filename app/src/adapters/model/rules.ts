@@ -437,11 +437,15 @@ export function runIntent(
         .then(quietIfChoices)
     }
     case 'budgets':
-      /* PLANNER slice 3: "how is personal time this week?" — the ledger line */
-      return exec.planningContext({
-        reply: 'budgets',
-        ...(intent.budgets?.about ? { about: intent.budgets.about } : {}),
-      })
+      /* PLANNER slice 3: "how is personal time this week?" — the ledger line.
+         Task 102: one still short posts the line with its tap, which is the
+         reply */
+      return quietIfChoices(
+        exec.planningContext({
+          reply: 'budgets',
+          ...(intent.budgets?.about ? { about: intent.budgets.about } : {}),
+        })
+      )
     case 'remove':
       /* the executor may have asked "which one?" as clickable chips (#254), or
          surfaced a done-block removal confirm (#334), or (with no scope on a

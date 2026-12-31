@@ -33,6 +33,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   much. "Plan fitness this week" places just that. Each is one offer, your whole week or just
   what you asked, with a preview; one tap places it. A pick the week moved under comes back
   worked out afresh in the same reply, and a day plan keeps a capped session budget to its cap.
+  "How are my budgets?" ends with one tap that plans what they still ask, as the same offer,
+  and a day plan holds each budget's daily share ("partner time after dinner" lands there).
 - A one-hour Week block keeps a readable title at laptop size. Resize grips are 24 px where there
   is room and share a tight band evenly, and a resize starts where it was pressed. The dock's
   "longer" and "shorter" chips step 15 minutes, with one receipt for consecutive taps.

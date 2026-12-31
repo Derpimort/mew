@@ -2,7 +2,8 @@
    gaming 3 sessions, partner time long block, personal time 21h" names what
    the week should hold; "plan fitness this week" and "plan 3h of paperwork
    this week" name one thing alone. Each item keeps the owner's own title,
-   with the amount and the scope words taken out. A bare "plan my week" is
+   with the amount and the scope words taken out. "plan my budgets this
+   week" names what the budgets still ask, alone. A bare "plan my week" is
    the ritual's ask (RITUAL_ASK), read where it is routed. Rides the keyless
    chunk with the grammar. */
 
@@ -12,6 +13,10 @@ import type { WeekAsk, WeekItem } from './types'
 const WEEK_LIST = /^\s*plan(?:\s+out)?\s+(?:my|the)\s+week\s*[:—–-]\s*([\s\S]+?)[\s.!]*$/i
 /** "plan fitness this week", "plan 3h of paperwork for this week" */
 const THIS_WEEK = /^\s*plan\s+([\s\S]+?)\s+(?:for\s+)?this\s+week[\s.!]*$/i
+/** "plan my budgets this week", "plan what my budgets still ask": what the
+    budgets reader's tap says (planningContext.ts budgetsTap) */
+const BUDGETS =
+  /^\s*plan\s+(?:what\s+)?(?:my|the)\s+budgets?(?:\s+(?:still\s+)?ask)?(?:\s+(?:for\s+)?this\s+week)?[\s.!]*$/i
 
 const LONG = /\b(?:a\s+|one\s+)?long(?:er)?\s+block\b/i
 const SESSIONS = /\b(\d{1,2})\s*(?:x|×|sessions?|times?)(?=\s|$)/i
@@ -65,6 +70,7 @@ export function weekItemOf(part: string): WeekItem | null {
 
 /** The week ask a line makes, or null when it makes none. */
 export function parseWeekAsk(text: string): WeekAsk | null {
+  if (BUDGETS.test(text)) return { items: [], only: true }
   const list = text.match(WEEK_LIST)
   if (list) {
     const items = list[1]
