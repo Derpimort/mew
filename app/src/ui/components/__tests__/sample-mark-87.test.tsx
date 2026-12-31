@@ -7,7 +7,11 @@
 
 import { describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { dirname, resolve } from 'node:path'
 import { LogLine } from '../SessionLog'
+import { blockAriaLabel } from '../weekKeys'
 import { BlockCard } from '../BlockCard'
 import { NoticedCard } from '../NoticedCard'
 import { MemoryConsole } from '../MemoryConsole'
@@ -16,6 +20,12 @@ import { INSIGHTS_CARD_TITLE, type InsightsCardData } from '../../../domain/insi
 import type { Block, ChatMessage } from '../../../domain/types'
 
 const MARK = 'class="sample-mark"'
+const here = dirname(fileURLToPath(import.meta.url))
+/** components.css without its comments, so a rule is read and never its note */
+const componentsCss = readFileSync(resolve(here, '../components.css'), 'utf8').replace(
+  /\/\*[\s\S]*?\*\//g,
+  ''
+)
 const TS = new Date(2026, 5, 10, 9, 40).getTime()
 const noop = () => {}
 
@@ -96,6 +106,22 @@ describe('task 87: the sample is marked where it shows', () => {
       renderToStaticMarkup(<BlockCard block={b} isNow={false} onClose={noop} />)
     expect(card(block({ sample: true }))).toContain(MARK)
     expect(card(block({}))).not.toContain(MARK)
+  })
+
+  it('a sample tile in the Week says "sample" in its name, as it says done or held; the owner’s tile does not', () => {
+    expect(blockAriaLabel(block({ sample: true }))).toBe('Planning review, 10:00 to 11:00, sample')
+    expect(blockAriaLabel(block({ sample: true, status: 'done', protected: true }))).toBe(
+      'Planning review, 10:00 to 11:00, done, held, sample'
+    )
+    expect(blockAriaLabel(block({}))).toBe('Planning review, 10:00 to 11:00')
+  })
+
+  it('a thin sample tile, too short for the word, carries the sample’s gold tint', () => {
+    const rule = componentsCss.match(/\.nxb-blk\.sample\.thin\s*\{([^}]*)\}/)
+    expect(rule, 'a rule for the thin sample tile').not.toBeNull()
+    expect(rule![1], 'its fill is the gold the mark is tinted with').toMatch(
+      /background(-image)?\s*:[^;]*var\(--gold\)/
+    )
   })
 
   it('"what mew’s noticed" on the sample’s history is marked, and calls it the sample week’s', () => {
