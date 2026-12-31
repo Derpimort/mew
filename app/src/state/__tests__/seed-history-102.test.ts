@@ -114,6 +114,7 @@ describe('task 102, item 6 — the demo week is not the owner’s history', () =
     expect(m.learnOffers.length).toBeGreaterThan(0)
     expect(m.freshStarts).toHaveLength(1)
     expect(m.freshStarts[0].body).toMatch(/realistic ~\d/)
+    expect(m.freshStarts[0].body).toMatch(/last week/i)
   })
 
   it('the demo’s rows shape no line of the ritual’s picker', async () => {
