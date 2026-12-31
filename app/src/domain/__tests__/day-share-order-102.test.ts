@@ -5,9 +5,9 @@
    themselves. Pure: proposeDay on an empty Tuesday, meals off. */
 
 import { describe, expect, it } from 'vitest'
-import type { PrefPayload } from '../types'
+import type { Block, PrefPayload } from '../types'
 import { proposeDay, type DayCtx } from '../dayProposal'
-import { HOURS, TUE, at, rule } from './referenceDay'
+import { HOURS, TUE, at, block, rule } from './referenceDay'
 
 const ctx: DayCtx = { todayKey: '2026-06-08', nowMin: 0, hours: HOURS, meals: null }
 const dinner = rule('anchor', 'dinner', {
@@ -37,8 +37,13 @@ const afterDinner: PrefPayload = {
   stated: 'partner time comes after dinner',
   source: 'stated',
 }
-const shareOf = (rules: PrefPayload[]) => {
-  const p = proposeDay([], TUE, rules, ctx)!.recommended
+const beforeDinner: PrefPayload = {
+  ...afterDinner,
+  value: 'before dinner',
+  stated: 'partner time comes before dinner',
+}
+const shareOf = (rules: PrefPayload[], blocks: Block[] = [], on: DayCtx = ctx) => {
+  const p = proposeDay(blocks, TUE, rules, on)!.recommended
   const share = p.pieces.filter((x) => x.from === 'budget')
   return { span: share.map((x) => [x.title, x.startMin, x.endMin]), notes: p.preview.notes }
 }
@@ -59,6 +64,55 @@ describe('task 102 — a daily share and the order it keeps', () => {
     expect(notes).toContainEqual({
       kind: 'window',
       text: 'partner time holds 17:45–18:45, as near after dinner as the day allows; the longest stretch after dinner is 45 min',
+    })
+  })
+
+  /* review round 2: why the order's side holds no room, read aloud. The
+     hours' edge is the reason only when the order's block meets it */
+  it('with an event holding the time after dinner, the note names the event', () => {
+    const concert = block('Concert', at(19, 30), at(22), { tag: 'private' })
+    const { span, notes } = shareOf([dinner, partner, afterDinner], [concert])
+    expect(span).toEqual([['Partner time', at(17, 45), at(18, 45)]])
+    expect(notes).toContainEqual({
+      kind: 'window',
+      text: 'partner time holds 17:45–18:45, as near after dinner as the day allows; Concert holds 19:30–22:00',
+    })
+  })
+
+  it('before dinner, with the day before it held, the note names what holds it', () => {
+    const out = block('Day out', at(5, 30), at(18, 45), { tag: 'private' })
+    const { span, notes } = shareOf([dinner, partner, beforeDinner], [out])
+    expect(span).toEqual([['Partner time', at(19, 30), at(20, 30)]])
+    expect(notes).toContainEqual({
+      kind: 'window',
+      text: 'partner time holds 19:30–20:30, as near before dinner as the day allows; Day out holds 5:30–18:45',
+    })
+  })
+
+  it('before dinner, planned today once dinner is due, the note says the time is past', () => {
+    /* today at 18:45, dinner on the calendar 18:45–19:30 */
+    const today: DayCtx = { ...ctx, todayKey: TUE, nowMin: at(18, 45) }
+    const meal = block('Dinner', at(18, 45), at(19, 30), { tag: 'private' })
+    const { span, notes } = shareOf([partner, beforeDinner], [meal], today)
+    expect(span).toEqual([['Partner time', at(19, 30), at(20, 30)]])
+    expect(notes).toContainEqual({
+      kind: 'window',
+      text: 'partner time holds 19:30–20:30, as near before dinner as the day allows; the time before dinner is already past',
+    })
+  })
+
+  it('GUARD: dinner at the end of the hours: the edge is the reason', () => {
+    const late = rule('anchor', 'dinner', {
+      t: 'anchor',
+      atMin: at(21, 15),
+      durationMin: 45,
+      toleranceMin: 0,
+    })
+    const { span, notes } = shareOf([late, partner, afterDinner])
+    expect(span).toEqual([['Partner time', at(20, 15), at(21, 15)]])
+    expect(notes).toContainEqual({
+      kind: 'window',
+      text: 'partner time holds 20:15–21:15, as near after dinner as the day allows; dinner runs to the end of your hours',
     })
   })
 })
