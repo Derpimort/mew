@@ -56,16 +56,26 @@ const h = vi.hoisted(() => ({
   /* how many held calls wait now */
   waiting: 0,
   /* task 277: the next memory write to the ledger waits here, past its
-     copy check, then lands, once */
+     copy check and before the ledger opens its transaction, then lands,
+     once */
   holdPut: null as Promise<void> | null,
-  /* task 277: the next plain memory write to the device (the store's
-     fallback, through the write keeper) waits here, then lands, once */
+  /* task 277: the same, for the next memory delete to the ledger */
+  holdDelete: null as Promise<void> | null,
+  /* task 277: the next memory delete to the ledger is refused (the store
+     then removes the rows the plain way), once */
+  refuseDelete: false,
+  /* task 277: the next plain memory write or delete to the device (the
+     store's fallback, through the write keeper) waits here, before the
+     device's transaction, then lands, once */
   holdPlain: null as Promise<void> | null,
   /* task 277: the next export (a restore's or a put-back's copy of the way
      back, taken after its wait for saves on their way) waits here, once */
   holdExport: null as Promise<void> | null,
   /* task 277: the holds above that a call waits at now, by name */
   at: [] as string[],
+  /* task 277: a held write landing ('<name> landed') and an import
+     starting ('import'), in the order they came */
+  order: [] as string[],
 }))
 
 /* the backup shape: the week, captures, chat and memory; an import replaces
@@ -80,18 +90,23 @@ vi.mock('../../adapters/storage', () => {
       /* task 277: a call waits at `hold` once, named while it waits */
       const wait = async (hold: 'holdExport' | 'holdPlain', name: string) => {
         const gate = h[hold]
-        if (!gate) return
+        if (!gate) return false
         h[hold] = null
         h.at.push(name)
         await gate
         h.at.splice(h.at.indexOf(name), 1)
+        return true
+      }
+      /* a plain write held, then its landing in the order */
+      const plain = async (write: () => Promise<void>) => {
+        const held = await wait('holdPlain', 'plain')
+        await write()
+        if (held) h.order.push('plain landed')
       }
       return {
         ...base,
-        putMemory: async (rows: MemoryEvent[]) => {
-          await wait('holdPlain', 'plain')
-          return base.putMemory(rows)
-        },
+        putMemory: (rows: MemoryEvent[]) => plain(() => base.putMemory(rows)),
+        deleteMemory: (ids: string[]) => plain(() => base.deleteMemory(ids)),
         exportJson: async () => {
           await wait('holdExport', 'export')
           return JSON.stringify({
@@ -103,6 +118,7 @@ vi.mock('../../adapters/storage', () => {
           })
         },
         importJson: async (json: string, opts: { putBack?: string } = {}) => {
+          h.order.push('import')
           const state = JSON.parse(json) as Record<(typeof tables)[number], { id: string }[]> & {
             settings?: Settings
           }
@@ -164,7 +180,23 @@ vi.mock('../../adapters/brain/syncStore', async (importOriginal) => {
             await put
             h.at.splice(h.at.indexOf('put'), 1)
           }
-          return ledger.putMemory(...a)
+          await ledger.putMemory(...a)
+          if (put) h.order.push('put landed')
+        },
+        async deleteMemory(...a: Parameters<typeof ledger.deleteMemory>) {
+          if (h.refuseDelete) {
+            h.refuseDelete = false
+            throw new Error('the ledger is closed')
+          }
+          const held = h.holdDelete
+          if (held) {
+            h.holdDelete = null
+            h.at.push('delete')
+            await held
+            h.at.splice(h.at.indexOf('delete'), 1)
+          }
+          await ledger.deleteMemory(...a)
+          if (held) h.order.push('delete landed')
         },
       }
     },
@@ -351,6 +383,23 @@ const tick = (blockId: string) => {
   if (!row) throw new Error(`no row for ${blockId}`)
   return row
 }
+/** task 277: b1 done, its row landed, and a backup taken then, which
+    holds the row */
+const doneAndKept = async () => {
+  const row = tick('b1')
+  await run(60_000)
+  expect(onDisk(), 'SPEC: the row landed').toContain(row.id)
+  const backup = JSON.stringify({
+    ...(JSON.parse(BACKUP) as object),
+    memory: [done('e-old', WED.getTime() - 7 * DAY, 'Piano', '2026-06-03'), row],
+  })
+  return { row, backup }
+}
+/** task 277: the owner opens b1 again, and its row leaves */
+const reopen = () => useMew.getState().toggleComplete('b1')
+/** task 277: the import went on once the held write had landed, so no
+    order between two transactions decides where the row is */
+const ORDER = 'GUARD: the import starts after the held write lands'
 const onDisk = () => [...fakeDb.memory.keys()].sort()
 const blocksOnDisk = () => [...fakeDb.blocks.keys()].sort()
 const shown = () => useMew.getState().memory.map((e) => e.id)
@@ -379,9 +428,12 @@ beforeEach(() => {
   h.holdWrite = null
   h.waiting = 0
   h.holdPut = null
+  h.holdDelete = null
+  h.refuseDelete = false
   h.holdPlain = null
   h.holdExport = null
   h.at = []
+  h.order = []
   setBrainRecords(true)
   /* a brain MEW has moved into */
   const meta = renderRecord({ rec: 'meta', format: RECORD_V, brainId: 'brain-one', migratedAt: 0 })
@@ -524,9 +576,12 @@ describe('task 111: a save on its way when the copy is replaced lands nothing ov
    starts, one that outlasts the 3 s, and the store's plain fallback, which
    nothing waits for. Each row holds the save at its write, past its check,
    lets the import start, then lets the save land, and reads where its row
-   went. IndexedDB would run a transaction opened first first; the
-   in-memory copy here lands each write as it goes, so the rows read what a
-   write that reaches the device after the import begins does. */
+   went. A save is held at the port: past its copy check, before the
+   ledger or the device opens its transaction, so on IndexedDB too its
+   transaction would come after the import's. The in-memory copy here lands
+   each write as it comes, in no transaction order; each claim row's GUARD
+   holds that the import starts only once the held write has landed, so the
+   rows lean on no order between transactions. */
 describe('task 277: a save past its copy check when a replace begins never lands in the copy that came in', () => {
   it('CONTROL: a save held at its write, past its check, lands once it goes on, with no restore', async () => {
     await boot()
@@ -558,6 +613,38 @@ describe('task 277: a save past its copy check when a replace begins never lands
     plain.open()
     await run(5_000)
     expect(onDisk(), 'the row lands').toContain(row.id)
+  })
+
+  it('CONTROL: a removal held at its write, past its check, lands once it goes on, with no restore', async () => {
+    await boot()
+    const { row } = await doneAndKept()
+    const del = gate()
+    h.holdDelete = del.at
+    reopen()
+    expect(await reached('delete'), 'SPEC: the removal waits at its write').toBe(true)
+    expect(onDisk(), 'SPEC: and its row is still on the device').toContain(row.id)
+
+    del.open()
+    await run(60_000)
+    expect(onDisk(), 'the row leaves').not.toContain(row.id)
+  })
+
+  it("CONTROL: the store's plain removal, held at its write, lands once it goes on, with no restore", async () => {
+    await boot()
+    const { row } = await doneAndKept()
+    h.refuseDelete = true
+    const plain = gate()
+    h.holdPlain = plain.at
+    reopen()
+    expect(
+      await reached('plain'),
+      'SPEC: the ledger refused; the plain removal waits at its write'
+    ).toBe(true)
+    expect(onDisk(), 'SPEC: and its row is still on the device').toContain(row.id)
+
+    plain.open()
+    await run(5_000)
+    expect(onDisk(), 'the row leaves').not.toContain(row.id)
   })
 
   it('(1) a save begun after the import waited for saves, past its check when the import starts: the restored copy holds no row from before', async () => {
@@ -592,6 +679,45 @@ describe('task 277: a save past its copy check when a replace begins never lands
     expect(onDisk(), 'the restored copy holds no row from before it').not.toContain(row.id)
     await relaunch()
     expect(shown(), 'the next start shows no row from before').not.toContain(row.id)
+    expect(h.order, ORDER).toEqual(['put landed', 'import'])
+  })
+
+  it('(1b) a removal begun after the import waited for saves, past its check when the import starts: the restored copy keeps the row the backup holds', async () => {
+    await boot()
+    const { row, backup } = await doneAndKept()
+    const copy = gate()
+    h.holdExport = copy.at
+    const going = useMew.getState().importData(backup)
+    expect(await reached('export'), 'SPEC: the restore waits at its copy of the way back').toBe(
+      true
+    )
+    expect(blocksOnDisk(), 'SPEC: its import has not started').toEqual(['b1'])
+
+    const del = gate()
+    h.holdDelete = del.at
+    reopen()
+    expect(
+      await reached('delete'),
+      'SPEC: a removal begun now passed its check, and waits at its write'
+    ).toBe(true)
+
+    copy.open()
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    await run(1_000)
+    del.open()
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    await going
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    await run(5_000)
+    expect(h.at, 'SPEC: nothing waits').toEqual([])
+    expect(
+      blocksOnDisk(),
+      "SPEC: the restore landed: the week on the device is the backup's"
+    ).toEqual(['b-old'])
+    expect(onDisk(), 'the restored copy keeps the row the backup holds').toContain(row.id)
+    await relaunch()
+    expect(shown(), 'and the next start shows it').toContain(row.id)
+    expect(h.order, ORDER).toEqual(['delete landed', 'import'])
   })
 
   it("(2) a save at its write past the import's 3 s wait: never in the restored copy, and the line that says it is not kept is true", async () => {
@@ -622,6 +748,7 @@ describe('task 277: a save past its copy check when a replace begins never lands
     ).not.toContain(row.id)
     await relaunch()
     expect(shown(), 'the next start shows no row from before').not.toContain(row.id)
+    expect(h.order, ORDER).toEqual(['put landed', 'import'])
   })
 
   it("(3) the store's plain save, past its check when a restore starts: the restored copy holds no row from before", async () => {
@@ -654,5 +781,38 @@ describe('task 277: a save past its copy check when a replace begins never lands
     expect(onDisk(), 'the restored copy holds no row from before it').not.toContain(row.id)
     await relaunch()
     expect(shown(), 'the next start shows no row from before').not.toContain(row.id)
+    expect(h.order, ORDER).toEqual(['plain landed', 'import'])
+  })
+
+  it("(3b) the store's plain removal, past its check when a restore starts: the restored copy keeps the row the backup holds", async () => {
+    await boot()
+    const { row, backup } = await doneAndKept()
+    h.refuseDelete = true
+    const plain = gate()
+    h.holdPlain = plain.at
+    reopen()
+    expect(
+      await reached('plain'),
+      'SPEC: the ledger refused; the plain removal passed its check, and waits at its write'
+    ).toBe(true)
+
+    const going = useMew.getState().importData(backup)
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    await run(3_000)
+    await run(1_000)
+    plain.open()
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    await going
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    await run(5_000)
+    expect(h.at, 'SPEC: nothing waits').toEqual([])
+    expect(
+      blocksOnDisk(),
+      "SPEC: the restore landed: the week on the device is the backup's"
+    ).toEqual(['b-old'])
+    expect(onDisk(), 'the restored copy keeps the row the backup holds').toContain(row.id)
+    await relaunch()
+    expect(shown(), 'and the next start shows it').toContain(row.id)
+    expect(h.order, ORDER).toEqual(['plain landed', 'import'])
   })
 })
