@@ -337,6 +337,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- Keyless reopen requests accept a trailing "please", "pls" or "thanks". "Reopen all of them" and
+  "reopen both" reopen the consecutive completions or chooser options just named, with each one's
+  day and time and one undo to complete them again. "All of them" takes the whole run, while "both"
+  asks unless exactly two were named; a new day or an unrelated line clears the list. An empty list
+  brings a titled chooser with up to five names and a count of the rest, instead of a capture.
 - With your memory kept in the brain, a change you make just before a restore, a put-back or
   "bring it back" is in the copy MEW keeps first: the import waits up to 3 seconds for its save.
   If it is still being saved then, the import goes on, and its line says that the copy kept for
