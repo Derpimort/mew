@@ -54,7 +54,9 @@ export interface Block {
   /** Task 233: a block of the sample week a first run seeds carries its own
       print as seeded (domain/sampleWeek's samplePrint). While its print is
       still that one it is the sample's, and no calendar is sent it; a change
-      of the owner's makes it theirs. Task 87 shares this mark. */
+      of the owner's makes it theirs. Task 87 shares this mark: such a block
+      shows marked as a sample (domain/sampleMark's isSampleBlock), and
+      "clear the sample" takes it away. */
   sample?: string
   /** Set by "Start now" — a started block completes or gets interrupted; it
       never silently re-starts. */

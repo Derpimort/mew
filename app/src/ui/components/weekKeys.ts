@@ -9,6 +9,7 @@
 import type { Block } from '../../domain/types'
 import { addDaysKey, fmtDowLong, fmtTime } from '../../domain/time'
 import { blocksForDay, duration, isAllDay } from '../../domain/week'
+import { isSampleBlock } from '../../domain/sampleMark'
 import { layoutAllDay, type LaneChip } from './allDayLane'
 import { snapMin } from './dragGeometry'
 import { DAY_MIN } from './orbitGeometry'
@@ -230,7 +231,7 @@ export function stepWeekFocus(
 export function blockAriaLabel(b: Block): string {
   const done = b.status === 'done' ? ', done' : ''
   /* task 87: a block of the sample week says so, as the tile's corner does */
-  const sample = b.sample ? ', sample' : ''
+  const sample = isSampleBlock(b) ? ', sample' : ''
   if (isAllDay(b)) {
     /* a day label speaks its days, never a clock span it doesn't hold (#27) */
     const days = b.endDayKey

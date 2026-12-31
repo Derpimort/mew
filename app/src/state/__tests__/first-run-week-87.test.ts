@@ -13,6 +13,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { asDayDump } from '../../domain/parseWords'
 import { isSeedRow } from '../../domain/seedRow'
+import { isSampleBlock } from '../../domain/sampleMark'
 import type { Block, PrefPayload } from '../../domain/types'
 import { dayKey } from '../../domain/time'
 import {
@@ -305,7 +306,7 @@ describe('task 87: the sample week, a tap away and gone in one', () => {
     const sample = st().blocks
     expect(sample.length, 'the sample week').toBeGreaterThan(0)
     expect(
-      sample.filter((b) => !b.sample),
+      sample.filter((b) => !isSampleBlock(b)),
       'each of its blocks marked as a sample'
     ).toEqual([])
     expect(st().memory.length, 'its history').toBeGreaterThan(0)
@@ -355,7 +356,7 @@ describe('task 87: the sample week, a tap away and gone in one', () => {
     await flush()
     await tap('show a sample week')
     await say('block 1h for the dentist tomorrow at 15')
-    const own = st().blocks.filter((b) => !b.sample)
+    const own = st().blocks.filter((b) => !isSampleBlock(b))
     expect(own.map((b) => b.title).join(), 'the owner’s block').toMatch(/dentist/i)
 
     await tap('clear the sample')
@@ -443,7 +444,7 @@ describe('task 87: no line states the sample’s history as the owner’s', () =
     await tap('show a sample week')
     await say('block 1h for the dentist tomorrow at 15')
     expect(
-      st().blocks.some((b) => !b.sample),
+      st().blocks.some((b) => !isSampleBlock(b)),
       'the owner’s block is in'
     ).toBe(true)
     expect(st().memory.some(isSeedRow), 'the sample’s rows stay until it is cleared').toBe(true)

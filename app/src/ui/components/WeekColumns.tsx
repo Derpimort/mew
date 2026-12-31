@@ -20,6 +20,7 @@ import {
 } from '../../domain/time'
 import { duration, isAllDay } from '../../domain/week'
 import { blocksByDay } from '../../domain/blocksByDay'
+import { isSampleBlock } from '../../domain/sampleMark'
 import { aggregates } from '../../domain/memory'
 import {
   dayLoadAria,
@@ -525,7 +526,7 @@ export function WeekColumns() {
                       (twoLine ? '' : ' thin') +
                       (isDragSrc ? ' drag-src' : '') +
                       (isNoted ? ' noted' : '') +
-                      (b.sample ? ' sample' : '') // task 87: a block of the sample week
+                      (isSampleBlock(b) ? ' sample' : '') // task 87: a block of the sample week
                     }
                     style={{
                       top: nxwY(sH, H) + 1.5,

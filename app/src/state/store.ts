@@ -298,6 +298,7 @@ import { beforeLeave, trackWrites, writesSettled } from './pendingWrites'
 import { reloadMew, reloadOffer } from './reloadMew'
 import { claimSeat, seatEnv, type SeatEvents, type WriterSeat } from './writer'
 import { isSeedRow, onNoPage } from '../domain/seedRow'
+import { isSampleBlock } from '../domain/sampleMark'
 import { printWeek, untouchedSeed } from './seedPrint'
 import { keepWrites, type WriteHooks, type WriteKeeper } from './writeKeeper'
 import {
@@ -400,6 +401,17 @@ const CLEAR_SAMPLE: ChatChoice = {
   reply: 'clear the sample',
   lasting: true,
 }
+/* the words of the sample's chips, typed: each is its chip's act (speak) */
+const SAMPLE_ASKS = new Map([
+  [SHOW_SAMPLE.reply, SAMPLE_WEEK],
+  [CLEAR_SAMPLE.reply, SAMPLE_CLEAR],
+])
+/** typed words as a chip's reply reads: lower case, one space, no end mark */
+const askWords = (text: string) =>
+  text
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .replace(/[\s.!?]+$/, '')
 /* the sample's chips bring a whole week or take one away, which no ghost
    draws: each carries the mark that MEW works it out at the pick, so neither
    reads as leaving the week as it is */
@@ -431,7 +443,7 @@ export const sampleShown = (
   s: Pick<MewState, 'settings' | 'blocks' | 'captures' | 'chat' | 'memory'>
 ) =>
   untouchedSeed(s.settings.seedPrint, s) &&
-  (s.blocks.some((b) => b.sample) || s.memory.some(isSeedRow))
+  (s.blocks.some(isSampleBlock) || s.memory.some(isSeedRow))
 /** Task 87: the history MEW draws on. The sample's rows (the demo's, and the
     sample history an earlier MEW's seed wrote) count only while the sample
     week is shown and untouched: then post() marks every line MEW says, and
@@ -5884,7 +5896,7 @@ export const useMew = create<MewState>((set, get) => {
       return post([choicesMsg(SAMPLE_CLEARED_LINE, [sampleChip(SHOW_SAMPLE)])])
     }
     letSampleGo(
-      s.blocks.filter((b) => !b.sample),
+      s.blocks.filter((b) => !isSampleBlock(b)),
       s.memory.filter(isSeedRow).map((e) => e.id),
       lines,
       { sampleLetGo: true }
@@ -10282,6 +10294,25 @@ export const useMew = create<MewState>((set, get) => {
         const there = label && wayBackThere(label.msgId, label.choiceId)
         if (there) return saidThere(trimmed, there)
         if (label) return get().pickChoice(label.msgId, label.choiceId)
+      }
+      /* task 87: the sample's words do what its chips do, with a chip on
+         screen or not. On a profile with nothing of the owner's own they act
+         as a tap does, and no line of the owner's joins the chat (one would
+         make the week theirs); with plans of their own the line is theirs,
+         and MEW answers it as the chip would */
+      const sampleAsk = typed ? undefined : SAMPLE_ASKS.get(askWords(trimmed))
+      if (sampleAsk) {
+        const own = !nothingOwn(get())
+        if (own) {
+          post([{ id: uid(), role: 'user', body: trimmed, ts: nowFn() }])
+          /* a message: an older undo hold lets go here (#130) */
+          if (snapshotHolds) snapshotHolds = false
+          else preMutationSnapshot = null
+        } else if (sampleAsk === SAMPLE_WEEK && !firstRunSeed.ready()) {
+          await firstRunSeed.load()
+          if (!firstRunSeed.ready()) return get().noteNotLoaded(NOT_LOADED.keylessTap)
+        }
+        return sampleAsk === SAMPLE_WEEK ? showSample() : clearSample()
       }
       /* PLANNER slice 8: "forget that" as the very next message after MEW kept
          a rule it learned from what you do lets exactly that rule go, as one
