@@ -10,9 +10,7 @@ export function desktopBrainAllowed(url: string): boolean {
   try {
     const { origin, protocol, hostname } = new URL(url)
     return (
-      origin === location.origin ||
-      DESKTOP_BRAIN_ORIGINS.includes(origin) ||
-      (protocol === 'http:' && hostname === '127.0.0.1')
+      DESKTOP_BRAIN_ORIGINS.includes(origin) || (protocol === 'http:' && hostname === '127.0.0.1')
     )
   } catch {
     return false

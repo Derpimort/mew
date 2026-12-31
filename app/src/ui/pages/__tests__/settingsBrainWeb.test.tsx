@@ -111,6 +111,7 @@ describe('Settings Brain row on the web', () => {
       .split(';')
       .map((part) => part.trim())
       .find((part) => part.startsWith('connect-src '))!
+    expect(connect).toContain('http://127.0.0.1:*')
     const origins = connect
       .split(/\s+/)
       .slice(1)
