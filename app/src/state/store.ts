@@ -2287,6 +2287,11 @@ export interface MewState {
     /** Consecutive dock steps with one key update one receipt at its last state. */
     receiptKey?: string
   ): 'moved' | 'resized' | 'external' | 'conflict' | 'noop'
+  /** Take ownership of a calendar block without changing its slot, through the
+      same move executor and put-back a drag uses. */
+  makeOwnCopy(blockId: string): void
+  /** Split the dock's resolved block into contiguous halves through execSplit. */
+  splitInTwo(blockId: string): Promise<void>
   toggleProtected(blockId: string): void
   /** Delete a block outright from its detail card (#334) — the block-card remove
       affordance. Shares the chat proposal's confirm path (removeBlocksConfirmed):
@@ -6627,7 +6632,7 @@ export const useMew = create<MewState>((set, get) => {
      the week as it is, its preview carrying the overlap notes as data. A
      calendar event the gesture made MEW's own copy comes back as that event:
      its ghost carries the calendar link (`relinks`), so the pick restores it
-     exactly as undo does. */
+     exactly as undo does. Taking a copy in place offers that same link back. */
   function offerPutBack(
     blockId: string,
     from: { dayKey: string; startMin: number; endMin: number },
@@ -6637,6 +6642,7 @@ export const useMew = create<MewState>((set, get) => {
     /* task 105 (rule 5): the block's own rule the drag took it away from,
        in owner words; the one message asks about it, the notes beside it */
     bent?: string,
+    setBy?: Block['setBy'],
     /* task 107 (review Y2): the reason the block had where it stood, which
        the way back brings back with the place (null: it had none) */
     whyThere?: Block['why'] | null
@@ -6644,12 +6650,14 @@ export const useMew = create<MewState>((set, get) => {
     const s = get()
     const b = s.blocks.find((x) => x.id === blockId)
     const word = dayWord(from.dayKey, todayKey)
-    if (!b || !word || (!notes.length && !bent)) return false
+    if (!b || !word || (!notes.length && !bent && !link)) return false
+    const copyOnly = !!link && !notes.length && !bent
     const base = b.title.split('—')[0].trim()
     const resized = from.endMin - from.startMin !== week.duration(b)
     const back = {
       ...ghostOf(resized ? 'resize' : 'move', b, from),
       ...(link ? { relinks: { ...link } } : {}),
+      ...(setBy ? { setBy } : {}),
       ...(whyThere !== undefined && !resized && !link ? { backWhy: whyThere } : {}),
     }
     /* task 105: what the way back would move out of its own way is named */
@@ -6672,7 +6680,9 @@ export const useMew = create<MewState>((set, get) => {
     const msg = choicesMsg(
       ask
         ? ask
-        : `${base} sits ${placementLabel(b, todayKey)}, as you asked: it ${notesText(notes)}. It stood ${placementLabel(from, todayKey)} before.`,
+        : copyOnly
+          ? `${base} stood ${placementLabel(from, todayKey)} as a calendar event before.`
+          : `${base} sits ${placementLabel(b, todayKey)}, as you asked: it ${notesText(notes)}. It stood ${placementLabel(from, todayKey)} before.`,
       [
         ...(ask
           ? [
@@ -7349,7 +7359,7 @@ export const useMew = create<MewState>((set, get) => {
               return `Back as it was — ${b.title.split('—')[0].trim()} runs ${fmtTime(g.startMin)}–${fmtTime(g.endMin)} again.`
             }
             /* the way back is the owner's own earlier time: it offers no way back of its own */
-            const line = moveResolved(
+            const out = moveResolved(
               b,
               g.dayKey,
               g.startMin,
@@ -7358,9 +7368,11 @@ export const useMew = create<MewState>((set, get) => {
               'none',
               bendsOf(p, lead)
             )
+            if (g.setBy)
+              setBlocks(get().blocks.map((x) => (x.id === b.id ? { ...x, setBy: g.setBy } : x)))
             /* task 107 (review Y2): and the block has the reason it had there */
             if (g.backWhy !== undefined) whyBack(b.id, g)
-            return line
+            return out
           })
           .filter(Boolean)
           .join(' ')
@@ -8700,7 +8712,8 @@ export const useMew = create<MewState>((set, get) => {
     offerBack: 'named' | 'gesture' | 'none' = 'named',
     /* PLANNER slice 1: a caller that already placed through the tiers (next
        free slot) hands in what the landing costs and the runner-up */
-    landing?: { notes: PlacementNote[]; alternative: Placement | null }
+    landing?: { notes: PlacementNote[]; alternative: Placement | null },
+    takeOver = false
   ): string {
     const s = get()
     const now = new Date(s.nowMs)
@@ -8913,7 +8926,7 @@ export const useMew = create<MewState>((set, get) => {
         ? (dayPlanner?.ruleBentBy(target, start, prefs) ?? null)
         : null
     const backOffered =
-      backNotes.length || bent
+      backNotes.length || bent || (takeOver && target.external)
         ? offerPutBack(
             target.id,
             { dayKey: target.dayKey, startMin: target.startMin, endMin: target.endMin },
@@ -8921,6 +8934,7 @@ export const useMew = create<MewState>((set, get) => {
             backNotes,
             target.external,
             bent ?? undefined,
+            target.setBy,
             target.why ?? null
           )
         : false
@@ -8975,6 +8989,8 @@ export const useMew = create<MewState>((set, get) => {
             way: () => (driftWas.size ? driftBackWay(driftWas, [target.id], todayKey) : null),
           })
         : null
+    if (takeOver)
+      return `${target.title.split('—')[0].trim()} is your own copy now, still ${dayInWords(landKey, todayKey)} at ${fmtTime(start)}; your calendar keeps the original.${backOffered ? ' Handing it back to your calendar is one tap away.' : ''}`
     if (!drag)
       return `${lives}${moveAsk ? ' The options for that overlap are on screen.' : ''}${copy}${backOffered ? backLine : ''}`
     dragRow = drag.chips.length ? drag.chips : null
@@ -12805,7 +12821,7 @@ export const useMew = create<MewState>((set, get) => {
           held
         )
         const back = shared.length
-          ? offerPutBack(target.id, from, todayKey, shared, target.external)
+          ? offerPutBack(target.id, from, todayKey, shared, target.external, undefined)
           : false
         reply = `Resized — ${target.title.split('—')[0].trim()} now runs ${fmtTime(next.startMin)}–${fmtTime(next.endMin)} (${next.endMin - next.startMin} min)${shared.length ? ` — it ${notesText(shared)}` : ''}.${target.external ? ' It is your own copy now; your calendar keeps the original.' : ''}${back ? ' Putting it back is one tap away on screen.' : ''}`
       } else {
@@ -12839,6 +12855,41 @@ export const useMew = create<MewState>((set, get) => {
         if (receiptKey) coalescedReceipts.set(receiptKey, msg.id)
       }
       return resized ? 'resized' : 'moved'
+    },
+    makeOwnCopy(blockId) {
+      const target = get().blocks.find((b) => b.id === blockId)
+      if (!target?.external) return
+      snapshotForUndo()
+      dragRow = null
+      let reply: string
+      try {
+        reply = moveResolved(
+          target,
+          target.dayKey,
+          target.startMin,
+          undefined,
+          false,
+          'named',
+          undefined,
+          true
+        )
+      } finally {
+        gathered = null
+      }
+      markUndoLeft()
+      const row = dragRow
+      dragRow = null
+      post([row ? choicesMsg(reply, row) : mewMsg(reply)])
+    },
+    async splitInTwo(blockId) {
+      if (!exReady()) return tapOnceIn(() => get().splitInTwo(blockId))
+      const target = get().blocks.find((b) => b.id === blockId)
+      if (!target || target.status !== 'open' || week.isAllDay(target)) return
+      snapshotForUndo()
+      const line = runChange('split', { query: target.title }, () =>
+        ex().execSplit({ id: blockId, query: target.title, into: 'halves', scope: 'this' })
+      )
+      post([mewMsg(line)])
     },
     setAttention(blockId, attention) {
       const s = get()
@@ -13046,7 +13097,10 @@ export const useMew = create<MewState>((set, get) => {
       const save = (): void | Promise<void> => {
         if (!exReady()) return tapOnceIn(save, true)
         set({ ruleFitHere: null })
-        ex().execRemember(pref, [], place)
+        const edited = rulebookNow().some(
+          (p) => prefKey(p) === prefKey(pref) && p.value !== pref.value
+        )
+        ex().execRemember(pref, [], place, edited)
       }
       return save()
     },

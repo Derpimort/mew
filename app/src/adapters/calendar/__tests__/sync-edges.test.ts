@@ -326,7 +326,9 @@ describe('m12 — one meeting on two calendars is one block', () => {
     )
     expect(r.blocks.map((x) => x.id)).toEqual(['x1'])
     expect(r.removed).toBe(1)
-    expect(r.blocks[0].external?.alsoOn).toEqual([{ calId: FAMILY.id, eventId: 'b1' }])
+    expect(r.blocks[0].external?.alsoOn).toEqual([
+      { calId: FAMILY.id, eventId: 'b1', iCalUID: 'meet-1' },
+    ])
   })
 
   it('the fold keeps the block the owner marked done', () => {
@@ -378,7 +380,7 @@ describe('m12 — one meeting on two calendars is one block', () => {
     )
     expect(r.blocks).toHaveLength(1)
     expect(r.blocks[0].id).toBe(merged[0].id)
-    expect(r.blocks[0].external).toEqual({ calId: FAMILY.id, eventId: 'b1' })
+    expect(r.blocks[0].external).toEqual({ calId: FAMILY.id, eventId: 'b1', iCalUID: 'meet-1' })
     expect(r.blocks[0].calendarRefs).toEqual([FAMILY.id])
   })
 
@@ -413,7 +415,7 @@ describe('m12 — one meeting on two calendars is one block', () => {
       calendarRefs: [FAMILY.id],
     })
     const family = dropCalendar(merged, FAMILY.id)
-    expect(family.blocks[0].external).toEqual({ calId: WORK.id, eventId: 'a1' })
+    expect(family.blocks[0].external).toEqual({ calId: WORK.id, eventId: 'a1', iCalUID: 'meet-1' })
     /* a block on that calendar alone leaves with it, as before */
     const solo = mk({
       id: 's1',
