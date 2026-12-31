@@ -382,6 +382,10 @@ describe('PLANNER slice 2 — the remember tool carries the spec and forgets', (
     await runTool('remember', pref, exec)
     await runTool('remember', { op: 'forget', kind: pref.kind, match: pref.match }, exec)
     expect(rulebook()).toEqual([])
+    console.log(
+      'forget-control memory',
+      JSON.stringify(useMew.getState().memory.map((e) => [e.kind, e.pref]))
+    )
     expect(await runTool('remember', pref, exec)).toBe('Remembered — meetings none before noon.')
     expect(rulebook()).toEqual([pref])
   })
