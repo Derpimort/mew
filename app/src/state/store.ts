@@ -7757,6 +7757,9 @@ export const useMew = create<MewState>((set, get) => {
      snapshotted: the reply about the undone action stays as context (the spec's
      "undo does not touch chat history"). */
   let preMutationSnapshot: UndoSnapshot | null = null
+  /* the to-do tap's read of the line snapshot, carried through ExecCtx so its
+     public member keeps one whole options object */
+  let ruleToTodoLine: UndoSnapshot | null = null
   /* the owner's very next message reaches MEW's last change (#120): a change
      made in a turn (typed, keyed or a picked chip) or by a tap outside any turn
      (#293: a scenario pick, a drag, a confirmed remove) keeps its snapshot across
@@ -8574,6 +8577,19 @@ export const useMew = create<MewState>((set, get) => {
     else refreshBrainPrefs()
   }
 
+  /** Task 86 (round 2): take back exactly the rule rows one line wrote (its
+      "make it a to-do" tap), as "undo that" takes back a step's rows, so
+      what stood under that name before the line decides again. With brain
+      records on, the outbox carries the delete; with the switch off, the
+      caller puts the brain's mirror back as the undo does (undoOffMirror).
+      The caller takes the undo snapshot. */
+  function dropPrefRows(ids: readonly string[]): void {
+    if (!ids.length) return
+    const gone = new Set(ids)
+    set((s) => ({ memory: s.memory.filter((e) => !gone.has(e.id)) }))
+    persistDeleteMemory([...ids])
+  }
+
   /** Keep several rules at once (a reorder): each is logged as remember logs
       it, and the brain reads its list again once, after the last page. */
   function keepPrefs(prefs: PrefPayload[]): void {
@@ -8848,6 +8864,7 @@ export const useMew = create<MewState>((set, get) => {
       dayProposalMsg,
       dismissExternal,
       dropBlocks,
+      dropPrefRows,
       endSeries,
       fireEventNudges,
       forgetPrefCore,
@@ -8925,6 +8942,12 @@ export const useMew = create<MewState>((set, get) => {
       },
       set preMutationSnapshot(v) {
         preMutationSnapshot = v
+      },
+      get ruleToTodoLine() {
+        return ruleToTodoLine
+      },
+      set ruleToTodoLine(v) {
+        ruleToTodoLine = v
       },
       get restTap() {
         return restTap
@@ -9076,6 +9099,22 @@ export const useMew = create<MewState>((set, get) => {
         closeStreamRow()
         return runChange('capture', { title: t }, () => ex().execCapture(t))
       },
+      /* task 86: "make it a to-do": the rule goes and the words go to the
+         inbox under one snapshot, so one "undo that" takes the tap back. The
+         line's snapshot rides too: with the switch off, it alone holds the
+         brain's copy from before that line */
+      ruleToTodo: (args) => {
+        onAct()
+        ruleToTodoLine = preMutationSnapshot
+        snapshotForUndo()
+        working('jotting it down…')
+        closeStreamRow()
+        try {
+          return runChange('capture', { title: args.title }, () => ex().execRuleToTodo(args))
+        } finally {
+          ruleToTodoLine = null
+        }
+      },
       clear: (scope) => {
         onAct()
         snapshotForUndo()
@@ -9189,6 +9228,18 @@ export const useMew = create<MewState>((set, get) => {
         return runChange('remember', { match: pref.match, value: pref.value }, () =>
           ex().execRemember(pref)
         )
+      },
+      /* task 86 (d): the records one line said land in this one step */
+      rememberAll: (args) => {
+        onAct()
+        snapshotForUndo()
+        working('remembering that…')
+        closeStreamRow()
+        const card = {
+          match: args.prefs[0]?.match,
+          value: args.prefs.map((p) => p.value).join(', '),
+        }
+        return runChange('remember', card, () => ex().execRememberAll(args))
       },
       forget: (args) => {
         onAct()

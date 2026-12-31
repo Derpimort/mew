@@ -261,6 +261,13 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- A rule you say in plain words, before you connect a model, is kept as a rule. "Fitness is my top
+  priority, then paperwork, then work", "lunch is 45 minutes, any time between 11:00 and 13:30", "I
+  stop work at 16:45", "fitness 3 times a week, 40 min" and "paperwork after partner time" each set
+  the same rule their longer forms set, and MEW says what it kept and that "undo that" takes it
+  back. "Team sync tuesdays 10:00" sets up the weekly series and names the length it gave each one.
+  A line that reads like a standing rule and fits none of these is kept in your words, with "make
+  it a to-do" one tap away. "What are my rules" lists them all.
 - Quiet hours now hold MEW's offers as they hold its nudges. A rule MEW noticed in what you do,
   a rough draft of the coming week and a time for an inbox item, found overnight, wait for your
   morning and are offered once when quiet hours end, true for the week as it is then. The weekly

@@ -22,23 +22,27 @@ import {
 } from '../../domain/types'
 import { movedOrder, priorityOrder } from '../../domain/planPrefs'
 import { CHOICES_POSTED } from './choicesPosted'
-import { after as readAfter, readLine } from './lineReads'
+import { CONNECT_TAIL, after as readAfter, readLine } from './lineReads'
 import { ownerView } from './modelNotes'
 import { clampInt, optInt, parseListDay } from './ruleArgs'
 import type { ChatTurn, ModelPort, ToolExecutor, WeekContext } from './types'
 
+/* "what do you know about me?" (#330) — the memory console, spoken. The
+   SAME domain presenter the Settings console renders (store threads it in as
+   knownLines), so keyless the reply and the card are one summary. */
+const knownReply = (ctx: WeekContext) =>
+  ctx.knownLines?.length
+    ? ctx.knownLines.join('\n')
+    : `still getting to know you — I'll pick things up as we go.`
+
 const CHAT_REPLIES: [RegExp, (ctx: WeekContext) => string][] = [
+  /* placed ahead of the generic "what do you know" line so the about-me ask wins */
   [
-    /* "what do you know about me?" (#330) — the memory console, spoken. The
-       SAME domain presenter the Settings console renders (store threads it in
-       as knownLines), so keyless the reply and the card are one summary. Placed
-       ahead of the generic "what do you know" line so the about-me ask wins. */
     /what (?:do you|does mew|have you|did you) (?:know|learned?|remember|picked? ?up)\b[^?.!]*\babout (?:me|my)\b/i,
-    (ctx) =>
-      ctx.knownLines?.length
-        ? ctx.knownLines.join('\n')
-        : `still getting to know you — I'll pick things up as we go.`,
+    knownReply,
   ],
+  /* task 86: "what are my rules" reads the same summary */
+  [/^what(?:'s|\s+is|\s+are)\s+(?:all\s+)?my\s+(?:standing\s+)?rules\b/i, knownReply],
   [
     /how('s| is| does| did| was) (my |the )?(week|day|today)|what (do you|does mew) know|insights?|patterns?/i,
     (ctx) =>
@@ -138,6 +142,7 @@ export function runIntent(
             continues: p.continues,
             dated: p.dated,
             oneDay: p.oneDay,
+            standing: p.standing,
           })),
           frees: frees.map((f) => ({
             dayOffset: /^\d+$/.test(f.dayKey) ? Number(f.dayKey) : 0,
@@ -189,6 +194,9 @@ export function runIntent(
         })
       )
     case 'capture':
+      /* task 86: "make it a to-do": the rule those words were kept as (a
+         note, an order said bare) goes as they go to the inbox, one step */
+      if (intent.letGo) return exec.ruleToTodo({ title: intent.title ?? '', rule: intent.letGo })
       return exec.capture(intent.title ?? '')
     case 'undo':
       /* #118: the same undo the keyed model calls — never a capture */
@@ -300,10 +308,29 @@ export function runIntent(
          focus class up to how the kind really runs. Same executor the keyed
          give_room tool calls, so both floors answer the offer identically. */
       return exec.giveRoom(intent.focusClass ?? 'deep')
-    case 'remember':
-      return intent.pref
-        ? exec.remember(intent.pref)
-        : 'what should I remember? A rule needs a subject and a value'
+    case 'remember': {
+      if (!intent.pref) return 'what should I remember? A rule needs a subject and a value'
+      const out = intent.more?.length
+        ? exec.rememberAll({ prefs: [intent.pref, ...intent.more] })
+        : exec.remember(intent.pref)
+      /* task 86: a line that may be a to-do after all is kept as the rule it
+         reads as, with the to-do one tap away: (g) one that fits no kind, in
+         the owner's words; (f) an order said bare ("taxes before april") */
+      const todo = [{ label: 'make it a to-do', reply: `make it a to-do: ${intent.pref.stated}` }]
+      if (intent.note)
+        return quietIfChoices(
+          exec.offerChoices({
+            prompt: `Kept in your words as a standing note: "${intent.pref.stated}". "undo that" takes it back.`,
+            options: todo,
+          })
+        )
+      if (!intent.plain || !out.startsWith('Remembered')) return out
+      /* task 86: a rule said in plain talk, as MEW read it, with the way back */
+      const said = `${out} "undo that" takes ${intent.more?.length ? 'both' : 'it'} back.`
+      return intent.pref.kind === 'ordering'
+        ? quietIfChoices(exec.offerChoices({ prompt: said, options: todo }))
+        : said
+    }
     case 'forget': {
       /* PLANNER slice 2: let a standing rule go (one undo step) */
       if (intent.forget) return exec.forget(intent.forget)
@@ -326,7 +353,13 @@ export function runIntent(
          the turn's rulebook and hands the executor the whole new order */
       const pr = intent.priorities ?? { op: 'show' as const }
       const current = priorityOrder(ctx.prefs ?? [])
-      if (pr.op === 'set') return exec.reorderPriorities({ order: pr.order, stated: rawText })
+      if (pr.op === 'set') {
+        const out = exec.reorderPriorities({ order: pr.order, stated: rawText })
+        /* task 86: a ranked list said in plain talk carries the way back */
+        return intent.plain && out.startsWith('Priorities set')
+          ? `${out} "Undo that" puts them back as they were.`
+          : out
+      }
       if (pr.op === 'move') {
         /* a rank in words alone ("put dinner last") moves what is already
            ranked; anything else is offered, since it may be about the day */
@@ -408,7 +441,7 @@ export function runIntent(
       const hit = CHAT_REPLIES.find(([re]) => re.test(rawText))
       return hit
         ? hit[1](ctx)
-        : `I can place that for you — try "block thursday morning for the deck", "move the deck to friday", or "done with the walk". (Connect a key in Settings and I'll understand more.)`
+        : `I can place that for you — try "block thursday morning for the deck", "move the deck to friday", or "done with the walk". ${CONNECT_TAIL}`
     }
     case 'insights': {
       /* read-only, keyless by construction: the same presenter the Settings
