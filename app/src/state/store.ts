@@ -1193,6 +1193,16 @@ async function mergeInto(
   useMew.setState({ memory: [...current.filter((event) => !inSlice(event)), ...next.events] })
   const kept = new Set(next.events.map((event) => event.id))
   const removed = next.before.filter((event) => !kept.has(event.id)).map((event) => event.id)
+  /* task 268: what the merge brought, against the slice just before, as
+     the prints read a row (a stamp of `by` alone brings nothing) */
+  const bare = ({ by: _by, ...row }: MemoryEvent) => sortedJson(row)
+  const had = new Map(next.before.map((event) => [event.id, event]))
+  const was = new Map(next.before.map((event) => [event.id, bare(event)]))
+  broughtSinceRestore(
+    next.events.filter((event) => was.get(event.id) !== bare(event)),
+    removed,
+    had
+  )
   /* both writes go now, as a pass's (task 77, M2) */
   const [put, gone] = asPass(() => [
     storage.putMemory(next.events),
@@ -1789,6 +1799,47 @@ function writeHeldRestore(id: string): void {
     .catch((err: unknown) =>
       log.warn('restore/way-back', { note: 'the copy on disk keeps what it had' }, err)
     )
+}
+/** Task 268: what the brain's pass brings in (`put`, `del`; `had`: memory
+    just before), by a reconcile's adoption or a day's merged read, while a
+    restore's way back is held is no change of the owner's since that
+    restore. Its rows join the prints the restore took as it finished
+    (`since.memory`), in the copy here and on disk, so the put-back's ask
+    counts only what the owner changed; a row the owner changes after that
+    counts again. Rows of other devices count for neither (printsNow), so
+    a pass that brings only theirs reads no copy. */
+function broughtSinceRestore(
+  put: readonly MemoryEvent[],
+  del: readonly string[],
+  had: ReadonlyMap<string, MemoryEvent>
+): void {
+  const held = useMew.getState().restoreSnapshot
+  if (!held) return
+  const me = records.origin().by
+  const counted = (e: MemoryEvent) => !me || !e.by || e.by === me
+  const mine = put.filter(counted)
+  const gone = del.filter((id) => {
+    const e = had.get(id)
+    return !!e && counted(e)
+  })
+  if (!mine.length && !gone.length) return
+  const got = JSON.parse(held.json) as {
+    restoreSnapshot?: Record<string, unknown> & { since?: SinceRestore }
+  }
+  const since = got.restoreSnapshot?.since
+  if (!since) return
+  const memory = {
+    ...since.memory,
+    ...printRows(mine.map(({ by: _by, ...row }) => row)),
+  }
+  for (const id of gone) delete memory[id]
+  if (printsChanged(since.memory, memory) === 0) return
+  const json = JSON.stringify({
+    ...got,
+    restoreSnapshot: { ...got.restoreSnapshot, since: { ...since, memory } },
+  })
+  useMew.setState({ restoreSnapshot: { id: held.id, json } })
+  writeHeldRestore(held.id)
 }
 
 /* Task 114 (review M1): the replays running now, and how many stops a
@@ -5506,47 +5557,6 @@ export const useMew = create<MewState>((set, get) => {
       if (restoreSends.sent.length > brainSent.length) keepRestoreSends()
     }
     return 'restored'
-  }
-
-  /** Task 268: what the brain's pass brings in (`put`, `del`; `had`: memory
-      just before) while a restore's way back is held is no change of the
-      owner's since that restore. Its rows join the prints the restore took
-      as it finished (`since.memory`), in the copy here and on disk, so the
-      put-back's ask counts only what the owner changed; a row the owner
-      changes after that counts again. Rows of other devices count for
-      neither (printsNow), so an adoption of theirs alone reads no copy. */
-  function broughtSinceRestore(
-    put: readonly MemoryEvent[],
-    del: readonly string[],
-    had: ReadonlyMap<string, MemoryEvent>
-  ) {
-    const held = get().restoreSnapshot
-    if (!held) return
-    const me = records.origin().by
-    const counted = (e: MemoryEvent) => !me || !e.by || e.by === me
-    const mine = put.filter(counted)
-    const gone = del.filter((id) => {
-      const e = had.get(id)
-      return !!e && counted(e)
-    })
-    if (!mine.length && !gone.length) return
-    const got = JSON.parse(held.json) as {
-      restoreSnapshot?: Record<string, unknown> & { since?: SinceRestore }
-    }
-    const since = got.restoreSnapshot?.since
-    if (!since) return
-    const memory = {
-      ...since.memory,
-      ...printRows(mine.map(({ by: _by, ...row }) => row)),
-    }
-    for (const id of gone) delete memory[id]
-    if (printsChanged(since.memory, memory) === 0) return
-    const json = JSON.stringify({
-      ...got,
-      restoreSnapshot: { ...got.restoreSnapshot, since: { ...since, memory } },
-    })
-    set({ restoreSnapshot: { id: held.id, json } })
-    writeHeldRestore(held.id)
   }
 
   /** Task 114: with the switch off, a put-back takes back from the brain
