@@ -29,7 +29,7 @@ vi.mock('../../../adapters/desktop', async (importOriginal) => {
   return { ...real, isTauri: () => shell.desktop }
 })
 
-vi.stubGlobal('window', { location: { origin: 'https://mew.example' } })
+vi.stubGlobal('location', { origin: 'https://mew.example' })
 
 const initial = useMew.getState().settings
 const DESKTOP_DOWNLOAD = 'https://github.com/Derpimort/mew/releases/latest'

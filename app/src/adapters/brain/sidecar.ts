@@ -82,7 +82,7 @@ function policyAllows(url: string, desktop: boolean): boolean {
   if (desktop) return true
   try {
     const { origin } = new URL(url)
-    return origin === window.location.origin || WEB_ORIGINS.test(origin)
+    return WEB_ORIGINS.test(origin) || origin === location.origin
   } catch {
     return false
   }
@@ -104,9 +104,10 @@ export function effectiveBrain(
   token: string
   on: boolean
 } {
-  if (s.brainEnabled)
-    return { url: s.brainUrl, token: s.brainToken, on: policyAllows(s.brainUrl, desktop) }
-  if (current)
-    return { url: current.url, token: current.token, on: policyAllows(current.url, desktop) }
-  return { url: s.brainUrl, token: s.brainToken, on: false }
+  const b = s.brainEnabled ? { url: s.brainUrl, token: s.brainToken } : current
+  return {
+    url: b?.url ?? s.brainUrl,
+    token: b?.token ?? s.brainToken,
+    on: !!b && policyAllows(b.url, desktop),
+  }
 }

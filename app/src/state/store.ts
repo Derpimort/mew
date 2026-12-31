@@ -1140,7 +1140,8 @@ async function writeBackupNow(): Promise<string | null> {
    exists: what the miss left undone is offered again. The HTTP port is
    seated where it is built, so every call and every page the stack builds
    reaches the brain only from the tab that writes (H5, task 77). */
-const currentBrain = (s: Settings) => effectiveBrain(s, typeof window === 'undefined' || isTauri())
+const currentBrain = (s: Settings) =>
+  effectiveBrain(s, typeof location === 'undefined' || isTauri())
 let brainBack: () => void = () => {}
 export const brainChunk = lazyBrain(
   {
