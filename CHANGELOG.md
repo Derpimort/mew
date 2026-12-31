@@ -321,6 +321,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- With your memory kept in the brain, a change you make just before a restore, a put-back or
+  "bring it back" is in the copy MEW keeps first: the import waits up to 3 seconds for its save.
+  If it is still being saved then, the import goes on, and its line says that the copy kept for
+  "put it back" or "bring it back" lacks the change, and so does your data here.
 - Quitting MEW from the tray or the app menu, or installing an update on Windows, waits for a
   change still on its way to the device's copy, so the backup it writes holds that change. On the
   web, a browser that keeps MEW's copy only as space allows is named on Settings' Backup & restore
