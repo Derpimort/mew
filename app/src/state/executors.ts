@@ -4575,7 +4575,8 @@ export function createExecutors(ctx: ExecCtx) {
        over, so its rule ends on its last block left (endSeries), and the fill
        never grows it back, even after a long absence. A clear of today or of
        the week leaves a series going. */
-    const left = s.blocks.filter((b) => !inScope(b))
+    /* an external event always stays, whatever the scope swept */
+    const left = s.blocks.filter((b) => !inScope(b) || b.external)
     const ended = removed.filter(
       (r) =>
         r.recurringBlockId &&

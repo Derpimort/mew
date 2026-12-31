@@ -655,6 +655,7 @@ describe('records: a page carries only the rows that belong to it', () => {
       'completed',
       'drift',
       'interruption',
+      'nudge_mute',
       'nudge_outcome',
       'rest_kept',
       'rest_skipped',
