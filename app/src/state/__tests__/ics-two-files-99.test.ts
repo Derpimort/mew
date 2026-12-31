@@ -14,7 +14,6 @@ import {
   desktopMock,
   freshStore,
   notifyMock,
-  settle,
   storageMock,
 } from './storeHarness'
 
@@ -60,7 +59,6 @@ const st = () => useMew.getState()
 const imp = (name: string, text: string) => st().importIcs(`${name}.ics`, text)
 const syncs = () => st().blocks.filter((b) => /team sync/i.test(b.title))
 const line = () => st().chat.at(-1)?.body ?? ''
-const tick = () => settle((ms) => vi.advanceTimersByTime(ms))
 const lastChips = () =>
   st()
     .chat.filter((m) => m.choices?.length)
@@ -91,26 +89,21 @@ const GOOGLE: ConnectedCalendar = {
 }
 const HIDDEN = { work: 'hidden', private: 'hidden', health: 'hidden' } as const
 
-async function boot(calendars: ConnectedCalendar[] = []) {
+async function boot() {
   google.events = []
-  await freshStore(useMew, {
-    at: WED,
-    blocks: [call],
-    pristine,
+  await freshStore(useMew, { at: WED, blocks: [call], pristine, settings: { sustenance: 'off' } })
+}
+/** a live Google calendar, connected once the store is up: no sync runs before the test's */
+function connectGoogle() {
+  const settings = st().settings
+  useMew.setState({
     settings: {
-      sustenance: 'off',
-      ...(calendars.length
-        ? {
-            googleClientId: 'cid-123',
-            calendars,
-            matrix: Object.fromEntries(calendars.map((c) => [c.id, HIDDEN])),
-          }
-        : {}),
+      ...settings,
+      googleClientId: 'cid-123',
+      calendars: [...settings.calendars, GOOGLE],
+      matrix: { ...settings.matrix, [GCAL]: HIDDEN },
     },
   })
-  /* hydrate may start a sync of its own: let it finish before the test's */
-  for (let i = 0; i < 20 && st().syncing; i++) await Promise.resolve()
-  useMew.setState({ syncing: false })
 }
 
 beforeEach(async () => {
@@ -233,11 +226,11 @@ describe('task 99 — one meeting in two .ics files is one block', () => {
     expect(st().settings.dismissedEvents).toEqual(
       expect.arrayContaining([`ics:Work:${UID}`, `ics:Family:${UID}`])
     )
-    await tick()
+    /* the way back posts in a microtask when the drag's one message is not in */
+    await Promise.resolve()
     const offer = lastChips()
     const back = offer.choices!.find((c) => c.label === 'put it back')!
     await st().pickChoice(offer.id, back.id)
-    await tick()
     expect(syncs()).toEqual([before])
     expect(st().settings.dismissedEvents ?? []).not.toContain(`ics:Work:${UID}`)
     expect(st().settings.dismissedEvents ?? []).not.toContain(`ics:Family:${UID}`)
@@ -259,9 +252,7 @@ describe('task 99 — an .ics file and a Google calendar with the same meeting',
     iCalUID: UID,
   }
 
-  beforeEach(async () => {
-    await boot([GOOGLE])
-  })
+  beforeEach(() => connectGoogle())
 
   it('the file first, then the pull: one block, and the next pull keeps it', async () => {
     await imp('Work', file('Work'))
