@@ -169,6 +169,8 @@ describe('saved joins whose UIDs disagree', () => {
         by: 'owner',
         act: 'moved',
         on: '2026-06-10',
+        day: '2026-06-12',
+        start: 12 * 60,
         from: { day: '2026-06-11', start: 10 * 60 },
       },
       external: {

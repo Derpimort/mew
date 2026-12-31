@@ -375,6 +375,8 @@ describe('saved joins with different UIDs', () => {
         by: 'owner',
         act: 'moved',
         on: '2026-06-10',
+        day: '2026-06-12',
+        start: 12 * 60,
         from: { day: THU, start: 10 * 60 },
       },
       external: {
