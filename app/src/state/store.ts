@@ -1862,6 +1862,10 @@ function replayLocalPrefs(fromBrain: PrefPayload[]): void {
         if (!listed.has(prefKey(t.p)) && (await pageHolds(stack, t.page().slug, t.p.value)))
           continue
         const went = await brainChunk.ingestWord(t.page())
+        /* review m1: a page that went is noted before the brain is asked
+           again. A brain that goes quiet right after it still holds the
+           page, and a later replay finds it there and sends nothing */
+        if (went) noteRestoreSend(t.p, t.gone, fromBrain)
         /* a brain that stopped answering takes nothing more: this page and
            every one after it wait for the next connect */
         if (!(await brain.health())) return release(i)
@@ -1873,7 +1877,6 @@ function replayLocalPrefs(fromBrain: PrefPayload[]): void {
           continue
         }
         wrote = true
-        noteRestoreSend(t.p, t.gone, fromBrain)
       }
     // re-read the brain's copy; no second replay, the ledger already holds these
     if (wrote)
