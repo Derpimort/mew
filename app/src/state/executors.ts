@@ -3726,7 +3726,9 @@ export function createExecutors(ctx: ExecCtx) {
        land in this one call, so one "undo that" takes them all back */
     const also = more.map(marked)
     const all = [pref, ...also]
-    const held = localPrefState(get().memory).live
+    const held = get()
+      .memory.filter((e) => e.kind === 'preference' && e.pref)
+      .map((e) => e.pref!)
     const changed = all.filter((p) => !held.some((current) => sameHeldRule(current, p)))
     for (const p of changed) {
       logMemory({ kind: 'preference', dayKey: dayKey(new Date(get().nowMs)), pref: p })
