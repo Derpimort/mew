@@ -1,0 +1,289 @@
+/* Task 87 (the owner's decision): the first run is the owner's own week.
+   However onboarding ends on a profile that still holds only the untouched
+   seed, the demo week goes: its blocks, its three weeks of history and its
+   lines. MEW says the week is the owner's and open, with one chip, "show a
+   sample week". The sample comes back marked as one, only while the profile
+   holds nothing of the owner's own, and "clear the sample" takes it away in
+   one tap. A profile with anything of the owner's own keeps everything.
+
+   Through the real store, keyless, on the web build (no desktop, so no
+   backup offer). A fresh profile: the seed fills it, as at a first start.
+   Neutral fixtures. */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { asDayDump } from '../../domain/parseWords'
+import { isSeedRow } from '../../domain/seedRow'
+import type { Block, PrefPayload } from '../../domain/types'
+import { dayKey } from '../../domain/time'
+import {
+  aiAdapterMock,
+  brainMock,
+  clearTimersKeepClock,
+  desktopMock,
+  fakeDb,
+  freshStore,
+  notifyMock,
+  settle,
+  storageMock,
+} from './storeHarness'
+
+vi.mock('../../adapters/storage', () => storageMock())
+vi.mock('../../adapters/desktop', () => desktopMock())
+vi.mock('../../adapters/notify', () => notifyMock())
+vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
+vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
+
+import {
+  SAMPLE_CLEARED_LINE,
+  SAMPLE_KEPT_LINE,
+  SAMPLE_OWN_LINE,
+  SAMPLE_SHOWN_LINE,
+  WEEK_OPEN_LINE,
+  useMew,
+} from '../store'
+
+const pristine = useMew.getState()
+const WED = new Date(2026, 5, 10, 9, 40)
+const st = () => useMew.getState()
+const flush = async () => {
+  for (let i = 0; i < 6; i++) await settle((ms) => vi.advanceTimersByTime(ms))
+}
+const say = async (text: string) => {
+  await st().speak(text)
+  await flush()
+}
+
+/* a fresh web profile: the seed fills it, behind onboarding */
+async function seeded() {
+  await freshStore(useMew, { at: WED, settings: { sustenance: 'off' }, pristine })
+  await flush()
+  expect(st().settings.seedPrint, 'the seed is in').toBeTruthy()
+  expect(st().blocks.length, 'its week').toBeGreaterThan(0)
+  expect(st().memory.some(isSeedRow), 'its history').toBe(true)
+  expect(st().settings.hasSeenOnboarding, 'onboarding is open').toBe(false)
+}
+/* the next start, over the same storage */
+async function relaunch() {
+  clearTimersKeepClock()
+  useMew.setState(pristine, true)
+  await st().hydrate()
+  await flush()
+}
+/* the chip of the newest line that offers it */
+async function tap(label: string) {
+  const msg = st().chat.findLast((m) => m.choices?.some((c) => c.label === label))
+  expect(msg, `a line offers "${label}"`).toBeDefined()
+  const choice = msg!.choices!.find((c) => c.label === label)!
+  await st().pickChoice(msg!.id, choice.id)
+  await vi.dynamicImportSettled()
+  await flush()
+}
+const bodies = () => st().chat.map((m) => m.body)
+const chips = () =>
+  st()
+    .chat.at(-1)
+    ?.choices?.map((c) => c.label)
+/* the seed's blocks still to come today, the owner's to move */
+const ahead = (): Block[] =>
+  st().blocks.filter((b) => b.dayKey === dayKey(WED) && b.status === 'open' && !b.placedBy)
+
+/* the plan step's own braindump (OnboardingSteps.tsx), no title of the seed's */
+const CANNED =
+  'block the launch plan, block quarterly goals, block a coffee chat, block personal errands'
+const FROM_DUMP = /launch plan|quarterly goals|coffee chat|personal errands/i
+const RULE: PrefPayload = {
+  kind: 'time-default',
+  match: 'piano',
+  value: 'starts 18:00',
+  stated: 'piano is at 6pm',
+}
+
+/* every way onboarding ends without a braindump: each step's "later" to the
+   last one's, and "Skip all" from the tour or a step (Esc calls the same) */
+const ENDS: [string, () => void][] = [
+  [
+    'the last step’s "later — an empty week"',
+    () => {
+      for (let i = 0; i < 4; i++) st().advanceOnboarding()
+    },
+  ],
+  ['"Skip all" on the tour', () => st().dismissOnboarding()],
+  [
+    '"Skip all" on the calendar step',
+    () => {
+      st().advanceOnboarding()
+      st().advanceOnboarding()
+      st().dismissOnboarding()
+    },
+  ],
+]
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.setSystemTime(WED)
+})
+afterEach(() => {
+  vi.clearAllTimers()
+  vi.useRealTimers()
+})
+
+describe('task 87: however onboarding ends on the untouched seed, the week is the owner’s and open', () => {
+  it.each(ENDS)(
+    '%s: the demo goes, MEW says the week is open, and the next start keeps it so',
+    async (_, end) => {
+      await seeded()
+      end()
+      await flush()
+
+      expect(st().blocks, 'no block of the demo').toEqual([])
+      expect(st().memory, 'no row of its history').toEqual([])
+      expect(bodies(), 'one line: the week is the owner’s and open').toEqual([WEEK_OPEN_LINE])
+      expect(chips(), 'with one chip').toEqual(['show a sample week'])
+      expect(fakeDb.blocks.size, 'no block on disk').toBe(0)
+      expect(fakeDb.memory.size, 'no row on disk').toBe(0)
+      expect(
+        fakeDb.chatAsc().map((m) => m.body),
+        'the one line on disk'
+      ).toEqual([WEEK_OPEN_LINE])
+
+      await relaunch()
+      expect(st().blocks, 'the seed does not come back at the next start').toEqual([])
+      expect(st().memory).toEqual([])
+      expect(bodies()).toEqual([WEEK_OPEN_LINE])
+    }
+  )
+
+  it('"plan my day →" places the braindump into an empty week', async () => {
+    await seeded()
+    for (let i = 0; i < 3; i++) st().advanceOnboarding() // → the plan step
+    /* the plan step's tap: onboarding ends first, then the dump is a turn */
+    st().advanceOnboarding()
+    await say(asDayDump(CANNED))
+    const picker = st().chat.find((m) => (m.scenarios?.length ?? 0) > 0)
+    expect(picker, 'the ways the week could hold it').toBeDefined()
+    st().pickScenario(picker!.id, picker!.scenarios![0].id)
+    await flush()
+
+    const placed = st().blocks.filter((b) => !b.placedBy)
+    expect(placed.length, 'the braindump is placed').toBeGreaterThan(0)
+    expect(
+      placed.map((b) => b.title).filter((t) => !FROM_DUMP.test(t)),
+      'and nothing else is in the week'
+    ).toEqual([])
+    expect(st().memory.filter(isSeedRow), 'no row of the demo’s history').toEqual([])
+    expect(st().chat[0]?.body, 'MEW’s first line').toBe(WEEK_OPEN_LINE)
+  })
+
+  it.each([
+    [
+      'a block of the seed moved',
+      async () => {
+        const [first] = ahead()
+        expect(st().dragMove(first.id, first.dayKey, first.startMin + 30)).toBe('moved')
+      },
+    ],
+    ['an inbox item', async () => void st().capture('Water the plants')],
+    ['a rule saved in Settings', async () => void (await st().saveStandingPref(RULE))],
+  ] as [string, () => Promise<void>][])(
+    'guard: with %s first, the end of onboarding keeps everything',
+    async (_, own) => {
+      await seeded()
+      await own()
+      await vi.dynamicImportSettled()
+      await flush()
+      const blocks = st().blocks.map((b) => b.id)
+      const memory = st().memory.map((e) => e.id)
+      st().dismissOnboarding()
+      await flush()
+      expect(
+        st().blocks.map((b) => b.id),
+        'every block stays'
+      ).toEqual(blocks)
+      expect(
+        st().memory.map((e) => e.id),
+        'every row stays'
+      ).toEqual(memory)
+      expect(bodies(), 'MEW says nothing about an open week').not.toContain(WEEK_OPEN_LINE)
+    }
+  )
+})
+
+describe('task 87: the sample week, a tap away and gone in one', () => {
+  it('"show a sample week" brings it back marked, and "clear the sample" returns the same empty week, on disk too', async () => {
+    await seeded()
+    st().dismissOnboarding()
+    await flush()
+    const print = st().settings.seedPrint
+
+    await tap('show a sample week')
+    const sample = st().blocks
+    expect(sample.length, 'the sample week').toBeGreaterThan(0)
+    expect(
+      sample.filter((b) => !b.sample),
+      'each of its blocks marked as a sample'
+    ).toEqual([])
+    expect(st().memory.length, 'its history').toBeGreaterThan(0)
+    expect(
+      st().memory.filter((e) => !isSeedRow(e)),
+      'all of it the sample’s'
+    ).toEqual([])
+    expect(st().chat.at(-1)?.body, 'MEW says what it is').toBe(SAMPLE_SHOWN_LINE)
+    expect(chips(), 'with the way back').toEqual(['clear the sample'])
+    expect(fakeDb.blocks.size, 'on disk').toBe(sample.length)
+    expect(fakeDb.memory.size).toBe(st().memory.length)
+
+    await tap('clear the sample')
+    expect(st().blocks, 'no block').toEqual([])
+    expect(st().memory, 'no row').toEqual([])
+    expect(fakeDb.blocks.size, 'no block on disk').toBe(0)
+    expect(fakeDb.memory.size, 'no row on disk').toBe(0)
+    expect(st().settings.seedPrint, 'the empty week’s own print').toBe(print)
+    expect(fakeDb.settings?.seedPrint).toBe(print)
+    expect(
+      fakeDb.chatAsc().filter((m) => m.sample),
+      'no line said about the sample'
+    ).toEqual([])
+    expect(bodies(), 'the open week’s line, then the clear’s').toEqual([
+      WEEK_OPEN_LINE,
+      SAMPLE_CLEARED_LINE,
+    ])
+    expect(chips(), 'the sample a tap away again').toEqual(['show a sample week'])
+  })
+
+  it('"show a sample week" leaves a week with the owner’s own in it as it is', async () => {
+    await seeded()
+    st().dismissOnboarding()
+    await flush()
+    st().capture('Water the plants')
+    await flush()
+
+    await tap('show a sample week')
+    expect(st().blocks, 'no sample block').toEqual([])
+    expect(st().memory.filter(isSeedRow), 'no sample row').toEqual([])
+    expect(st().chat.at(-1)?.body).toBe(SAMPLE_OWN_LINE)
+  })
+
+  it('"clear the sample" in a week the owner has planned in takes the sample and keeps theirs', async () => {
+    await seeded()
+    st().dismissOnboarding()
+    await flush()
+    await tap('show a sample week')
+    await say('block 1h for the dentist tomorrow at 15')
+    const own = st().blocks.filter((b) => !b.sample)
+    expect(own.map((b) => b.title).join(), 'the owner’s block').toMatch(/dentist/i)
+
+    await tap('clear the sample')
+    expect(
+      st().blocks.map((b) => b.id),
+      'the owner’s block stays, alone'
+    ).toEqual(own.map((b) => b.id))
+    expect(st().memory.filter(isSeedRow), 'no sample row').toEqual([])
+    expect(fakeDb.blocks.size, 'on disk too').toBe(own.length)
+    expect([...fakeDb.memory.values()].filter((e) => isSeedRow(e as { id: string }))).toEqual([])
+    expect(
+      st().chat.some((m) => m.role === 'user'),
+      'the owner’s words stay'
+    ).toBe(true)
+    expect(st().chat.at(-1)?.body).toBe(SAMPLE_KEPT_LINE)
+  })
+})

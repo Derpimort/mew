@@ -375,6 +375,18 @@ const SAMPLE_CHOICE: ChatChoice = {
   lasting: true,
 }
 
+/* Task 87 (the owner's decision): the first run is the owner's own week.
+   However onboarding ends on the untouched seed, the demo goes and MEW says
+   the week is open, with the sample a tap away; the sample comes back marked,
+   and goes in one tap. */
+export const WEEK_OPEN_LINE =
+  "This week is all yours, and it's open. Tell me what's on your mind and I'll place it."
+export const SAMPLE_SHOWN_LINE =
+  "Here's a sample week to look around in. Its blocks, and everything I draw from its history, are marked as a sample."
+export const SAMPLE_CLEARED_LINE = 'The sample is cleared, and this week is all yours again.'
+export const SAMPLE_KEPT_LINE = 'The sample is cleared, and your own plans stay just as they are.'
+export const SAMPLE_OWN_LINE = 'Your week holds your own plans now, so it stays just as it is.'
+
 /** The settings an owner moved off their defaults: a late seed fills only the
     rest, so a choice made on a start without the seed is kept. */
 function ownSettings(saved: Settings | null | undefined): Partial<Settings> {
