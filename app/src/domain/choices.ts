@@ -135,6 +135,66 @@ const COUNT_WORDS: Record<string, number> = {
   eight: 8,
 }
 
+const SPENT_ACT_IDS = new Set([
+  'brain-records-yes',
+  'brain-records-here',
+  'adopt-back',
+  'sample-send',
+  'end-fill',
+  'day-use',
+  'day-min',
+  'day-meals',
+  'day-start',
+])
+const SPENT_ACK = new Set([
+  'keep both',
+  'keep it here',
+  'just today',
+  'leave as-is',
+  'keep the day as it is',
+  'keep them',
+  'keep it as planned',
+  'keep them as they are',
+  'keep things as they are',
+  'not now',
+])
+
+export type SpentAnswer = 'act' | 'ack' | 'answered' | 'todo'
+
+/** What a spent chip's own words mean now: a safe act, an acknowledgment, an
+   answered offer, a to-do, or an ordinary message. Family and current pick
+   state decide, never a literal weekday or rescue time. */
+export function spentAnswer(
+  msg: ChatMessage,
+  choice: ChatChoice,
+  text: string
+): SpentAnswer | null {
+  if (choice.id === 'brain-records-yes' || choice.id === 'brain-records-here') return 'act'
+  if (msg.choices?.some((c) => c.picked)) return 'answered'
+  if (
+    SPENT_ACT_IDS.has(choice.id) ||
+    choice.id.startsWith('close-aside-') ||
+    choice.id.startsWith('series-clash-') ||
+    choice.id.startsWith('rule-fit-') ||
+    choice.id.startsWith('day-room-')
+  )
+    return 'act'
+  if (choice.label === 'make it a to-do') return 'todo'
+  const said = norm(text)
+  if (SPENT_ACK.has(said) || /^keep \d{1,2}:\d{2}$/.test(said)) return 'ack'
+  if (choice.family || choice.label === 'roll to tomorrow') return 'answered'
+  return null
+}
+
+/** The next step after an answered offer, in the owner's words. */
+export function spentLine(choice: ChatChoice): string {
+  if (choice.family === 'series')
+    return `"${choice.label}" was for a series offer already answered. Name the title and day to place it on its own.`
+  if (choice.family === 'rescue')
+    return `"${choice.label}" was for a rescue offer already answered. Name the block and day to move it.`
+  return `"${choice.label}" was for an offer that has been answered. Settings holds the current choice.`
+}
+
 /** A known chip's exact label after its offer is spent. The newest matching
    chip is returned with its message; the store decides whether its act still
    applies. This never matches a label inside a longer sentence. */

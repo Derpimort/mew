@@ -255,7 +255,9 @@ import {
   lastUserIndex,
   nudgeAskedAgain,
   scenariosActive,
+  spentAnswer,
   spentChipLabel,
+  spentLine,
   typedChipLabel,
   typedNudgeAction,
   typedRemoveAnswer,
@@ -2715,36 +2717,6 @@ export function holdsTodayProposal(chat: readonly ChatMessage[], todayKey: strin
   )
 }
 const DAY_SHAPE_CHIPS = new Set(['day-use', 'day-min', 'day-meals'])
-/* a safe act after its own chip is spent: an id route, or a fresh preview,
-   through pickChoice rather than a second implementation */
-const SPENT_ACT_IDS = new Set([
-  BRAIN_RECORDS_YES,
-  BRAIN_RECORDS_HERE,
-  ADOPT_BACK,
-  SAMPLE_SEND,
-  END_FILL,
-  'day-use',
-  'day-min',
-  'day-meals',
-  'day-start',
-])
-const SPENT_ACK = new Set([
-  'keep both',
-  'keep it here',
-  'just today',
-  'leave as-is',
-  'keep the day as it is',
-  'keep them',
-  'keep it as planned',
-  'keep them as they are',
-  'keep things as they are',
-  'not now',
-])
-const SPENT_SERIES = new Set(['every wednesday', 'just wednesday'])
-const answeredSpent = (label: string) =>
-  mewMsg(
-    `"${label}" was for an offer that has been answered. The Inbox and your rules stay as they are.`
-  )
 /** an anchor's nearest room on a proposal (round of #298, check 8) */
 const DAY_ROOM = 'day-room-'
 
@@ -10622,31 +10594,18 @@ export const useMew = create<MewState>((set, get) => {
       /* a known chip's own words after its offer is spent: a safe act still
          applies through the tap's own path; an acknowledgment gets one line;
          an answered offer says so, never an inbox item or a standing note */
-      const spentText = trimmed
-        .toLowerCase()
-        .replace(/[.!?]+$/, '')
-        .replace(/\s+/g, ' ')
       const spent = opts?.tap ? null : spentChipLabel(get().chat, trimmed)
       if (spent) {
-        const { choice } = spent
-        const answered = choice.label === 'roll to tomorrow' || SPENT_SERIES.has(spentText)
-        const acknowledgment = SPENT_ACK.has(spentText) || /^keep \d{1,2}:\d{2}$/.test(spentText)
-        const said = { id: uid(), role: 'user' as const, body: trimmed, ts: nowFn() }
-        const act =
-          SPENT_ACT_IDS.has(choice.id) ||
-          choice.id.startsWith(CLOSE_ASIDE) ||
-          choice.id.startsWith(SERIES_CLASH) ||
-          choice.id.startsWith(RULE_FIT) ||
-          choice.id.startsWith(DAY_ROOM)
-        if (choice.picked) {
-          if (acknowledgment) return post([answeredSpent(choice.label)])
-          if (answered || choice.label === 'make it a to-do' || act)
-            return post([said, answeredSpent(choice.label)])
+        const msg = get().chat.find((m) => m.id === spent.msgId)!
+        const outcome = spentAnswer(msg, spent.choice, trimmed)
+        if (outcome) {
+          const said = { id: uid(), role: 'user' as const, body: trimmed, ts: nowFn() }
+          if (outcome === 'act')
+            return get().pickChoice(spent.msgId, spent.choice.id, { spent: true })
+          if (outcome === 'todo') return get().speak(spent.choice.reply)
+          if (outcome === 'ack') return post([said, mewMsg('Good. Mewing away.')])
+          return post([said, mewMsg(spentLine(spent.choice))])
         }
-        if (act) return get().pickChoice(spent.msgId, choice.id, { spent: true })
-        if (choice.label === 'make it a to-do') return get().speak(choice.reply)
-        if (acknowledgment) return post([said, mewMsg('Good. Mewing away.')])
-        if (answered) return post([said, answeredSpent(choice.label)])
       }
       /* PLANNER slice 8: "forget that" as the very next message after MEW kept
          a rule it learned from what you do lets exactly that rule go, as one

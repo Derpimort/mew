@@ -242,9 +242,11 @@ function repeatOf(
       series: {
         label: e.say,
         reply: `repeat ${clause.replace(/^\s*(?:block|schedule|add|hold|plan)\b/i, '').trim()}`,
+        family: 'series',
       },
       once: {
         label: `just ${day}`,
+        family: 'series',
         reply: `add ${once} ${w === 'today' || w === 'tomorrow' ? w : `on ${day.toLowerCase()}`}`,
       },
     },
@@ -753,6 +755,35 @@ function noteOf(raw: string): NonNullable<ScheduleIntent['pref']> {
 /* task 86 (g): the words that make a line read as a standing rule */
 const RULE_SHAPED =
   /\b(?:every|always|each\s+(?:week|day|morning|evening|night|month)|(?:\d+|once|twice|one|two|three|four|five|six|seven)\s*(?:times?|x)?\s+(?:a|per|each)\s+week|comes?\s+(?:before|after)|priority|priorities)\b|^i\s+(?:stop|start)\b/i
+
+const SPENT_CHIP_LABELS = new Set([
+  'every wednesday',
+  'just wednesday',
+  'keep it in my brain',
+  'keep it on this device',
+  'make it a to-do',
+  'use this day',
+  'at your minimums',
+  'meals only',
+  'keep what i had',
+  'send them too',
+  'end it where it was',
+  'bring them in',
+  'let them go',
+  'keep both',
+  'keep it here',
+  'just today',
+  'leave as-is',
+  'keep the day as it is',
+  'keep them',
+  'keep it as planned',
+  'keep them as they are',
+  'keep things as they are',
+  'not now',
+  'roll to tomorrow',
+])
+const SPENT_SERIES_LABEL =
+  /^(?:every|just) (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)$/
 
 /** "today" / "tomorrow" / "tonight" / a weekday → days from today */
 function dayWordOffset(word: string, now: Date): number | null {
@@ -2828,6 +2859,12 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
   if (CHAT_LINE.test(trimmed) || /\?$/.test(trimmed)) {
     return { kind: 'chat' }
   }
+
+  /* the typed-line router answers spent labels; an ordinary series or move
+     has already returned above by the time these fallbacks run */
+  const spentLabel = trimmed.toLowerCase().replace(/[.!?]+$/, '')
+  if (SPENT_CHIP_LABELS.has(spentLabel) || SPENT_SERIES_LABEL.test(spentLabel))
+    return { kind: 'chat' }
 
   /* task 86 (g): a line that reads as a standing rule is kept as one: the
      kind it fits, or in the owner's words, never a to-do */

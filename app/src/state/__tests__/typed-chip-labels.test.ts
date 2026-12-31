@@ -573,7 +573,7 @@ describe('#139 — and only while the words really are a live chip', () => {
     expect(chat().filter((m) => m.role === 'user').length).toBe(turns + 1)
     expect(lastMew().role).toBe('mew')
     expect(lastBody()).toBe(
-      '"roll to tomorrow" was for an offer that has been answered. The Inbox and your rules stay as they are.'
+      '"roll to tomorrow" was for a rescue offer already answered. Name the block and day to move it.'
     )
     expect(captures()).toEqual([])
   })
@@ -682,7 +682,7 @@ describe('#139 — and only while the words really are a live chip', () => {
     expect(blocks()).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ title: 'Lunch', startMin: 11 * 60 }),
-        expect.objectContaining({ title: 'personal time', startMin: 20 * 60 }),
+        expect.objectContaining({ title: 'Personal time', startMin: 20 * 60 }),
       ])
     )
     expect(captures()).toEqual([])

@@ -261,6 +261,8 @@ export interface ChatChoice {
   label: string
   reply: string
   picked?: boolean
+  /** the offer family a spent label belongs to, when its words need a next step */
+  family?: 'series' | 'rescue'
   /** what the pick would do to the week (domain/preview.ts): every chip MEW
       posts carries one, `ghosts: []` when the pick leaves the week as it is.
       Optional on the type so chips stored before it rehydrate as they were. */
