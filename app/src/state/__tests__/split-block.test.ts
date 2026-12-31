@@ -8,8 +8,9 @@
    asks which; a gap outside the block or a too-short piece asks; part 2 lands
    over a fixed or protected block, named, with the way back on screen (PLANNER
    1c), while a paced breather yields (#324); one undo takes the whole split
-   back. The granular-ops harness (a scripted local model fires the
-   executor); no jsdom. */
+   back. The dock's direct-id split covers contiguous halves through the same
+   executor. The granular-ops harness (a scripted local model fires the executor);
+   no jsdom. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Block, ChatMessage, MemoryEvent, Settings } from '../../domain/types'
@@ -335,9 +336,195 @@ describe('#73 — split the deck around the 1pm call', () => {
     expect(part2()).toBeUndefined()
     expect(undo.startsWith('Undone')).toBe(true)
   })
+
+  it.each([
+    [60, 45],
+    [30, 40],
+  ])(
+    'two %i min blocks on a %i min block refuses without offering a split',
+    async (head, length) => {
+      const target = block({ id: 'walk', title: 'Walk', startMin: 720, endMin: 720 + length })
+      await fresh([target])
+      const before = snapshot()
+      const offers = chipMsgs().length
+      await say(`split walk into two ${head} min blocks`)
+      await settle()
+      expect(lastMew()).toBe(
+        head === 60
+          ? 'Walk runs 45 min, too short for a 60 min first piece and a second, so it stays whole.'
+          : 'Walk runs 12:00–12:40; a split in two needs at least 15 min on each side, so it stays whole.'
+      )
+      expect(chipMsgs(), 'no chip offers a split the geometry refuses').toHaveLength(offers)
+      expect(snapshot()).toBe(before)
+    }
+  )
+
+  it.each([45, 120])(
+    'two 30 min blocks on a %i min block asks before changing it, then the confirmed first piece and rest lands',
+    async (length) => {
+      const target = block({ id: 'walk', title: 'Walk', startMin: 720, endMin: 720 + length })
+      await fresh([target])
+      const before = snapshot()
+      await say('split walk into two 30 min blocks')
+      await settle()
+      expect(snapshot()).toBe(before)
+      const offer = chipMsgs().at(-1)!
+      expect(offer.body).toBe(
+        length === 45
+          ? 'Walk runs 45 min, not two 30 min blocks. Split it 30 min, then the rest (15 min)?'
+          : 'Walk runs 2h, not two 30 min blocks. Split it 30 min, then the rest (1.5h)?'
+      )
+      expect(offer.choices!.map((c) => c.label)).toEqual([
+        'split 30 min, then the rest',
+        'leave it whole',
+      ])
+      await useMew.getState().pickChoice(offer.id, offer.choices![0].id)
+      await settle()
+      expect(byId('walk')).toMatchObject({ startMin: 720, endMin: 750 })
+      expect(part2('Walk (part 2)')).toMatchObject({ startMin: 750, endMin: 720 + length })
+    }
+  )
+
+  it('a stated unequal length asks before a series changes, then its approved scope splits', async () => {
+    const walk = (id: string, dayKey: string) =>
+      block({
+        id,
+        title: 'Walk',
+        dayKey,
+        startMin: 9 * 60,
+        endMin: 11 * 60,
+        recurringBlockId: 'walk-series',
+        rrule: { freq: 'WEEKLY', interval: 1 },
+      })
+    await fresh([walk('walk-tue', TODAY), walk('walk-wed', WED)])
+    const before = snapshot()
+    await say('split walk into two 30 min blocks across the whole series')
+    await settle()
+
+    expect(snapshot(), 'no occurrence changes before the owner confirms the remainder').toBe(before)
+    const offer = chipMsgs().at(-1)!
+    expect(offer.body).toBe(
+      'Walk runs 2h, not two 30 min blocks. Split it 30 min, then the rest (1.5h)?'
+    )
+    expect(offer.choices![0]).toMatchObject({
+      label: 'split 30 min, then the rest',
+      reply:
+        'split walk at 9:00 into two 30 min blocks today across the whole series, then the rest',
+    })
+
+    await useMew.getState().pickChoice(offer.id, offer.choices![0].id)
+    await settle()
+    expect(byId('walk-tue')).toMatchObject({ startMin: 540, endMin: 570 })
+    expect(byId('walk-wed')).toMatchObject({ startMin: 540, endMin: 570 })
+    expect(
+      blocks()
+        .filter((b) => b.title === 'Walk (part 2)')
+        .map((b) => [b.dayKey, b.startMin, b.endMin])
+    ).toEqual([
+      [TODAY, 570, 660],
+      [WED, 570, 660],
+    ])
+  })
+
+  it('after the remainder ask, the scope ask names a differently sized occurrence it keeps whole', async () => {
+    const walk = (id: string, dayKey: string, length = 120) =>
+      block({
+        id,
+        title: 'Walk',
+        dayKey,
+        startMin: 9 * 60,
+        endMin: 9 * 60 + length,
+        recurringBlockId: 'walk-series',
+        rrule: { freq: 'WEEKLY', interval: 1 },
+      })
+    await fresh([walk('walk-tue', TODAY), walk('walk-wed', WED, 90)])
+    const before = snapshot()
+    await say('split walk into two 30 min blocks')
+    await settle()
+    const remainder = chipMsgs().at(-1)!
+    expect(remainder.body).toContain('Split it 30 min, then the rest (1.5h)?')
+    await useMew.getState().pickChoice(remainder.id, remainder.choices![0].id)
+    await settle()
+
+    expect(snapshot(), 'the scope is still an open question after the remainder approval').toBe(
+      before
+    )
+    const scope = chipMsgs().at(-1)!
+    expect(scope.body).toBe('"Walk" repeats — which do you mean?')
+    const whole = scope.choices!.find((c) => c.label === 'the whole series')!
+    expect(whole.reply).toContain('across the whole series, then the rest')
+    await useMew.getState().pickChoice(scope.id, whole.id)
+    await settle()
+
+    expect(byId('walk-tue')).toMatchObject({ startMin: 540, endMin: 570 })
+    expect(part2('Walk (part 2)')).toMatchObject({ dayKey: TODAY, startMin: 570, endMin: 660 })
+    expect(byId('walk-wed'), 'the 90-minute occurrence stays whole').toMatchObject({
+      startMin: 540,
+      endMin: 630,
+    })
+    expect(lastMew()).toContain("Wednesday's Walk runs 1.5h, so it stays whole.")
+  })
+
+  it('when no occurrence splits, it names both the clash and the different length', async () => {
+    const walk = (id: string, dayKey: string, length = 120) =>
+      block({
+        id,
+        title: 'Walk',
+        dayKey,
+        startMin: 9 * 60,
+        endMin: 9 * 60 + length,
+        recurringBlockId: 'walk-series',
+        rrule: { freq: 'WEEKLY', interval: 1 },
+      })
+    const held = block({
+      id: 'held',
+      title: 'Held meeting',
+      dayKey: TODAY,
+      startMin: 9 * 60 + 30,
+      endMin: 10 * 60 + 30,
+    })
+    await fresh([walk('walk-tue', TODAY), walk('walk-wed', WED, 90), held])
+    const before = snapshot()
+    await say('split walk into two 30 min blocks across the whole series')
+    await settle()
+    const offer = chipMsgs().at(-1)!
+    await useMew.getState().pickChoice(offer.id, offer.choices![0].id)
+    await settle()
+
+    expect(snapshot()).toBe(before)
+    expect(lastMew()).toContain('Today was full around that time, so that one stays whole.')
+    expect(lastMew()).toContain("Wednesday's Walk runs 1.5h, so it stays whole.")
+  })
+
+  it('the dock splits its resolved block in two, with one receipt and undo', async () => {
+    await fresh([DECK()])
+    await useMew.getState().splitInTwo('deck')
+    await settle()
+    expect(byId('deck')).toMatchObject({ startMin: 720, endMin: 810 })
+    expect(part2()).toMatchObject({ startMin: 810, endMin: 900 })
+    expect(lastReply()).toBe(
+      'Split — Deck now runs 12:00–13:30, and Deck (part 2) picks up 13:30–15:00.'
+    )
+    await say('undo that')
+    await settle()
+    expect(byId('deck')).toMatchObject({ startMin: 720, endMin: 900 })
+    expect(part2()).toBeUndefined()
+  })
 })
 
 describe('#73 — the laws hold', () => {
+  it('the dock splits only the tapped series occurrence and says just this one', async () => {
+    await fresh([occurrence('su-tue', TODAY), occurrence('su-wed', WED)])
+    await useMew.getState().splitInTwo('su-tue')
+    await settle()
+    expect(byId('su-tue')).toMatchObject({ startMin: 540, endMin: 570 })
+    expect(part2('Standup (part 2)')).toMatchObject({ startMin: 570, endMin: 600 })
+    expect(byId('su-wed')).toMatchObject({ startMin: 540, endMin: 600 })
+    expect(lastReply()).toBe(
+      'Split — Standup now runs 9:00–9:30, and Standup (part 2) picks up 9:30–10:00, just this one.'
+    )
+  })
+
   it("PLANNER 1c: a calendar block splits as MEW's own copy, and the calendar keeps the original", async () => {
     await fresh([DECK(), CALL()])
     await say('split the client call around 13:15-13:30')
@@ -452,6 +639,56 @@ describe('#73 — the laws hold', () => {
     expect(byId('deck-am')).toMatchObject({ startMin: 510, endMin: 630 }) // untouched
     expect(byId('deck')).toMatchObject({ startMin: 720, endMin: 780 })
     expect(part2()).toMatchObject({ startMin: 825, endMin: 945 })
+  })
+})
+
+/* SEC 5d (task 222): a split's next part keeps the marks of the block it was cut
+   from. Its title here, "Q3 sync (part 2)", repeats no 12 characters of the
+   invite's words in a row, so the place alone would give it no mark: the mark comes
+   from the block itself. An event's own copy (takenFrom) stays one; words that only
+   repeat an invite (titleFrom) stay only that, so the piece plans and yields as the
+   block does */
+describe("SEC 5d — a split's next part keeps the marks of the block it was cut from", () => {
+  const INVITE_WORDS = 'Q3 sync — Dana and the offsite team'
+
+  it("a one-off: the next part keeps the words' mark, and an event's copy stays one", async () => {
+    await fresh([
+      block({ id: 'q3', title: INVITE_WORDS, titleFrom: 'c' }),
+      block({ id: 'cp', title: INVITE_WORDS, dayKey: WED, takenFrom: 'c' }),
+    ])
+    await useMew.getState().splitInTwo('q3')
+    await useMew.getState().splitInTwo('cp')
+    await settle()
+    expect(
+      blocks()
+        .filter((b) => b.title === 'Q3 sync (part 2)')
+        .map((b) => [b.dayKey, b.titleFrom, b.takenFrom])
+    ).toEqual([
+      [TODAY, 'c', undefined],
+      [WED, undefined, 'c'],
+    ])
+  })
+
+  it("across a series: each day's next part keeps its day's words' mark, as no event's copy", async () => {
+    const day = (id: string, dayKey: string): Block => ({
+      ...occurrence(id, dayKey),
+      title: INVITE_WORDS,
+      titleFrom: 'c',
+    })
+    await fresh([day('su-tue', TODAY), day('su-wed', WED)], [], 'local')
+    scriptedModel.midTurn = (exec) => {
+      exec.split({ query: 'Q3 sync', around: { startMin: 570, endMin: 585 }, scope: 'series' })
+    }
+    await say('split the q3 sync around 9:30-9:45 across the whole series')
+    await settle()
+    expect(
+      blocks()
+        .filter((b) => b.title === 'Q3 sync (part 2)')
+        .map((b) => [b.dayKey, b.titleFrom, b.takenFrom])
+    ).toEqual([
+      [TODAY, 'c', undefined],
+      [WED, 'c', undefined],
+    ])
   })
 })
 
