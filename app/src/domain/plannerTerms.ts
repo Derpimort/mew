@@ -22,6 +22,7 @@ import {
 } from './ledger'
 import { matchesPref, parseTimeValue } from './prefs'
 import { rankOf } from './planPrefs'
+import { olderMealRule } from './sustenance'
 import { fmtTime, fromDayKey, weekKeys } from './time'
 import type { Block, Dow, PrefPayload, PrefSpec, Tag } from './types'
 import type { PlacementNote } from './preview'
@@ -67,7 +68,10 @@ const specOf = <T extends PrefSpec['t']>(
   t: T,
   title: string
 ): { match: string; spec: Extract<PrefSpec, { t: T }> } | undefined => {
-  const p = prefs.find((x) => x.spec?.t === t && matchesPref(title, x.match))
+  /* task 255 (review F1): a meal's rule older than its taught rule speaks for nothing */
+  const p = prefs.find(
+    (x) => x.spec?.t === t && matchesPref(title, x.match) && !olderMealRule(x, prefs)
+  )
   return p ? { match: p.match, spec: p.spec as Extract<PrefSpec, { t: T }> } : undefined
 }
 

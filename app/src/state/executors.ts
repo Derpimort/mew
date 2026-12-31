@@ -1514,7 +1514,9 @@ export function createExecutors(ctx: ExecCtx) {
               placed,
               blocks,
               prefs,
-              landKey === todayKey ? minOfDay(now) : 0
+              landKey === todayKey ? minOfDay(now) : 0,
+              /* a said time's meal at the morning pass's length (review M1) */
+              { meals: s.settings.sustenanceMeals, learned }
             ) ?? [])
       if (mealRoom.length) landNotes = [...landNotes, ...mealRoom]
       /* a stated time's turns and their one tap: gone by today, "next friday"

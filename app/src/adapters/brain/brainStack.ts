@@ -15,6 +15,7 @@ export {
   debriefPage,
   forgottenPrefPage,
   forgottenRulePage,
+  keptPage,
   learnedRulePage,
   makeChatBatcher,
   parsePrefBody,

@@ -35,7 +35,7 @@ import { matchesPref, parseTimeValue } from './prefs'
 import type { GhostBlock, PlacementNote } from './preview'
 import { scoreSlots, type SlotCandidate, type SlotQuery } from './scheduler'
 import { asPlannerPrefs } from './standing'
-import { mealClassOf } from './sustenance'
+import { mealClassOf, olderMealRule } from './sustenance'
 import { dayWord, fmtDowLong, fmtTime, fromDayKey } from './time'
 import type { Block, PlannableHours, PrefPayload, Tag } from './types'
 import { freeWindows, isAllDay, isBackground, isFixedTime } from './week'
@@ -228,8 +228,15 @@ export function isReal(
   if (taken.some((t) => t.dayKey === p.dayKey && over(t.startMin, t.endMin))) return false
   /* the standing times that stand on that day (`standsOn`): a work one keeps
      to weekdays, a budget's to its days and its count in `blocks` */
-  return !asPlannerPrefs(ctx.prefs ?? [], { dayKey: p.dayKey, blocks }).some((r) => {
-    if (r.spec?.t !== 'anchor' || norm(r.match) === 'work stop' || matchesPref(q.title, r.match))
+  const standing = asPlannerPrefs(ctx.prefs ?? [], { dayKey: p.dayKey, blocks })
+  return !standing.some((r) => {
+    if (
+      r.spec?.t !== 'anchor' ||
+      norm(r.match) === 'work stop' ||
+      matchesPref(q.title, r.match) ||
+      /* task 255 (review F1): a meal's older anchor holds no time */
+      olderMealRule(r, standing)
+    )
       return false
     const at = r.spec.atMin
     return r.spec.durationMin ? over(at, at + r.spec.durationMin) : over(at, at + 1)
