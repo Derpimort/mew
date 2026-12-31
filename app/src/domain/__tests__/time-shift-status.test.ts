@@ -9,20 +9,32 @@ describe('a time said in passing is not a move', () => {
     ['I have a check-up at 10', 'plan'],
     ['back by 3', 'capture'],
     ['back in 10', 'capture'],
+    ['back in 30 min', 'capture'],
+    ['back in an hour', 'capture'],
   ] as const)('%s keeps its %s reading', (line, kind) => {
     expect(parseCommand(line, NOW)).toMatchObject({ kind })
   })
 
-  it('move it back to 3 reads 3 as a clock, never a three-minute shift', () => {
-    const read = parseCommand('move it back to 3', NOW)
-    expect(read).toMatchObject({ kind: 'move', toStartMin: 3 * 60 })
-    expect(read).not.toHaveProperty('relStartMin')
+  it('move it back to 3 keeps the referent and the existing bare-hour rule', () => {
+    expect(parseCommand('move it back to 3', NOW)).toEqual({
+      kind: 'move',
+      query: '@referent',
+    })
+    expect(parseCommand('move lunch to 1', NOW)).toEqual({ kind: 'move', query: 'lunch' })
   })
 
   it.each([
     ['push it back by 30', 30],
     ['push it up 30 min', -30],
-  ] as const)('%s still moves by its signed amount', (line, relStartMin) => {
-    expect(parseCommand(line, NOW)).toMatchObject({ kind: 'move', relStartMin })
+  ] as const)('%s still moves the referent by its signed amount', (line, relStartMin) => {
+    expect(parseCommand(line, NOW)).toEqual({ kind: 'move', query: '@referent', relStartMin })
+  })
+
+  it('a named block keeps its title and its relative amount', () => {
+    expect(parseCommand('move the deck 15 min later', NOW)).toEqual({
+      kind: 'move',
+      query: 'deck',
+      relStartMin: 15,
+    })
   })
 })
