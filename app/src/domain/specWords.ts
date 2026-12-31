@@ -113,7 +113,7 @@ function flexFromWords(pref: PrefPayload): PrefSpec | undefined {
   const direct = parseFlex(`${pref.match} ${pref.value}`, pref.stated)
   if (direct?.spec?.t === 'flex') return normalize(direct.spec)
   const canonical = pref.value.match(
-    /\bstarting between\s+(\S+(?:\s*[ap]m)?)\s+and\s+(\S+(?:\s*[ap]m)?)/i
+    /\bstarting between\s+([^\s,]+(?:\s*[ap]m)?)\s+and\s+([^\s,]+(?:\s*[ap]m)?)/i
   )
   if (canonical) {
     /* only the length clause before "starting between" and its two times make
