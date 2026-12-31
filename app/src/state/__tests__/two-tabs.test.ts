@@ -2372,9 +2372,17 @@ describe('two-tabs: on the web, a way back is offered in the tab that holds its 
     expect(b.getState().chat.at(-1)?.body).toBe(
       'What the put-back set aside is kept in the tab where you put it back, until that tab is reloaded or closed: one tap there brings it back.'
     )
-    /* typed in A */
+    /* typed in A. Task 97 (N6): B's line and its answer came after the
+       put-back, so A names them and asks once more; typed again, it is the
+       ask's chip */
     await a.getState().speak('bring it back')
     await until(() => a.getState().writerSeat === 'writer', 'A writes again')
+    await until(() => /^Bringing it back/.test(a.getState().chat.at(-1)?.body ?? ''), 'A asks')
+    expect(a.getState().chat.at(-1)?.body).toBe(
+      'Bringing it back sets aside what changed here since the put-back: 2 chat messages. I keep a copy of that first, until this tab is reloaded or closed, and one tap puts it back.'
+    )
+    expect(mewSaid(a.getState().chat, /^Brought back/)).toEqual([])
+    await a.getState().speak('bring it back')
     await until(() => mewSaid(a.getState().chat, /^Brought back/).length === 1, 'A brought it back')
     await landed()
     expect((await stored()).blocks.some((x) => /paperwork/i.test(x.title))).toBe(true)
