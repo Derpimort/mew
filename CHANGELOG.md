@@ -22,6 +22,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ## [Unreleased]
 
+### Fixed
+
+- A memory change made just before a reload, a tab hand-over, a window close or exit, an update
+  restart, or a close journal's "bring them in" is saved on this device before MEW goes on, for up
+  to 3 seconds.
+
 ## [2026.12.1] — 2026-12-31
 
 ### Added

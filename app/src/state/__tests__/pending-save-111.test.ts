@@ -370,9 +370,10 @@ describe('task 111: a save on its way when the copy is replaced lands nothing ov
     expect(lateSaid('put it back'), 'the save landed in time, so nothing says it was lost').toBe(
       false
     )
-    expect(copyRows(useMew.getState().restoreSnapshot), "the way back holds the owner's row").toContain(
-      row.id
-    )
+    expect(
+      copyRows(useMew.getState().restoreSnapshot),
+      "the way back holds the owner's row"
+    ).toContain(row.id)
     expect(onDisk(), "SPEC: the restore landed: the backup's rows").toContain('e-old')
     /* history rows of the copy before come back from the brain's day pages
        (a restore retires none); its week does not */

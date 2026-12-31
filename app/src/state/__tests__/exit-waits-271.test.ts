@@ -279,21 +279,24 @@ afterEach(async () => {
   vi.useRealTimers()
 }, 20_000)
 
-async function exercise(late: boolean, start: () => void | Promise<unknown>) {
+async function exercise(
+  late: boolean,
+  start: () => void | Promise<unknown>,
+  finished?: () => boolean
+) {
   const held = await heldSave()
   const result = settled(Promise.resolve(start()))
+  const done = () => finished?.() ?? result.done
   await run(late ? 2_900 : 0)
-  expect(result.done, late ? 'the door still waits at 2.9 s' : 'the door waits for the save').toBe(
-    false
-  )
+  expect(done(), late ? 'the door still waits at 2.9 s' : 'the door waits for the save').toBe(false)
   if (late) {
     await run(100)
-    expect(result.done, 'the bound lets the door go on').toBe(true)
+    expect(done(), 'the bound lets the door go on').toBe(true)
     expect(warning(), 'the log says the change may be lost').toContain('memory change may be lost')
   }
   held.open()
   await land()
-  expect(result.done, 'the door finished').toBe(true)
+  expect(done(), 'the door finished').toBe(true)
   if (!late)
     expect(onDisk(), 'the memory row landed before the door went on').toContain(held.row.id)
 }
@@ -313,6 +316,7 @@ describe('task 271: each way out waits for the outbox, then says what a wait pas
         await run(0)
         expect(result.done, 'the door waits for the save').toBe(false)
         chunk.open()
+        await until(() => h.chunkIn)
         await land()
         expect(result.done, 'the door finished').toBe(true)
         expect(onDisk(), 'the memory row landed before the door went on').toContain(row.id)
@@ -321,12 +325,12 @@ describe('task 271: each way out waits for the outbox, then says what a wait pas
     })
     it(`the reload offer: ${suffix}`, async () => {
       await boot()
-      await exercise(late, reloadOfferDoor)
+      await exercise(late, reloadOfferDoor, () => h.reloads === 1)
       expect(h.reloads, 'the offer reloaded').toBe(1)
     })
     it(`storage:reload: ${suffix}`, async () => {
       await boot()
-      await exercise(late, storageReloadDoor)
+      await exercise(late, storageReloadDoor, () => h.reloads === 1)
       expect(h.reloads, 'the storage door reloaded').toBe(1)
     })
     it(`the window's close: ${suffix}`, async () => {
@@ -339,7 +343,7 @@ describe('task 271: each way out waits for the outbox, then says what a wait pas
     })
     it(`the update restart: ${suffix}`, async () => {
       await boot()
-      await exercise(late, updateDoor)
+      await exercise(late, updateDoor, () => h.updates === 1)
       expect(h.updates, 'the update went through').toBe(1)
     })
     it(`the close journal's set-aside answer: ${suffix}`, async () => {
