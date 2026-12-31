@@ -4,7 +4,7 @@
 import type { Block, Capture, ClearScope, PrefPayload, Tag } from './types'
 import { DEFAULT_PLANNABLE_HOURS, type PlannableHours } from './types'
 import { flexOverride, parseTimeValue } from './prefs'
-import { addDaysKey, fmtTime, fromDayKey, snapStart, uid } from './time'
+import { addDaysKey, fmtTime, fromDayKey, snapStart, uid, windowOf } from './time'
 
 /** Background holds the clock, not the user — a different axis from
     optional (which holds no time at all). Undefined ⇒ focus. */
@@ -839,8 +839,9 @@ export function inClearDays(
   todayKey: string
 ): boolean {
   switch (scope) {
+    case 'morning':
     case 'afternoon':
-      return b.dayKey === todayKey && b.startMin >= 12 * 60 && b.startMin < 17 * 60
+      return b.dayKey === todayKey && windowOf(b.startMin) === scope
     case 'today':
       return b.dayKey === todayKey
     case 'tomorrow':

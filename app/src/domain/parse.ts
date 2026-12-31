@@ -1678,6 +1678,7 @@ function parseSplit(text: string, now: Date): ScheduleIntent | null {
       query,
       ...(target.at ? { at: target.at } : {}),
       split: { pieces: 2, ...(even[2] ? { eachMin: Number(even[2]) } : {}) },
+      orCapture: text,
     }
   }
   const m = text.match(/^split\s+(.+?)\s+around\s+(.+?)\.?$/i)
@@ -1872,6 +1873,7 @@ function parseSaid(text: string, now: Date): ScheduleIntent {
       cmd.kind === 'remove' ||
       cmd.kind === 'resize' ||
       cmd.kind === 'split' ||
+      cmd.kind === 'swap' ||
       /* #75 slice 3: a sweep takes the same answer, so the scope chips can
          re-issue a batch ask ("push all work after 5pm back 30 min just this one") */
       cmd.kind === 'batch')
@@ -1916,12 +1918,27 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
   if (/^pick a day[?.!]*$/.test(lower)) return { kind: 'chat', pickDay: true }
 
   /* task 94, B6-B9: the other day-one acts and readouts */
-  if (/^clear my afternoon[?.!]*$/.test(lower)) return { kind: 'clear', scope: 'afternoon' }
+  if (/^clear (?:my|this) afternoon(?: blocks)?[?.!]*$/.test(lower))
+    return { kind: 'clear', scope: 'afternoon' }
+  if (/^clear my morning[?.!]*$/.test(lower)) return { kind: 'clear', scope: 'morning' }
+  if (/^clear my day[?.!]*$/.test(lower)) return { kind: 'clear', scope: 'today' }
   const swap = trimmed.match(/^swap\s+(.+?)\s+and\s+(.+?)[?.!]*$/i)
   if (swap) {
-    const first = cleanTitle(swap[1])
-    const second = cleanTitle(swap[2])
-    if (first && second) return { kind: 'swap', swap: { first, second } }
+    const first = extractTargetAt(swap[1])
+    const second = extractTargetAt(swap[2])
+    const firstName = cleanTitle(stripTimeWords(first.rest))
+    const secondName = cleanTitle(stripTimeWords(second.rest))
+    if (firstName && secondName)
+      return {
+        kind: 'swap',
+        swap: {
+          first: firstName,
+          second: secondName,
+          ...(first.at ? { firstAt: first.at } : {}),
+          ...(second.at ? { secondAt: second.at } : {}),
+        },
+        orCapture: text,
+      }
   }
   if (/^(?:what did i get done today|how am i doing today)[?.!]*$/.test(lower))
     return { kind: 'list', list: { day: 0, progress: true } }

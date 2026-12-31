@@ -765,7 +765,14 @@ export interface PixieInputs {
 
 /* The scopes a clear reads: one list for the tool's schema, its dispatch and the
    web gate, so a scope the tool clears is always one the gate offers (task 78, m8) */
-export const CLEAR_SCOPES = ['today', 'tomorrow', 'week', 'upcoming', 'afternoon'] as const
+export const CLEAR_SCOPES = [
+  'today',
+  'tomorrow',
+  'week',
+  'upcoming',
+  'morning',
+  'afternoon',
+] as const
 export type ClearScope = (typeof CLEAR_SCOPES)[number]
 
 export interface ScheduleIntent {
@@ -872,8 +879,13 @@ export interface ScheduleIntent {
   left?: { said: string; again?: string }[]
   /* complete / move / remove */
   query?: string
-  /** swap: two named blocks trade their times in one step (task 94, B7) */
-  swap?: { first: string; second: string }
+  /** swap: two named blocks trade day and start, each keeping its own length */
+  swap?: {
+    first: string
+    second: string
+    firstAt?: string
+    secondAt?: string
+  }
   /** complete/move/edit: the TARGET block's start time ("19:45") pinning which
       of several same-named blocks to act on — name AND time together address
       exactly one (#334). Distinct from toStartMin (a move's new start) and from

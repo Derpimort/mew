@@ -226,7 +226,6 @@ import {
   classifyFailure,
   selectAdapters,
   type ChatTurn,
-  type MoveArgs,
   type PlaceSpec,
   type ToolExecutor,
   type ToolOffer,
@@ -8257,7 +8256,7 @@ export const useMew = create<MewState>((set, get) => {
      signature refactor and nothing inside it moved. */
   /** the keyless "put paperwork at 22:00" names no block: its words, for the
       inbox (null when a block answers to the name, or the ask is a plain move) */
-  function captureInstead(args: MoveArgs): string | null {
+  function captureInstead(args: { query: string; orCapture?: string }): string | null {
     const s = get()
     return args.orCapture &&
       week.findTarget(s.blocks, args.query, dayKey(new Date(s.nowMs))).status === 'none'

@@ -230,7 +230,7 @@ export interface ExecCtx {
   ) => { sets: PrefPayload[]; gone: PrefPayload[] }
   baseOf: (text: string) => string
   brainOffered: (ev: MemoryEvent | undefined) => boolean
-  captureInstead: (args: MoveArgs) => string | null
+  captureInstead: (args: { query: string; orCapture?: string }) => string | null
   changedSince: (mark: WeekMark) => string[]
   clearReferent: () => void
   completionOf: (
@@ -2837,6 +2837,7 @@ export function createExecutors(ctx: ExecCtx) {
   /** Task 94, B5: split into two without a named gap. The first piece keeps
       the start, the second takes the next clear slot on the same day. */
   function execSplitEven(args: SplitArgs): string {
+    if (args.orCapture && captureInstead(args)) return execCapture(args.orCapture)
     const { around: _around, tailMin, dayOffset, scope } = args
     const s = get()
     const onDay = dayOffset != null ? addDaysKey(dayKey(new Date(s.nowMs)), dayOffset) : undefined
@@ -2857,7 +2858,7 @@ export function createExecutors(ctx: ExecCtx) {
       return `${base} repeats — say "just this one" to split this occurrence alone.`
     const pieces = args.pieces ?? 2
     const total = t.endMin - t.startMin
-    const each = args.eachMin ?? tailMin ?? Math.floor(total / pieces)
+    const each = args.eachMin ?? (tailMin != null ? total - tailMin : Math.floor(total / pieces))
     const rest = total - each
     if (each < 15 || rest < 15) return `${base} stays whole: two pieces need at least 15 min each.`
     if (args.eachMin && args.eachMin * 2 !== total)
@@ -2873,7 +2874,7 @@ export function createExecutors(ctx: ExecCtx) {
       plannableOf(s.settings)
     )
     if (!slot)
-      return `${base} stays whole. Today is full for part two's ${rest} min — name a day with room?`
+      return `${base} stays whole: ${dayName(t.dayKey, dayKey(new Date(s.nowMs)))} has no free ${rest} min after ${fmtTime(firstEnd)} inside your hours.`
     const owned = !!t.external
     const blocks = s.blocks.map((b) => (b.id === t.id ? { ...ownCopy(t), endMin: firstEnd } : b))
     const tail = week.place(blocks, {
@@ -2887,6 +2888,7 @@ export function createExecutors(ctx: ExecCtx) {
       takenFrom: wordsFrom(t),
     })!
     setBlocks([...blocks, tail])
+    noteReferentId(t.id)
     if (owned) dismissExternal([t])
     return `Split ${base} into two — ${fmtTime(t.startMin)}–${fmtTime(firstEnd)} and ${fmtTime(slot.startMin)}–${fmtTime(slot.startMin + rest)}. "undo that" joins them back.`
   }
@@ -4503,10 +4505,16 @@ export function createExecutors(ctx: ExecCtx) {
   /** Task 94, B7: two blocks trade times in one step. Calendar blocks become
       MEW's own copies, as a move makes them; the sources stay on the calendar. */
   function execSwap(args: SwapArgs): string {
+    if (
+      args.orCapture &&
+      captureInstead({ query: args.first, orCapture: args.orCapture }) &&
+      captureInstead({ query: args.second, orCapture: args.orCapture })
+    )
+      return execCapture(args.orCapture)
     const first = resolvePrecise(
       args.first,
       'move',
-      undefined,
+      args.firstAt,
       false,
       (b) => `swap ${baseOf(args.first)} at ${fmtTime(b.startMin)} and ${args.second}`
     )
@@ -4514,7 +4522,7 @@ export function createExecutors(ctx: ExecCtx) {
     const second = resolvePrecise(
       args.second,
       'move',
-      undefined,
+      args.secondAt,
       false,
       (b) => `swap ${args.first} and ${baseOf(args.second)} at ${fmtTime(b.startMin)}`
     )
@@ -4522,31 +4530,49 @@ export function createExecutors(ctx: ExecCtx) {
     const a = first.block
     const b = second.block
     if (a.id === b.id) return `${a.title.split('—')[0].trim()} already has one time, so it stays.`
-    const aStart = b.startMin
-    const aEnd = b.endMin
-    const bStart = a.startMin
-    const bEnd = a.endMin
+    const repeated = [a, b].find((x) => {
+      const membership = week.seriesMembership(get().blocks, x)
+      return membership && membership.count > 1
+    })
+    if (repeated && !args.scope) {
+      const firstAt = args.firstAt ? ` at ${args.firstAt}` : ''
+      const secondAt = args.secondAt ? ` at ${args.secondAt}` : ''
+      return postChoices(`${baseOf(repeated.title)} repeats — swap just this occurrence?`, [
+        {
+          label: 'just this one',
+          reply: `swap ${args.first}${firstAt} and ${args.second}${secondAt} just this one`,
+        },
+      ])
+    }
+    const aLength = a.endMin - a.startMin
+    const bLength = b.endMin - b.startMin
     const owned = [a, b].filter((x) => x.external)
-    setBlocks(
-      get().blocks.map((x) =>
-        x.id === a.id
-          ? { ...ownCopy(x), startMin: aStart, endMin: aEnd }
-          : x.id === b.id
-            ? { ...ownCopy(x), startMin: bStart, endMin: bEnd }
-            : x
-      )
+    const moved = get().blocks.map((x) =>
+      x.id === a.id
+        ? { ...ownCopy(x), dayKey: b.dayKey, startMin: b.startMin, endMin: b.startMin + aLength }
+        : x.id === b.id
+          ? { ...ownCopy(x), dayKey: a.dayKey, startMin: a.startMin, endMin: a.startMin + bLength }
+          : x
     )
+    setBlocks(moved)
+    clearReferent()
     if (owned.length) dismissExternal(owned)
-    return `Swapped ${a.title} and ${b.title} — ${a.title} is at ${fmtTime(aStart)} and ${b.title} is at ${fmtTime(bStart)}. "undo that" puts them back.`
+    const prefs = activePrefsFrom(get().memory, brainOn() ? brainPrefs : null)
+    const clashes = [
+      ...week.conflictsWith(moved, b.dayKey, b.startMin, b.startMin + aLength, a.id, prefs),
+      ...week.conflictsWith(moved, a.dayKey, a.startMin, a.startMin + bLength, b.id, prefs),
+    ].filter((x, i, all) => all.findIndex((other) => other.id === x.id) === i)
+    const todayKey = dayKey(new Date(get().nowMs))
+    return `Swapped ${a.title} and ${b.title} — ${a.title} is ${dayName(b.dayKey, todayKey)} at ${fmtTime(b.startMin)}, ${b.title} is ${dayName(a.dayKey, todayKey)} at ${fmtTime(a.startMin)}. Each keeps its own length${clashNote(clashes, prefs)}. "undo that" puts them back.`
   }
 
   /** Task 94, B9: the last nudge's kind is declined in memory. Existing undo
       drops that event, so the same filter opens the kind again. */
   function execSilence(): string {
-    const last = get().chat.findLast((m) => m.role === 'nudge' && m.nudgeType)
-    if (!last)
+    const last = get().chat.findLast((m) => m.role === 'mew' || m.role === 'nudge')
+    if (last?.role !== 'nudge' || !last.nudgeType || !NUDGES.some((n) => n.id === last.nudgeType))
       return 'A new suggestion will name its kind; say "stop suggesting that" after it and I\'ll keep that kind quiet.'
-    const type = last.nudgeType!
+    const type = last.nudgeType
     const label = last.nudgeLabel ?? type
     logMemory({
       kind: 'nudge_mute',
@@ -4569,6 +4595,7 @@ export function createExecutors(ctx: ExecCtx) {
        but no longer walled off — surfaced as a selectable removal offer (#334) */
     const doneInScope = s.blocks.filter((b) => b.status === 'done' && !b.external && inDayScope(b))
     if (!removed.length && !doneInScope.length) {
+      if (scope === 'morning') return 'This morning is already a blank page.'
       if (scope === 'afternoon') return 'This afternoon is already a blank page.'
       return `${scope === 'upcoming' ? 'Everything ahead' : scope === 'week' ? 'The week' : `${scope.charAt(0).toUpperCase()}${scope.slice(1)}`} is already a blank page.`
     }
@@ -4576,8 +4603,7 @@ export function createExecutors(ctx: ExecCtx) {
        over, so its rule ends on its last block left (endSeries), and the fill
        never grows it back, even after a long absence. A clear of today or of
        the week leaves a series going. */
-    /* an external event always stays, whatever the scope swept */
-    const left = s.blocks.filter((b) => !inScope(b) || b.external)
+    const left = s.blocks.filter((b) => !inScope(b))
     const ended = removed.filter(
       (r) =>
         r.recurringBlockId &&
@@ -4595,15 +4621,17 @@ export function createExecutors(ctx: ExecCtx) {
       persistBlocks(kept)
     }
     const scopeLabel =
-      scope === 'afternoon'
-        ? 'this afternoon'
-        : scope === 'today'
-          ? 'today'
-          : scope === 'tomorrow'
-            ? 'tomorrow'
-            : scope === 'week'
-              ? 'this week'
-              : 'ahead'
+      scope === 'morning'
+        ? 'this morning'
+        : scope === 'afternoon'
+          ? 'this afternoon'
+          : scope === 'today'
+            ? 'today'
+            : scope === 'tomorrow'
+              ? 'tomorrow'
+              : scope === 'week'
+                ? 'this week'
+                : 'ahead'
     /* a deliberate blank page is a temporal landmark — offer the fresh start.
        Surface any kept mews as selectable removals too, so "clear my evening"
        that hit three done blocks proposes them instead of walling them off. */

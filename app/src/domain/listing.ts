@@ -63,7 +63,11 @@ function dayLabel(key: string, todayKey: string): string {
 /** Task 94, B8: the day's completed and open counts, through liveNow's rules. */
 export function progressReadout(blocks: Block[], todayKey: string): string {
   const live = liveNow(blocks, todayKey, 0)
-  return `Today: ${live.mewsToday === 1 ? '1 mew' : `${live.mewsToday} mews`} · ${live.openToday === 1 ? '1 open block' : `${live.openToday} open blocks`} left.`
+  const done = blocks
+    .filter((b) => b.dayKey === todayKey && b.status === 'done')
+    .sort((a, b) => a.startMin - b.startMin)
+    .map((b) => b.title)
+  return `Today: ${live.mewsToday === 1 ? '1 mew' : `${live.mewsToday} mews`} · ${live.openToday === 1 ? '1 open block' : `${live.openToday} open blocks`} left.${done.length ? ` Done: ${done.join(', ')}.` : ''}`
 }
 
 const freeSpan = (min: number) => {

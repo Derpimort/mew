@@ -204,7 +204,13 @@ export function runIntent(
     case 'clear':
       return exec.clear(intent.scope ?? 'upcoming')
     case 'swap':
-      return quietIfChoices(exec.swap(intent.swap ?? { first: '', second: '' }))
+      return quietIfChoices(
+        exec.swap({
+          ...(intent.swap ?? { first: '', second: '' }),
+          ...(intent.seriesScope === 'this' ? { scope: 'this' } : {}),
+          ...(intent.orCapture ? { orCapture: intent.orCapture } : {}),
+        })
+      )
     case 'silence':
       return exec.silence()
     case 'edit':
@@ -256,6 +262,7 @@ export function runIntent(
           tailMin: sp.tailMin,
           dayOffset: sp.dayOffset,
           scope: intent.seriesScope,
+          ...(intent.orCapture ? { orCapture: intent.orCapture } : {}),
         })
       )
     }

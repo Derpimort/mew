@@ -262,12 +262,20 @@ export interface SplitArgs {
   /** how a RECURRING block's split lands; omit on a series block and the
       executor asks with this/following/series chips */
   scope?: 'this' | 'following' | 'series'
+  /** the owner's whole ask, for the inbox when no block answers to the name */
+  orCapture?: string
 }
 
-/** Everything `swap` needs, by name: two blocks trade times in one step. */
+/** Everything `swap` needs, by name: two blocks trade day and start in one
+    step, each keeping its own length. */
 export interface SwapArgs {
   first: string
   second: string
+  firstAt?: string
+  secondAt?: string
+  scope?: 'this'
+  /** the owner's whole ask, for the inbox when neither name finds a block */
+  orCapture?: string
 }
 
 /** Everything `remove` needs, by name (#165). The opts bag is flattened in, so
