@@ -65,7 +65,14 @@ afterEach(() => {
 })
 
 function open(root: TestElement, modal: boolean, close: () => void) {
-  closers.push(openLayer(() => ({ root: () => root as unknown as Element, modal, close })))
+  closers.push(
+    openLayer(() => ({
+      root: () => root as unknown as Element,
+      initial: () => root as unknown as Element,
+      modal,
+      close,
+    }))
+  )
 }
 
 function escape() {
