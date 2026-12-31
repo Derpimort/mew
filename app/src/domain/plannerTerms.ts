@@ -26,7 +26,7 @@ import { fmtTime, fromDayKey, weekKeys } from './time'
 import type { Block, Dow, PrefPayload, PrefSpec, Tag } from './types'
 import type { PlacementNote } from './preview'
 import type { SlotCandidate } from './scheduler'
-import { holdsTime, isAllDay, isBackground } from './week'
+import { busySpan, holdsTime, isAllDay, isBackground } from './week'
 
 /** The day as a day proposal reads it (task 96): every block on it but a
     rolled one, an optional one, an all-day one or a background one. A done
@@ -308,16 +308,27 @@ export const keptOrderText = (
       ? orderKeptText(slot.after)
       : undefined
 
-/** The clock and the owner's hours, so that a line where the order gives
-    way says why in true words (orderGivesWayNote). */
-type OrderDay = { dayKey: string; nowMin: number; dayStartMin: number; dayEndMin: number }
+/** The clock, the owner's hours, MEW's meeting buffer and X's deadline, so
+    that a line where the order gives way says why in true words
+    (orderGivesWayNote). */
+type OrderDay = {
+  dayKey: string
+  nowMin: number
+  dayStartMin: number
+  dayEndMin: number
+  bufferMin?: number
+  due?: number
+}
 
 /** Why a day that holds Y has no slot on the order's side of it for X, as a
-    true line. "X before Y" (task 83, review round 2): Y opens the owner's
-    hours or starts ahead of them; today's clock leaves too little time
-    before Y. "X after Y" (task 237, its mirror): Y closes the owner's hours
-    or ends past them. Either side: the free hours there are shorter than X;
-    or blocks hold them, and they are full. */
+    true line. Y reads as MEW reads it when it looks for room (busySpan): a
+    calendar Y keeps the meeting buffer on both sides, and the line names it.
+    "X before Y" (task 83, review round 2): Y opens the owner's hours or
+    starts ahead of them; today's clock leaves too little time before Y.
+    "X after Y" (task 237, its mirror): Y closes the owner's hours or ends
+    past them. Either side: blocks hold the hours there, and they are full;
+    the room there is shorter than X; or X's deadline comes first (task 237,
+    review m1). */
 function orderGivesWayNote(
   order: OrderTerm,
   y: Block,
@@ -328,36 +339,46 @@ function orderGivesWayNote(
 ): PlacementNote {
   const name = yOf(order)
   const before = order.before != null
-  const { dayStartMin: start, dayEndMin: end } = today
+  const { dayStartMin: start, dayEndMin: end, bufferMin = 0, due } = today
+  const busy = busySpan(y, bufferMin)
+  /* Y's edge on the order's side, as MEW measures the room beside it */
+  const edge = before ? busy.startMin : busy.endMin
+  const at = fmtTime(edge)
+  const who = busy.endMin > y.endMin ? `${name}, with its ${bufferMin} min meeting buffer,` : name
   const said = (why: string): PlacementNote => ({
     kind: 'order',
     text: `${sides(order)[0]} ${name}, since ${why}`,
   })
   if (before) {
-    if (y.startMin === start) return said(`${name} opens your hours`)
-    if (y.startMin < start)
-      return said(`${name} is at ${fmtTime(y.startMin)}, before your hours start`)
-    if (dayKey === today.dayKey && today.nowMin > start && y.startMin - today.nowMin < len)
-      return said(`${name} is at ${fmtTime(y.startMin)} today`)
+    if (edge === start) return said(`${who} opens your hours`)
+    if (edge < start) return said(`${who} is at ${at}, before your hours start`)
+    if (dayKey === today.dayKey && today.nowMin > start && edge - today.nowMin < len)
+      return said(`${who} is at ${at} today`)
   } else {
-    if (y.endMin === end) return said(`${name} closes your hours`)
-    if (y.endMin > end) return said(`${name} ends at ${fmtTime(y.endMin)}, after your hours end`)
+    if (edge === end) return said(`${who} closes your hours`)
+    if (edge > end) return said(`${who} ends at ${at}, after your hours end`)
   }
   /* the owner's free hours on the order's side of Y */
-  const [from, to] = before ? [start, y.startMin] : [y.endMin, end]
+  const [from, to] = before ? [start, edge] : [edge, end]
   /* "full" is the scheduler's word for no room: a block counts as it counts
-     when MEW looks for room (holdsTime, freeWindows' own predicate) */
-  const held = blocks.some(
-    (b) =>
-      b.dayKey === dayKey && b.id !== y.id && holdsTime(b) && b.startMin < to && b.endMin > from
-  )
-  return held
-    ? orderFullNote(order)
-    : said(
-        before
-          ? `${name} is at ${fmtTime(y.startMin)}, ${spanText(to - from)} into your hours`
-          : `${name} ends at ${fmtTime(y.endMin)}, ${spanText(to - from)} before your hours end`
-      )
+     when MEW looks for room (holdsTime and busySpan, freeWindows' own) */
+  const held = blocks.some((b) => {
+    const s = busySpan(b, bufferMin)
+    return (
+      b.dayKey === dayKey && b.id !== y.id && holdsTime(b) && s.startMin < to && s.endMin > from
+    )
+  })
+  if (held) return orderFullNote(order)
+  if (to - from < len)
+    return said(
+      before
+        ? `${who} is at ${at}, ${spanText(to - from)} into your hours`
+        : `${who} ends at ${at}, ${spanText(to - from)} before your hours end`
+    )
+  /* the room fits X, so what kept X from it is X's own deadline */
+  return due != null
+    ? said(`${order.match} is due by ${fmtTime(due)}`)
+    : { kind: 'order', text: `${sides(order)[0]} ${name}` }
 }
 
 /** The order applied to one item's ranked slots (pure). On a day that holds

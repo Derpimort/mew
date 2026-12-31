@@ -165,8 +165,9 @@ export function conflictsWith(
     meetings inflate by bufferMin on both sides so MEW's own placements keep a
     prep/decompress margin around them; everything else (fixed non-external,
     tasks) stays exact. bufferMin 0 ⇒ the exact span, byte-identical. One home
-    for the inflation rule, shared by findFreeSlot and freeWindows. */
-function busySpan(b: Block, bufferMin: number): { startMin: number; endMin: number } {
+    for the inflation rule, shared by findFreeSlot, freeWindows and the line
+    where an order gives way (plannerTerms' orderGivesWayNote). */
+export function busySpan(b: Block, bufferMin: number): { startMin: number; endMin: number } {
   return bufferMin > 0 && b.external
     ? { startMin: b.startMin - bufferMin, endMin: b.endMin + bufferMin }
     : { startMin: b.startMin, endMin: b.endMin }
