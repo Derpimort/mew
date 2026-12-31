@@ -259,12 +259,22 @@ const chip = () => {
     .findLast((m) => m.choices?.some((c) => c.id.startsWith('put-back-')))
   return msg ? { msg, choice: msg.choices!.find((c) => c.id.startsWith('put-back-'))! } : null
 }
+const pick = async (msgId: string, choiceId: string) => {
+  await useMew.getState().pickChoice(msgId, choiceId)
+  await settle((ms) => vi.advanceTimersByTime(ms))
+  await run(5_000)
+}
+/** the put-back's chip. A change made since the restore first asks to be
+    set aside ("put it back"), and that ask's chip runs the import: whether
+    it asked (review M1) */
 const putBack = async () => {
   const c = chip()
   if (!c) throw new Error('no put-back chip')
-  await useMew.getState().pickChoice(c.msg.id, c.choice.id)
-  await settle((ms) => vi.advanceTimersByTime(ms))
-  await run(5_000)
+  await pick(c.msg.id, c.choice.id)
+  const ask = useMew.getState().chat.at(-1)
+  const aside = ask?.choices?.find((x) => x.id.startsWith('set-aside-'))
+  if (ask && aside) await pick(ask.id, aside.id)
+  return !!aside
 }
 /** a gate the next held call waits at, and its key */
 const gate = () => {
@@ -396,7 +406,7 @@ describe('task 111: a save on its way when the copy is replaced lands nothing ov
     await reachHold()
     expect(h.waiting, 'SPEC: the save waits at its read').toBe(1)
 
-    await putBack()
+    expect(await putBack(), 'SPEC: the tick since the restore is set aside first').toBe(true)
     expect(onDisk(), 'SPEC: the put-back landed: the rows from before the restore').toContain(
       'e-mine'
     )
