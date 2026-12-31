@@ -2043,7 +2043,7 @@ describe('brain senses', () => {
     await fresh(TUE(9, 40))
     useMew.getState().updateSettings({ brainEnabled: true })
     await useMew.getState().brainReady()
-    await say('block 60m for Dock proof today at 15')
+    await say('block 60m for Dock proof today at 20')
     const block = useMew.getState().blocks.find((b) => /^dock proof$/i.test(b.title))
     expect(block, 'the owner-created block is present before the taps').toBeDefined()
     if (!block) return
@@ -2052,6 +2052,7 @@ describe('brain senses', () => {
     expect(
       useMew.getState().dragMove(block.id, block.dayKey, block.startMin, 75, `dock:${block.id}`)
     ).toBe('resized')
+    await vi.advanceTimersByTimeAsync(0)
     expect(
       useMew.getState().dragMove(block.id, block.dayKey, block.startMin, 90, `dock:${block.id}`)
     ).toBe('resized')

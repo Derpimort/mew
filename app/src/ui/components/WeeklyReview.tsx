@@ -7,12 +7,13 @@
    the skin reads no store, so it renders headless in tests. The store wiring is
    WeeklyReviewFromStore below (the MemoryConsoleFromStore pattern). */
 
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useMew, activePrefsFrom } from '../../state/store'
 import { weeklyReview, type WeeklyReview as WeeklyReviewData } from '../../domain/review'
 import type { Block, Tag } from '../../domain/types'
 import { addDaysKey, fmtDowLong, fmtShortDate, fmtTime, weekKey } from '../../domain/time'
 import { Button } from '../primitives'
+import { useLayer } from '../layers'
 
 const TAG_LABEL: Record<Tag, string> = {
   work: 'work',
@@ -48,12 +49,15 @@ export function WeeklyReview({ data, targetWeekKey, onRoll, onDismiss }: WeeklyR
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const dialogRef = useRef<HTMLDivElement>(null)
 
-  /* focus the surface on open (a11y: the dialog takes focus so Esc + Tab live
-     inside it), and restore nothing special on close — the offer chip/command
-     that opened it already owns the return. */
-  useEffect(() => {
-    dialogRef.current?.focus()
-  }, [])
+  /* a dialog on the app's layers (task 91): the surface takes focus on open, Tab
+     stays inside, the week behind is inert, Esc closes it, and focus goes back
+     to what opened it (the offer chip, or where the palette was opened from) */
+  useLayer(true, {
+    root: () => dialogRef.current,
+    modal: true,
+    close: onDismiss,
+    initial: () => dialogRef.current,
+  })
 
   const toggle = (id: string) =>
     setSelected((prev) => {
@@ -81,12 +85,6 @@ export function WeeklyReview({ data, targetWeekKey, onRoll, onDismiss }: WeeklyR
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape') {
-            e.preventDefault()
-            onDismiss()
-          }
-        }}
       >
         <h2 id={titleId} className="wkr-h">
           your week in review

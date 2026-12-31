@@ -537,6 +537,13 @@
 .tui-acts .tui-btn.pri:hover {
   filter: brightness(1.07);
 }
+/* a card a newer card asks again (task 92): its chips stay, inert, as the
+   option chips of a passed question do (.btn:disabled) */
+.tui-acts .tui-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+  pointer-events: none;
+}
 
 .prompt-card {
   background: var(--panel2);
@@ -550,18 +557,27 @@
     border-color 0.25s ease,
     box-shadow 0.25s ease;
 }
-/* focus reads through the caret (caret-color, set on the textarea below) plus
-   a border brighten — no ring box. WCAG 2.4.7 asks for a VISIBLE focus
-   indicator, not specifically a ring: for a text field the blinking caret is
-   an accepted primary indicator (the card is only focusable via its field —
-   :focus-within can't fire without the caret being live), and the border lift
-   20%→45% ice mix is the secondary cue. Verified in both themes in the PR
-   shots — against light --line #e7dfcd the 45% mix reads as a clearly defined
-   accent edge (--ice is pet-tinted, so its hue follows the palette). The
+/* Focus on the composer: the card's edge turns the ring's colour and doubles
+   to 2 px (its border plus a 1 px ring hugging it, no offset). Task 92: the
+   keyboard walk measured the old cue, a border lift from a 20% to a 45% ice
+   mix, at 1.82:1 focused against unfocused in carbon and 1.37:1 in white,
+   under the 3:1 a focus indicator needs. --ice is the app ring's colour
+   (9.2-11.2:1 carbon, 4.5-5.0:1 white), so both edge pixels change by more
+   than that. It stays an edge, not the 2 px ring at a 4 px offset the app
+   draws elsewhere, which read as a thick ring around a field being typed in.
+   The caret (caret-color, below) still marks where the text goes. The
    composer is the .keyfield precedent again: the WRAPPER carries the focus
    indication, the inner field stays quiet (below). */
 .prompt-card:focus-within {
-  border-color: color-mix(in srgb, var(--ice) 45%, var(--line));
+  border-color: var(--ice);
+  box-shadow:
+    inset 0 1.5px 4px rgba(0, 0, 0, 0.35),
+    0 0 0 1px var(--ice);
+}
+.sys--light .prompt-card:focus-within {
+  box-shadow:
+    inset 0 1.5px 4px rgba(80, 60, 20, 0.08),
+    0 0 0 1px var(--ice);
 }
 /* Suppress the app-wide ring ON THE TEXTAREA ONLY. The global `.stl
    :focus-visible` (tokens.css) out-specifics the plain `outline: none` in

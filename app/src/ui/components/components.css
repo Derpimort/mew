@@ -603,6 +603,31 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
+/* the skip link (task 92): the page's first Tab stop, out of sight until it
+   has focus, then a small chip at the top left with the app's ring */
+.skip-link:not(:focus) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.skip-link:focus {
+  position: fixed;
+  top: 10px;
+  left: 10px;
+  z-index: 1000;
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 13px;
+  text-decoration: none;
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
 /* Keyboard focus on the dial (WCAG 2.2 §2.4.7, §1.4.11 non-text contrast ≥3:1).
    Only :focus-visible — a mouse promote never shows the ring, a Tab/arrow always
    does. The arc is a thin SVG path, so a bounding-box outline would read oddly;
@@ -617,7 +642,7 @@
 .pri-arc:focus-visible {
   outline: none; /* SVG path: indicator is drawn, not a box outline */
   stroke: var(--ice);
-  stroke-width: 6;
+  stroke-width: 10;
   opacity: 1 !important;
   filter: drop-shadow(0 0 0 4px var(--bg)) drop-shadow(0 0 7px var(--ice));
 }
@@ -970,7 +995,7 @@
   pointer-events: auto;
 }
 .nx-task:focus-visible {
-  outline: var(--focus-ring);
+  outline: var(--focus-ring-strong);
   outline-offset: var(--focus-offset);
   border-radius: 8px;
 }
@@ -1020,8 +1045,12 @@
 /* a past day reads dimmed. Its opacity makes the column a stacking context,
    so during a drop into a past day a noted neighbour's dashed outline paints
    under the ghost; there the ghost's own 'with a note' chip (a grid sibling,
-   above the ghost) carries the cue. Today and later columns show both. */
-.nxb-col.past {
+   above the ghost) carries the cue. Today and later columns show both.
+   Task 92: not while the day or a block in it has keyboard focus. An outline
+   cannot escape its parent's opacity, so the ring on a past day's block (where
+   the Week's Tab stop lands first) faded with it, 2.93:1 carbon and 1.90:1
+   white. With focus in it the day reads at full strength, ring and all. */
+.nxb-col.past:not(:focus-visible, :has(:focus-visible)) {
   opacity: 0.45;
 }
 /* the day-load density tint (#301): planned work vs the user's demonstrated
@@ -1128,15 +1157,6 @@
   padding: 0 7px;
   row-gap: 0;
   min-height: min(12px, calc(100% / 48 - 1px));
-}
-/* a focusable time block (tabbable in WeekColumns; Enter/Space opens its card).
-   Blocks pack tightly in a lane, so the ring is a crisp 2px outline at a small
-   offset — visible against the solid S1 fill on either theme, but never reaching
-   far enough to read as a neighbour's. (overflow:hidden clips the block's own
-   text, never its outline, so the ring is fully drawn.) */
-.nxb-blk:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: 1px;
 }
 .nxb-blk .t {
   font-family: 'Hanken Grotesk', sans-serif;
@@ -1456,6 +1476,25 @@
   pointer-events: none;
   border-radius: inherit;
   border: 1.5px dashed var(--gold);
+}
+/* a focusable time block (tabbable in WeekColumns; Enter/Space opens its card).
+   An --ice ring on an --ice tile changes nothing, so the ring carries the page
+   surface as well as the accent. Forced colours keep the transparent outline;
+   a current block keeps its outer now cue too. */
+.nxs1 .nxb-blk:focus-visible {
+  outline: 2px solid transparent;
+  outline-offset: -2px;
+  box-shadow:
+    inset 0 0 0 2px var(--bg),
+    inset 0 0 0 4px var(--ice);
+}
+.nxs1 .nxb-blk.now:focus-visible {
+  box-shadow:
+    inset 0 0 0 2px var(--bg),
+    inset 0 0 0 4px var(--ice),
+    0 0 0 2px var(--bg),
+    0 0 0 3.6px var(--ice),
+    0 0 22px var(--glowc);
 }
 
 .wk-ghost {

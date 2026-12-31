@@ -179,7 +179,8 @@ describe('parseCommand: the typed split ask', () => {
     expect(parseCommand('split the walk in two', TUE)).toEqual({
       kind: 'split',
       query: 'walk',
-      split: { into: 'halves' },
+      split: { pieces: 2 },
+      orCapture: 'split the walk in two',
     })
   })
 
@@ -187,15 +188,17 @@ describe('parseCommand: the typed split ask', () => {
     expect(parseCommand('split stretch in half', TUE)).toEqual({
       kind: 'split',
       query: 'stretch',
-      split: { into: 'halves' },
+      split: { pieces: 2 },
+      orCapture: 'split stretch in half',
     })
   })
 
-  it('reads "split walk into two 30 min blocks" with its first-piece length', () => {
+  it('reads "split walk into two 30 min blocks" with each piece\'s length', () => {
     expect(parseCommand('split walk into two 30 min blocks', TUE)).toEqual({
       kind: 'split',
       query: 'walk',
-      split: { into: { headMin: 30 } },
+      split: { pieces: 2, eachMin: 30 },
+      orCapture: 'split walk into two 30 min blocks',
     })
   })
 })

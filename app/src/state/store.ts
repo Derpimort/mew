@@ -98,6 +98,7 @@ import {
   type Outside,
 } from '../domain/modelCopy'
 import { bareName } from '../domain/blockNames'
+import { UNDO_MENU_ASK } from '../domain/dayOneAsks'
 import { quoted } from '../domain/quoted'
 import { restInsertion, scoreSlots, type SlotQuery } from '../domain/scheduler'
 import { ownPassDay, plannableLabel, plannableOf } from '../domain/plannable'
@@ -184,8 +185,10 @@ import {
   observedCovered,
   parseObservedPref,
   planDismissLine,
+  letGoLine,
   planOfferPhrase,
   relearnLine,
+  ruleLabel,
   taskRuleCovered,
   type PlanCandidate,
   type RuleCandidate,
@@ -225,7 +228,6 @@ import {
   classifyFailure,
   selectAdapters,
   type ChatTurn,
-  type MoveArgs,
   type PlaceSpec,
   type ToolExecutor,
   type ToolOffer,
@@ -250,6 +252,7 @@ import {
   REMOVE_NAMED,
   choicesActive,
   lastUserIndex,
+  nudgeAskedAgain,
   scenariosActive,
   typedChipLabel,
   typedRemoveAnswer,
@@ -2532,6 +2535,10 @@ export function choicesMsg(body: string, choices: ChatChoice[]): ChatMessage {
   return { id: uid(), role: 'mew', body, ts: nowFn(), choices: withPreviews(choices) }
 }
 
+/** a change's receipt in chat, with the one tap that takes it back */
+const letGoReceipt = (body: string) =>
+  choicesMsg(body, [{ id: 'undo', label: 'undo that', reply: 'undo that' }])
+
 /* SEC (task 194, the keys law): a line that carries a key is held at the top
    of speak, before any write. MEW says one line with two chips, and the line
    waits here, in memory only and under MEW's message, so a reload lets it go.
@@ -2693,6 +2700,33 @@ export function holdsTodayProposal(chat: readonly ChatMessage[], todayKey: strin
 const DAY_SHAPE_CHIPS = new Set(['day-use', 'day-min', 'day-meals'])
 /** an anchor's nearest room on a proposal (round of #298, check 8) */
 const DAY_ROOM = 'day-room-'
+
+/** task 92 (G): the dock's Move receipt, and each of its other times */
+const DOCK_MOVE = 'dock-move-'
+/** Up to two other free times for a block the dock just moved: later on its
+    new day, then the first free time on each next day a chip can name (a
+    weekday word reaches six days out). `pool` is the week before the move,
+    so the old slot stays busy; the same-day search starts at the new end. */
+function otherFreeTimes(
+  pool: Block[],
+  moved: Block,
+  todayKey: string,
+  planEnd: number
+): { dayKey: string; startMin: number; endMin: number; word: string }[] {
+  const dur = week.duration(moved)
+  const out: { dayKey: string; startMin: number; endMin: number; word: string }[] = []
+  const later = week.findFreeSlot(pool, moved.dayKey, dur, moved.endMin, planEnd)
+  const sameDay = dayWord(moved.dayKey, todayKey)
+  if (later && sameDay) out.push({ dayKey: moved.dayKey, ...later, word: sameDay })
+  for (let d = 1; out.length < 2; d++) {
+    const key = addDaysKey(moved.dayKey, d)
+    const word = dayWord(key, todayKey)
+    if (!word) break
+    const slot = week.findFreeSlot(pool, key, dur, 9 * 60, planEnd)
+    if (slot) out.push({ dayKey: key, ...slot, word })
+  }
+  return out
+}
 
 /** What a chip's preview reads besides the week: the owner's hours, meeting
     buffer and plan-mode gear, and execPlan's length resolver. */
@@ -3385,7 +3419,8 @@ function weekContext(
   s: MewState,
   recallLines: string[] = [],
   recallDegraded = false,
-  rules: RuleRead = AS_SAID
+  rules: RuleRead = AS_SAID,
+  undoOpen = false
 ): WeekContext {
   const now = new Date(s.nowMs)
   const todayKey = dayKey(now)
@@ -3426,6 +3461,7 @@ function weekContext(
     ...(referent ? { referent } : {}),
     realisticBestH: agg.realisticBestH,
     mewsToday: live.mewsToday,
+    undoOpen,
     insightLines: insights.lines,
     /* the full set rides along so the rules floor's `show insights` renders
        the same presenter rows as the Settings card (#287) */
@@ -4604,6 +4640,16 @@ export const useMew = create<MewState>((set, get) => {
     return UNREAD
   }
 
+  /** A message keeps its words and gives up its options (task 92: an
+      earlier Move's other times). */
+  function dropChoices(msgId: string) {
+    const msg = get().chat.find((m) => m.id === msgId)
+    if (!msg?.choices) return
+    const { choices: _gone, ...updated } = msg
+    set((s) => ({ chat: s.chat.map((m) => (m.id === msgId ? updated : m)) }))
+    persistChat([updated])
+  }
+
   /** A put-back chip whose snapshot (`id`) is gone is no longer offered. */
   function dropPutBackChip(msgId: string, id: string) {
     const msg = get().chat.find((m) => m.id === msgId)
@@ -4893,18 +4939,23 @@ export const useMew = create<MewState>((set, get) => {
   /** While a way back from a restore is open, the typed words for it: its
       tap, also after other messages. "undo that" stays the last change's. */
   /* task 144: "bring it back" names a way back too: any live one on screen */
+  /* task 257: so does "put it back": the newest live chip that reads it (a
+     drag's, a move's, a merge's) is the one it takes, and a restore's lasting
+     way back only while it is the newest one shown. "undo the restore" names
+     the restore's alone */
   const TYPED_WAY_BACK =
-    /^(?:put it back|undo the restore|(bring|get) (?:it|that|them) back)[.!]?$/i
+    /^(?:(put it back)|undo the restore|(bring|get) (?:it|that|them) back)[.!]?$/i
   const restoreWayBack = (id: string) => id.startsWith(PUT_BACK) || id.startsWith(SET_ASIDE)
   function typedWayBack(
     text: string
   ): { msgId: string; choiceId: string } | { there: There } | 'none' | null {
     const m = text.replace(/\s+/g, ' ').match(TYPED_WAY_BACK)
     if (!m) return null
-    const bring = m[1]
+    const [, put, bring] = m
     const named = (c: ChatChoice) =>
       restoreWayBack(c.id) ||
-      (!!bring && (c.id.startsWith(BRING_BACK) || c.label === 'put it back'))
+      (!!(put || bring) && c.label === 'put it back') ||
+      (!!bring && c.id.startsWith(BRING_BACK))
     const chat = get().chat
     let there: There | null = null
     for (let i = chat.length - 1; i >= 0; i--) {
@@ -5891,6 +5942,11 @@ export const useMew = create<MewState>((set, get) => {
         String(m.payload?.doneId) === b.id
       )
         resolveNudge(m.id, `${DONE_OFFER_SETTLED}${baseOf(b.title)} was done`)
+  }
+
+  /* task 94, B9: a declined kind stays quiet until undo drops that event */
+  function nudgeMuted(type: NudgeId): boolean {
+    return get().memory.some((e) => e.kind === 'nudge_mute' && e.nudgeType === type)
   }
 
   function markFired(n: NudgeInstance, nowMs: number) {
@@ -7446,10 +7502,11 @@ export const useMew = create<MewState>((set, get) => {
   /* the fitting-slot offers for the WAITING items — pure fitOffers over the live
      week + local memory (keyless, the energyFit gear honored). One home for the
      surface's inline offers and the proactive pass below. */
-  function computeInboxOffers(s: MewState): InboxOffer[] {
+  function computeInboxOffers(s: MewState, ruled = false): InboxOffer[] {
     const open = s.captures.filter((c) => c.status === 'open')
     if (!open.length) return []
     return fitOffers(open, s.blocks, livedMemory(s), new Date(s.nowMs), {
+      ruled,
       energyFit: s.settings.energyFit !== 'off',
       hours: plannableOf(s.settings), // #22
       /* task 83: the rulebook a typed ask reads, so "place it" keeps it,
@@ -7460,6 +7517,14 @@ export const useMew = create<MewState>((set, get) => {
       read: dayPlanner?.asPlannerPrefs,
       bufferMin: s.settings.meetingBufferMin ?? 0,
     })
+  }
+
+  /* task 254: the Inbox's offer for one capture when a rule the owner set
+     speaks for it (a time or a length said for it, or a planner rule such as
+     the work stop), so the when-and-where card and the rail's "place" offer
+     what the Inbox offers; null leaves each its own first free slot */
+  function ruledOffer(s: MewState, cap: Capture): InboxOffer | null {
+    return computeInboxOffers({ ...s, captures: [cap] }, true)[0] ?? null
   }
 
   /* burn the once-per-day offer marker onto the item — "not now" and the
@@ -7696,6 +7761,7 @@ export const useMew = create<MewState>((set, get) => {
     const fired = evaluateTick(ctx)
     for (const n of fired) {
       markFired(n, s.nowMs)
+      if (nudgeMuted(n.type)) continue
       const msg = nudgeMsg(n)
       if (inQuietHours(nowMin, s.settings.quietHours)) {
         set((st) => ({ queuedNudges: [...st.queuedNudges, msg] }))
@@ -7722,6 +7788,7 @@ export const useMew = create<MewState>((set, get) => {
   }) {
     const s = get()
     const now = new Date(s.nowMs)
+    const ruled = event.newCapture ? ruledOffer(s, event.newCapture) : null
     const ctx = buildCtx(
       {
         nowMs: s.nowMs,
@@ -7736,13 +7803,24 @@ export const useMew = create<MewState>((set, get) => {
         guardUntilMin: null,
       },
       s.engine,
-      event
+      ruled
+        ? {
+            ...event,
+            captureAt: {
+              dayKey: ruled.dayKey,
+              startMin: ruled.startMin,
+              durationMin: ruled.durationMin,
+              why: ruled.reason,
+            },
+          }
+        : event
     )
     for (const n of evaluateEvent(ctx)) {
       /* a chat completion celebrates in the model's own reply — posting the
          celebrate line too would say the same thing twice in a row */
       if (n.type === 'celebrate' && chatCompletion) continue
       markFired(n, s.nowMs)
+      if (nudgeMuted(n.type)) continue
       /* mid-turn (#115): park the nudge so it lands after the reply, not spliced
          into the stream. The flush in speak's finally drains the queue. */
       if (turnInFlight) {
@@ -7776,7 +7854,7 @@ export const useMew = create<MewState>((set, get) => {
     if (pendingNudgeQueue.length) {
       const drained = pendingNudgeQueue
       pendingNudgeQueue = []
-      post(coalesceNudges(drained).map(eventNudgeMsg))
+      post(coalesceNudges(drained.filter((n) => !nudgeMuted(n.type))).map(eventNudgeMsg))
     }
     /* the day-load guard's parked chips (#301) ride the same beat — after the
        reply, after the nudges, so the meter reads as reflection on the turn.
@@ -8459,7 +8537,7 @@ export const useMew = create<MewState>((set, get) => {
      signature refactor and nothing inside it moved. */
   /** the keyless "put paperwork at 22:00" names no block: its words, for the
       inbox (null when a block answers to the name, or the ask is a plain move) */
-  function captureInstead(args: MoveArgs): string | null {
+  function captureInstead(args: { query: string; orCapture?: string }): string | null {
     const s = get()
     return args.orCapture &&
       week.findTarget(s.blocks, args.query, dayKey(new Date(s.nowMs))).status === 'none'
@@ -9589,6 +9667,22 @@ export const useMew = create<MewState>((set, get) => {
         /* forwarded whole — never rebuilt (#165) */
         return runChange('split', { query: args.query }, () => ex().execSplit(args))
       },
+      swap: (args) => {
+        onAct()
+        snapshotForUndo()
+        working('swapping their times…')
+        closeStreamRow()
+        return runChange('swap', { query: `${args.first} and ${args.second}` }, () =>
+          ex().execSwap(args)
+        )
+      },
+      silence: () => {
+        onAct()
+        snapshotForUndo()
+        working('quieting that kind…')
+        closeStreamRow()
+        return runChange('silence', {}, () => ex().execSilence())
+      },
       giveRoom: (focusClass) => {
         onAct()
         snapshotForUndo()
@@ -10274,7 +10368,8 @@ export const useMew = create<MewState>((set, get) => {
          ask or a thought for the inbox */
       syncTurnClock() // #96: one today for the parse, the executors and the model
       /* MEMORY S6b: "put it back" or "undo the restore" while a restore's way
-         back is open is its tap, whatever was said since */
+         back is open is its tap, whatever was said since; task 257: "put it
+         back" takes the newest way back on screen, the restore's or a newer one */
       const wayBack = typedWayBack(trimmed)
       if (wayBack && wayBack !== 'none')
         return 'there' in wayBack
@@ -10463,7 +10558,12 @@ export const useMew = create<MewState>((set, get) => {
            one older than that clears here. (PERF 25: after the wait above, so
            a line that met the reload line leaves the undo hold as it was, and
            "undo that" sent again reaches the same change) */
-        if (snapshotHolds) snapshotHolds = false
+        /* a help menu or correction offers undo itself, so it does not spend
+           the hold those chips need when one is tapped */
+        const undoMenu = UNDO_MENU_ASK.test(trimmed)
+        if (undoMenu) {
+          /* keep the last change's hold for this menu's own undo chip */
+        } else if (snapshotHolds) snapshotHolds = false
         else preMutationSnapshot = null
         /* "forget that" right after a kept rule (PLANNER slice 8), sent before
            the executors' chunk was in (H2): the rulebook is read again now that
@@ -10503,7 +10603,13 @@ export const useMew = create<MewState>((set, get) => {
            rulebook is the model's alone; the floor never shows these lines) */
         const outside = outsideNow()
         const { calendars } = get().settings
-        const ctx = weekContext(get(), recallLines, recallDegraded, ruleRead(calendars, outside))
+        const ctx = weekContext(
+          get(),
+          recallLines,
+          recallDegraded,
+          ruleRead(calendars, outside),
+          undoWouldAct()
+        )
         const thread = buildThread(get().chat)
         /* #96: the rules floor counts day words ("on thursday") from the SAME clock
            every executor resolves them against — never the wall clock beside it */
@@ -11441,6 +11547,9 @@ export const useMew = create<MewState>((set, get) => {
         return
       }
       if (!msg || msg.resolved || !msg.nudgeType) return
+      /* task 92: a newer card asks the same; that card is the live one, and
+         this one's actions are inert in the log too (domain/choices.ts) */
+      if (nudgeAskedAgain(s.chat, msgId)) return
       /* PERF 25 (task 204): "update it" on a rule that drifted and the
          hand-off's capture run an executor (state/executors.ts). A tap before
          their chunk is in waits for that one load and comes back through here,
@@ -11837,7 +11946,12 @@ export const useMew = create<MewState>((set, get) => {
           const capId = String(payload.captureId)
           const cap = s.captures.find((c) => c.id === capId)
           if (cap && cap.status === 'open') {
-            placeCaptureAt(cap, String(payload.dayKey), Number(payload.startMin))
+            placeCaptureAt(
+              cap,
+              String(payload.dayKey),
+              Number(payload.startMin),
+              payload.durationMin != null ? Number(payload.durationMin) : undefined
+            )
           }
           accept()
           break
@@ -12397,10 +12511,34 @@ export const useMew = create<MewState>((set, get) => {
       }
       const toKey = todaySlot ? todayKey : addDaysKey(todayKey, 1)
       setBlocks(week.move(s.blocks, blockId, toKey, slot.startMin))
+      const base = target.title.split('—')[0].trim()
+      const lead = `Moved — ${base} now lives ${toKey === todayKey ? 'today' : 'tomorrow'} at ${fmtTime(slot.startMin)}.`
+      /* task 92 (G): the move is made at once; its receipt offers two other
+         free times, each with the day it makes, and a tap moves it there as
+         one undo step. An earlier Move's times were for the week as it stood,
+         so they leave its receipt (its words stay) */
+      for (const m of get().chat)
+        if (m.id.startsWith(DOCK_MOVE) && m.choices?.length && !m.choices.some((c) => c.picked))
+          dropChoices(m.id)
+      const moved = get().blocks.find((b) => b.id === blockId)
+      const others = moved ? otherFreeTimes(s.blocks, moved, todayKey, planEnd) : []
+      if (!moved || !others.length) {
+        post([mewMsg(lead)])
+        return
+      }
+      const chips: ChatChoice[] = others.map(({ word, ...at }, i) => ({
+        id: `${DOCK_MOVE}${i}`,
+        label: `${word} at ${fmtTime(at.startMin)}`,
+        reply: `move the ${base} at ${fmtTime(moved.startMin)} to ${word} at ${fmtTime(at.startMin)}`,
+        preview: previewOf(todayKey, [ghostOf('move', moved, at)]),
+        appliesPreview: true,
+      }))
+      const more = chips.length === 2 ? 'Two other free times are' : 'Another free time is'
       post([
-        mewMsg(
-          `Moved — ${target.title.split('—')[0].trim()} now lives ${toKey === todayKey ? 'today' : 'tomorrow'} at ${fmtTime(slot.startMin)}.`
-        ),
+        {
+          ...choicesMsg(`${lead} ${more} one tap away on screen.`, chips),
+          id: `${DOCK_MOVE}${uid()}`,
+        },
       ])
     },
     dragMove(blockId, toDayKey, toStartMin, durationMin, receiptKey) {
@@ -12542,6 +12680,12 @@ export const useMew = create<MewState>((set, get) => {
       const s = get()
       const cap = s.captures.find((c) => c.id === captureId)
       if (!cap || cap.status !== 'open') return
+      /* task 254: a rule the owner set for it places it where the Inbox offers it */
+      const ruled = ruledOffer(s, cap)
+      if (ruled) {
+        placeCaptureAt(cap, ruled.dayKey, ruled.startMin, ruled.durationMin)
+        return
+      }
       const now = new Date(s.nowMs)
       const todayKey = dayKey(now)
       const clean = week.proposeCaptureSlot(s.blocks, todayKey, minOfDay(now))
@@ -12632,6 +12776,7 @@ export const useMew = create<MewState>((set, get) => {
         (e) => e.kind === 'dismissed_rule' && e.rule?.match === match
       )
       if (!drop.length && dismissed) return
+      const held = get().memory.find((e) => e.kind === 'learned_rule' && e.rule?.match === match)
       snapshotForUndo()
       if (drop.length) {
         const gone = new Set(drop)
@@ -12644,6 +12789,10 @@ export const useMew = create<MewState>((set, get) => {
          rule truly stops applying regardless of the brain. */
       logMemory({ kind: 'dismissed_rule', dayKey: dayKey(new Date(get().nowMs)), rule: { match } })
       markUndoLeft()
+      /* task 91: a rule let go leaves a receipt in chat with its one undo (a
+         first "not a rule" on an offer lets go of nothing stored, so it stays
+         quiet) */
+      if (held?.rule) post([letGoReceipt(letGoLine(match, ruleLabel(held.rule)))])
     },
     reEnableRule(match) {
       const drop = get()
@@ -12755,6 +12904,7 @@ export const useMew = create<MewState>((set, get) => {
       snapshotForUndo()
       forgetPrefCore(pref)
       markUndoLeft()
+      post([letGoReceipt(letGoLine(pref.match, prefValueText(pref)))])
     },
     reorderPriorities(order) {
       /* PLANNER slice 2: the console's reorder, one undo step; a reorder that

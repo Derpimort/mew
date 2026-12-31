@@ -122,6 +122,16 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   away; when the run opens your hours, the line says that. "Place it" on an inbox capture follows
   your rules the way a typed ask does: an order, a usual time, a window, a weekly budget and your
   work stop.
+- By keys, the first Tab goes to a "to chat" link, so the chat input is one Tab and Enter from any
+  load. The chat input shows a clear edge while you type, and a done or past block in the Week shows
+  its focus ring at full strength. A screen reader hears what each button is about ("keep as is:
+  Thursday's plan", "done: Inbox sweep"), finds the page's main area, its views and headings, and
+  hears Done, Open again, Remove and Hold or Release from the Week's block card said in the Week.
+  When MEW asks the same thing again, only the newest card's buttons answer, and the "↓ new" button
+  says it shows the new messages. In the Week, Shift+Alt with up or down moves a block's start, a
+  block with focus shows its card beside it, and at the week's edge the same Shift+arrow again takes
+  a block on to the next or last week. The block card's Move moves the block at once and offers two
+  other free times, each showing its move in the Week before you choose it.
 
 ### Changed
 
@@ -136,6 +146,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   window too narrow for the whole week it says that Focus fits the window, with a tap that opens it.
   Settings stacks its cards in one column, and the first-run tour scrolls inside its card on a
   short window.
+- MEW keeps your place for the keyboard. A dialog takes focus when it opens and holds it until
+  it closes, so a key never acts on the page behind it. Escape closes the top layer only, and focus
+  goes back to what opened it: the Week block, the "settings" link, the rule's "edit". A chip tap
+  hands focus to the chat input, a Week action keeps it on the block or its neighbour, and a rule
+  you let go from the memory console leaves a line in chat with "undo that".
 - With no model key, a time you state lands where you said it. "Block 14:00 to 15:00 today for
   paperwork" holds 14:00–15:00, and so do "14:00-15:00", "from 2 to 3pm", "2pm to 3:30pm", "at
   14:00 for 1h", "1h at 2pm", "14-15" and "block 2pm today", for today, tomorrow, a weekday or a
@@ -285,6 +300,30 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- A meeting in two calendar files you import (.ics) is one block that names both, as it is for two
+  Google calendars, and so is a meeting in a file and on a Google calendar you connect. Two blocks
+  a week already holds for one such meeting become one on the next import or pull, the one you
+  marked done kept. A meeting moved on both calendars is one block again once both say so, and
+  meanwhile the import says where the other copy stays. It also says when one of its events joins
+  a meeting already in the week, and a calendar you remove leaves the meeting on the other one.
+- A time or a length you said for something ("gym is always at 9am", "deck review takes 90 min")
+  holds when you capture it for later, as it does when you add it by name. The Inbox offers it at
+  that time, on the first day it is free, for that length, and says it is your standing rule; "place
+  at" lands it there. When a rule of yours names the capture (a time or a length you said for it,
+  or a planner rule such as your work stop), the when-and-where card after a capture in chat and
+  the "place" beside a loose thread offer what the Inbox offers, and the card's tap places the
+  length it offered.
+- Typing "put it back" takes the newest way back on screen: a drag's, a move's or a merge's, as
+  tapping it does. "Undo the restore" still reaches a restore's way back. Typed words also reach a
+  chip that is still live under newer ones, so "send them too" or "end it where it was" typed does
+  what its chip does.
+- Day-one questions get real answers before you add a model key. "What's next?" and "am I free at
+  3pm?" name the block and the free time around it; "help" offers four working asks, one tap each,
+  plus "undo that" when a change can be taken back. "That's wrong" and "wrong day" keep your words
+  out of the inbox and offer undo only when it can act, with tomorrow and a day pick for the wrong
+  day. "Split deep work in half", "clear my afternoon" and "swap fitness and paperwork" act in one
+  undoable step, and the day readout names what is done and counts what's left. "Stop suggesting
+  that" quiets the last suggestion's kind; "undo that" on the next message opens it again.
 - A work stop you say in plain words ("I stop work at 16:45") holds wherever MEW moves work for
   you, as the same stop taught through a model does: a move to another day, a block moved aside to
   make room, and the plans MEW offers end your work by it, and a drop past it asks before it stays
@@ -880,7 +919,7 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   folds only its own blocks, so the week's totals hold on both, also when one folds while its brain is away.
 - The docs now state the brain law as MEW works: it works keyless and while the brain is away,
   keeps a complete copy of its memory on the device and plans from it, and on desktop the brain is
-  where memory is kept. ARCHITECTURE.md gains a short *Where memory lives* section with the data
+  where memory is kept. ARCHITECTURE.md gains a short _Where memory lives_ section with the data
   flow, and the README shows how to read and edit MEW's pages in gbrain.
 - The app's animation runtime is now Motion 15.0.3, and its layout and drag code loads only when needed,
   making the first download smaller.

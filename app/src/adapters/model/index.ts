@@ -40,6 +40,7 @@ export type {
   PlanningContextArgs,
   ProposeDayArgs,
   SplitArgs,
+  SwapArgs,
   FreeSpec,
   ChoiceOption,
   ScenarioTaskSpec,

@@ -9,6 +9,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Block, PrefPayload } from '../../domain/types'
 import { dragRulebook, useMew } from '../../state/store'
+import { holdEscape } from '../layers'
 import {
   type ColRect,
   type DragState,
@@ -60,7 +61,23 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
 
   const gridRef = useRef<HTMLDivElement | null>(null)
   const dragRef = useRef<DragState | null>(null)
-  const pressRef = useRef<{ startX: number; startY: number; armed: boolean } | null>(null)
+  /* `cancelled`: Escape ended the gesture; its release lands nothing, and its
+     click acts on nothing */
+  const pressRef = useRef<{
+    startX: number
+    startY: number
+    armed: boolean
+    cancelled?: boolean
+  } | null>(null)
+  /* task 91 (review B1): from its press to its release, the gesture is the top
+     layer for Escape (layers.ts): Escape cancels it, and nothing else closes on
+     that press, the Week dock the pressed block belongs to included */
+  const cancelRef = useRef<() => void>(() => {})
+  const letGoEscapeRef = useRef<(() => void) | null>(null)
+  const holdGesture = () => {
+    letGoEscapeRef.current?.()
+    letGoEscapeRef.current = holdEscape(() => cancelRef.current())
+  }
   const pressSeedRef = useRef<DragState | null>(null)
   const colRectsRef = useRef<ColRect[]>([])
   const suppressClickRef = useRef(false)
@@ -115,6 +132,7 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
         : e.clientY - gridTop - (b.startMin / (24 * 60)) * H
     captureColumns()
     pressSeedRef.current = startDrag(b, grabOffsetPx)
+    holdGesture()
   }
 
   const beginResize = (b: Block, edge: 'top' | 'bottom', e: React.MouseEvent) => {
@@ -133,6 +151,7 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
     const edgeMin = edge === 'top' ? b.startMin : b.endMin
     const grabOffsetPx = gridTop === undefined ? 0 : e.clientY - gridTop - (edgeMin / (24 * 60)) * H
     pressSeedRef.current = startResize(b, edge, grabOffsetPx)
+    holdGesture()
   }
 
   useEffect(() => {
@@ -151,7 +170,7 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
     const onMove = (e: MouseEvent) => {
       const press = pressRef.current
       const seed = pressSeedRef.current
-      if (!press || !seed) return
+      if (!press || !seed || press.cancelled) return
       /* the press becomes a drag on the move that crosses the threshold,
          as it did per move; only the work after it waits for the frame */
       if (!press.armed) {
@@ -205,8 +224,38 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
     const finishPress = () => {
       pressRef.current = null
       pressSeedRef.current = null
+      letGoEscapeRef.current?.()
+      letGoEscapeRef.current = null
+    }
+    /* Escape: the gesture ends without a change (acceptance). The press stays
+       until its release, which lands nothing; the click that release makes
+       acts on nothing (the page under it would unpin the dock), and only that
+       click: the swallow goes once the release's turn ends */
+    const cancel = () => {
+      if (frame) cancelAnimationFrame(frame)
+      frame = 0
+      pending = null
+      if (pressRef.current) pressRef.current.cancelled = true
+      else finishPress()
+      letGoEscapeRef.current?.()
+      letGoEscapeRef.current = null
+      reset()
+    }
+    cancelRef.current = cancel
+    const swallowClick = () => {
+      const stop = (e: MouseEvent) => {
+        e.stopPropagation()
+        e.preventDefault()
+      }
+      window.addEventListener('click', stop, { capture: true, once: true })
+      setTimeout(() => window.removeEventListener('click', stop, { capture: true }), 0)
     }
     const onUp = () => {
+      if (pressRef.current?.cancelled) {
+        finishPress()
+        swallowClick()
+        return
+      }
       settle() // the drop lands where the pointer last was
       const cur = dragRef.current
       const armed = pressRef.current?.armed === true
@@ -234,14 +283,16 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
       else dragMoveRef.current(cur.id, cur.toDayKey, cur.toStartMin)
     }
     const onKey = (e: KeyboardEvent) => {
-      // Escape aborts a drag mid-flight without mutation (acceptance)
-      if (e.key === 'Escape' && (dragRef.current || pressRef.current)) {
+      /* Escape aborts a drag mid-flight without mutation (acceptance). With a
+         layer open, the layers' handler hands it to the gesture first (above),
+         and this one never hears it */
+      if (
+        e.key === 'Escape' &&
+        (dragRef.current || pressRef.current) &&
+        !pressRef.current?.cancelled
+      ) {
         e.preventDefault()
-        if (frame) cancelAnimationFrame(frame)
-        frame = 0
-        pending = null
-        finishPress()
-        reset()
+        cancel()
       }
     }
     const onDragStart = (e: DragEvent) => {
@@ -264,6 +315,14 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
       window.removeEventListener('dragstart', onDragStart)
     }
   }, [H])
+  /* a grid that goes mid-press lets go of Escape with it */
+  useEffect(
+    () => () => {
+      letGoEscapeRef.current?.()
+      letGoEscapeRef.current = null
+    },
+    []
+  )
 
   const consumeSuppressedClick = (): boolean => {
     if (!suppressClickRef.current) return false

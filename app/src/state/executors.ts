@@ -66,7 +66,7 @@ import {
   type TaskDuration,
 } from '../domain/insights'
 import { dayShape } from '../domain/dayShape'
-import { listReadout } from '../domain/listing'
+import { listReadout, nextReadout, progressReadout } from '../domain/listing'
 import { modelTitle, ownCopy, wordsFrom } from '../domain/outsideText'
 import { titled } from '../domain/modelCopy'
 import { quoted } from '../domain/quoted'
@@ -74,6 +74,7 @@ import { type SlotQuery, type TimeWindow, moveBlockedBy, scoreSlots } from '../d
 import { eveningStartOf, plannableLabel, plannableOf } from '../domain/plannable'
 import { correctMeal, mealClassOf } from '../domain/sustenance'
 import { CAPTURE_NUDGE_NOTE } from '../adapters/model/modelNotes'
+import { NUDGES } from '../domain/nudges/library'
 import { brainRecordsOn } from './brainSync'
 import type { BrainPage } from '../adapters/brain/types'
 import type { StateRef } from '../domain/memorySync'
@@ -120,6 +121,7 @@ import {
   type ScenarioTaskSpec,
   type SplitArgs,
   type SuggestSlotsArgs,
+  type SwapArgs,
   type UncompleteArgs,
 } from '../adapters/model'
 import { type ScenarioTask, generateScenarios, validateScenario } from '../domain/scenarios'
@@ -231,7 +233,7 @@ export interface ExecCtx {
   ) => { sets: PrefPayload[]; gone: PrefPayload[] }
   baseOf: (text: string) => string
   brainOffered: (ev: MemoryEvent | undefined) => boolean
-  captureInstead: (args: MoveArgs) => string | null
+  captureInstead: (args: { query: string; orCapture?: string }) => string | null
   changedSince: (mark: WeekMark) => string[]
   clearReferent: () => void
   completionOf: (
@@ -2885,6 +2887,67 @@ export function createExecutors(ctx: ExecCtx) {
     return moveResolved(target, slot.dayKey, slot.startMin)
   }
 
+  /** Split into two without a named gap. The first piece keeps
+      the start, the second takes the next clear slot on the same day. */
+  function execSplitEven(args: SplitArgs): string {
+    if (args.orCapture && captureInstead(args)) return execCapture(args.orCapture)
+    const { around: _around, tailMin, dayOffset, scope } = args
+    const s = get()
+    const onDay = dayOffset != null ? addDaysKey(dayKey(new Date(s.nowMs)), dayOffset) : undefined
+    const r = resolvePrecise(
+      args.query,
+      'split',
+      args.at,
+      false,
+      (b) => `split ${baseOf(args.query)} at ${fmtTime(b.startMin)} in half`,
+      onDay
+    )
+    if ('reply' in r) return r.reply
+    const t = r.block
+    const base = t.title.split('—')[0].trim()
+    if (t.status !== 'open') return `${base} is already done, so it stays whole.`
+    const membership = week.seriesMembership(s.blocks, t)
+    if (membership && membership.count > 1 && scope !== 'this')
+      return `${base} repeats — say "just this one" to split this occurrence alone.`
+    const pieces = args.pieces ?? 2
+    const total = t.endMin - t.startMin
+    const each = args.eachMin ?? (tailMin != null ? total - tailMin : Math.floor(total / pieces))
+    const rest = total - each
+    if (each < 15 || rest < 15) return `${base} stays whole: two pieces need at least 15 min each.`
+    if (args.eachMin && args.eachMin * 2 !== total) {
+      const { pieces: _pieces, eachMin: _eachMin, ...restArgs } = args
+      return execSplit({ ...restArgs, into: { headMin: each } })
+    }
+    const firstEnd = t.startMin + each
+    const slot = week.nextFreeSlot(
+      s.blocks.filter((b) => b.id !== t.id),
+      t.dayKey,
+      firstEnd,
+      rest,
+      0,
+      s.settings.meetingBufferMin ?? 0,
+      plannableOf(s.settings)
+    )
+    if (!slot)
+      return `${base} stays whole: ${dayName(t.dayKey, dayKey(new Date(s.nowMs)))} has no free ${rest} min after ${fmtTime(firstEnd)} inside your hours.`
+    const owned = !!t.external
+    const blocks = s.blocks.map((b) => (b.id === t.id ? { ...ownCopy(t), endMin: firstEnd } : b))
+    const tail = week.place(blocks, {
+      title: nextPartTitle(base),
+      tag: t.tag,
+      dayKey: t.dayKey,
+      startMin: slot.startMin,
+      endMin: slot.startMin + rest,
+      protected: t.protected,
+      attention: t.attention,
+      takenFrom: wordsFrom(t),
+    })!
+    setBlocks([...blocks, tail])
+    noteReferentId(t.id)
+    if (owned) dismissExternal([t])
+    return `Split ${base} into two — ${fmtTime(t.startMin)}–${fmtTime(firstEnd)} and ${fmtTime(slot.startMin)}–${fmtTime(slot.startMin + rest)}. "undo that" joins them back.`
+  }
+
   /** Split one block around a gap or into contiguous halves. One executor for
       every door: the typed ask, the keyed split_block tool, the rescue chip,
       the Week dock, and the keyless "split it in two". The geometry is
@@ -2904,7 +2967,9 @@ export function createExecutors(ctx: ExecCtx) {
      positional bag; its fields are now siblings of query and around, and the
      body reads them through the same `opts` name so nothing below moved. */
   function execSplit(args: SplitArgs): string {
+    if (args.pieces) return execSplitEven(args)
     const { query, around, into, restApproved } = args
+    if (!into && !around) return execSplitEven(args)
     const opts: { at?: string; tailMin?: number; dayOffset?: number; scope?: RecurScope } = args
     const s = get()
     const now = new Date(s.nowMs)
@@ -4418,6 +4483,14 @@ export function createExecutors(ctx: ExecCtx) {
     const { day, tag, forModel } = args
     const s = get()
     const todayKey = dayKey(new Date(s.nowMs))
+    if (args.progress) return progressReadout(s.blocks, todayKey)
+    if (args.next || args.at != null)
+      return nextReadout(s.blocks, {
+        todayKey,
+        ...(day !== 'week' ? { dayKey: addDaysKey(todayKey, day) } : {}),
+        nowMin: minOfDay(new Date(s.nowMs)),
+        ...(args.at != null ? { atMin: args.at } : {}),
+      })
     const dayKeys =
       day === 'week'
         ? Array.from({ length: 7 }, (_, i) => addDaysKey(todayKey, i))
@@ -4566,6 +4639,96 @@ export function createExecutors(ctx: ExecCtx) {
     return `Best slots for "${clean}", highest first: ${joinHuman(top)}. Place the first unless the user wants another.${eveningPart}${tonightPart}`
   }
 
+  /** Task 94, B7: two blocks trade times in one step. Calendar blocks become
+      MEW's own copies, as a move makes them; the sources stay on the calendar. */
+  function execSwap(args: SwapArgs): string {
+    if (
+      args.orCapture &&
+      captureInstead({ query: args.first, orCapture: args.orCapture }) &&
+      captureInstead({ query: args.second, orCapture: args.orCapture })
+    )
+      return execCapture(args.orCapture)
+    const first = resolvePrecise(
+      args.first,
+      'move',
+      args.firstAt,
+      false,
+      (b) => `swap ${baseOf(args.first)} at ${fmtTime(b.startMin)} and ${args.second}`
+    )
+    if ('reply' in first) return first.reply
+    const second = resolvePrecise(
+      args.second,
+      'move',
+      args.secondAt,
+      false,
+      (b) => `swap ${args.first} and ${baseOf(args.second)} at ${fmtTime(b.startMin)}`
+    )
+    if ('reply' in second) return second.reply
+    const a = first.block
+    const b = second.block
+    if (a.id === b.id) return `${a.title.split('—')[0].trim()} already has one time, so it stays.`
+    const repeated = [a, b].find((x) => {
+      const membership = week.seriesMembership(get().blocks, x)
+      return membership && membership.count > 1
+    })
+    if (repeated && !args.scope) {
+      const firstAt = args.firstAt ? ` at ${args.firstAt}` : ''
+      const secondAt = args.secondAt ? ` at ${args.secondAt}` : ''
+      return postChoices(`${baseOf(repeated.title)} repeats — swap just this occurrence?`, [
+        {
+          label: 'just this one',
+          reply: `swap ${args.first}${firstAt} and ${args.second}${secondAt} just this one`,
+        },
+      ])
+    }
+    const aLength = a.endMin - a.startMin
+    const bLength = b.endMin - b.startMin
+    const owned = [a, b].filter((x) => x.external)
+    const moved = get().blocks.map((x) =>
+      x.id === a.id
+        ? {
+            ...week.onDay(ownCopy(x), b.dayKey),
+            dayKey: b.dayKey,
+            startMin: b.startMin,
+            endMin: b.startMin + aLength,
+          }
+        : x.id === b.id
+          ? {
+              ...week.onDay(ownCopy(x), a.dayKey),
+              dayKey: a.dayKey,
+              startMin: a.startMin,
+              endMin: a.startMin + bLength,
+            }
+          : x
+    )
+    setBlocks(moved)
+    clearReferent()
+    if (owned.length) dismissExternal(owned)
+    const prefs = activePrefsFrom(get().memory, brainOn() ? brainPrefs : null)
+    const clashes = [
+      ...week.conflictsWith(moved, b.dayKey, b.startMin, b.startMin + aLength, a.id, prefs),
+      ...week.conflictsWith(moved, a.dayKey, a.startMin, a.startMin + bLength, b.id, prefs),
+    ].filter((x, i, all) => all.findIndex((other) => other.id === x.id) === i)
+    const todayKey = dayKey(new Date(get().nowMs))
+    return `Swapped ${a.title} and ${b.title} — ${a.title} is ${dayName(b.dayKey, todayKey)} at ${fmtTime(b.startMin)}, ${b.title} is ${dayName(a.dayKey, todayKey)} at ${fmtTime(a.startMin)}. Each keeps its own length${clashNote(clashes, prefs)}. "undo that" puts them back.`
+  }
+
+  /** Task 94, B9: the last nudge's kind is declined in memory. Existing undo
+      drops that event, so the same filter opens the kind again. */
+  function execSilence(): string {
+    const last = get().chat.findLast((m) => m.role === 'mew' || m.role === 'nudge')
+    if (last?.role !== 'nudge' || !last.nudgeType || !NUDGES.some((n) => n.id === last.nudgeType))
+      return 'A new suggestion will name its kind; say "stop suggesting that" after it and I\'ll keep that kind quiet.'
+    const type = last.nudgeType
+    const label = last.nudgeLabel ?? type
+    logMemory({
+      kind: 'nudge_mute',
+      dayKey: dayKey(new Date(get().nowMs)),
+      nudgeType: type,
+    })
+    return `${label.charAt(0).toUpperCase()}${label.slice(1)} stays quiet. "undo that" brings it back.`
+  }
+
   function execClear(scope: import('../domain/types').ClearScope): string {
     const s = get()
     const todayKey = dayKey(new Date(s.nowMs))
@@ -4578,8 +4741,11 @@ export function createExecutors(ctx: ExecCtx) {
     /* the mews the broom keeps (the silent-collateral guard holds): never swept,
        but no longer walled off — surfaced as a selectable removal offer (#334) */
     const doneInScope = s.blocks.filter((b) => b.status === 'done' && !b.external && inDayScope(b))
-    if (!removed.length && !doneInScope.length)
+    if (!removed.length && !doneInScope.length) {
+      if (scope === 'morning') return 'This morning is already a blank page.'
+      if (scope === 'afternoon') return 'This afternoon is already a blank page.'
       return `${scope === 'upcoming' ? 'Everything ahead' : scope === 'week' ? 'The week' : `${scope.charAt(0).toUpperCase()}${scope.slice(1)}`} is already a blank page.`
+    }
     /* task 81: a series this clear leaves with nothing open from today on is
        over, so its rule ends on its last block left (endSeries), and the fill
        never grows it back, even after a long absence. A clear of today or of
@@ -4602,13 +4768,17 @@ export function createExecutors(ctx: ExecCtx) {
       persistBlocks(kept)
     }
     const scopeLabel =
-      scope === 'today'
-        ? 'today'
-        : scope === 'tomorrow'
-          ? 'tomorrow'
-          : scope === 'week'
-            ? 'this week'
-            : 'ahead'
+      scope === 'morning'
+        ? 'this morning'
+        : scope === 'afternoon'
+          ? 'this afternoon'
+          : scope === 'today'
+            ? 'today'
+            : scope === 'tomorrow'
+              ? 'tomorrow'
+              : scope === 'week'
+                ? 'this week'
+                : 'ahead'
     /* a deliberate blank page is a temporal landmark — offer the fresh start.
        Surface any kept mews as selectable removals too, so "clear my evening"
        that hit three done blocks proposes them instead of walling them off. */
@@ -5020,12 +5190,14 @@ export function createExecutors(ctx: ExecCtx) {
     execRemove,
     execReorderPriorities,
     execResize,
+    execSilence,
     execSplit,
     execSuggestSlots,
+    execSwap,
     execUncomplete,
     execUndo,
   }
 }
 
-/** what createExecutors hands back: the 29 executors, once the chunk is in */
+/** what createExecutors hands back: the 31 executors, once the chunk is in */
 export type Executors = ReturnType<typeof createExecutors>

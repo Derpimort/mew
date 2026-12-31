@@ -18,6 +18,7 @@ import { parseClockRange } from './split'
 import { parseBudget, parseFlex, parsePlannerPref, parsePriorityList } from './planPrefs'
 import { plainRule, TODO_VERB } from './plainRules'
 import { inferTag } from './parseWords'
+import { UNDO_MENU_ASK } from './dayOneAsks'
 import { PART_SPAN } from './week'
 
 /* PERF 8 (task 119): the root tag and the onboarding box's ask stay in the
@@ -1719,6 +1720,26 @@ const SPLIT_DAY =
 function parseSplit(text: string, now: Date): ScheduleIntent | null {
   const restApproved = /\s*,\s*then the rest(?=\s|$)/i.test(text)
   if (restApproved) text = text.replace(/\s*,\s*then the rest(?=\s|$)/i, '')
+  /* halves and two stated pieces, ahead of "around" */
+  const even = text.match(
+    /^split\s+(.+?)\s+(?:in half|in two|into two(?:\s+(\d+)\s*(?:minute|minutes|min|mins)\s+blocks?)?)\.?$/i
+  )
+  if (even) {
+    const target = extractTargetAt(even[1])
+    const query = cleanTitle(stripTimeWords(target.rest))
+    if (!query) return null
+    return {
+      kind: 'split',
+      query,
+      ...(target.at ? { at: target.at } : {}),
+      split: {
+        pieces: 2,
+        ...(even[2] ? { eachMin: Number(even[2]) } : {}),
+        ...(restApproved ? { restApproved: true } : {}),
+      },
+      orCapture: text,
+    }
+  }
   let dayOffset: number | undefined
   const dayM = text.match(SPLIT_DAY)
   if (dayM && dayM.index != null) {
@@ -1983,6 +2004,7 @@ function parseSaid(text: string, now: Date): ScheduleIntent {
       cmd.kind === 'remove' ||
       cmd.kind === 'resize' ||
       cmd.kind === 'split' ||
+      cmd.kind === 'swap' ||
       /* #75 slice 3: a sweep takes the same answer, so the scope chips can
          re-issue a batch ask ("push all work after 5pm back 30 min just this one") */
       cmd.kind === 'batch')
@@ -1999,6 +2021,59 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
      for the inbox. Whole-message phrases only, so "put it back at 3" stays a
      move and "undo the laundry" stays whatever it was. */
   if (UNDO_ASK.test(lower)) return { kind: 'undo' }
+
+  /* task 94, B1-B3: day-one asks that read or converse, with no capture.
+     These ride ahead of every rule or placement reader on purpose. */
+  if (/^(?:what(?:'s|’s| is) next|what now)[?.!]*$/.test(lower))
+    return { kind: 'list', list: { day: 0, next: true } }
+  if (/^am i free\s+at\s+/.test(lower)) {
+    const at = parseTime(lower)
+    const day = parseDayOffset(lower, now)
+    if (at != null) {
+      /* the floor's bare due-hour rule: 1–7 read as afternoon */
+      const bare = lower.match(/\bat\s+(\d{1,2})(?::\d{2})?\s*(?:am|pm)?\b/)
+      const afternoon =
+        bare && !/(?:am|pm)\b/.test(bare[0]) && Number(bare[1]) >= 1 && Number(bare[1]) <= 7
+      return {
+        kind: 'list',
+        list: { day: day?.offset ?? 0, at: at + (afternoon ? 12 * 60 : 0) },
+      }
+    }
+  }
+  if (UNDO_MENU_ASK.test(lower)) {
+    if (/^(?:help|what can you do)[?.!]*$/.test(lower)) return { kind: 'chat', help: true }
+    if (lower.startsWith('wrong day')) return { kind: 'chat', correction: 'day' }
+    return { kind: 'chat', correction: 'wrong' }
+  }
+  if (/^show me how to keep a rule[?.!]*$/.test(lower)) return { kind: 'chat', helpRule: true }
+  if (/^pick a day[?.!]*$/.test(lower)) return { kind: 'chat', pickDay: true }
+
+  /* task 94, B6-B9: the other day-one acts and readouts */
+  if (/^clear (?:my|this) afternoon(?: blocks)?[?.!]*$/.test(lower))
+    return { kind: 'clear', scope: 'afternoon' }
+  if (/^clear my morning[?.!]*$/.test(lower)) return { kind: 'clear', scope: 'morning' }
+  if (/^clear my day[?.!]*$/.test(lower)) return { kind: 'clear', scope: 'today' }
+  const swap = trimmed.match(/^swap\s+(.+?)\s+and\s+(.+?)[?.!]*$/i)
+  if (swap) {
+    const first = extractTargetAt(swap[1])
+    const second = extractTargetAt(swap[2])
+    const firstName = cleanTitle(stripTimeWords(first.rest))
+    const secondName = cleanTitle(stripTimeWords(second.rest))
+    if (firstName && secondName)
+      return {
+        kind: 'swap',
+        swap: {
+          first: firstName,
+          second: secondName,
+          ...(first.at ? { firstAt: first.at } : {}),
+          ...(second.at ? { secondAt: second.at } : {}),
+        },
+        orCapture: text,
+      }
+  }
+  if (/^(?:what did i get done today|how am i doing today)[?.!]*$/.test(lower))
+    return { kind: 'list', list: { day: 0, progress: true } }
+  if (/^stop suggesting that[?.!]*$/.test(lower)) return { kind: 'silence' }
 
   /* task 86: "make it a to-do: <words>", the one tap on a note or an order
      said bare: the words go to the inbox, and the record their line wrote
