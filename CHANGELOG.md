@@ -721,6 +721,14 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   meantime, such as your connected calendars, keeps your newer list.
 - MEW keeps the theme you chose for its next start, so a new window or a reload paints it from the
   very first frame, the opening curtain included: white opens in white, and carbon in carbon.
+- "bring it back" after a put-back asks first when anything changed since the put-back, the way the
+  put-back asks: it names what it would set aside and keeps a copy of that (on the desktop in
+  Documents/MEW/mew-backup-before-restore.json; in the browser until that tab is reloaded or
+  closed), and one tap on "put it back" returns it. Once the desktop app reloads or restarts, it
+  asks first each time, in general words. Chat lines that came with a backup count as part of it,
+  whatever clock stamped them, so a put-back asks only about lines said after the restore.
+  Switching your brain on starts one connection at a time, and after one fails the next waits a few
+  seconds. The undo's step card reads "taking that back", and the restore line names keys once.
 
 ### Under the hood
 
