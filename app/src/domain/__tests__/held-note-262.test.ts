@@ -2,12 +2,13 @@
    block sits. A block with a usual time is never moved to clear new work
    (ownStarts holds it wherever it sits), and the note says "keeps its usual
    time" only when it sits at its rule's time; anywhere else it says where the
-   block stays and the usual time it is off, as a move's receipt does
-   ("off its usual 20:30"). Neutral fixtures: gym, yoga, fitness. */
+   block stays: "(off its usual 9:00)" where a move's receipt would say it
+   (review Y1: past the rule's room, by the receipt's own test), and "near its
+   usual 17:45" inside that room. Neutral fixtures: gym, yoga, fitness, lunch. */
 
 import { describe, expect, it } from 'vitest'
 import type { Block, PrefPayload, PrefSpec } from '../types'
-import { heldNote } from '../mover'
+import { heldNote, ruleBentBy } from '../mover'
 import { parseCommand } from '../parse'
 import { parseWeeklyCount } from '../plainRules'
 
@@ -70,9 +71,55 @@ describe('task 262: the held note says where a held block sits', () => {
     )
   })
 
-  it('an anchor with room either side is read at its time: fitness at 17:50, usually 17:45', () => {
+  /* review Y1: "(off its usual …)" is said where the move receipt says it,
+     by the receipt's own test (ruleBentBy): past the rule's room. Inside it,
+     off the minute, the block is near its usual time. Changed assertion:
+     this row read "fitness stays at 17:50 (off its usual 17:45)". */
+  it('an anchor with room either side, inside that room: fitness at 17:50 is near its usual 17:45', () => {
     expect(heldNote([block('fitness', h(17, 50))], [FITNESS])).toBe(
-      ' — fitness stays at 17:50 (off its usual 17:45), so it shares that time'
+      ' — fitness stays at 17:50, near its usual 17:45, so it shares that time'
+    )
+  })
+
+  it('review Y1: the held note says "off its usual" exactly where the move receipt’s test does', () => {
+    const starts = [h(17, 30), h(17, 40), h(17, 50), h(18), h(18, 1), h(18, 30)]
+    const read = (start: number) => ({
+      start,
+      note: heldNote([block('fitness', start)], [FITNESS]).includes('(off its usual'),
+      receipt: ruleBentBy(block('fitness', start), start, [FITNESS]) != null,
+    })
+    expect(
+      starts.map(read).map((r) => `${r.start}: ${r.receipt}`),
+      '(premise) the receipt bends the rule past 15 minutes alone'
+    ).toEqual([
+      '1050: false',
+      '1060: false',
+      '1070: false',
+      '1080: false',
+      '1081: true',
+      '1110: true',
+    ])
+    expect(starts.map(read).filter((r) => r.note !== r.receipt)).toEqual([])
+  })
+
+  it('(guard) a standing time the receipt reads to the minute: gym at 9:10 is off its usual 9:00, as the receipt says', () => {
+    expect(ruleBentBy(block('gym', h(9, 10)), h(9, 10), GYM), '(premise) the receipt').toBe(
+      'gym is usually 9:00'
+    )
+    expect(heldNote([block('gym', h(9, 10))], GYM)).toBe(
+      ' — gym stays at 9:10 (off its usual 9:00), so it shares that time'
+    )
+  })
+
+  /* review Y1: a meal is left to its window's own note by the receipt's test,
+     so a held meal is read against its anchor's room */
+  it('review Y1: a meal’s anchor, inside its room and past it', () => {
+    const LUNCH = spec('anchor', 'lunch', { t: 'anchor', atMin: h(12, 30), toleranceMin: 15 })
+    expect(heldNote([block('lunch', h(14))], [LUNCH])).toBe(
+      ' — lunch stays at 14:00 (off its usual 12:30), so it shares that time'
+    )
+    expect(heldNote([block('lunch', h(12, 40))], [LUNCH])).toBe(
+      ' — lunch stays at 12:40, near its usual 12:30, so it shares that time'
     )
   })
 })
