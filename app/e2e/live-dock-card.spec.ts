@@ -1,4 +1,4 @@
-/* PR #407 (task 89): a block that is on now has five actions on its Week dock card, and the
+/* PR #407 (task 89): a block that is on now has six actions on its Week dock card, and the
    PR's 'longer' and 'shorter' chips share their row. This file reads that card in the built app
    at 1280x720 and at 1440x900, in the carbon and the white theme, and attaches a shot of the dock
    for each to the run (dock-<size>-<theme>.png, with the numbers read beside it as .json).
@@ -11,7 +11,7 @@
    A  in reach: each action, chip and the close × lies inside the dock, inside the stage's
       visible box and inside the window, and a pointer at its centre reaches it;
    B  no two of them overlap (by more than half a pixel each way, week-hour.spec.ts' rule);
-   C  the five actions and the two chips are each 24 px or more across and tall;
+   C  the six actions and the two chips are each 24 px or more across and tall;
    D  the close × is 24 px or more across and tall (it was on the card before this PR);
    E  the title keeps a readable width: TITLE_PX (120 px), or its whole width where that is less;
    F  nothing on the card is cut: the time line shows whole; and every label is whole, the tag
@@ -39,7 +39,14 @@ const TODAY = '2026-09-16'
 const TITLE = 'Q3 deck — deep work'
 /** the title's readable floor (the header says why) */
 const TITLE_PX = 120
-const ACTIONS = ['Done — a mew', 'Interrupt — finish later', 'Move', 'Release hold', 'Remove']
+const ACTIONS = [
+  'Done — a mew',
+  'Interrupt — finish later',
+  'Move',
+  'Release hold',
+  'Remove',
+  'split in two',
+]
 const CHIPS = ['longer', 'shorter']
 /** the pinned card's ×, by its aria-label */
 const CLOSE = 'close'
@@ -276,7 +283,7 @@ function claims(r: Read, at: string) {
   expect
     .soft(
       small(r.controls.filter((c) => c.name !== CLOSE)),
-      `CLAIM C (${at}): the five actions and both chips are 24 px or more each way`
+      `CLAIM C (${at}): the six actions and both chips are 24 px or more each way`
     )
     .toEqual([])
   expect
@@ -353,7 +360,7 @@ for (const size of SIZES)
         })
         expect(
           r.controls.map((c) => c.name).sort(),
-          `SPEC (${at}): the card's buttons are the five actions, the two chips and the ×`
+          `SPEC (${at}): the card's buttons are the six actions, the two chips and the ×`
         ).toEqual([...EVERY].sort())
         expect(errs.pageErrors, `SPEC (${at}): no page error`).toEqual([])
         expect(errs.consoleErrors, `SPEC (${at}): no console error`).toEqual([])

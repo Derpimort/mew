@@ -825,6 +825,7 @@ const EX_DOORS: Record<string, string> = {
   nudgeAction: 'exReady, else tapOnceIn',
   bringBackRule: 'exReady, else tapOnceIn (the console line)',
   saveStandingPref: 'exReady, else tapOnceIn (the console line)',
+  splitInTwo: 'exReady, else tapOnceIn (the dock tap waits for the split executor)',
 }
 const FACTORY_DOORS: Record<string, string> = {
   speak: 'builds the turn executor; its tools run past the turn wait',
