@@ -4550,9 +4550,19 @@ export function createExecutors(ctx: ExecCtx) {
     const owned = [a, b].filter((x) => x.external)
     const moved = get().blocks.map((x) =>
       x.id === a.id
-        ? { ...ownCopy(x), dayKey: b.dayKey, startMin: b.startMin, endMin: b.startMin + aLength }
+        ? {
+            ...week.onDay(ownCopy(x), b.dayKey),
+            dayKey: b.dayKey,
+            startMin: b.startMin,
+            endMin: b.startMin + aLength,
+          }
         : x.id === b.id
-          ? { ...ownCopy(x), dayKey: a.dayKey, startMin: a.startMin, endMin: a.startMin + bLength }
+          ? {
+              ...week.onDay(ownCopy(x), a.dayKey),
+              dayKey: a.dayKey,
+              startMin: a.startMin,
+              endMin: a.startMin + bLength,
+            }
           : x
     )
     setBlocks(moved)

@@ -64,7 +64,7 @@ function dayLabel(key: string, todayKey: string): string {
 export function progressReadout(blocks: Block[], todayKey: string): string {
   const live = liveNow(blocks, todayKey, 0)
   const done = blocks
-    .filter((b) => b.dayKey === todayKey && b.status === 'done')
+    .filter((b) => b.dayKey === todayKey && b.status === 'done' && b.tag !== 'rest' && !isAllDay(b))
     .sort((a, b) => a.startMin - b.startMin)
     .map((b) => b.title)
   return `Today: ${live.mewsToday === 1 ? '1 mew' : `${live.mewsToday} mews`} · ${live.openToday === 1 ? '1 open block' : `${live.openToday} open blocks`} left.${done.length ? ` Done: ${done.join(', ')}.` : ''}`
