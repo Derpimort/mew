@@ -13,6 +13,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS, type Block, type ChatMessage } from '../../domain/types'
 import { addDaysKey, dayKey } from '../../domain/time'
+import { nudgesAskedAgain } from '../../domain/choices'
 import {
   aiAdapterMock,
   brainMock,
@@ -271,11 +272,17 @@ const settle = async () => {
   await vi.dynamicImportSettled()
   await new Promise<void>((r) => setTimeout(r, 50))
 }
-/** the start's offers of a held copy: a line whose chips answer it */
-const offersIn = (s: Store) =>
-  s
-    .getState()
-    .chat.filter((m) => m.actions?.some((x) => x.label === 'keep it in the folder') && !m.resolved)
+/** the start's offers of a held copy: a line whose chips answer it, live
+    (review round 3: a card an earlier start posted stays in the chat, and a
+    later card that asks the same makes it inert, as the chat shows it) */
+const offersIn = (s: Store) => {
+  const chat = s.getState().chat
+  const inert = nudgesAskedAgain(chat)
+  return chat.filter(
+    (m) =>
+      m.actions?.some((x) => x.label === 'keep it in the folder') && !m.resolved && !inert.has(m.id)
+  )
+}
 /** the line's own "reload MEW", then the next start */
 async function reloadFrom(a: Store, line: ChatMessage): Promise<Store> {
   const reloaded = new Promise<void>((r) => (onReload = r))
