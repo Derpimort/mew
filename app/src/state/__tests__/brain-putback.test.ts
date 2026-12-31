@@ -3812,6 +3812,21 @@ describe('task 272 — one restore at a time, and the way back from before the f
     const all = h.calls.filter((c) => ['earlier', 'snapshot', 'import'].includes(c))
     return all.slice(all.indexOf('import'))
   }
+  /** the week the owner keeps (blocks, captures and memory), without the
+      mark MEW leaves on a capture it offered to place: MEW's own lines and
+      cards come and go with time (its offers, an offer a restore answered) */
+  const week = (all: Awaited<ReturnType<typeof exported>>) => {
+    const { blocks, captures, memory } = all as unknown as {
+      blocks: unknown[]
+      captures: Record<string, unknown>[]
+      memory: unknown[]
+    }
+    return {
+      blocks,
+      captures: captures.map(({ lastOfferedDay: _offered, ...c }) => c),
+      memory,
+    }
+  }
   const ONE_THEN_THE_OTHER = ['import', 'snapshot', 'earlier', 'snapshot', 'import', 'snapshot']
 
   it('from Settings: a second file waits for the first restore, and "put it back" still brings back the week from before the first', async () => {
@@ -3823,13 +3838,14 @@ describe('task 272 — one restore at a time, and the way back from before the f
       memory().map((e) => e.id),
       'SPEC: the second file came in'
     ).toContain('p-chess')
-    expect(fromFirstImport(), 'the second restore starts once the first is done').toEqual(
-      ONE_THEN_THE_OTHER
-    )
+    expect
+      .soft(fromFirstImport(), 'the second restore starts once the first is done')
+      .toEqual(ONE_THEN_THE_OTHER)
     await putBackFirst(first)
-    expect(await exported(), 'and one tap brings back the week from before the first').toEqual(
-      before
-    )
+    expect(
+      week(await exported()),
+      'and one tap brings back the week from before the first'
+    ).toEqual(week(before))
   })
 
   it('from the start\'s offer: its restore waits for one from Settings, and "put it back" still brings back the week from before the first', async () => {
@@ -3860,13 +3876,14 @@ describe('task 272 — one restore at a time, and the way back from before the f
       useMew.getState().blocks.map((b) => b.title),
       'SPEC: the offered backup came in'
     ).toEqual(['Planning from the disk'])
-    expect(fromFirstImport(), 'the second restore starts once the first is done').toEqual(
-      ONE_THEN_THE_OTHER
-    )
+    expect
+      .soft(fromFirstImport(), 'the second restore starts once the first is done')
+      .toEqual(ONE_THEN_THE_OTHER)
     await putBackFirst(first)
-    expect(await exported(), 'and one tap brings back the week from before the first').toEqual(
-      before
-    )
+    expect(
+      week(await exported()),
+      'and one tap brings back the week from before the first'
+    ).toEqual(week(before))
   })
 
   it('from a held copy\'s card: "bring them back" waits for a restore from Settings, and "put it back" still brings back the week from before the first', async () => {
@@ -3883,13 +3900,14 @@ describe('task 272 — one restore at a time, and the way back from before the f
       memory().map((e) => e.id),
       'SPEC: the held copy came in'
     ).toContain('p-chess')
-    expect(fromFirstImport(), 'the second restore starts once the first is done').toEqual(
-      ONE_THEN_THE_OTHER
-    )
+    expect
+      .soft(fromFirstImport(), 'the second restore starts once the first is done')
+      .toEqual(ONE_THEN_THE_OTHER)
     await putBackFirst(first)
-    expect(await exported(), 'and one tap brings back the week from before the first').toEqual(
-      before
-    )
+    expect(
+      week(await exported()),
+      'and one tap brings back the week from before the first'
+    ).toEqual(week(before))
   })
 
   it('by "bring it back": it waits for a restore from Settings, and "put it back" still brings back the week from before the first', async () => {
@@ -3921,13 +3939,14 @@ describe('task 272 — one restore at a time, and the way back from before the f
       OTHER
     )
     expect(mewSaid(/^Brought back/), 'SPEC: what the put-back set aside came back').toHaveLength(1)
-    expect(fromFirstImport(), 'the second restore starts once the first is done').toEqual(
-      ONE_THEN_THE_OTHER
-    )
+    expect
+      .soft(fromFirstImport(), 'the second restore starts once the first is done')
+      .toEqual(ONE_THEN_THE_OTHER)
     await putBackFirst(first)
-    expect(await exported(), 'and one tap brings back the week from before the first').toEqual(
-      before
-    )
+    expect(
+      week(await exported()),
+      'and one tap brings back the week from before the first'
+    ).toEqual(week(before))
   })
 
   /* the manager's note on the task: an id check. A restore's copy with what
