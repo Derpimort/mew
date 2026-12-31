@@ -372,6 +372,46 @@ describe('task 87: the sample week, a tap away and gone in one', () => {
     ).toBe(true)
     expect(st().chat.at(-1)?.body).toBe(SAMPLE_KEPT_LINE)
   })
+
+  /* words typed do what their chip does, with the chip on screen or not */
+  it('typed with plans of the owner’s own, "show a sample week" is answered as its chip is: the week stays theirs', async () => {
+    await seeded()
+    st().dismissOnboarding()
+    await flush()
+    await say('block 1h for the dentist tomorrow at 15')
+    const own = st().blocks.map((b) => b.id)
+    expect(own.length, 'the owner’s block').toBe(1)
+
+    await say('show a sample week')
+    expect(st().chat.at(-1)?.body, 'MEW answers as the chip does').toBe(SAMPLE_OWN_LINE)
+    expect(
+      st().blocks.map((b) => b.id),
+      'no sample block'
+    ).toEqual(own)
+    expect(st().memory.filter(isSeedRow), 'no sample row').toEqual([])
+    expect(
+      st()
+        .chat.filter((m) => m.role === 'user')
+        .map((m) => m.body),
+      'the owner’s words are theirs'
+    ).toEqual(['block 1h for the dentist tomorrow at 15', 'show a sample week'])
+  })
+
+  it('typed on a week with nothing of the owner’s own, "clear the sample" acts as its tap: no line of theirs joins, and the week stays open', async () => {
+    await seeded()
+    st().dismissOnboarding()
+    await flush()
+    expect(st().blocks, 'the open week').toEqual([])
+
+    await say('clear the sample')
+    expect(st().chat.at(-1)?.body, 'MEW answers as the chip does').toBe(SAMPLE_CLEARED_LINE)
+    expect(chips(), 'the sample a tap away').toEqual(['show a sample week'])
+    expect(
+      st().chat.some((m) => m.role === 'user'),
+      'no line of the owner’s, as after a tap'
+    ).toBe(false)
+    expect(st().blocks, 'the week stays open').toEqual([])
+  })
 })
 
 describe('task 87: no line states the sample’s history as the owner’s', () => {

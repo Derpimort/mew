@@ -124,6 +124,14 @@ describe('task 87: the sample is marked where it shows', () => {
     expect(blockAriaLabel(block({}))).toBe('Planning review, 10:00 to 11:00')
   })
 
+  it('a sample block the owner changed is theirs: its card and its name carry no mark', () => {
+    const moved: Block = { ...sampleBlock({}), startMin: 14 * 60, endMin: 15 * 60 }
+    expect(
+      renderToStaticMarkup(<BlockCard block={moved} isNow={false} onClose={noop} />)
+    ).not.toContain(MARK)
+    expect(blockAriaLabel(moved)).toBe('Planning review, 14:00 to 15:00')
+  })
+
   it('a thin sample tile, too short for the word, carries the sample’s gold tint', () => {
     const rule = componentsCss.match(/\.nxb-blk\.sample\.thin\s*\{([^}]*)\}/)
     expect(rule, 'a rule for the thin sample tile').not.toBeNull()
