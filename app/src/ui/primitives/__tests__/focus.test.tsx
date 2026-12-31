@@ -116,6 +116,12 @@ describe('focus tokens & rings exist in the stylesheets (consistent ring + offse
     expect(primitivesCss).toMatch(/\.prompt-row textarea\s*\{[^}]*caret-color:\s*var\(--ice\)/)
   })
 
+  it('a Week block keeps an outline in forced colours', () => {
+    expect(componentsCss).toMatch(
+      /\.nxs1 \.nxb-blk:focus-visible\s*\{[^}]*outline:\s*(?!none\b)[^;]+;/
+    )
+  })
+
   it('SVG arcs ring via glow, not outline (outline is unreliable on SVG)', () => {
     // the arc focus rule uses a drop-shadow glow + full opacity, never a bare outline ring
     expect(componentsCss).toMatch(/\.pri-arc:focus-visible\s*\{[^}]*filter:\s*drop-shadow/)
