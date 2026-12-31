@@ -5,12 +5,15 @@ import type { MewState } from '../store'
 
 const account = {
   failure: null as Error | null,
+  deleteFailure: null as Error | null,
+  authorized: 0,
   deleted: [] as string[],
 }
 
 vi.mock('../../adapters/calendar/google', () => ({
   googleAccount: () => ({
     authorize: async () => {
+      account.authorized++
       if (account.failure) throw account.failure
     },
     listCalendars: async () => [],
@@ -18,6 +21,7 @@ vi.mock('../../adapters/calendar/google', () => ({
     createEvent: async () => EVENT_ID,
     updateEvent: async () => {},
     deleteEvent: async (_calId: string, eventId: string) => {
+      if (account.deleteFailure) throw account.deleteFailure
       account.deleted.push(eventId)
     },
   }),
@@ -53,13 +57,17 @@ const ledgerRow = (): SyncEntry => ({
 let state: MewState
 let ledger: Map<string, SyncEntry>
 let said: string[]
+let offered: { body: string; calId: string }[]
 let deps: CalendarDeps
 
 beforeEach(() => {
   account.failure = null
+  account.deleteFailure = null
+  account.authorized = 0
   account.deleted = []
   ledger = new Map([[EVENT_ID, ledgerRow()]])
   said = []
+  offered = []
   state = {
     settings: settings(),
     blocks: [],
@@ -80,6 +88,10 @@ beforeEach(() => {
     },
     seatHeld: async () => true,
   }
+  ;(deps as CalendarDeps & { offer: (body: string, calId: string) => void }).offer = (
+    body,
+    calId
+  ) => offered.push({ body, calId })
 })
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
@@ -91,9 +103,41 @@ describe('disconnect ledger safety (task 244)', () => {
     await settle()
     expect([...ledger.values()].map((row) => row.eventId)).toEqual([EVENT_ID])
     expect(account.deleted).toEqual([])
-    expect(said).toEqual([
-      "MEW's events stay on the calendar while sign-in cannot be checked. The record is kept on this device — connect it again and choose disconnect to try again.",
+    expect(offered).toEqual([
+      {
+        calId: CAL_ID,
+        body: '1 event stays on the calendar while sign-in cannot be checked. The record is kept on this device — "try again" removes it.',
+      },
     ])
+  })
+
+  it('a failed event delete keeps the record and offers the retry', async () => {
+    account.deleteFailure = new TypeError('fetch failed')
+    disconnectCalendar(deps, CAL_ID)
+    await settle()
+    expect(ledger).toHaveLength(1)
+    expect(offered).toHaveLength(1)
+    expect(offered[0].body).toContain('1 event stays on the calendar')
+    expect(offered[0].body).toContain('"try again" removes it')
+  })
+
+  it('losing the writer seat keeps every row and offers the retry', async () => {
+    deps.seatHeld = async () => false
+    disconnectCalendar(deps, CAL_ID)
+    await settle()
+    expect(ledger).toHaveLength(1)
+    expect(offered).toHaveLength(1)
+    expect(account.deleted).toEqual([])
+  })
+
+  it('an empty ledger skips sign-in and both messages', async () => {
+    ledger.clear()
+    account.failure = new ReauthRequiredError()
+    disconnectCalendar(deps, CAL_ID)
+    await settle()
+    expect(account.authorized).toBe(0)
+    expect(said).toEqual([])
+    expect(offered).toEqual([])
   })
 
   it("a true signed-out answer keeps today's cleanup and names the events left behind", async () => {
@@ -102,7 +146,7 @@ describe('disconnect ledger safety (task 244)', () => {
     await settle()
     expect(ledger).toHaveLength(0)
     expect(account.deleted).toEqual([])
-    expect(said).toEqual(["Signed out — MEW's events stay on the calendar."])
+    expect(said).toEqual(['Signed out — 1 event stays on the calendar.'])
   })
 
   it('a later successful disconnect removes the event and clears the kept ledger', async () => {

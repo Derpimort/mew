@@ -61,7 +61,9 @@ vi.mock('../../adapters/storage', () => ({
       put.forEach((e) => fakeDb.sync.set(e.id, e))
       removeIds.forEach((id) => fakeDb.sync.delete(id))
     },
-    deleteSyncForCalendar: async () => {},
+    deleteSyncForCalendar: async (calId: string) => {
+      for (const [id, row] of fakeDb.sync) if (row.calId === calId) fakeDb.sync.delete(id)
+    },
     exportJson: async () => '{}',
     importJson: async () => {},
     getAuditLog: async () => [],
@@ -107,9 +109,13 @@ vi.mock('../../adapters/brain/gbrainHttp', () => ({
    in-memory token: silent authorize pauses, interactive succeeds */
 const account = {
   expired: false,
+  deleteError: null as Error | null,
+  deleted: [] as string[],
   authCalls: [] as boolean[],
   reset() {
     this.expired = false
+    this.deleteError = null
+    this.deleted = []
     this.authCalls = []
   },
 }
@@ -124,7 +130,10 @@ vi.mock('../../adapters/calendar/google', () => ({
     listEvents: async () => [],
     createEvent: async () => 'g-1',
     updateEvent: async () => {},
-    deleteEvent: async () => {},
+    deleteEvent: async (_calId: string, eventId: string) => {
+      if (account.deleteError) throw account.deleteError
+      account.deleted.push(eventId)
+    },
   }),
 }))
 
@@ -215,5 +224,28 @@ describe('the reconnect pause (#25)', () => {
 
     st().disconnectCalendar(CAL)
     expect(st().needsReconnect).toBe(false)
+  })
+
+  it('a failed delete offers a retry that removes the kept event on the tap', async () => {
+    fakeDb.sync.set('block:work@acme', {
+      id: 'block:work@acme',
+      blockId: 'block',
+      calId: CAL,
+      eventId: 'stand-in-event',
+      hash: 'Deep work|2026-06-09|540|600',
+    })
+    account.deleteError = new TypeError('fetch failed')
+    await st().disconnectCalendar(CAL)
+    await settle()
+    expect(fakeDb.sync).toHaveLength(1)
+    const offer = st().chat.findLast((m) => m.nudgeType === 'storage')!
+    expect(offer.body).toContain('1 event stays on the calendar')
+    expect(offer.actions?.map((a) => a.id)).toContain('retry-disconnect')
+
+    account.deleteError = null
+    await st().nudgeAction(offer.id, 'retry-disconnect')
+    await settle()
+    expect(account.deleted).toEqual(['stand-in-event'])
+    expect(fakeDb.sync).toHaveLength(0)
   })
 })
