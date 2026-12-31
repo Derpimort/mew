@@ -647,8 +647,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   ("Your week on this device is out of reach just now"), and its "try again now" reads your week in
   that window, which then writes it.
 - Your last edits before MEW closed come back whole with the reload MEW offers to lay them in. A
-  setting or a block you change in the meantime keeps your newer change, and every edit you left as
-  it was comes back beside it.
+  setting or a block you change in the meantime keeps your newer change, and each edit you left as
+  it was comes back beside it, down to a single meal plan among your meals. A list you change in the
+  meantime, such as your connected calendars, keeps your newer list.
 
 ### Under the hood
 

@@ -22,8 +22,10 @@
      the reload its line offers, and every write until then was read from
      the copy it was not laid over. Such a write outdates only the fields it
      changed: the journal keeps its row with the write's fields and its own
-     elsewhere, so the reload lays both (a delete on either side still wins
-     whole, and keys and tokens stay out).
+     elsewhere, so the reload lays both. A field that is an object (a map,
+     as the meal plans) merges field by field too; a list is one field. The
+     copy's settings are read with the defaults a start fills in. A delete
+     on either side still wins whole, and keys and tokens stay out.
    - A restore or a wipe that lands replaces the copy the journal was written
      for: the journal goes with it, as the write keeper's held rows do.
    - One writer per profile (task 77): a journal carries the writer seat its
@@ -34,7 +36,7 @@
    - A storage that refuses, or no localStorage at all, never stops a close. */
 
 import { SCHEMA_VERSION, blankSecrets, type PersistedState } from '../adapters/storage-port'
-import type { Settings } from '../domain/types'
+import { DEFAULT_SETTINGS, type Settings } from '../domain/types'
 import type { KeptTable, Pending } from './writeKeeper'
 
 export const JOURNAL_KEY = 'mew-close-journal'
@@ -121,7 +123,9 @@ export function journalUnlaid(copy: PersistedState, seat?: number): void {
     for (const id of Object.keys(j.rows[t] ?? {}))
       base[id] =
         t === 'settings'
-          ? copy.settings
+          ? /* with the defaults a start fills in, as the store holds them
+               (review m1), so a write that carries a default changed nothing */
+            { ...DEFAULT_SETTINGS, ...copy.settings }
           : (copy[t] as unknown as { id: string }[]).find((r) => r.id === id)
   }
 }
@@ -134,15 +138,22 @@ const print = (v: unknown) =>
       : x
   )
 type Fields = Record<string, unknown>
+/** a value whose fields merge one by one: an object, not a list */
+const isPlain = (v: unknown): v is Fields => !!v && typeof v === 'object' && !Array.isArray(v)
 /** `row`, written over `base`: its fields, with the journal's (`kept`)
-    wherever it left the base's as they were */
+    wherever it left the base's as they were. A field that is an object on
+    both sides merges the same way, field by field, at any depth (review
+    m2: a map, as the meal plans, keeps each entry the write left); a list
+    is one field. */
 function merged(kept: Fields, row: Fields, base: Fields): Fields {
   const out = { ...row }
-  for (const k of new Set([...Object.keys(kept), ...Object.keys(base)]))
+  for (const k of new Set([...Object.keys(kept), ...Object.keys(base)])) {
     if (print(row[k]) === print(base[k])) {
       if (k in kept) out[k] = kept[k]
       else delete out[k]
-    }
+    } else if (isPlain(kept[k]) && isPlain(row[k]))
+      out[k] = merged(kept[k], row[k], isPlain(base[k]) ? base[k] : {})
+  }
   return out
 }
 const isRow = (v: unknown): v is Fields => !!v && typeof v === 'object'
