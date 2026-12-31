@@ -142,6 +142,11 @@ describe("task 245: a shape's mark stays on the day the shape laid it", () => {
     )
     await flush()
     expect(at('p')).toEqual([FRI, 16 * 60, 'shape'])
+    const putBack = useMew
+      .getState()
+      .chat.findLast((m) => m.choices?.some((c) => c.label === 'put it back'))
+    expect(putBack).toBeDefined()
+    expect(putBack.body).toContain('It stood friday 14:00 before.')
     await pick('put it back')
     expect(at('p')).toEqual([FRI, 14 * 60, 'shape'])
   })
