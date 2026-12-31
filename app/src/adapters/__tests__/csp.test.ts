@@ -175,13 +175,13 @@ describe('CSP — connect-src reaches every provider Settings offers', () => {
   })
 
   it('the Brain row offers every web connect-src origin, and no blocked origin', () => {
+    vi.stubGlobal('window', { location: { origin: 'https://mew.example' } })
     const offers = (brainUrl: string) =>
       effectiveBrain({ brainEnabled: true, brainUrl, brainToken: '' }).on
     for (const source of sources(webCsp()).filter((source) => source.startsWith('http')))
       expect(offers(source), source).toBe(true)
     expect(offers('http://localhost:3131')).toBe(false)
 
-    vi.stubGlobal('window', { location: { origin: 'https://mew.example' } })
     expect(offers('https://mew.example/brain'), "connect-src 'self'").toBe(true)
     expect(offers('https://elsewhere.example/brain')).toBe(false)
   })

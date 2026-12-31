@@ -1573,6 +1573,7 @@ export function PrivacyModelCard() {
   /* the EFFECTIVE brain (Settings opt-in OR live sidecar) drives the health
      row — the bare toggle lies on desktop, where a sidecar runs with it off */
   const effectiveOn = useMew((s) => brainIsOn(s.settings))
+  const webBrainBlocked = settings.brainEnabled && !effectiveOn
   /* a provider that turns web search away mid-session changes the research
      line: re-render when the session's record changes */
   useSyncExternalStore(subscribeSearchRefusals, searchRefusalsVersion, searchRefusalsVersion)
@@ -1780,29 +1781,42 @@ export function PrivacyModelCard() {
       <SetRow
         t="Brain"
         s={
-          /* honest, always-positive: an ON brain that isn't answering reads as
+          /* honest, always-positive: a web address outside connect-src names
+             the desktop route; an ON brain that isn't answering reads as
              on-device (still helpful), never broken; an OFF brain says the
              on-device floor still learns and applies (#329) */
-          effectiveOn && brainUp === false
-            ? brainMissed
-              ? NOT_LOADED.brainRow
-              : 'Not answering right now — MEW is running on your on-device memory; nothing is lost.'
-            : settings.brainEnabled
-              ? `Enriching your on-device memory with cross-session recall — gbrain at ${settings.brainUrl}.`
-              : brainSidecar !== 'off'
-                ? 'A built-in brain runs on this machine (status below), enriching your on-device memory. Toggle on to point MEW at your own gbrain instead.'
-                : 'MEW learns and applies on this device. A gbrain adds cross-session recall on top — off means nothing leaves this tab.'
+          webBrainBlocked
+            ? 'The desktop app reaches your gbrain; here MEW uses on-device memory.'
+            : effectiveOn && brainUp === false
+              ? brainMissed
+                ? NOT_LOADED.brainRow
+                : 'Not answering right now — MEW is running on your on-device memory; nothing is lost.'
+              : settings.brainEnabled
+                ? `Enriching your on-device memory with cross-session recall — gbrain at ${settings.brainUrl}.`
+                : brainSidecar !== 'off'
+                  ? 'A built-in brain runs on this machine (status below), enriching your on-device memory. Toggle on to point MEW at your own gbrain instead.'
+                  : 'MEW learns and applies on this device. A gbrain adds cross-session recall on top — off means nothing leaves this tab.'
         }
         under={
-          /* PERF 2: the brain's chunk did not arrive; a reload brings it
-             (lazy-load rule 7), once the pending writes are saved. It sits
-             under the line, so the line keeps its width (#293). */
-          effectiveOn &&
-          brainUp === false &&
-          brainMissed && (
-            <Button variant="primary" size="sm" onClick={() => void reloadMew(writesSettled)}>
-              reload MEW
-            </Button>
+          webBrainBlocked ? (
+            <a
+              href="https://github.com/Derpimort/mew/releases/latest"
+              target="_blank"
+              rel="noreferrer"
+            >
+              Get the desktop app
+            </a>
+          ) : (
+            /* PERF 2: the brain's chunk did not arrive; a reload brings it
+               (lazy-load rule 7), once the pending writes are saved. It sits
+               under the line, so the line keeps its width (#293). */
+            effectiveOn &&
+            brainUp === false &&
+            brainMissed && (
+              <Button variant="primary" size="sm" onClick={() => void reloadMew(writesSettled)}>
+                reload MEW
+              </Button>
+            )
           )
         }
       >

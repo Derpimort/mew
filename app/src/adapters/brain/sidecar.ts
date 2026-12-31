@@ -7,6 +7,8 @@
    handshake into stale config. Explicit Settings config always outranks the
    sidecar: a user who pointed MEW at their own brain meant it. */
 
+import { isTauri } from '../desktop'
+
 export interface SidecarEndpoint {
   url: string
   token: string
@@ -73,9 +75,35 @@ export function effectiveBrainKey(s: { brainEnabled: boolean; brainUrl: string }
   return s.brainEnabled ? `endpoint:${s.brainUrl.replace(/\/+$/, '')}` : 'sidecar'
 }
 
+/* The web policy, mirrored by csp.test.ts: an offered brain must be one the
+   page may reach. The desktop policy names its own local and sidecar origins. */
+const WEB_CONNECT_SRC = [
+  "'self'",
+  'https://api.anthropic.com',
+  'https://api.openai.com',
+  'https://www.googleapis.com',
+  'https://accounts.google.com',
+  'http://localhost:11434',
+  'http://127.0.0.1:11434',
+]
+
+function policyAllows(url: string): boolean {
+  if (typeof window === 'undefined' || isTauri()) return true
+  try {
+    const { origin } = new URL(url)
+    return (
+      WEB_CONNECT_SRC.includes(origin) ||
+      (WEB_CONNECT_SRC.includes("'self'") && origin === window.location.origin)
+    )
+  } catch {
+    return false
+  }
+}
+
 /** Where MEW's brain actually points: the user's configured endpoint when
     they opted in, else the shell's sidecar when one announced itself, else
-    nowhere (the keyless floor carries the week). */
+    nowhere (the keyless floor carries the week). On the web, `on` also means
+    the page's own connect-src reaches the address. */
 export function effectiveBrain(s: {
   brainEnabled: boolean
   brainUrl: string
@@ -85,7 +113,7 @@ export function effectiveBrain(s: {
   token: string
   on: boolean
 } {
-  if (s.brainEnabled) return { url: s.brainUrl, token: s.brainToken, on: true }
-  if (current) return { url: current.url, token: current.token, on: true }
+  if (s.brainEnabled) return { url: s.brainUrl, token: s.brainToken, on: policyAllows(s.brainUrl) }
+  if (current) return { url: current.url, token: current.token, on: policyAllows(current.url) }
   return { url: s.brainUrl, token: s.brainToken, on: false }
 }

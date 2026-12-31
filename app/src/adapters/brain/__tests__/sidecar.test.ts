@@ -27,6 +27,7 @@ const MINE = { brainEnabled: true, brainUrl: 'http://my-brain:9999', brainToken:
 afterEach(() => {
   setSidecarBrain(null)
   shell.desktop = true
+  vi.unstubAllGlobals()
 })
 
 describe('effectiveBrain ranking', () => {
@@ -50,6 +51,7 @@ describe('effectiveBrain ranking', () => {
 
   it('the web offers an endpoint its connect-src allows', () => {
     shell.desktop = false
+    vi.stubGlobal('window', { location: { origin: 'https://mew.example' } })
     const allowed = { ...MINE, brainUrl: 'http://localhost:11434' }
     expect(effectiveBrain(allowed)).toEqual({
       url: allowed.brainUrl,
@@ -60,6 +62,7 @@ describe('effectiveBrain ranking', () => {
 
   it('the web keeps a connect-src-blocked endpoint off and on-device', () => {
     shell.desktop = false
+    vi.stubGlobal('window', { location: { origin: 'https://mew.example' } })
     expect(effectiveBrain({ ...MINE, brainUrl: 'http://localhost:3131' })).toEqual({
       url: 'http://localhost:3131',
       token: MINE.brainToken,
