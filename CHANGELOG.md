@@ -255,6 +255,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   week, up to date", and how many of them stay off the week where you removed them. Two half-hour
   blocks back to back keep a line of space between them.
 
+- A key or a Claude sign-in token typed into the command palette's capture, the inbox's box or a
+  rule's text in Settings stays out of your inbox, your rules and your backups, as it does in chat:
+  the line there says so, and entering the same text again saves it as typed.
+
 ### Fixed
 
 - A rule you say in plain words, before you connect a model, is kept as a rule. "Fitness is my top
@@ -647,6 +651,14 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   had cleared. Every later start keeps it as you restored it, and a calendar it syncs with gets your
   own blocks only. A first start still brings the sample week, with an inbox kept from before it in
   view.
+- A window where MEW is open in another window, and which cannot read your week, says so: "Your
+  week did not read in this tab", with the one tap that reads it here and makes this window the one
+  that writes it, and the line goes once your week reads. A window that opens that way, with no
+  week on screen yet, shows the line a week out of reach shows, in place of the loading screen
+  ("Your week on this device is out of reach just now"), and its "try again now" reads your week in
+  that window, which then writes it.
+- MEW keeps the theme you chose for its next start, so a new window or a reload paints it from the
+  very first frame, the opening curtain included: white opens in white, and carbon in carbon.
 
 ### Under the hood
 

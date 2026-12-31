@@ -108,7 +108,6 @@ vi.mock('../../adapters/desktop', () => ({
     shell.answers.set(id, reply.body)
   },
   setMcpServerEnabled: async () => {},
-  setCaptureHotkey: async () => {},
 }))
 
 import { useMew } from '../store'

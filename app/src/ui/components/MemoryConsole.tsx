@@ -70,7 +70,8 @@ export interface MemoryConsoleProps {
   onConfirm: (rule: LearnedRule) => void
   onForget: (match: string) => void
   onReEnable: (match: string) => void
-  onSavePref: (pref: PrefPayload) => void
+  /** a rule's text that carries a key is held, and its line comes back (task 234) */
+  onSavePref: (pref: PrefPayload) => unknown
   onForgetPref: (pref: PrefPayload) => void
 }
 
@@ -400,11 +401,13 @@ function StandingRuleRow({
   onForget,
 }: {
   r: StandingRuleView
-  onSave: (pref: PrefPayload) => void
+  onSave: (pref: PrefPayload) => unknown
   onForget: (pref: PrefPayload) => void
 }) {
   const [editing, setEditing] = useState(false)
   const [value, setValue] = useState(r.value)
+  /* task 234: the line a held key comes back with; the edit stays open */
+  const [held, setHeld] = useState('')
   /* task 86: a note kept in your words says them once, in its title */
   const once = saysOnce(r.pref)
   const said =
@@ -414,8 +417,11 @@ function StandingRuleRow({
 
   const save = () => {
     const v = value.trim()
-    if (v && v !== r.value) onSave({ ...r.pref, value: v, stated: `${r.match} ${v}` })
-    setEditing(false)
+    const out =
+      v !== '' && v !== r.value ? onSave({ ...r.pref, value: v, stated: `${r.match} ${v}` }) : 0
+    const line = typeof out === 'string' ? out : ''
+    setHeld(line)
+    if (!line) setEditing(false)
   }
 
   return (
@@ -430,31 +436,42 @@ function StandingRuleRow({
       <div style={{ minWidth: 0, flex: 1 }}>
         <div className="rt">{r.match}</div>
         {editing ? (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
-            <input
-              value={value}
-              onChange={(e) => setValue(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') save()
-              }}
-              style={{
-                font: 'inherit',
-                fontSize: 12,
-                border: '1px solid var(--line)',
-                background: 'var(--bg)',
-                borderRadius: 6,
-                padding: '2px 8px',
-                color: 'var(--ink)',
-                minWidth: 120,
-              }}
-            />
-            <button type="button" className="mono" style={PRIMARY} onClick={save}>
-              save
-            </button>
-            <button type="button" className="mono" style={BTN} onClick={() => setEditing(false)}>
-              cancel
-            </button>
-          </div>
+          <>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
+              <input
+                value={value}
+                onChange={(e) => setValue(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') save()
+                }}
+                style={{
+                  font: 'inherit',
+                  fontSize: 12,
+                  border: '1px solid var(--line)',
+                  background: 'var(--bg)',
+                  borderRadius: 6,
+                  padding: '2px 8px',
+                  color: 'var(--ink)',
+                  minWidth: 120,
+                }}
+              />
+              <button type="button" className="mono" style={PRIMARY} onClick={save}>
+                save
+              </button>
+              <button
+                type="button"
+                className="mono"
+                style={BTN}
+                onClick={() => {
+                  /* a held line belongs to the edit it came with */
+                  setHeld('')
+                  setEditing(false)
+                }}
+              >
+                cancel
+              </button>
+            </div>
+          </>
         ) : (
           <>
             {!once && <div className="rs">{r.value}</div>}
@@ -464,6 +481,11 @@ function StandingRuleRow({
             </div>
           </>
         )}
+        {/* the held line's live region stands from the first paint, empty
+            until it speaks, so a screen reader is listening before it does */}
+        <div role="status" style={held ? SRC : undefined}>
+          {held}
+        </div>
       </div>
       {!editing && (
         <div className="rc" style={{ gap: 10 }}>
