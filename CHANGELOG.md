@@ -300,6 +300,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- A card's button typed while the card is open does what the button does ("not now", "yes,
+  always", "Done", "bring it back"), and MEW says which card the words answered; with two open
+  cards that share a button, the newest answers and the others stay open. A plan's shape typed
+  by name ("front-loaded") picks it. A Done or +15 whose block can no longer take it (a Done whose
+  block is already done, a +15 whose block has begun) leaves your words to read as they do with no
+  card, and a question ("done?") stays a question.
 - A meeting in two calendar files you import (.ics) is one block that names both, as it is for two
   Google calendars, and so is a meeting in a file and on a Google calendar you connect. Two blocks
   a week already holds for one such meeting become one on the next import or pull, the one you
