@@ -79,7 +79,10 @@ export function normTitle(title: string): string {
 export function computeInsights(
   events: MemoryEvent[],
   agg: MemoryAggregates,
-  today: Date
+  today: Date,
+  /** task 87: the history is the sample week's, so MEW's lines on it never
+      call it the owner's ("the realistic best", not "your realistic best") */
+  { sample = false }: { sample?: boolean } = {}
 ): Insights {
   const todayKey = dayKey(today)
   const floor28 = addDaysKey(todayKey, -28)
@@ -192,7 +195,7 @@ export function computeInsights(
   const lines: string[] = []
   if (agg.realisticBestH != null)
     lines.push(
-      `your realistic best is about ${agg.realisticBestH}h of deep work a day — plans beyond that have history against them`
+      `${sample ? 'the' : 'your'} realistic best is about ${agg.realisticBestH}h of deep work a day — plans beyond that have history against them`
     )
   if (
     bestBand &&

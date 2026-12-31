@@ -133,6 +133,10 @@ export interface ConsoleInputs {
   /** the (band × task-type) profile from local memory, or null under its data
       floor. Optional: absent reads as no profile, so the rhythm keeps its two rows */
   energy?: EnergyProfile | null
+  /** task 87: the history read is the sample week's, shown on a profile with
+      nothing of the owner's own: the rhythm's rows name what they read
+      ("best hours"), never as the owner's ("your best hours") */
+  sample?: boolean
 }
 
 /** how many completions formed a rule — its match IS a normTitle key, so this
@@ -151,7 +155,9 @@ function ruleTitle(rule: LearnedRule): string {
 }
 
 export function memoryConsole(input: ConsoleInputs): MemoryConsoleData {
-  const { events, prefs, insights, energy, brainOnly } = input
+  const { events, prefs, insights, energy, brainOnly, sample } = input
+  /* task 87: a row of the sample's history is not the owner's */
+  const whose = (what: string) => (sample ? what : `your ${what}`)
 
   const rules = confirmedRulesFrom(events)
   const taskRules: TaskRuleView[] = rules.map((rule) => {
@@ -175,7 +181,7 @@ export function memoryConsole(input: ConsoleInputs): MemoryConsoleData {
   const rhythm: RhythmRow[] = []
   if (insights.bestBand) {
     rhythm.push({
-      label: 'your best hours',
+      label: whose('best hours'),
       value: `${insights.bestBand.label} hold — ${insights.bestBand.completed}/${insights.bestBand.attempted} finished there`,
       claim: 'bestBand',
     })
@@ -184,7 +190,7 @@ export function memoryConsole(input: ConsoleInputs): MemoryConsoleData {
   if (load.length >= 3) {
     const lightest = [...load].sort((a, b) => a.avgPlannedH - b.avgPlannedH)[0]
     rhythm.push({
-      label: 'your kindest day',
+      label: whose('kindest day'),
       value: `${lightest.name} run lightest — about ${lightest.avgPlannedH}h, room to breathe`,
       claim: 'weekdayLoad',
     })
@@ -196,9 +202,9 @@ export function memoryConsole(input: ConsoleInputs): MemoryConsoleData {
      claim stays out; nothing past the floor → no row. */
   if (energy) {
     const KIND: Record<FocusClass, string> = {
-      deep: 'your deep work',
-      admin: 'your admin',
-      health: 'your health blocks',
+      deep: whose('deep work'),
+      admin: whose('admin'),
+      health: whose('health blocks'),
     }
     for (const cls of ['deep', 'admin', 'health'] as const) {
       const seen = ENERGY_BANDS.map((b) => ({ label: b.label, cell: energy.cells[b.band][cls] }))
