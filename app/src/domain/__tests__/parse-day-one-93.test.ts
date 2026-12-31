@@ -1,0 +1,87 @@
+/* Task 93, groups 1-3 (the day-one sentences, reviewer's table 1/2): the
+   keyless grammar reads what a new owner types first into kinds that exist.
+   Group 3 (fitness, workout, exercise, partner and personal time are not
+   work) is in the RC (parse.test.ts, ruling 3988's root tags). From NOW,
+   Tuesday, June 9, 9:40: tomorrow is 1, friday 3. */
+
+import { describe, expect, it } from 'vitest'
+import { parseCommand } from '../parse'
+
+const NOW = new Date(2026, 5, 9, 9, 40)
+const read = (text: string) => parseCommand(text, NOW)
+
+/* written first: lines these reads leave as they were */
+describe('task 93 guards: what the day-one reads leave alone', () => {
+  it.each([
+    /* a to-do with its time, led by what to do: the inbox's */
+    ['call the bank at 5 about the loan', 'capture'],
+    ['call the bank at 5', 'capture'],
+    /* a time stated as past: a completion, never a block */
+    ['finished reading at 3', 'complete'],
+  ] as const)('"%s" stays a %s', (text, kind) => {
+    expect(read(text).kind).toBe(kind)
+  })
+
+  it.each([
+    /* "done" inside a longer sentence names no block */
+    ['I am done with this job and ready for a new one', 'complete'],
+    /* a time in a rule's words, a question, a sentence: no block */
+    ['lunch is at 12:30', 'plan'],
+    ['what about lunch at 12:30', 'plan'],
+    ['we meet at 3', 'plan'],
+    ['is fitness at 6pm?', 'plan'],
+  ] as const)('"%s" is no %s', (text, kind) => {
+    expect(read(text).kind).not.toBe(kind)
+  })
+})
+
+describe('task 93 group 1: a completion said plainly completes the block', () => {
+  it.each<[string, object]>([
+    ['done', { kind: 'complete', query: '@referent' }],
+    ['I finished paperwork', { kind: 'complete', query: 'paperwork' }],
+    ['paperwork is done', { kind: 'complete', query: 'paperwork' }],
+    ['mark paperwork as done', { kind: 'complete', query: 'paperwork' }],
+    ['paperwork done', { kind: 'complete', query: 'paperwork' }],
+    ['mark it done', { kind: 'complete', query: '@referent' }],
+    ['finished', { kind: 'complete', query: '@referent' }],
+  ])('"%s"', (text, want) => {
+    expect(read(text)).toMatchObject(want)
+  })
+})
+
+describe('task 93 group 2: a stated time with no verb places the block', () => {
+  it.each<[string, object]>([
+    ['fitness at 6pm', { kind: 'plan', places: [{ title: 'fitness', startMin: 1080 }] }],
+    ['meeting at 2pm', { kind: 'plan', places: [{ title: 'meeting', startMin: 840 }] }],
+    ['lunch at 12:30', { kind: 'plan', places: [{ title: 'lunch', startMin: 750 }] }],
+    [
+      'I have a dentist appointment on friday at 10am',
+      {
+        kind: 'plan',
+        places: [{ title: 'dentist appointment', tag: 'health', dayOffset: 3, startMin: 600 }],
+      },
+    ],
+    [
+      'team sync tomorrow at 10',
+      { kind: 'plan', places: [{ title: 'team sync', dayOffset: 1, startMin: 600 }] },
+    ],
+    ['dinner at 7pm', { kind: 'plan', places: [{ title: 'dinner', startMin: 1140 }] }],
+    [
+      'personal time after dinner',
+      {
+        kind: 'plan',
+        places: [{ title: 'personal time', window: 'evening', afterDinner: true }],
+      },
+    ],
+  ])('"%s"', (text, want) => {
+    expect(read(text)).toMatchObject(want)
+  })
+
+  /* ruling 3988 holds: a bare hour from 1 to 7 is the afternoon, a guess */
+  it('"fitness at 6" is 18:00, marked as a guess', () => {
+    expect(read('fitness at 6')).toMatchObject({
+      kind: 'plan',
+      places: [{ title: 'fitness', startMin: 1080, halfDay: true }],
+    })
+  })
+})
