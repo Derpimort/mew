@@ -177,7 +177,9 @@ describe('PERF 1 — what loads on first use stays out of the first load', () =>
       expect(chain!.at(-1), module).toBe(module)
     }
   })
-})
+  /* a source walk: under v8 coverage (the desktop workflow's coverage job, run 53035824599)
+     its first row, which builds the import graph, took 2,476 ms; 10 s is about 4x that */
+}, 10_000)
 
 /* PERF 16 (task 135): DS-1's answers to the restore offer live in
    state/backupCare.ts, and their lines in state/backupLines.ts, which rides
@@ -251,7 +253,9 @@ describe('PERF 16 — the answers to the restore offer stay in their chunk', () 
     for (const name of ANSWERS.names) expect(names.has(name), name).toBe(true)
     for (const line of ANSWERS.lines) expect(text.includes(line), line).toBe(true)
   })
-})
+  /* a source walk: under v8 coverage (the desktop workflow's coverage job, run 53035824599)
+     its first row took 1,482 ms; 10 s is about 6.7x that */
+}, 10_000)
 
 /* Task 86: the readers for a rule said in plain talk ("I stop work at 16:45")
    are the keyless floor's grammar's alone. A module the first load reaches
@@ -279,4 +283,6 @@ describe('task 86 — the plain-talk readers stay in the keyless floor’s chunk
     const names = declaredNames(path.join(SRC, PLAIN_READERS.module))
     for (const name of PLAIN_READERS.names) expect(names.has(name), name).toBe(true)
   })
-})
+  /* a source walk: under v8 coverage (the desktop workflow's coverage job, run 53035824599)
+     its first row took 6,546 ms, past vitest's 5 s default; 20 s is about 3x that */
+}, 20_000)
