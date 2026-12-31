@@ -15,7 +15,15 @@
    fixtures: lunch and dinner, an empty Tuesday. */
 
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_SUSTENANCE_MEALS, type Block, type PrefPayload, type PrefSpec } from '../types'
+import {
+  DEFAULT_PLANNABLE_HOURS,
+  DEFAULT_SUSTENANCE_MEALS,
+  type Block,
+  type PrefPayload,
+  type PrefSpec,
+} from '../types'
+import { isReal } from '../askOrder'
+import { fitCheck } from '../fit'
 import { mealRoomNotes, type MealSizes } from '../mealRoom'
 import { taughtMeal, taughtMealNext, taughtMealText } from '../mealRule'
 import { ownStarts } from '../mover'
@@ -273,6 +281,27 @@ describe('task 255 (review F1): a meal’s older rule steers nothing once a newe
 
   it('drift: an older anchor no longer holds the lunch where it sits', () => {
     expect(ownStarts(lunch, [LATE, ANCHOR])).toEqual([{ from: h(12, 30), to: h(13, 45) }])
+  })
+
+  /* the day proposal's pieces are picked from the fit check's parts */
+  it('the fit check counts lunch once, by its taught rule: an anchor over an older window', () => {
+    const parts = fitCheck([], TODAY, [ANCHOR, WINDOW], DEFAULT_PLANNABLE_HOURS).parts
+    expect(parts.map((x) => [x.kind, x.match, x.minMin, x.startMin])).toEqual([
+      ['anchor', 'lunch', 45, h(11)],
+    ])
+  })
+
+  it('an ask keeps clear of lunch’s taught time, not of an older anchor', () => {
+    const ctx = (prefs: PrefPayload[]) => ({
+      todayKey: TODAY,
+      nowMin: h(8),
+      hours: DEFAULT_PLANNABLE_HOURS,
+      prefs,
+    })
+    const report = { dayKey: TODAY, startMin: h(11), endMin: h(11, 30) }
+    expect(isReal(report, { title: 'report' }, ctx([LATE, ANCHOR]))).toBe(true)
+    /* (guard) the anchor alone is lunch's rule, and holds its time */
+    expect(isReal(report, { title: 'report' }, ctx([ANCHOR]))).toBe(false)
   })
 })
 
