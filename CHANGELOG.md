@@ -281,6 +281,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- Typing "put it back" takes the newest way back on screen: a drag's, a move's or a merge's, as
+  tapping it does. "Undo the restore" still reaches a restore's way back. Typed words also reach a
+  chip that is still live under newer ones, so "send them too" or "end it where it was" typed does
+  what its chip does.
 - Day-one questions get real answers before you add a model key. "What's next?" and "am I free at
   3pm?" name the block and the free time around it; "help" offers four working asks, one tap each,
   plus "undo that" when a change can be taken back. "That's wrong" and "wrong day" keep your words

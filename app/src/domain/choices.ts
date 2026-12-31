@@ -106,30 +106,39 @@ const COUNT_WORDS: Record<string, number> = {
 
     Pure: it returns which chip on which message, and the store routes it through
     pickChoice, so the pick-time re-checks (#94) and retiring the chips are the
-    tap's own, not a second implementation. */
+    tap's own, not a second implementation.
+
+    Task 257: the chips it reads are every live chip on screen, newest message
+    first. A lasting way back stays tappable under newer chips ("send them too",
+    "end it where it was", "bring them in"), and so do an older message's chips
+    while no line of the owner's came after them; their words reach them as a
+    tap does. Two live chips on different messages that read the same are the
+    newest one's. */
 export function typedChipLabel(
   chat: ChatMessage[],
   text: string
 ): { msgId: string; choiceId: string } | null {
-  let ask: ChatMessage | undefined
-  for (let i = chat.length - 1; i >= 0; i--) {
-    if ((chat[i].choices?.length ?? 0) > 0) {
-      ask = chat[i]
-      break
-    }
-  }
-  if (!ask || !choicesActive(chat, ask)) return null
   const said = norm(text)
   if (!said) return null
-  const one = (cs: ChatChoice[]) =>
-    cs.length === 1 ? { msgId: ask!.id, choiceId: cs[0].id } : null
+  const live = chat.filter((m) => choicesActive(chat, m)).reverse()
+  /* one pass over the screen: the newest message holding a chip that reads
+     the words answers, with that chip when it is the only one there; null when
+     two chips there read the same; undefined when no chip on screen does */
+  const pass = (reads: (c: ChatChoice) => boolean) => {
+    for (const ask of live) {
+      const hits = ask.choices!.filter(reads)
+      if (hits.length) return hits.length === 1 ? { msgId: ask.id, choiceId: hits[0].id } : null
+    }
+    return undefined
+  }
 
   /* the exact label first, ALWAYS — a chip that reads exactly what was typed can
-     never be beaten by a looser reading of a different chip (#139 slice 2). An
-     ambiguous exact match refuses here rather than falling through: two chips
-     reading the same way are not resolved by trying harder. */
-  const exact = ask.choices!.filter((c) => norm(c.label) === said)
-  if (exact.length) return one(exact)
+     never be beaten by a looser reading of a different chip (#139 slice 2), on
+     its own message or a newer one. An ambiguous exact match refuses here rather
+     than falling through: two chips reading the same way are not resolved by
+     trying harder. */
+  const exact = pass((c) => norm(c.label) === said)
+  if (exact !== undefined) return exact
 
   /* then the same labels read the way an owner types them (#139 slice 2 audit).
      Two gaps, both found by typing at the real ask: a which-block label carries
@@ -138,7 +147,7 @@ export function typedChipLabel(
      8:30 or 18:30? Which one?") while the chip reads "the 8:30". A question that
      declines the words it just offered is MEW contradicting itself, so the
      reader accepts both shapes — and still only when they point at ONE chip. */
-  return one(ask.choices!.filter((c) => labelReadings(c.label).includes(said)))
+  return pass((c) => labelReadings(c.label).includes(said)) ?? null
 }
 
 /** The looser ways a chip's own label reads: without the qualifier it carries in

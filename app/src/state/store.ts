@@ -4888,18 +4888,23 @@ export const useMew = create<MewState>((set, get) => {
   /** While a way back from a restore is open, the typed words for it: its
       tap, also after other messages. "undo that" stays the last change's. */
   /* task 144: "bring it back" names a way back too: any live one on screen */
+  /* task 257: so does "put it back": the newest live chip that reads it (a
+     drag's, a move's, a merge's) is the one it takes, and a restore's lasting
+     way back only while it is the newest one shown. "undo the restore" names
+     the restore's alone */
   const TYPED_WAY_BACK =
-    /^(?:put it back|undo the restore|(bring|get) (?:it|that|them) back)[.!]?$/i
+    /^(?:(put it back)|undo the restore|(bring|get) (?:it|that|them) back)[.!]?$/i
   const restoreWayBack = (id: string) => id.startsWith(PUT_BACK) || id.startsWith(SET_ASIDE)
   function typedWayBack(
     text: string
   ): { msgId: string; choiceId: string } | { there: There } | 'none' | null {
     const m = text.replace(/\s+/g, ' ').match(TYPED_WAY_BACK)
     if (!m) return null
-    const bring = m[1]
+    const [, put, bring] = m
     const named = (c: ChatChoice) =>
       restoreWayBack(c.id) ||
-      (!!bring && (c.id.startsWith(BRING_BACK) || c.label === 'put it back'))
+      (!!(put || bring) && c.label === 'put it back') ||
+      (!!bring && c.id.startsWith(BRING_BACK))
     const chat = get().chat
     let there: There | null = null
     for (let i = chat.length - 1; i >= 0; i--) {
@@ -10285,7 +10290,8 @@ export const useMew = create<MewState>((set, get) => {
          ask or a thought for the inbox */
       syncTurnClock() // #96: one today for the parse, the executors and the model
       /* MEMORY S6b: "put it back" or "undo the restore" while a restore's way
-         back is open is its tap, whatever was said since */
+         back is open is its tap, whatever was said since; task 257: "put it
+         back" takes the newest way back on screen, the restore's or a newer one */
       const wayBack = typedWayBack(trimmed)
       if (wayBack && wayBack !== 'none')
         return 'there' in wayBack
