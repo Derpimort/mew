@@ -525,9 +525,11 @@ export function FocusOrbit({
 
   return (
     <div
-      ref={stageRef}
+      ref={(stage) => {
+        stageRef.current = stage
+        return dialStage(stage)
+      }}
       className="nx-stage"
-      ref={dialStage}
       style={{
         width: `calc(${OG.w}px * var(--dial-s, 1))`,
         height: `calc(${OG.h}px * var(--dial-s, 1))`,
