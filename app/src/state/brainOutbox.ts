@@ -1999,7 +1999,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
   return {
     origin: () => (device ? { by: device } : {}),
     /* an event logged before the device id was known is stored with it */
-    async save(events, copy) {
+    async save(events, copy, landed) {
       if (!events.length) return
       const now = deps.now()
       const device = await by()
@@ -2019,10 +2019,11 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       }
       if (!(await sameCopy(copy))) return
       await st().putMemory(stampedEvents, marksFor(deps.brainKey(), device, now), restored)
+      landed?.()
       await schedule()
       await report().catch(() => {})
     },
-    async remove(ids, copy) {
+    async remove(ids, copy, landed) {
       if (!ids.length) return
       const now = deps.now()
       const device = await by()
@@ -2039,10 +2040,11 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
         }))
       if (!(await sameCopy(copy))) return
       await st().deleteMemory(ids, marksFor(deps.brainKey(), device, now), removed)
+      landed?.()
       await schedule()
       await report().catch(() => {})
     },
-    async fold(events, ids, copy) {
+    async fold(events, ids, copy, landed) {
       const now = deps.now()
       const device = await by()
       const known = await st().eventMarks()
@@ -2059,6 +2061,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
         }))
       if (!(await sameCopy(copy))) return
       await st().foldMemory(events, ids, marksFor(deps.brainKey(), device, now), removed)
+      landed?.()
       await schedule()
     },
     canFold: writesHere,

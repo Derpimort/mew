@@ -29,6 +29,7 @@
    removed in it, one of the last ones too, stays removed, and the fill goes
    on after it. Pure. */
 
+import { wordsMark } from './outsideText'
 import { expandRrule, RRULE_DEFAULT_WEEKS } from './recurrence'
 import { addDaysKey } from './time'
 import type { Block } from './types'
@@ -143,6 +144,7 @@ export function fillSeries(
         due: latest.due,
         recurringBlockId: sid,
         rrule: latest.rrule,
+        ...wordsMark(latest),
       })
       if (!placed) continue
       const block = { ...placed, id }

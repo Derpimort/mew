@@ -418,12 +418,10 @@ describe('task 242: a brain MEW has not moved into, switch off (the older pages)
     expect.soft(holding(B), 'the second note has one page').toHaveLength(1)
     expect(holding(B), 'and it is not the old one').not.toContain(OLD)
 
-    /* the first one restated lands on its old page */
+    /* the first one restated is already held: its old page stays the only copy */
     h.writes.length = 0
     await say(A)
-    expect
-      .soft(rulebookWrites(), 'the restate writes the old page alone')
-      .toEqual([`ingest ${OLD}`])
+    expect.soft(rulebookWrites(), 'the restate writes no page').toEqual([])
     expect.soft(holding(A), 'one page holds it: the old one').toEqual([OLD])
 
     /* and let go there; the second note's page stays */
@@ -438,10 +436,10 @@ describe('task 242: a brain MEW has not moved into, switch off (the older pages)
     async (_, failReads) => {
       /* an earlier version wrote the first note at the cut slug */
       brainSide.put(OLD, prefPage(noteOf(A)).body!, OLDER_TAGS)
-      await bootOff([taught(A, 'note-a')])
+      await bootOff()
       expect(holding(A), 'SPEC: the page an older MEW wrote holds the first note').toEqual([OLD])
 
-      /* its reads go wrong while writes land; the note is taught again */
+      /* its reads go wrong while a brain-only note's first local write lands */
       failReads(OLD)
       h.writes.length = 0
       await say(A)

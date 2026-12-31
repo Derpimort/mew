@@ -66,3 +66,48 @@ export async function writesSettled(): Promise<void> {
   await Promise.allSettled(flushers.map((flush) => flush()))
   while (inflight.size) await Promise.allSettled([...inflight])
 }
+
+/* Task 137: the brain outbox's memory writes on their way (its save, remove
+   and fold, each from the chunk load it waits for until its rows are on
+   this device; review m2: the outbox's work after that is no part of it).
+   They write past the store's storage, so only an import waits for them,
+   for at most IMPORT_WAIT_MS: the copy it keeps first then holds them.
+   `true`: the owner's change (a save or a remove); a fold only tidies */
+const outboxWrites = new Map<Promise<unknown>, boolean>()
+
+/** Tracks one of the brain outbox's memory writes until it settles. */
+export function trackOutboxWrite<T>(write: Promise<T>, change: boolean): Promise<T> {
+  outboxWrites.set(write, change)
+  const done = () => outboxWrites.delete(write)
+  write.then(done, done)
+  return write
+}
+
+/** The longest an import waits for the outbox's writes (task 137). */
+const IMPORT_WAIT_MS = 3_000
+
+/** Task 137: resolves once the outbox's writes on their way have settled,
+    with any begun meanwhile, or once IMPORT_WAIT_MS has passed. An idle
+    outbox adds no wait. */
+export async function outboxWritesSettled(): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const bound = new Promise<void>((resolve) => (timer = setTimeout(resolve, IMPORT_WAIT_MS)))
+  try {
+    while (outboxWrites.size)
+      if (!(await Promise.race([Promise.allSettled(outboxWrites.keys()), bound]))) return
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** Task 137 (review m1, m2): an owner's change (a save or a remove) is on
+    its way to this device still. Read as an import takes its copy: that
+    copy lacks it. */
+export const outboxChangeOnItsWay = (): boolean => [...outboxWrites.values()].some(Boolean)
+
+/** Task 137: an import or a wipe replaced the copy. Every outbox write on
+    its way belongs to the copy before, and task 111's check drops each
+    once it goes on, so an import waits for none of them. */
+export function outboxCopyReplaced(): void {
+  outboxWrites.clear()
+}
