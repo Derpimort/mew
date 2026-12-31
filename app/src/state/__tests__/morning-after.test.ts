@@ -470,12 +470,21 @@ describe('the morning after: what MEW queued overnight is true at 08:30', () => 
   })
 
   it('a closed start posts the same one carry-over as MEW left open overnight', async () => {
-    const start = () =>
+    const start = (lastRunMarked = false) =>
       freshStore(useMew, {
         at: at(WED, 23, 56),
         pristine,
         memory: history,
-        settings: { sustenance: 'off' },
+        settings: {
+          sustenance: 'off',
+          ...(lastRunMarked
+            ? {
+                nudgeLastFired: {
+                  'morning-brief': { ts: at(WED, 23, 55).getTime(), key: WED },
+                },
+              }
+            : {}),
+        },
         blocks: [
           block({
             id: 'letters',
@@ -498,8 +507,7 @@ describe('the morning after: what MEW queued overnight is true at 08:30', () => 
       ],
     ])
 
-    await start()
-    minutes(WED, 23, 56, 59)
+    await start(true)
     await closedAndOpened(at(THU, 8, 31))
     expect(nudges('close-loop').map((m) => [m.body, m.payload])).toEqual(live)
   })

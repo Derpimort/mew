@@ -11011,8 +11011,9 @@ export const useMew = create<MewState>((set, get) => {
       if (following) return holdDropped()
       loaded = closed.loaded
       const startMs = nowFn()
+      const startOfToday = fromDayKey(dayKey(new Date(startMs))).getTime()
       const lastRunMs = Object.values(loaded.settings?.nudgeLastFired ?? {}).reduce(
-        (latest, mark) => (mark && mark.ts < startMs ? Math.max(latest, mark.ts) : latest),
+        (latest, mark) => (mark && mark.ts < startOfToday ? Math.max(latest, mark.ts) : latest),
         0
       )
       const leftDay = lastRunMs ? dayKey(new Date(lastRunMs)) : ''
@@ -11242,7 +11243,7 @@ export const useMew = create<MewState>((set, get) => {
          next use tries again, and says the reload line if it fails too */
       const reader = loadReplyReader()
       const closedCarry = async () => {
-        if (importing || following || relaunching) return
+        if (importing || following || relaunching || nudgeMuted('close-loop')) return
         /* a failed or late chunk leaves one keyed pass for the first load that lands */
         if (!dayPlanner) {
           afterPlanner.set('closed-carry', () => {
@@ -11258,7 +11259,7 @@ export const useMew = create<MewState>((set, get) => {
         let offers = dayPlanner.closedCarryOffers(current, nudgeCtxNow(), leftDay)
         const { chat, chatHasEarlier } = get()
         if (offers.length && chatHasEarlier && chat.length) {
-          const older = await storage.loadChatOlderThan(chat[0].ts).catch(() => null)
+          const older = await storage.loadChatOlderThan(chat[0].ts + 1).catch(() => null)
           if (!older) return
           offers = dayPlanner.closedCarryOffers(
             [...older, ...get().chat, ...get().queuedNudges],
