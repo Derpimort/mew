@@ -4,8 +4,14 @@
    `belowOrEqual + filter` walk for the (ts, id) cursor. A pure re-statement
    of the queries would prove nothing; this suite proves the queries. */
 import 'fake-indexeddb/auto'
-import { beforeEach, describe, expect, it } from 'vitest'
-import { CHAT_BOOT_PAGE, createDexieStorage, type StoragePort } from '../storage'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  CHAT_BOOT_PAGE,
+  MewDb,
+  SCHEMA_VERSION,
+  createDexieStorage,
+  type StoragePort,
+} from '../storage'
 import type { ChatMessage } from '../../domain/types'
 
 const M = (id: string, ts: number): ChatMessage => ({ id, role: 'user', body: `body ${id}`, ts })
@@ -107,5 +113,60 @@ describe('export completeness: a backup is never windowed', () => {
     await store.importJson(backup)
     expect(await store.countChat()).toBe(total) // everything came back…
     expect((await store.load()).chat).toHaveLength(CHAT_BOOT_PAGE) // …boot stays flat
+  })
+})
+
+/* the load's word on older chat: a field this suite's rows name before the
+   load has it (PERF 10), so it is read the way an absent field reads */
+const saysEarlier = (loaded: object): unknown =>
+  (loaded as { chatHasEarlier?: boolean }).chatHasEarlier
+
+describe('PERF 10 (task 123): a load says whether older chat waits, in its own read', () => {
+  it('the flag is what a count after the load says, at every size around the window', async () => {
+    for (const n of [
+      0,
+      1,
+      CHAT_BOOT_PAGE - 1,
+      CHAT_BOOT_PAGE,
+      CHAT_BOOT_PAGE + 1,
+      CHAT_BOOT_PAGE + 60,
+    ]) {
+      await store.wipe()
+      if (n) await store.putChat(Array.from({ length: n }, (_, i) => M(mid(i), 1_000 + i)))
+      const loaded = await store.load()
+      expect(loaded.chat, `${n} rows`).toHaveLength(Math.min(n, CHAT_BOOT_PAGE))
+      expect(loaded.chat.at(-1)?.id).toBe(n ? mid(n - 1) : undefined)
+      expect(saysEarlier(loaded), `${n} rows`).toBe((await store.countChat()) > loaded.chat.length)
+    }
+  })
+
+  it("with an unreadable row in the window kept aside, the flag is the count after the load's recovery", async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    for (const numeric of [CHAT_BOOT_PAGE - 1, CHAT_BOOT_PAGE]) {
+      await store.wipe()
+      await store.putChat(Array.from({ length: numeric }, (_, i) => M(mid(i), 1_000 + i)))
+      /* a row with its time as text: the ts index holds it above every
+         number, so it sits in the window, and the load keeps it aside */
+      await store.putChat([{ ...M('odd', 0), ts: '1500' as unknown as number }])
+      const loaded = await store.load()
+      expect(loaded.setAside).toBe(1)
+      expect(loaded.chat).toHaveLength(CHAT_BOOT_PAGE - 1)
+      expect(saysEarlier(loaded), `${numeric} readable rows`).toBe(
+        (await store.countChat()) > loaded.chat.length
+      )
+    }
+    vi.restoreAllMocks()
+  })
+
+  it('the schema is noted once per version, alongside the reads', async () => {
+    await store.putChat([M('a', 1)])
+    await store.load()
+    const db = new MewDb()
+    expect((await db.kv.get('schemaVersion'))?.value).toBe(SCHEMA_VERSION)
+    db.close()
+    const notes = (await store.getAuditLog()).filter((e) => e.action === 'migrate')
+    expect(notes).toHaveLength(1)
+    await store.load()
+    expect((await store.getAuditLog()).filter((e) => e.action === 'migrate')).toHaveLength(1)
   })
 })

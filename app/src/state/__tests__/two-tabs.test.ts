@@ -54,6 +54,10 @@ const slow = vi.hoisted(() => ({
   /** the tabs that read the put-back mark, a read each (only a put-back
       and its resume read it) */
   markReads: [] as number[],
+  /** the tabs that counted their chat, a count each (PERF 10: a load says
+      whether older chat waits, so neither a start nor a follower's read
+      counts it) */
+  chatCounts: [] as number[],
   /** the tabs whose put-back mark removal went through, one entry each */
   saids: [] as number[],
   /** after tab `tab`'s next `key` write that `when` picks has landed, and
@@ -189,6 +193,10 @@ function ownStorage() {
              cleared under a running app (#291 M6): a tab left from an
              earlier test, closed in all but name, puts nothing back */
           onLost: (handler: () => void) => port.onLost?.(() => br.test === test && handler()),
+          countChat: async () => {
+            slow.chatCounts.push(tab)
+            return port.countChat()
+          },
           putBackLanded: async () => {
             slow.markReads.push(tab)
             return port.putBackLanded?.() ?? null
@@ -711,6 +719,7 @@ beforeEach(async () => {
   slow.failSeatRead = null
   slow.failSaid = null
   slow.markReads.length = 0
+  slow.chatCounts.length = 0
   slow.saids.length = 0
   slow.afterWrite = null
   slow.seatHolds = null
@@ -931,6 +940,22 @@ describe('two-tabs: one writer per profile', () => {
     a.getState().removeBlock('report')
     await landed()
     expect((await stored()).blocks.map((x) => x.id)).toContain('report')
+  })
+
+  it("PERF 10: neither the writer's start nor a follower's read counts the chat", async () => {
+    await profile()
+    const a = await openTab()
+    const b = await openTab()
+    expect(b.getState().writerSeat).toBe('follower')
+    expect(
+      slow.chatCounts.filter((t) => t === tabNo.get(a)),
+      'the start'
+    ).toEqual([])
+    expect(
+      slow.chatCounts.filter((t) => t === tabNo.get(b)),
+      "the follower's read"
+    ).toEqual([])
+    expect(b.getState().chatHasEarlier).toBe(false)
   })
 
   it('a writer that closes or crashes frees the lock and the follower can take it', async () => {
