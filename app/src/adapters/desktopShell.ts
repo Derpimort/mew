@@ -437,8 +437,14 @@ export async function openBackupFolder(): Promise<void> {
     sends the one answer, `backup_flushed`, after the last of them settles,
     at once when none has work. The first answer lets the exit go on, so a
     second answerer would cut the slower write (B1). The shell waits 3
-    seconds at most. */
-type ExitFlush = { isDirty: () => boolean; flush: () => Promise<void> }
+    seconds at most. Task 276: the exit gives each flush the first
+    WRITES_SHARE ms of them for writes still on their way, and the rest for
+    its own backup; the window's close sets no bound (the app lives on). */
+type ExitFlush = { isDirty: () => boolean; flush: (writesWithin?: number) => Promise<void> }
+/** Task 276: the first half of the shell's 3 s (FLUSH_WAIT in the shell's
+    lib.rs), for a write still on its way: the backup's export and its
+    write through the temp file have the second half */
+const WRITES_SHARE = 1_500
 /* the flushes an exit asks for, kept with the shell they listen on (one
    shell per app; a test's fake shell starts a list of its own) */
 let exitAsk: { shell: TauriApi; flushes: ExitFlush[] } | null = null
@@ -453,7 +459,7 @@ function answerExit(t: TauriApi, flushes: readonly ExitFlush[]): void {
     return
   }
   /* each runs now; a sync throw becomes that flush's rejection */
-  void Promise.allSettled(due.map((f) => (async () => f.flush())())).then((results) => {
+  void Promise.allSettled(due.map((f) => (async () => f.flush(WRITES_SHARE))())).then((results) => {
     for (const r of results) {
       if (r.status === 'rejected') log.warn('backup/exit-time', {}, r.reason)
     }
@@ -461,7 +467,10 @@ function answerExit(t: TauriApi, flushes: readonly ExitFlush[]): void {
   })
 }
 
-export function registerCloseFlush(isDirty: () => boolean, flush: () => Promise<void>): void {
+export function registerCloseFlush(
+  isDirty: () => boolean,
+  flush: (writesWithin?: number) => Promise<void>
+): void {
   const t = api()
   if (!t) return
   try {

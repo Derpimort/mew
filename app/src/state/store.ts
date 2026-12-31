@@ -316,6 +316,7 @@ import {
   trackWrites,
   writesInFlight,
   writesLanded,
+  writesLandedWithin,
   writesSettled,
 } from './pendingWrites'
 import { reloadMew, reloadOffer } from './reloadMew'
@@ -4131,9 +4132,17 @@ export const useMew = create<MewState>((set, get) => {
      exit carry the same check (task 188, the second of the two to land). A
      write already under way still lands first (m4). */
   /* task 117: a write still on its way lands first, so the backup holds it;
-     the shell's exit waits 3 s at most */
-  const flushOnTheWayOut = async () => {
-    await writesLanded()
+     the shell's exit waits 3 s at most. Task 276: the exit gives that wait
+     `writesWithin` ms of them (desktopShell's WRITES_SHARE). A write still
+     out then rides the backup as sent: every export lays what is on its
+     way over this device's copy (the write keeper), so the backup holds all
+     the window held when the wait began. A write sent after the last
+     backup began asked for this one (backupDirty); one sent before rode
+     that backup. This device's copy has the write only once it lands */
+  const flushOnTheWayOut = async (writesWithin?: number) => {
+    if (writesWithin == null) await writesLanded()
+    else if (!(await writesLandedWithin(writesWithin)))
+      log.warn('backup/exit-time', { note: 'a write still on its way rides this backup' })
     await (get().settings.backupHold ? backupsLanded() : flushBackup())
     /* task 273 (review m2): rows that landed by now, during the backup's
        write included, end the copy */
@@ -4150,10 +4159,15 @@ export const useMew = create<MewState>((set, get) => {
       (backupDirty && !get().settings.backupHold) ||
       storage.keeper.held() > 0 ||
       heldName != null,
-    async () => {
-      await writesLanded()
+    async (writesWithin?: number) => {
+      /* task 276: the exit's share for writes on their way is measured
+         once, across this wait and the backup's; the held copy's write
+         comes out of the rest */
+      const until = Date.now() + (writesWithin ?? 0)
+      if (writesWithin == null) await writesLanded()
+      else await writesLandedWithin(writesWithin)
       if (storage.keeper.held()) await keepHeldWindow()
-      return flushOnTheWayOut()
+      return flushOnTheWayOut(writesWithin == null ? undefined : Math.max(0, until - Date.now()))
     }
   )
   beforeLeave(flushOnTheWayOut)

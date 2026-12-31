@@ -56,6 +56,19 @@ export async function writesLanded(): Promise<void> {
   while (inflight.size) await Promise.allSettled([...inflight])
 }
 
+/** Task 276: writesLanded for `ms` at most. True once every tracked call has
+    settled, false when the time ran out first (the calls go on). */
+export async function writesLandedWithin(ms: number): Promise<boolean> {
+  if (!inflight.size) return true
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<boolean>((done) => (timer = setTimeout(done, ms, false)))
+  try {
+    return await Promise.race([writesLanded().then(() => true), late])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 /** Resolves once every tracked call has settled, including any a settling
     call started. Writes begun in the current turn register first. Then the
     work added by beforeLeave runs, and its own calls settle too. */
