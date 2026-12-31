@@ -1472,17 +1472,24 @@ const UNDO_ASK = new RegExp(
     back, move up). Returns null when either is missing, so a plain duration
     ("90m") or a directionless mention ("in an hour") never reads as a shift.
     A bare at/to number is a clock whatever leads; elsewhere a number with no
-    move lead needs a unit. */
+    move lead needs a unit. With no move lead, "in <amount>" is a time from now. */
 function parseTimeShift(text: string): number | null {
   const t = text.toLowerCase()
   const earlier = /\b(earlier|sooner)\b/.test(t) || /\bup\b/.test(t)
   const later = /\b(later|back|backwards?|forward|out|delayed?)\b/.test(t)
   if (!earlier && !later) return null
+  const moveLead = /^(?:move|push|shift|bring|pull|nudge)\b/.test(t)
+  if (
+    !moveLead &&
+    /\bin\s+(?:\d+(?:\.\d+)?\s*(?:h(?:ours?|r)?|m(?:in(?:utes?)?)?)?|half an hour|an hour)\b/.test(
+      t
+    )
+  )
+    return null
   let amount: number | null = null
   const num = t.match(/(\d+(?:\.\d+)?)\s*(h(?:ours?|r)?|m(?:in(?:utes?)?)?)?\b/)
   if (num && !num[2]) {
     const clock = num.index != null && /\b(?:at|to)\s+$/.test(t.slice(0, num.index))
-    const moveLead = /^(?:move|push|shift|bring|pull|nudge)\b/.test(t)
     if (clock || !moveLead) return null
   }
   if (num) {
@@ -2171,7 +2178,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
       const target = trimmed
         .replace(/^(?:move|push|shift|bring|pull|nudge)\s+/i, '')
         .replace(/\bby\s+/gi, ' ')
-        .replace(/\d+(?:\.\d+)?\s*(?:h(?:ours?|r)?|m(?:in(?:utes?)?)?)\b/gi, ' ')
+        .replace(/\d+(?:\.\d+)?\s*(?:h(?:ours?|r)?|m(?:in(?:utes?)?)?)?\b/i, ' ')
         .replace(
           /\b(half an hour|an hour|earlier|sooner|later|backwards?|back|forward|out|delayed?|up|minutes?|mins?|hours?)\b/gi,
           ' '
@@ -2439,18 +2446,15 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
   }
 
   /* move: "move the deck to thursday [at 9]" · "move the one after lunch to 4pm" ·
-     "move it back to 3" reads 03:00 · "move the release at 19:45 to friday" —
-     the target time pins which (#334),
+     "move the release at 19:45 to friday" — the target time pins which (#334),
      distinct from the destination time after "to" */
   const moveM = asMove(lower).match(/^move\s+(.+?)\s+to\s+(.+)$/)
   if (moveM) {
     const day = parseDayOffset(moveM[2], now)
-    const time =
-      parseDestTime(moveM[2]) ??
-      parseTime(`at ${moveM[2]}`) ??
-      parsePart(moveM[2])?.start ??
-      undefined
-    const refQ = referentQuery(moveM[1])
+    const time = parseDestTime(moveM[2]) ?? parsePart(moveM[2])?.start ?? undefined
+    const refQ =
+      referentQuery(moveM[1]) ??
+      referentQuery(moveM[1].replace(/\b(?:back|up|forward)\s*$/i, '').trim())
     /* #160: the TARGET half reads its day with the SAME reader remove has used
        since #72 — removeDayPin to pin it, stripRemoveDayPhrases to lift it out
        of the title — rather than a second reader that could drift from it. So
