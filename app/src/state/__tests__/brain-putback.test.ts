@@ -3604,4 +3604,56 @@ describe("task 268 — what the brain's pass brings back after a restore is no c
       /\b1 memory change\b/
     )
   })
+
+  /* review m2: the merged read counts only the rows it changed. The owner
+     marks a block done while the brain is away, on e-today's own day, so
+     the merge that then brings e-today holds the owner's row too */
+  it("an owner's change on the day the brain's pass then merges still counts as theirs", async () => {
+    await boot()
+    h.brainDown = true
+    const yday = { ...REVIEW, id: 'b-yday', title: 'Old standup', dayKey: '2026-06-09' }
+    const backup = JSON.parse(BACKUP) as { blocks: unknown[] }
+    await useMew
+      .getState()
+      .importData(JSON.stringify({ ...backup, blocks: [...backup.blocks, yday] }))
+    await run(5_000)
+    expect(holds('e-today'), 'SPEC: the backup lacks e-today').toBe(false)
+    useMew.getState().toggleComplete('b-yday')
+    await run(5_000)
+    expect(
+      memory().some(
+        (e) => e.kind === 'completed' && e.dayKey === '2026-06-09' && e.id !== 'e-today'
+      ),
+      "SPEC: the done mark is on e-today's day"
+    ).toBe(true)
+    h.brainDown = false
+    for (let i = 0; i < 600 && !holds('e-today'); i++) await run(1_000)
+    expect(holds('e-today'), "SPEC: the brain's pass brings e-today back").toBe(true)
+
+    await putBack()
+    expect(asked(), "the owner's change is asked about").toBe(true)
+    const ask = chat().findLast((m) => m.choices?.some((c) => c.id.startsWith('set-aside-')))!
+    expect(ask.body, 'one memory change: the done mark, without e-today').toMatch(
+      /\b1 memory change\b/
+    )
+  })
+
+  /* review m1: an adoption that hands back a row made here with its content
+     unchanged brings nothing. A new device id's adoption (brainOutbox's
+     takeNewId) hands back every row made here, with only `by` moved, and
+     the store reads this device as that id from then on */
+  it("an adoption that hands back the owner's own row unchanged leaves it the owner's change", async () => {
+    await restoreWhileAway()
+    useMew.getState().toggleComplete('b-old')
+    await run(5_000)
+    const mark = memory().findLast((e) => e.kind === 'completed' && e.dayKey === '2026-06-10')
+    expect(mark, 'SPEC: the done mark').toBeDefined()
+    useMew.getState().adoptBrainRecords({ put: [{ ...mark! }], del: [] })
+    await run(5_000)
+
+    await putBack()
+    expect(asked(), "the owner's change is asked about").toBe(true)
+    const ask = chat().findLast((m) => m.choices?.some((c) => c.id.startsWith('set-aside-')))!
+    expect(ask.body, 'one memory change: the done mark').toMatch(/\b1 memory change\b/)
+  })
 })
