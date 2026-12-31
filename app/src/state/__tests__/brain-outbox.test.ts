@@ -111,7 +111,6 @@ vi.mock('../../adapters/desktop', () => ({
   },
   /* a fresh install's seeded boot finds no backup to offer (task 147) */
   hasBackup: async () => false,
-  setCaptureHotkey: async () => true,
   onBrainEndpoint: (cb: (e: { url: string; token: string } | null) => void) => {
     h.onEndpoint = cb
   },
