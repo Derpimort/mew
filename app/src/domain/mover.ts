@@ -342,7 +342,7 @@ const baseOf = (b: Pick<Block, 'title'>) => b.title.split('—')[0].trim()
 /** driftReply's part for blocks an anchor holds: " — Lunch keeps its usual
     time, so it shares that time" (a block with a usual time is never moved
     to clear anything). */
-export function heldNote(held: readonly Block[]): string {
+export function heldNote(held: readonly Block[], _prefs: readonly PrefPayload[] = []): string {
   const heldNames = held.map(baseOf)
   return heldNames.length
     ? ` — ${heldNames.join(' and ')} ${heldNames.length === 1 ? 'keeps its' : 'keep their'} usual time, so ${heldNames.length === 1 ? 'it shares' : 'they share'} that time`
