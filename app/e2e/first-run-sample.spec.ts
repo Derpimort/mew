@@ -65,8 +65,9 @@ const SEED_ROW = 'seed-'
 const WEEK_OPEN = /\bweek is all yours\b.*\bopen\b/i
 /** the braindump answered without a picker: the one shape that fits (state/executors.ts) */
 const ONE_SHAPE = /One shape fits —/
-/** MEW's answer to the sample asked for once the week holds the owner's own: it stays as it is */
-const OWN_WEEK = /\bholds your own plans\b/i
+/** MEW's answer to the sample asked for once the week holds the owner's own: it stays as it is
+    (review B3: the line names what of theirs is here, a plan or an inbox item) */
+const OWN_WEEK = /\bmade this week yours\b.*\bso it stays just as it is\b/i
 /** (b): one thing of the owner's own, captured on the Inbox page */
 const ITEM = 'Water the plants'
 /** words that state a history as the owner's, each with where the tip writes it (as PART A) */
@@ -593,7 +594,10 @@ test.describe('task 87 PART B: every end starts empty; the demo is a marked samp
       description: answer || 'nothing',
     })
     expect
-      .soft(answer, "APP: typed, it does what its chip does: the week holds the owner's own plans")
+      .soft(
+        answer,
+        "APP: typed, it does what its chip does: MEW names the owner's own plan, and the week stays"
+      )
       .toMatch(OWN_WEEK)
     const asked = await steady<Stored>(page, 'blocks', QUICK, 'the stored week')
     expect
@@ -637,7 +641,7 @@ test.describe('task 87 PART B: every end starts empty; the demo is a marked samp
     await expect
       .soft(
         page.locator('.session-scroll [data-msg]').filter({ hasText: OWN_WEEK }),
-        "APP: MEW says the week holds the owner's own plans, so it stays as it is"
+        "APP: MEW names the owner's own inbox item, so the week stays as it is"
       )
       .toHaveCount(1, { timeout: 15_000 })
     const after = await steady<Stored>(page, 'blocks', QUICK, 'the stored week')

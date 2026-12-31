@@ -291,14 +291,16 @@ test.describe('PERF 1 — first use with the chunk cold', () => {
 
   test('the weekly review opens from its chip', async ({ page }) => {
     /* Friday 2026-06-12 at 18:15: after the 17:30 wrap, so the boot tick offers
-       the review; the seed's "Rest — earned" block is running */
+       the review; the seed's "Rest — earned" block is running. Task 87: boot
+       shows the sample week, so the review is the sample week's, marked */
     await boot(page, { at: '?d=2026-06-12&t=18:15' })
     const offer = page.locator('.tui-nudge', { hasText: 'nudge/weekly-review' })
     await expect(offer).toHaveCount(1)
     await offer.getByRole('button', { name: 'show me' }).click()
-    const review = page.getByRole('dialog', { name: 'your week in review' })
+    const review = page.getByRole('dialog', { name: 'the sample week in review' })
     await expect(review).toBeVisible()
-    await expect(review.getByText('celebrate what you finished')).toBeVisible()
+    await expect(review.getByText("the sample week's review: what it finished")).toBeVisible()
+    await expect(review.locator('.sample-mark')).toHaveText('sample week')
   })
 
   test('a palette cut off on its way: one line says a reload brings it, and its chip reloads MEW', async ({
@@ -342,13 +344,14 @@ test.describe('PERF 1 — first use with the chunk cold', () => {
     )
     await boot(page, { at: '?d=2026-06-12&t=18:15' })
     const offer = page.locator('.tui-nudge', { hasText: 'nudge/weekly-review' })
-    const review = page.getByRole('dialog', { name: 'your week in review' })
+    /* task 87: boot shows the sample week, so the review is the sample week's */
+    const review = page.getByRole('dialog', { name: 'the sample week in review' })
 
     await offer.getByRole('button', { name: 'show me' }).click()
     await expect(reloadOffer(page)).toHaveCount(1)
     const line = reloadOffer(page).locator('p')
     await expect(line).toHaveText(
-      'your week in review is one reload away: reloading MEW brings it, and your week and chats stay as they are.'
+      "the sample week's review is one reload away: reloading MEW brings it, and your week and chats stay as they are."
     )
     expect(await line.textContent()).not.toMatch(NEGATION)
     await expect(review).toHaveCount(0)
@@ -362,7 +365,8 @@ test.describe('PERF 1 — first use with the chunk cold', () => {
     await expect(palette(page).locator('.cmdk-input')).toHaveValue('weekly review')
     await page.keyboard.press('Enter')
     await expect(review).toBeVisible()
-    await expect(review.getByText('celebrate what you finished')).toBeVisible()
+    await expect(review.getByText("the sample week's review: what it finished")).toBeVisible()
+    await expect(review.locator('.sample-mark')).toHaveText('sample week')
   })
 
   /* PERF 15: the Week's columns ride their own chunk, asked for once the
