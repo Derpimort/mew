@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build": "tsc -b tsconfig.app.json tsconfig.node.json && vite build",
     "lint": "node scripts/check-test-structure.mjs && node scripts/check-case-collisions.mjs && node scripts/check-shoot-reachable.mjs && eslint .",
     "lint:fix": "eslint . --fix",
     "format": "prettier . --write",
