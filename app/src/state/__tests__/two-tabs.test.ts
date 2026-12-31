@@ -22,9 +22,11 @@ import type { OutboxLedger } from '../../adapters/brain/syncStore'
 import { RECONCILE_EVERY_MS, STATE_DEBOUNCE_MS } from '../../domain/memorySync'
 import type { Block, ChatMessage, MemoryEvent, Settings } from '../../domain/types'
 import { DEFAULT_SETTINGS } from '../../domain/types'
+import { SCHEMA_VERSION } from '../../adapters/storage-port'
 import { mealClassOf } from '../../domain/sustenance'
 import { effectiveBrainKey } from '../../adapters/brain/sidecar'
 import { aiAdapterMock, brainMock, desktopMock } from './storeHarness'
+import { memStorage } from './memStorage'
 
 const cal = vi.hoisted(() => ({ created: 0, deleted: [] as string[], listed: 0 }))
 /** hold the next storage read's answer until this settles (a slow disk);
@@ -109,6 +111,22 @@ const br = vi.hoisted(() => ({
    again after each reset instead. */
 function ownStorage() {
   const test = br.test
+  /* A tab left from an earlier test is closed in all but name: Dexie opens
+     a connection the delete closed again at its next step, so it would read
+     and write this test's database. Each step of its storage and its writer
+     seat waits instead, as its ledger's do (below); `keep` names the ones
+     that answer at once. Its seat matters most: its lock manager is the
+     earlier test's, so once that test's writer finds this test's seat in the
+     row and lets go of its lock, the earlier tab queued on that lock claims
+     the next seat here, and this test's writer loses it mid-row (task 236) */
+  const fenced = <T extends object>(steps: T, keep: string[]): T => {
+    const out: Record<string, unknown> = Object.fromEntries(Object.entries(steps))
+    for (const [key, step] of Object.entries(out))
+      if (typeof step === 'function' && !keep.includes(key))
+        out[key] = (...a: unknown[]) =>
+          test === br.test ? (step as (...x: unknown[]) => unknown)(...a) : new Promise(() => {})
+    return out as T
+  }
   vi.doMock('../../adapters/storage', async (real) => {
     const mod = await real<typeof import('../../adapters/storage')>()
     return {
@@ -116,7 +134,7 @@ function ownStorage() {
       createDexieStorage: () => {
         const tab = br.tab
         const port = mod.createDexieStorage()
-        return {
+        const own = {
           ...port,
           ...Object.fromEntries(
             (
@@ -132,9 +150,6 @@ function ownStorage() {
             ).map((key) => [
               key,
               async (...a: unknown[]) => {
-                /* a tab from an earlier test writes here no more (its
-                   ledger's fence, below) */
-                if (test !== br.test) await new Promise(() => {})
                 const held = slow.writes?.tab === tab ? slow.writes : null
                 if (held) {
                   held.reached = true
@@ -213,11 +228,12 @@ function ownStorage() {
             return out
           },
         }
+        return fenced(own, ['onLost'])
       },
       createSeatStore: () => {
         const tab = br.tab
         const seats = mod.createSeatStore()
-        return {
+        const own = {
           ...seats,
           read: async () => {
             if (slow.failSeatRead === tab) {
@@ -232,6 +248,7 @@ function ownStorage() {
             return seats.holds()
           },
         }
+        return fenced(own, ['drop'])
       },
     }
   })
@@ -585,11 +602,15 @@ async function wayBackRoundTrip(open: () => Promise<Store>) {
   /* (2) B shows true words and no chip; A, which holds the copy, the chip */
   const inB = await shownIn(b, lineWith(b.getState().chat, 'bring-back-')!)
   expect(inB.choices ?? [], 'B shows no chip').toEqual([])
-  expect(inB.body).toContain('kept in the tab where you put it back, while it stays open')
-  expect(inB.body).not.toContain('kept while this tab stays open')
+  expect(inB.body).toContain(
+    'kept in the tab where you put it back, until that tab is reloaded or closed'
+  )
+  expect(inB.body).not.toContain('kept until this tab is reloaded or closed')
   const inA = await shownIn(a, lineWith(a.getState().chat, 'bring-back-')!)
   expect(chipOf(inA, 'bring-back-'), 'A shows its chip').toBeDefined()
-  expect(inA.body).toContain('kept while this tab stays open, and one tap brings it back')
+  expect(inA.body).toContain(
+    'kept until this tab is reloaded or closed, and one tap brings it back'
+  )
 
   /* (3) the owner taps it in A, which follows: the tap takes the seat, then
      brings back what was set aside */
@@ -1189,6 +1210,83 @@ describe('two-tabs: a take-over whose launch read fails (M1), and the line it le
     await until(() => b.getState().writerSeat === 'follower', 'B follows')
     await landed()
     expect(line((await stored()).chat)).toHaveLength(2)
+  })
+})
+
+/* Task 240: a tab that follows and cannot read storage says so, with the
+   words and the tap of a take-over whose launch read fails (M1), and leaves
+   nothing unhandled. Its next read that lands takes the line away. */
+describe('two-tabs: a following tab whose read fails says so (task 240)', () => {
+  /** what was rejected with no one to hear it while the row ran */
+  const unhandled: unknown[] = []
+  const heard = (reason: unknown) => void unhandled.push(reason)
+  beforeEach(() => {
+    unhandled.length = 0
+    process.on('unhandledRejection', heard)
+  })
+  afterEach(() => {
+    process.off('unhandledRejection', heard)
+  })
+  /** A writes, B takes the seat, and A's read as it follows fails */
+  async function unreadInA() {
+    await profile()
+    const a = await openTab()
+    const b = await openTab()
+    slow.failRead = tabNo.get(a)!
+    await b.getState().takeOverHere()
+    await until(() => a.getState().writerSeat === 'follower', 'A follows')
+    /* (no wait after it: the writer's own line, written as it takes the
+       seat, has A read again 400 ms on, which takes A's line away) */
+    await until(() => slow.failRead === null, "A's read as it follows was tried")
+    return { a, b }
+  }
+
+  it('the line says the week did not read, nothing is left unhandled, and its tap reads the week here', async () => {
+    const { a } = await unreadInA()
+    expect(a.getState().seatReadFailed, "A's line says its week did not read").toBe(true)
+    expect(unhandled, 'no rejection is left unhandled').toEqual([])
+    /* the line's tap: "use MEW here" reads it, as the writer */
+    await a.getState().takeOverHere()
+    expect(a.getState().writerSeat, 'A writes').toBe('writer')
+    expect(a.getState().seatReadFailed, 'the line goes').toBe(false)
+  })
+
+  it("the next read that lands takes the line away: the writer's change shows", async () => {
+    const { a, b } = await unreadInA()
+    expect(a.getState().seatReadFailed, "A's line says its week did not read").toBe(true)
+    b.getState().toggleComplete('review')
+    await until(
+      () => a.getState().blocks.find((x) => x.id === 'review')?.status === 'done',
+      "A reads the writer's change"
+    )
+    expect(a.getState().seatReadFailed, 'the line goes').toBe(false)
+    expect(unhandled, 'no rejection is left unhandled').toEqual([])
+  })
+
+  it('a tab that opens as a follower and cannot read: its start settles, the open-failed line lifts the curtain, and its tap reads the week here', async () => {
+    await profile()
+    await openTab()
+    slow.failRead = opened + 1 // the launch read of the tab that opens next
+    let thrown: unknown = null
+    const b = await openTab().catch((err: unknown) => {
+      thrown = err
+      return null
+    })
+    expect(thrown, "B's start settles: its failed read is said, not thrown").toBeNull()
+    const tab = b!
+    expect(tab.getState().writerSeat, 'B follows').toBe('follower')
+    expect(tab.getState().hydrated, 'no week on screen yet').toBe(false)
+    expect(tab.getState().openFailed, 'the open-failed line shows, not the curtain').toBe(true)
+    expect(
+      tab.getState().seatReadFailed,
+      "its tap reads the week the seat's way (App: a failed seat read takes it over)"
+    ).toBe(true)
+    expect(unhandled, 'no rejection is left unhandled').toEqual([])
+    /* "try again now" (App: a tab whose seat read failed takes it over) */
+    await tab.getState().takeOverHere()
+    expect(tab.getState().writerSeat, 'B writes').toBe('writer')
+    expect(tab.getState().hydrated, 'the week is on screen').toBe(true)
+    expect(tab.getState().openFailed, 'the open-failed line goes').toBe(false)
   })
 })
 
@@ -1906,7 +2004,7 @@ describe('two-tabs: a restore and its way back are the writer’s', () => {
 
   /* M1 (review 8222370942, ruling 08:27): the seat moves after the import
      has landed and before the tab looks. The ask promised a copy of what the
-     put-back set aside "for as long as this tab stays open": it stays */
+     put-back set aside "until this tab is reloaded or closed": it stays */
   /* task 151 × 77: a put-back's plan stops the brain's passes (planPutBack).
      One the seat cuts is the new writer's to finish, and its tab's passes
      go, so a take-over back finds its rounds running */
@@ -2272,11 +2370,19 @@ describe('two-tabs: on the web, a way back is offered in the tab that holds its 
     expect(mewSaid((await stored()).chat, /^Brought back/)).toEqual([])
     expect(b.getState().chat.at(-2)?.body).toBe('bring it back')
     expect(b.getState().chat.at(-1)?.body).toBe(
-      'What the put-back set aside is kept in the tab where you put it back, while that tab stays open: one tap there brings it back.'
+      'What the put-back set aside is kept in the tab where you put it back, until that tab is reloaded or closed: one tap there brings it back.'
     )
-    /* typed in A */
+    /* typed in A. Task 97 (N6): B's line and its answer came after the
+       put-back, so A names them and asks once more; typed again, it is the
+       ask's chip */
     await a.getState().speak('bring it back')
     await until(() => a.getState().writerSeat === 'writer', 'A writes again')
+    await until(() => /^Bringing it back/.test(a.getState().chat.at(-1)?.body ?? ''), 'A asks')
+    expect(a.getState().chat.at(-1)?.body).toBe(
+      'Bringing it back sets aside what changed here since the put-back: 2 chat messages. I keep a copy of that first, until this tab is reloaded or closed, and one tap puts it back.'
+    )
+    expect(mewSaid(a.getState().chat, /^Brought back/)).toEqual([])
+    await a.getState().speak('bring it back')
     await until(() => mewSaid(a.getState().chat, /^Brought back/).length === 1, 'A brought it back')
     await landed()
     expect((await stored()).blocks.some((x) => /paperwork/i.test(x.title))).toBe(true)
@@ -2288,7 +2394,7 @@ describe('two-tabs: on the web, a way back is offered in the tab that holds its 
     await b.getState().speak('undo the restore')
     await landed()
     expect(b.getState().chat.at(-1)?.body).toBe(
-      'The way back from that restore is kept in the tab where you restored it, while that tab stays open: one tap there puts it back.'
+      'The way back from that restore is kept in the tab where you restored it, until that tab is reloaded or closed: one tap there puts it back.'
     )
     expect(a.getState().restoreSnapshot, 'A still holds it').not.toBeNull()
   }, 15_000)
@@ -2371,6 +2477,179 @@ describe('two-tabs: a write the disk turned away (#291 M5) meets the seat', () =
     expect(a.getState().blocks.map((x) => x.id)).toContain('gym')
     warn.mockRestore()
   }, 15_000)
+})
+
+/* ── task 139 x task 77: a close's journal is the writer's ─────────────
+
+   A close writes what is still on its way to localStorage, which every tab
+   of the browser shares, and the next start lays it before the week is read
+   (closeReplay.ts). With one writer per profile, the tab that lays it is
+   the one that takes the seat, through its own launch read; a tab that
+   follows lays and drops nothing of it; and a journal written by a tab
+   whose seat had moved holds writes the seat refused, so it is let go. Each
+   tab has its own window events (pagehide, storage), as a page has. */
+describe("two-tabs: a close's journal is laid by the writer (task 139)", () => {
+  const JOURNAL = 'mew-close-journal'
+  let ls: ReturnType<typeof memStorage>
+  const pages = new Map<Store, EventTarget>()
+  /** a tab opens with its own window events */
+  async function openPage(): Promise<Store> {
+    const page = new EventTarget()
+    vi.stubGlobal('addEventListener', page.addEventListener.bind(page))
+    vi.stubGlobal('removeEventListener', page.removeEventListener.bind(page))
+    const tab = await openTab()
+    pages.set(tab, page)
+    return tab
+  }
+  /** the page goes with its edit still on its way: pagehide writes the
+      journal; the browser frees the page's lock */
+  function closePage(tab: Store) {
+    pages.get(tab)!.dispatchEvent(new Event('pagehide'))
+    locks.crash()
+  }
+  /** `tab` marks the review done, and the write never lands */
+  async function editOnItsWay(tab: Store) {
+    slow.writes = { tab: tabNo.get(tab)!, until: new Promise(() => {}), reached: false }
+    tab.getState().toggleComplete('review')
+    await until(() => !!slow.writes?.reached, 'the write is on its way')
+  }
+  const reviewIn = (blocks: Block[]) => blocks.find((x) => x.id === 'review')?.status
+  /** the review's row in the journal waiting, if one waits with it */
+  const journaled = () =>
+    (
+      JSON.parse(ls.getItem(JOURNAL) ?? 'null') as {
+        rows?: { blocks?: Record<string, Block | null> }
+      } | null
+    )?.rows?.blocks?.review
+  const seatNo = async () => ((await seatRow()) as { n?: number } | null)?.n
+  beforeEach(() => {
+    ls = memStorage()
+    vi.stubGlobal('localStorage', ls)
+    pages.clear()
+  })
+
+  it('the tab that takes the seat lays the journal through its launch read: the edit is in storage', async () => {
+    await profile()
+    const a = await openPage()
+    const b = await openPage()
+    expect(b.getState().writerSeat).toBe('follower')
+    await editOnItsWay(a)
+    closePage(a)
+    expect(journaled(), 'the close wrote its journal').toMatchObject({ status: 'done' })
+    await until(() => b.getState().writerSeat === 'writer', 'B writes')
+    await landed()
+    expect(reviewIn((await stored()).blocks), 'in storage').toBe('done')
+    expect(reviewIn(b.getState().blocks), "on B's screen").toBe('done')
+    expect(ls.getItem(JOURNAL), 'laid, it goes').toBeNull()
+  })
+
+  it("a follower's own write, refused, leaves the journal whole for the writer", async () => {
+    await profile()
+    const b = await openPage() // B writes first, and hears closes from then on
+    const a = await openPage()
+    await a.getState().takeOverHere()
+    await until(() => b.getState().writerSeat === 'follower', 'B follows')
+    await editOnItsWay(a)
+    pages.get(a)!.dispatchEvent(new Event('pagehide'))
+    /* B hears the journal, as another tab hears a localStorage write */
+    pages
+      .get(b)!
+      .dispatchEvent(
+        Object.assign(new Event('storage'), { key: JOURNAL, newValue: ls.getItem(JOURNAL) })
+      )
+    /* the owner taps the same row in B, which follows: refused */
+    b.getState().toggleComplete('review')
+    await landed()
+    expect(journaled(), "B's refused write leaves the row in the journal").toMatchObject({
+      status: 'done',
+    })
+    locks.crash() // A's page is gone
+    await until(() => b.getState().writerSeat === 'writer', 'B writes')
+    await landed()
+    expect(reviewIn((await stored()).blocks)).toBe('done')
+    expect(ls.getItem(JOURNAL)).toBeNull()
+  })
+
+  it('the seat moves while the journal is laid: the journal stays whole, and the next writer lays it', async () => {
+    await profile()
+    const a = await openPage()
+    const b = await openPage()
+    const c = await openPage()
+    await editOnItsWay(a)
+    /* B's first write of the journal waits until C has taken the seat; C's
+       writes (its launch read lays the journal) wait until the test lets
+       them go. Not C's next read: the journal's other rows land from B at
+       once, and C, still following, reads them first */
+    let letC = () => {}
+    slow.beforeWrite = {
+      tab: tabNo.get(b)!,
+      key: 'putBlocks',
+      when: () => true,
+      run: async () => {
+        slow.writes = {
+          tab: tabNo.get(c)!,
+          until: new Promise<void>((r) => (letC = r)),
+          reached: false,
+        }
+        void c.getState().takeOverHere()
+        for (let i = 0; i < 600 && (await seatNo()) !== 3; i++)
+          await new Promise((r) => setTimeout(r, 10))
+      },
+    }
+    closePage(a)
+    for (let i = 0; i < 600 && (await seatNo()) !== 3; i++)
+      await new Promise((r) => setTimeout(r, 10))
+    /* B's write meets C's seat, and its lay ends */
+    await new Promise((r) => setTimeout(r, 200))
+    expect(b.getState().writerSeat, 'B follows').toBe('follower')
+    expect(reviewIn((await stored()).blocks), "B's refused write is not in storage").toBe('open')
+    expect(journaled(), 'the journal stays for the writer').toMatchObject({ status: 'done' })
+    letC()
+    await until(() => c.getState().writerSeat === 'writer', 'C writes')
+    await landed()
+    expect(reviewIn((await stored()).blocks)).toBe('done')
+    expect(ls.getItem(JOURNAL)).toBeNull()
+  }, 20_000)
+
+  /* review r3-m1: the writer at a newer seat closed with an edit on its way,
+     and then a tab that has not heard of that seat closes with its own. The
+     newer seat's journal stays as it is (the stale tab writes nothing), and
+     the next writer lays it */
+  it("a stale tab's close leaves a newer seat's journal: the next writer lays the newer seat's edit", async () => {
+    await profile()
+    const a = await openPage()
+    const b = await openPage()
+    await editOnItsWay(a)
+    await seatTakenElsewhere() // seat 2; A has not heard
+    /* the writer at seat 2 closed with the gym on its way, done */
+    const gymDone = { ...WEEK.find((x) => x.id === 'gym')!, status: 'done' }
+    ls.setItem(
+      JOURNAL,
+      JSON.stringify({ v: SCHEMA_VERSION, rows: { blocks: { gym: gymDone } }, seat: 2 })
+    )
+    closePage(a)
+    expect(journaled(), "the stale tab's row is not in the journal").toBeUndefined()
+    await until(() => b.getState().writerSeat === 'writer', 'B writes')
+    await landed()
+    const kept = (await stored()).blocks
+    expect(kept.find((x) => x.id === 'gym')?.status, "seat 2's edit is laid").toBe('done')
+    expect(reviewIn(kept), "the stale tab's refused edit stays out").toBe('open')
+    expect(ls.getItem(JOURNAL), 'laid, it goes').toBeNull()
+  })
+
+  it('a journal its tab wrote after the seat moved is let go: what the seat refused stays out of the week', async () => {
+    await profile()
+    const a = await openPage()
+    const b = await openPage()
+    await editOnItsWay(a)
+    await seatTakenElsewhere() // A has not heard
+    closePage(a)
+    await until(() => b.getState().writerSeat === 'writer', 'B writes')
+    await landed()
+    expect(reviewIn((await stored()).blocks)).toBe('open')
+    expect(reviewIn(b.getState().blocks)).toBe('open')
+    expect(ls.getItem(JOURNAL)).toBeNull()
+  })
 })
 
 /* PERF 25 (task 204): the tool executors ride their own chunk. A line sent
@@ -2491,6 +2770,8 @@ describe('two-tabs: an import’s landing window closes where the seat cuts it (
     await until(() => a.getState().writerSeat === 'writer', 'A writes again')
     a.getState().updateSettings({ wrapMin: 18 * 60 })
     await landed()
+    /* a seat moved by no tab of this row reads as itself, not as a bare 1050 */
+    expect(a.getState().writerSeat, 'A still writes when storage is read').toBe('writer')
     expect((await stored()).settings?.wrapMin, 'the change is in storage').toBe(18 * 60)
     vi.setSystemTime(at(9))
     a.getState().tick()
@@ -2670,5 +2951,65 @@ describe('two-tabs: an import’s landing window closes where the seat cuts it (
     await landed()
     await backInA(a)
     expect(await briefIn(), 'the change A made while it followed').toBe(8 * 60 + 30)
+  })
+})
+
+/* ── task 139 x task 171 x task 77: a start that follows after its journal pass ──
+
+   The join of #347 and #355. A start lays a close's journal after it reads
+   the copy (layJournal), and the seat can move while it lays: the start then
+   returns as a follower. An import's landing window still open then (a
+   read-back that failed leaves it open for the read that shows the import)
+   closes at that exit too, as at every exit J1 names: a change made while
+   the tab follows is never laid, and once it writes again, a change is
+   written at once. The seat's move closes the window itself (follow), so
+   this row pins the exit rather than telling the two apart. */
+describe("two-tabs: a start that follows after its journal pass closes an import's landing window (task 139 x task 171)", () => {
+  const JOURNAL = 'mew-close-journal'
+  beforeEach(() => {
+    vi.stubGlobal('localStorage', memStorage())
+  })
+
+  it("the landing's read fails, and the seat moves while the next start lays a journal: a change made while A follows is never laid, and one made once A writes again is written at once", async () => {
+    await profile()
+    const a = await openTab()
+    const b = await openTab()
+    slow.failRead = tabNo.get(a)!
+    await a
+      .getState()
+      .importData(BACKUP)
+      .catch(() => {})
+    expect(a.getState().openFailed, "A's read-back did not open").toBe(true)
+    /* a close's journal waits: the gym, done */
+    const gymDone = { ...WEEK.find((x) => x.id === 'gym')!, status: 'done' }
+    localStorage.setItem(
+      JOURNAL,
+      JSON.stringify({ v: SCHEMA_VERSION, rows: { blocks: { gym: gymDone } } })
+    )
+    /* A's next start (the line's tap) lays it, and its first write meets
+       B's take-over */
+    slow.beforeWrite = {
+      tab: tabNo.get(a)!,
+      key: 'putBlocks',
+      when: () => true,
+      run: async () => {
+        void b.getState().takeOverHere()
+        await until(() => a.getState().writerSeat === 'follower', 'A follows')
+      },
+    }
+    await a.getState().hydrate()
+    expect(slow.beforeWrite, "A's start laid the journal").toBeNull()
+    expect(a.getState().writerSeat, 'A follows').toBe('follower')
+    a.getState().updateSettings({ briefMin: 7 * 60 })
+    await landed()
+    /* A takes the seat back: a change is written at once */
+    await a.getState().takeOverHere()
+    await until(() => a.getState().writerSeat === 'writer', 'A writes again')
+    a.getState().updateSettings({ wrapMin: 18 * 60 })
+    await landed()
+    expect(a.getState().writerSeat, 'A still writes when storage is read').toBe('writer')
+    const settings = (await stored()).settings
+    expect(settings?.wrapMin, 'the change made once A writes again').toBe(18 * 60)
+    expect(settings?.briefMin, 'the change A made while it followed').toBe(8 * 60 + 30)
   })
 })

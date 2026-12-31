@@ -22,10 +22,14 @@ function fakeStore() {
     tables,
     settings: null as Settings | null,
     refuse: new Set<string>(),
+    /* a table's writes, or one kind ('blocks put'), held open: they never
+       settle, as a transaction a close cuts off (task 139) */
+    hold: new Set<string>(),
     calls: [] as string[],
   }
   const gate = async (what: string) => {
     db.calls.push(what)
+    if (db.hold.has(what) || db.hold.has(what.split(' ')[0])) await new Promise(() => {})
     if (db.refuse.has(what) || db.refuse.has(what.split(' ')[0]))
       throw new Error('QuotaExceededError')
   }
@@ -403,5 +407,59 @@ describe('what is held travels in an export, and goes with a restore', () => {
     s.keeper.close(false)
     await s.putBlocks([{ id: 'b' } as never])
     expect(db.calls).toEqual(['blocks put'])
+  })
+})
+
+describe('task 139: what is on its way, for the journal a close writes', () => {
+  it('a write still open lists its rows, a delete as gone; once it lands it lists nothing', async () => {
+    const { db, port } = fakeStore()
+    const s = keepWrites(port, hooks())
+    db.hold.add('blocks')
+    void s.putBlocks([{ id: 'b1', v: 1 } as never])
+    void s.deleteBlocks(['b2'])
+    expect(s.keeper.pending()).toEqual({ blocks: { b1: { id: 'b1', v: 1 }, b2: null } })
+    await s.putChat([{ id: 'm1', ts: 1 } as never])
+    expect(s.keeper.pending().chat, 'a write that landed is not on its way').toBeUndefined()
+  })
+
+  it('a held row is listed with what is open, and a later write to the row lists the later version', async () => {
+    const { db, port } = fakeStore()
+    const s = keepWrites(port, hooks())
+    db.refuse.add('memory')
+    await quiet(s.putMemory([{ id: 'e1', ts: 1, v: 1 } as never]))
+    db.refuse.clear()
+    db.hold.add('memory')
+    void s.putMemory([{ id: 'e2', ts: 2 } as never])
+    expect(s.keeper.pending()).toEqual({
+      memory: { e1: { id: 'e1', ts: 1, v: 1 }, e2: { id: 'e2', ts: 2 } },
+    })
+    void s.putMemory([{ id: 'e1', ts: 1, v: 2 } as never])
+    expect(s.keeper.pending().memory?.e1).toEqual({ id: 'e1', ts: 1, v: 2 })
+  })
+
+  it('settings travel as the settings, and a start (reset) lists nothing', async () => {
+    const { db, port } = fakeStore()
+    const s = keepWrites(port, hooks())
+    db.hold.add('settings')
+    void s.putSettings({ mewName: 'Pixie' } as Settings)
+    expect(s.keeper.pending()).toEqual({ settings: { settings: { mewName: 'Pixie' } } })
+    s.keeper.reset()
+    expect(s.keeper.pending()).toEqual({})
+  })
+
+  /* task 239: with what it put for each row (the settings, for settings; null
+     for a delete), so a journal waiting unlaid keeps the fields a write left */
+  it('every write sent names its table, its rows and what it put for each (a later write outdates a journal row)', async () => {
+    const { port } = fakeStore()
+    const h = { ...hooks(), sent: vi.fn() }
+    const s = keepWrites(port, h)
+    await s.putBlocks([{ id: 'b1' } as never, { id: 'b2' } as never])
+    await s.deleteChat(['m1'])
+    await s.putSettings({ mewName: 'Pixie' } as Settings)
+    expect(h.sent.mock.calls).toEqual([
+      ['blocks', ['b1', 'b2'], { b1: { id: 'b1' }, b2: { id: 'b2' } }],
+      ['chat', ['m1'], { m1: null }],
+      ['settings', ['settings'], { settings: { mewName: 'Pixie' } }],
+    ])
   })
 })

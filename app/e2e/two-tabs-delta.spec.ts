@@ -16,17 +16,18 @@ import { boot } from './helpers'
 const SEAT_HERE =
   'This tab writes your week now. "undo that" reaches the changes made in this tab since it took over.'
 const BRING_BACK_THERE =
-  'What the put-back set aside is kept in the tab where you put it back, while that tab stays open: one tap there brings it back.'
+  'What the put-back set aside is kept in the tab where you put it back, until that tab is reloaded or closed: one tap there brings it back.'
 const PUT_BACK_THERE =
-  'The way back from that restore is kept in the tab where you restored it, while that tab stays open: one tap there puts it back.'
-const TAB_KEPT = 'What changed since is kept while this tab stays open, and one tap brings it back.'
-const ASK_KEPT = 'for as long as this tab stays open, and one tap brings it back.'
+  'The way back from that restore is kept in the tab where you restored it, until that tab is reloaded or closed: one tap there puts it back.'
+const TAB_KEPT =
+  'What changed since is kept until this tab is reloaded or closed, and one tap brings it back.'
+const ASK_KEPT = 'until this tab is reloaded or closed, and one tap brings it back.'
 const TAB_KEPT_THERE =
-  'What changed since is kept in the tab where you put it back, while it stays open.'
+  'What changed since is kept in the tab where you put it back, until that tab is reloaded or closed.'
 const ASK_KEPT_THERE =
-  'for as long as the tab where you restored it stays open, and one tap there brings it back.'
+  'until the tab where you restored it is reloaded or closed, and one tap there brings it back.'
 const RESTORE_KEPT_THERE =
-  'Its way back is kept in the tab where you restored it, while that tab stays open.'
+  'Its way back is kept in the tab where you restored it, until that tab is reloaded or closed.'
 const BACKUP_NOT_LOADED =
   "MEW's notes on your backups are one reload away: reloading MEW brings them, and your week and chats stay as they are."
 const NO_WAY_BACK = /^The week stays as it is: "bring it back" takes a way back shown on screen\./
@@ -269,8 +270,17 @@ for (const locks of [true, false]) {
         "B's line only"
       ).toHaveLength(1)
 
-      /* "use MEW here" in A, then the same words: A's copy comes back, once */
+      /* "use MEW here" in A, then the same words. B's lines and their answers came after the
+         put-back, so A names what it would set aside and asks once more (task 97); the same words
+         again are the ask's chip, and A's copy comes back, once */
       await takeSeat(page, b)
+      await say(page, 'bring it back')
+      const ASK = /^Bringing it back sets aside what changed here since the put-back: /
+      await expect.poll(async () => (await said(page, ASK)).length, { message: 'A asks' }).toBe(1)
+      const asked = (await said(page, ASK))[0].body ?? ''
+      test.info().annotations.push({ type: "A's ask", description: asked })
+      expect(await said(page, /^Brought back/), 'the first words only ask').toHaveLength(0)
+      expect(await paperwork(page), 'nothing came back yet').toBe(0)
       await say(page, 'bring it back')
       const broughtRows = async () => (await said(page, /^Brought back what the put-back/)).length
       await expect.poll(broughtRows, { message: 'brought back once' }).toBe(1)

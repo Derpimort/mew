@@ -257,7 +257,7 @@ export function DialOverlay({
 
   return (
     <>
-      <DialGhosts radii={radii} viewDayKey={viewDayKey} />
+      <DialGhosts radii={radii} viewDayKey={viewDayKey} dialScale={dialScale} textMode={textMode} />
       <canvas
         ref={ref}
         className="focus-dial-overlay"

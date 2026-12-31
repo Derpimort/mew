@@ -9,9 +9,11 @@ import { googleAccount } from '../adapters/calendar/google'
 import { seatedAccount } from '../adapters/calendar/seated'
 import { icsToRemoteEvents } from '../adapters/calendar/ics'
 import { dropCalendar, mergePull, syncWindow } from '../adapters/calendar/merge'
+import { ledgerDay } from '../adapters/calendar/sync'
 import type { RemoteCalendar } from '../adapters/calendar/types'
 import type { StoragePort } from '../adapters/storage'
 import { NEW_CALENDAR_DEFAULTS } from '../domain/project'
+import { sampleIds } from '../domain/sampleWeek'
 import { fromDayKey } from '../domain/time'
 import type { Block, Settings, VisibleTag } from '../domain/types'
 import type { MewState } from './store'
@@ -197,7 +199,20 @@ export function addGoogleCalendar(d: CalendarDeps, cal: RemoteCalendar): void {
     lastSyncAt: 0, // sync on the next tick
   })
   d.persistSettings(settings)
+  /* task 233: what the first sync sends, said at the add while a block of
+     the sample week stands in the window a sync reads */
+  if (!cal.readOnly) {
+    const win = syncWindow(new Date(s.nowMs))
+    const standing = s.blocks.filter((b) => b.dayKey >= win.startKey && b.dayKey < win.endKey)
+    if (sampleIds(standing, win.startKey).size > 0) d.say(sampleStaysLine(entry.name))
+  }
 }
+
+/** Task 233: the line at the add. What is true first (the sample is sent
+    nowhere), then what the calendar does get, a sample block the owner
+    changes among it, so nothing is held back unsaid. */
+const sampleStaysLine = (name: string) =>
+  `The sample week stays on this device, so none of its blocks go to ${name}. Each block you add goes there as Busy, and so does a sample block once you change it.`
 
 export function disconnectCalendar(d: CalendarDeps, calId: string): void {
   const s = d.get()
@@ -216,10 +231,16 @@ export function disconnectCalendar(d: CalendarDeps, calId: string): void {
   d.persistSettings(settings)
   d.persistBlocks(blocks)
   if (!wasLiveGoogle) return // .ics imports have nothing remote to clean up
-  /* best-effort: remove the events MEW pushed there, then forget the ledger */
+  /* best-effort: remove the events MEW pushed there from the sync window's
+     Monday on, then forget the ledger. Earlier ones stay as the calendar's
+     history (task 198): a past week's row is in the ledger until the first
+     sync after its week has ended, so a disconnect before that skips it */
+  const { startKey } = syncWindow(new Date(s.nowMs))
   void (async () => {
     try {
-      const map = (await d.storage.loadSyncMap()).filter((e) => e.calId === calId)
+      const map = (await d.storage.loadSyncMap()).filter(
+        (e) => e.calId === calId && ledgerDay(e.hash) >= startKey
+      )
       /* task 77 (H5): each delete is made only by the tab that writes */
       const acct = seatedAccount(googleAccount(d.get().settings.googleClientId.trim()), d.seatHeld)
       await acct.authorize(false)

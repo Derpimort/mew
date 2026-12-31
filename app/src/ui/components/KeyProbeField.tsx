@@ -38,6 +38,9 @@ export interface KeyProbeFieldProps {
   /** Injected only by tests; production uses the global fetch via validateKey. */
   validate?: typeof validateKey
   autoFocus?: boolean
+  /** A key to fill the field with (task 194: a key held from the chat box);
+      the owner still tests it, and only a passing test hands it up. */
+  initialKey?: string
 }
 
 export function KeyProbeField({
@@ -46,8 +49,9 @@ export function KeyProbeField({
   onValidated,
   validate = validateKey,
   autoFocus = true,
+  initialKey = '',
 }: KeyProbeFieldProps) {
-  const [key, setKey] = useState('')
+  const [key, setKey] = useState(initialKey)
   const [test, setTest] = useState<TestState>({ phase: 'idle' })
   const host = HOST_LABEL[provider]
 

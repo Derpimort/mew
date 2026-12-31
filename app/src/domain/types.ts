@@ -41,8 +41,21 @@ export interface Block {
       so the weekly review never offers it to roll into next week. Unset for
       every block the owner asked for, including meals and rest they named. */
   placedBy?: 'pacing' | 'sustenance'
+  /** Task 84: a day's shape laid this block (the store's setDay, on every
+      piece it adds). "propose today again" reads the day's pieces from it:
+      the ones a new shape may take back. A block the owner placed carries
+      none, also once MEW has rolled it to another day. The mark holds for
+      the day the shape laid the piece on: a piece that changes day (a roll,
+      a move, a batch move) leaves it behind and is the owner's on its new
+      day, and a move inside the day keeps it (week.onDay, task 245). */
+  setBy?: 'shape'
   rolledToId?: string
   completedAt?: number
+  /** Task 233: a block of the sample week a first run seeds carries its own
+      print as seeded (domain/sampleWeek's samplePrint). While its print is
+      still that one it is the sample's, and no calendar is sent it; a change
+      of the owner's makes it theirs. Task 87 shares this mark. */
+  sample?: string
   /** Set by "Start now" — a started block completes or gets interrupted; it
       never silently re-starts. */
   startedAt?: number
@@ -171,6 +184,9 @@ export type FiredKey =
   | NudgeId
   | 'sustenance'
   | 'day-proposal'
+  /* task 221: a weekly review that came due inside quiet hours, held under
+     its week's key for the first tick after them that week */
+  | 'review-held'
   | `rescue:${string}`
   | `dayload:${string}`
   | `buffer:${string}`
@@ -446,6 +462,9 @@ export interface MemoryEvent {
   /** whether the completed block held your focus or ran in the background —
       the fourth signal repetition-learning reads (#327). undefined ⇒ focus. */
   attention?: 'focus' | 'background'
+  /** task 78 (M12): the block a completion belongs to, so its un-complete
+      takes back its own (rows written before it match by their moment) */
+  blockId?: string
   nudgeType?: NudgeId
   outcome?: 'accepted' | 'declined' | 'ignored'
   /* preference payload (kind:'preference') */
@@ -570,6 +589,10 @@ export interface Settings {
       While the profile is still that untouched seed, a backup already on disk
       stays as it is. Absent ⇒ not seeded here, or the owner's now. */
   seedPrint?: string
+  /** Task 87: the demo week went here ("later — an empty week" ended
+      onboarding on it), so a later start that finds the week empty never
+      seeds it back. */
+  sampleLetGo?: true
   /** DS-1: a seeded boot's restore offer holds the disk. 'offer': the offer
       is open and the profile is still the untouched seed, so no backup is
       written and the brain waits; 'keep': mew-backup.json is kept under a
@@ -729,6 +752,10 @@ export interface Settings {
   /** ACCESS: use the owner's provider key or their existing plan sign-in. */
   modelAccess: 'key' | 'plan'
   claudePlanModel: string
+  /** Task 195: the owner chose, in Settings, to run this device's Claude Code on the plan
+      with any ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN in MEW's environment set aside.
+      This device's own: a restore keeps it, and a backup carries none. Absent until chosen. */
+  claudeKeysAside?: true
   chatgptPlanModel: string
   /** The desktop loopback tool listener; no bearer is valid until MEW mints one. */
   mcpServer: boolean
@@ -743,7 +770,10 @@ export interface PixieInputs {
   attention: boolean // a nudge is waiting in chat
 }
 
-export type ClearScope = 'today' | 'tomorrow' | 'week' | 'upcoming'
+/* The scopes a clear reads: one list for the tool's schema, its dispatch and the
+   web gate, so a scope the tool clears is always one the gate offers (task 78, m8) */
+export const CLEAR_SCOPES = ['today', 'tomorrow', 'week', 'upcoming'] as const
+export type ClearScope = (typeof CLEAR_SCOPES)[number]
 
 export interface ScheduleIntent {
   /** insights: read-only — surface what local memory computed (#287); no fields.
@@ -807,8 +837,9 @@ export interface ScheduleIntent {
         block per occurrence, all linked by recurringBlockId (#159). */
     rrule?: Rrule
     /** #117: "tonight" / "this evening" / "after dinner" with no clock time —
-        placed in the evening, from the classic day's end */
-    window?: 'evening'
+        placed in the evening, from the classic day's end; "add X this
+        afternoon" (task 93) inside the afternoon */
+    window?: TimeWindow
     /** #117: "after dinner" — the evening, and after that day's dinner too */
     afterDinner?: boolean
     /** "next friday" said on a Friday: a week on, with today one tap away */
@@ -830,13 +861,19 @@ export interface ScheduleIntent {
     /** task 161 (round 5): a plain series, made as typed; the chip that keeps
         its first day alone and takes the rest back */
     oneDay?: { label: string; body: string }
+    /** task 86 (e): a weekly time said as a standing fact ("team sync tuesdays
+        10:00"): its receipt names the length, and one already standing on that
+        day and time makes nothing new */
+    standing?: true
     /** the rest of a range past midnight: its bends are said on the first piece */
     continues?: boolean
     /** the day came from a date the owner said ("on the 3rd"): the receipt
         names the date (task 144) */
     dated?: boolean
   }[]
-  frees?: { dayKey: string; startMin: number; endMin: number; label: string }[]
+  /** `part`: the part of the day the line named ("free up tomorrow morning"),
+      for the receipt (task 93) */
+  frees?: { dayKey: string; startMin: number; endMin: number; label: string; part?: TimeWindow }[]
   /** the keyless floor's plan: what the line said past the blocks it placed
       (task 73), each as said, and the same ask again when it is a time, a
       day or a length alone ("block focus 1-3") */
@@ -881,9 +918,21 @@ export interface ScheduleIntent {
   reply?: string
   /* remember */
   pref?: PrefPayload
+  /** task 86 (d): more records the same words wrote ("fitness 3 times a
+      week, 40 min": the budget and the length), kept in the same step */
+  more?: PrefPayload[]
+  /** task 86: a rule said in plain talk; its receipt carries the way back */
+  plain?: true
+  /** task 86 (g): a sentence that reads as a standing rule and fits no kind,
+      kept in the owner's words with "make it a to-do" one tap away */
+  note?: true
   /** forget (PLANNER slice 2): the standing rule to let go of, by its match
       (every kind with that match when `kind` is absent) */
   forget?: { kind?: PrefKind; match: string }
+  /** task 86: a capture in place of the rule its words were kept as ("make
+      it a to-do"): that record, as its line wrote it, goes, and what stood
+      under its name before that line stands again */
+  letGo?: PrefPayload
   /** priorities (PLANNER slice 2): set the whole ranked list, show it, or move
       one entry to a rank (1 = first; 'last' = the end). `named: false` marks
       a move whose words name a rank alone ("put dinner last"): it moves an

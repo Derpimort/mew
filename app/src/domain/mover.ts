@@ -10,8 +10,17 @@ import { addDaysKey, fmtTime } from './time'
 import { outranks, plannerTermsFor, rankFor } from './plannerTerms'
 import { mealClassOf, mealWindowFor } from './sustenance'
 import { flexOverride, matchesPref, parseTimeValue } from './prefs'
-import { conflictsWith, duration, findFreeSlot, isBackground, isFixedTime, move } from './week'
+import {
+  conflictsWith,
+  duration,
+  findFreeSlot,
+  isBackground,
+  isFixedTime,
+  move,
+  onDay,
+} from './week'
 import { DEFAULT_WEIGHTS, scoreSlots, type SlotQuery } from './scheduler'
+import { asPlannerPrefs } from './standing'
 import {
   ghostOf,
   previewOf,
@@ -101,14 +110,17 @@ function floatFor(title: string, prefs: readonly PrefPayload[]) {
     with a usual time is never moved to clear anything). A meal keeps to its
     windows; everything else keeps to the owner's hours, a flex rule's start
     window, a float's time, and work ends by the work stop. Empty = nowhere
-    its rules allow. */
+    its rules allow. The rules are read as the day proposal reads them
+    (task 252): a standing time with a length and a weight is an anchor, on
+    the days it stands on `day`. */
 export function ownStarts(
   b: Pick<Block, 'title' | 'tag' | 'startMin' | 'endMin'>,
   prefs: readonly PrefPayload[] = [],
-  hours: PlannableHours = DEFAULT_PLANNABLE_HOURS
+  hours: PlannableHours = DEFAULT_PLANNABLE_HOURS,
+  day?: { dayKey: string; blocks: readonly Block[] }
 ): StartRange[] | 'held' {
   const len = b.endMin - b.startMin
-  const terms = plannerTermsFor({ title: b.title, tag: b.tag }, prefs)
+  const terms = plannerTermsFor({ title: b.title, tag: b.tag }, asPlannerPrefs(prefs, day))
   if (terms?.anchor) return 'held'
   const meal = mealClassOf(b.title)
   let ranges: StartRange[] = meal
@@ -284,8 +296,11 @@ export function driftCollisions(
       kept.push(c) // ranked above the new work: it keeps its time, the owner chooses
       continue
     }
-    /* task 105: it moves only where its own rules hold; an anchor never moves */
-    const starts = ownStarts(c, prefs, hours)
+    /* task 105: it moves only where its own rules hold; an anchor never moves.
+       Task 252: a standing time is an anchor on the days it stands on, so it
+       stays also under new work ranked above it: the time beats the rank, as
+       it does in the day proposal */
+    const starts = ownStarts(c, prefs, hours, { dayKey: c.dayKey, blocks: working })
     if (starts === 'held') {
       held.push(c)
       continue
@@ -425,9 +440,9 @@ export function wayBack(
     const cur = now.get(g.blockId) ?? was
     /* no `left`: a drift's ghost (a drift changes the slot alone), or an
        offer an older session left in chat. It reads as a change of slot and
-       calendar link alone */
+       calendar link alone, and a shape's mark goes with the day (task 245) */
     const left: Block = g.left ?? {
-      ...was,
+      ...onDay(was, cur.dayKey),
       dayKey: cur.dayKey,
       startMin: cur.startMin,
       endMin: cur.endMin,
