@@ -306,7 +306,7 @@ async function cleanupCalendarEvents(
             ? 'sign-in cannot be checked'
             : 'the calendar record could not be read'
     d.offer(
-      `${count ? `${count} ${count === 1 ? 'event stays' : 'events stay'}` : "MEW's events stay"} on the calendar because ${reason}. The record is kept on this device — "try again" removes it.`,
+      `${count ? `${count} ${count === 1 ? 'event stays' : 'events stay'}` : 'Any events MEW sent there stay'} on the calendar because ${reason}. The record is kept on this device — "try again" removes it.`,
       calId
     )
     return
