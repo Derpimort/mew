@@ -1999,7 +1999,6 @@ describe('brain senses', () => {
     expect(
       useMew.getState().dragMove(block.id, block.dayKey, block.startMin, 75, `dock:${block.id}`)
     ).toBe('resized')
-    await vi.advanceTimersByTimeAsync(0)
     expect(
       useMew.getState().dragMove(block.id, block.dayKey, block.startMin, 90, `dock:${block.id}`)
     ).toBe('resized')
