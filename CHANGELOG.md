@@ -268,6 +268,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- A work stop you say in plain words ("I stop work at 16:45") holds wherever MEW moves work for
+  you, as the same stop taught through a model does: a move to another day, a block moved aside to
+  make room, and the plans MEW offers end your work by it, and a drop past it asks before it stays
+  there. "Plan my week" reads it as the end of your working day and offers your two habits beside
+  it. A time you gave a length and a weight ("gym is always at 9am", "gym takes 60 min", and gym in
+  your priorities) keeps its place when new work lands on it, as it does in the day's plan.
 - After MEW starts again, the chat reads in the order you saw it. An offer MEW made while it was
   answering you comes back under the reply it followed, and lines said in the same moment keep
   their order. Lines saved before this version stay in the order they were saved, and a line said

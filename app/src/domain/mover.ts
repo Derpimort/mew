@@ -20,6 +20,7 @@ import {
   onDay,
 } from './week'
 import { DEFAULT_WEIGHTS, scoreSlots, type SlotQuery } from './scheduler'
+import { asPlannerPrefs } from './standing'
 import {
   ghostOf,
   previewOf,
@@ -109,14 +110,17 @@ function floatFor(title: string, prefs: readonly PrefPayload[]) {
     with a usual time is never moved to clear anything). A meal keeps to its
     windows; everything else keeps to the owner's hours, a flex rule's start
     window, a float's time, and work ends by the work stop. Empty = nowhere
-    its rules allow. */
+    its rules allow. The rules are read as the day proposal reads them
+    (task 252): a standing time with a length and a weight is an anchor, on
+    the days it stands on `day`. */
 export function ownStarts(
   b: Pick<Block, 'title' | 'tag' | 'startMin' | 'endMin'>,
   prefs: readonly PrefPayload[] = [],
-  hours: PlannableHours = DEFAULT_PLANNABLE_HOURS
+  hours: PlannableHours = DEFAULT_PLANNABLE_HOURS,
+  day?: { dayKey: string; blocks: readonly Block[] }
 ): StartRange[] | 'held' {
   const len = b.endMin - b.startMin
-  const terms = plannerTermsFor({ title: b.title, tag: b.tag }, prefs)
+  const terms = plannerTermsFor({ title: b.title, tag: b.tag }, asPlannerPrefs(prefs, day))
   if (terms?.anchor) return 'held'
   const meal = mealClassOf(b.title)
   let ranges: StartRange[] = meal
@@ -293,7 +297,7 @@ export function driftCollisions(
       continue
     }
     /* task 105: it moves only where its own rules hold; an anchor never moves */
-    const starts = ownStarts(c, prefs, hours)
+    const starts = ownStarts(c, prefs, hours, { dayKey: c.dayKey, blocks: working })
     if (starts === 'held') {
       held.push(c)
       continue

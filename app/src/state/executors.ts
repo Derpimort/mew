@@ -136,7 +136,7 @@ import {
 import { budgetsReply, fitReply, planningContextText } from '../domain/planningContext'
 import { REMOVE_NAMED, choicePicked } from '../domain/choices'
 import type { DayCtx, DayProposal } from '../domain/dayProposal'
-import { keptOrderText, piecesLine, plainWorkStop } from '../domain/plannerTerms'
+import { keptOrderText, piecesLine, workStopMin } from '../domain/plannerTerms'
 import {
   type PlacementNote,
   editedSpan,
@@ -1419,7 +1419,7 @@ export function createExecutors(ctx: ExecCtx) {
           ? []
           : dayPlanner
             ? dayPlanner.bendsFor(bent, tag, planHours, prefs, landNotes)
-            : bendNotes(bent, planHours, tag === 'work' ? plainWorkStop(prefs) : null, landNotes)
+            : bendNotes(bent, planHours, tag === 'work' ? workStopMin(prefs) : null, landNotes)
       if (bends.length) landNotes = [...landNotes, ...bends]
       /* task 90: inside a meal window the owner taught, the line says so and
          where the meal still fits (the planner chunk says it) */
