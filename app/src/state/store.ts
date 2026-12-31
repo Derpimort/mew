@@ -5647,12 +5647,16 @@ export const useMew = create<MewState>((set, get) => {
           turnLinks.rows.push(m.id)
         }
     /* task 108: MEW's lines on the untouched sample week are marked, so no
-       later digest carries them to the brain. Task 87: the empty week the
-       demo left is no sample week, so what MEW says there stays unmarked */
+       later digest carries them to the brain. The mark is the week's: it
+       holds while the week is the untouched sample, also once the demo's
+       history has gone and its week stays (a brain join, the 56-day
+       horizon). Task 87: the empty week the demo left keeps an untouched
+       print of its own (openFirstWeek) and is no sample week, so what MEW
+       says there stays unmarked */
     if (
       !msgs.some((m) => m.role === 'user') &&
       untouchedSeed(get().settings.seedPrint, get()) &&
-      get().memory.some(isSeedRow)
+      get().settings.seedPrint !== printWeek([])
     )
       for (const m of msgs) if (m.role === 'mew') m.sample = true
     set((s) => ({ chat: [...s.chat, ...msgs] }))

@@ -53,8 +53,8 @@ test('a fresh profile: "later — an empty week" gives an empty week, and the ch
   await gridDrawn(page)
   await expect(page.locator('.nxb-blk')).toHaveCount(0)
 
-  /* the chat makes no claim about a history */
-  const said = (await log.textContent()) ?? ''
+  /* the chat makes no claim about a history (every log the session shows) */
+  const said = (await log.allTextContents()).join('\n')
   expect(said, 'no history claimed').not.toMatch(HISTORY)
   expect(said, 'no title of the demo week').not.toMatch(/Q3 deck|Reply to Sam|Inbox sweep/)
 
