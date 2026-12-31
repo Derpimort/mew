@@ -86,6 +86,9 @@ vi.mock('../brainOutbox', async (importOriginal) => {
     await gate
     h.chunkWaiting = false
   }
+  /* SCRATCH (loop): the load held longer in real time */
+  const slow = Number(process.env.MEW_137_SLOW ?? 0)
+  if (slow) await new Promise((r) => realTimeout(r, slow))
   const mod = await importOriginal()
   Object.assign(h, { chunkLoading: false, chunkIn: true })
   return mod

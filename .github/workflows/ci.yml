@@ -92,6 +92,14 @@ jobs:
       # belongs here: one place that fires on a feature PR and on the promotion
       # PR alike, at the cost of one extra build per run and no new job.
       - run: pnpm build
+      # SCRATCH (task 137 loop): the new file alone, 30 rounds as it is, and
+      # with its chunk's load held 300 ms and 1500 ms more in real time
+      - name: loop import-waits-137
+        run: |
+          F=src/state/__tests__/import-waits-137.test.ts
+          for i in $(seq 1 30); do echo "== ROUND $i natural"; pnpm exec vitest run $F || echo "== ROUND $i natural RED"; done
+          for i in 1 2 3 4 5; do echo "== ROUND $i slow300"; MEW_137_SLOW=300 pnpm exec vitest run $F || echo "== ROUND $i slow300 RED"; done
+          for i in 1 2 3; do echo "== ROUND $i slow1500"; MEW_137_SLOW=1500 pnpm exec vitest run $F || echo "== ROUND $i slow1500 RED"; done
       - run: pnpm test
 
   # ESLint + Prettier gate (folded in from the old lint.yml).
