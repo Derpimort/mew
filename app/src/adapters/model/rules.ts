@@ -198,6 +198,7 @@ export function runIntent(
               : undefined,
           toStartMin: intent.toStartMin,
           ...(intent.bareHour ? { bareHour: true } : {}),
+          morningStartMin: intent.morningStartMin,
           relStartMin: intent.relStartMin, // #320: a relative shift ("30 min earlier")
           at: intent.at, // #334: the target block's current start, pinning which of several
           // #49 allowOverlap is model-only — the keyless floor never grants one, so it is

@@ -2140,6 +2140,7 @@ export function createExecutors(ctx: ExecCtx) {
       toDayOffset,
       toStartMin,
       bareHour,
+      morningStartMin,
       relStartMin,
       at,
       allowOverlap = false,
@@ -2155,6 +2156,10 @@ export function createExecutors(ctx: ExecCtx) {
     const now = new Date(s.nowMs)
     const todayKey = dayKey(now)
     const fromDay = fromDayOffset != null ? addDaysKey(todayKey, fromDayOffset) : undefined
+    const res = resolveTarget(query, 'move')
+    if ('reply' in res) return res.reply
+    let target: Block | undefined
+    if ('block' in res) target = res.block
     if (bareHour && toStartMin != null) {
       const hours = plannableOf(s.settings)
       if (toStartMin < hours.startMin || toStartMin >= hours.endMin) {
@@ -2167,18 +2172,24 @@ export function createExecutors(ctx: ExecCtx) {
             ? ''
             : toDayOffset === 1
               ? ' tomorrow'
-              : ` ${fmtDowLong(addDaysKey(todayKey, toDayOffset))}`
+              : ` ${toDayOffset >= 7 ? 'next ' : ''}${fmtDowLong(addDaysKey(todayKey, toDayOffset))}`
+        const name = target ? baseOf(target.title) : baseOf(query)
+        const pin = target ? ` at ${fmtTime(target.startMin)}` : ''
+        const reissue = (startMin: number) => `move ${name}${pin} to${day} ${fmtTime(startMin)}`
+        const options = [{ label: time, reply: reissue(toStartMin) }]
+        if (
+          morningStartMin != null &&
+          morningStartMin >= hours.startMin &&
+          morningStartMin < hours.endMin
+        )
+          options.push({ label: fmtTime(morningStartMin), reply: reissue(morningStartMin) })
         return postChoices(
-          `${baseOf(query)} at ${time} is outside your hours (${plannableLabel(hours)}). If you meant ${explicit}, tap ${time} to move it there.`,
-          [{ label: time, reply: `move ${baseOf(query)} to${day} ${time}` }]
+          `${name} at ${time} is outside your hours (${plannableLabel(hours)}). If you meant ${explicit}, tap ${time} to move it there.`,
+          options
         )
       }
     }
-    const res = resolveTarget(query, 'move')
-    if ('reply' in res) return res.reply
-    let target: Block | undefined
-    if ('block' in res) target = res.block
-    else {
+    if (!target) {
       const dest =
         toStartMin != null
           ? `to ${fmtTime(toStartMin)}`

@@ -287,6 +287,7 @@ function moveEach(intent: ScheduleIntent, exec: ToolExecutor, ctx: WeekContext):
               : undefined,
           toStartMin: intent.toStartMin,
           ...(intent.bareHour ? { bareHour: true } : {}),
+          morningStartMin: intent.morningStartMin,
           relStartMin: intent.relStartMin,
           at: intent.at,
           fromDayOffset: intent.fromDayOffset,

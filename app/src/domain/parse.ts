@@ -2582,12 +2582,13 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
   if (moveM) {
     const day = parseDayOffset(moveM[2], now)
     const withoutDay = day
-      ? moveM[2].replace(new RegExp(`\\b(?:(?:on|next)\\s+)?${day.matched}\\b`, 'i'), ' ').trim()
+      ? moveM[2]
+          .replace(new RegExp(`\\b(?:(?:on|next|this)\\s+)?${day.matched}\\b`, 'i'), ' ')
+          .trim()
       : moveM[2]
     const bareHour = withoutDay.match(/^(?:at\s+)?([1-9]|1\d|2[0-3])$/)
-    const bareHourMin = bareHour
-      ? Number(bareHour[1]) * 60 + (Number(bareHour[1]) <= 7 ? 12 * 60 : 0)
-      : undefined
+    const hour = bareHour ? Number(bareHour[1]) : 0
+    const bareHourMin = bareHour ? hour * 60 + (hour <= 7 ? 12 * 60 : 0) : undefined
     const time = bareHourMin ?? parseDestTime(moveM[2]) ?? parsePart(moveM[2])?.start ?? undefined
     const refQ =
       referentQuery(moveM[1]) ??
@@ -2607,7 +2608,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
       query: refQ ?? cleanTitle(rest),
       toDayKey: day ? String(day.offset) : undefined, // offset; store resolves to key
       toStartMin: time,
-      ...(bareHour ? { bareHour: true } : {}),
+      ...(bareHour ? { bareHour: true, ...(hour <= 7 ? { morningStartMin: hour * 60 } : {}) } : {}),
       ...(fromDay != null ? { fromDayOffset: fromDay } : {}),
       ...(!refQ && at ? { at } : {}),
     }

@@ -21,6 +21,7 @@ describe('a time said in passing is not a move', () => {
       query: '@referent',
       toStartMin: 15 * 60,
       bareHour: true,
+      morningStartMin: 3 * 60,
     })
   })
 
@@ -79,18 +80,19 @@ describe('a move reads the amount beside its direction', () => {
 
 describe('a bare hour in a keyless move', () => {
   it.each([
-    ['move lunch to 1', 'lunch', 13 * 60, true],
-    ['move gym to 7', 'gym', 19 * 60, true],
-    ['move standup to 9', 'standup', 9 * 60, true],
-    ['move standup to 11', 'standup', 11 * 60, true],
-    ['move lunch to 13', 'lunch', 13 * 60, true],
-    ['move lunch to 1am', 'lunch', 60, false],
-  ] as const)('%s reads its stated destination', (line, query, toStartMin, bareHour) => {
+    ['move lunch to 1', 'lunch', 13 * 60, true, 60],
+    ['move gym to 7', 'gym', 19 * 60, true, 7 * 60],
+    ['move standup to 9', 'standup', 9 * 60, true, null],
+    ['move standup to 11', 'standup', 11 * 60, true, null],
+    ['move lunch to 13', 'lunch', 13 * 60, true, null],
+    ['move lunch to 1am', 'lunch', 60, false, null],
+  ] as const)('%s reads its stated destination', (line, query, toStartMin, bareHour, morning) => {
     expect(parseCommand(line, NOW)).toEqual({
       kind: 'move',
       query,
       toStartMin,
       ...(bareHour ? { bareHour: true } : {}),
+      ...(morning != null ? { morningStartMin: morning } : {}),
     })
   })
 })
@@ -99,15 +101,36 @@ describe('a bare move hour beside a day', () => {
   it.each([
     [
       'move gym to tomorrow at 7',
-      { kind: 'move', query: 'gym', toDayKey: '1', toStartMin: 19 * 60, bareHour: true },
+      {
+        kind: 'move',
+        query: 'gym',
+        toDayKey: '1',
+        toStartMin: 19 * 60,
+        bareHour: true,
+        morningStartMin: 7 * 60,
+      },
     ],
     [
       'move lunch to friday at 3',
-      { kind: 'move', query: 'lunch', toDayKey: '3', toStartMin: 15 * 60, bareHour: true },
+      {
+        kind: 'move',
+        query: 'lunch',
+        toDayKey: '3',
+        toStartMin: 15 * 60,
+        bareHour: true,
+        morningStartMin: 3 * 60,
+      },
     ],
     [
       'move lunch to 1 tomorrow',
-      { kind: 'move', query: 'lunch', toDayKey: '1', toStartMin: 13 * 60, bareHour: true },
+      {
+        kind: 'move',
+        query: 'lunch',
+        toDayKey: '1',
+        toStartMin: 13 * 60,
+        bareHour: true,
+        morningStartMin: 60,
+      },
     ],
     [
       'move standup to thursday at 9',
@@ -119,7 +142,14 @@ describe('a bare move hour beside a day', () => {
     ],
     [
       'move lunch to this friday at 3',
-      { kind: 'move', query: 'lunch', toDayKey: '3', toStartMin: 15 * 60, bareHour: true },
+      {
+        kind: 'move',
+        query: 'lunch',
+        toDayKey: '3',
+        toStartMin: 15 * 60,
+        bareHour: true,
+        morningStartMin: 3 * 60,
+      },
     ],
   ] as const)('%s reads the day and hour by the same rule', (line, want) => {
     expect(parseCommand(line, NOW)).toEqual(want)

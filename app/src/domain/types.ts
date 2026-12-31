@@ -998,6 +998,9 @@ export interface ScheduleIntent {
   /** keyless move: the destination was a bare hour, so a start outside the
       owner's hours asks before anything moves. */
   bareHour?: boolean
+  /** keyless move: for a bare 1–7, its morning reading, offered when that time
+      sits inside the owner's hours. */
+  morningStartMin?: number
   /** move: a relative start shift in minutes (#320): "30 min earlier" (−30),
       "push it back an hour" (+60). The executor computes the absolute start
       from the referent's CURRENT start after resolution, on the same day —
