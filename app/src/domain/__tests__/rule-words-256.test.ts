@@ -6,7 +6,9 @@
 
 import { describe, expect, it } from 'vitest'
 import { ritualTasks } from '../nudges/weekly'
-import { parseBudget, priorityPref } from '../planPrefs'
+import { memoryConsole } from '../console'
+import type { Insights } from '../insights'
+import { parseBudget, priorityLine, priorityPref } from '../planPrefs'
 import { orderFor, plannerTermsFor, rankFor } from '../plannerTerms'
 import { seriesNamed } from '../seriesNamed'
 import { weightOf } from '../standing'
@@ -118,6 +120,55 @@ describe('task 256 (8c): a priority with no number reads its words: first words 
 
   it('(guard) a number in the words is its rank, as before', () => {
     expect(rankFor(GYM, [words('priority', 'gym', 'priority 2')])).toBe(2)
+  })
+})
+
+/* 8c, the lists (ruling): a priority kept with words only is in the ranked
+   list the console shows and in the model's priority line, at the rank its
+   words read; of two on one rank the newer comes first */
+describe('task 256 (8c): the ranked lists hold a priority kept with words only', () => {
+  const THIN: Insights = {
+    weekdayLoad: [],
+    heaviestDow: null,
+    bands: [],
+    bestBand: null,
+    worstBand: null,
+    chronicRollers: [],
+    latenessMin: null,
+    estimateFactor: null,
+    driftBand: null,
+    lines: [],
+  }
+  /** newest first, as the rulebook comes */
+  const beside = (p: PrefPayload) => [
+    p,
+    priorityPref('paperwork', 1, 'paperwork first'),
+    priorityPref('reading', 2, 'reading second'),
+  ]
+  const MOST = words('priority', 'gym', 'matters most')
+  const ranks = (prefs: PrefPayload[]) =>
+    memoryConsole({ events: [], prefs, insights: THIN }).priorities?.map((p) => [p.rank, p.match])
+
+  it('"matters most" leads the model\'s priority line, the newer of two on rank 1', () => {
+    expect(priorityLine(beside(MOST))).toBe('1 gym · 2 paperwork · 3 reading')
+  })
+
+  it('the console ranks it first, the newer of two on rank 1', () => {
+    expect(ranks(beside(MOST))).toEqual([
+      [1, 'gym'],
+      [2, 'paperwork'],
+      [3, 'reading'],
+    ])
+  })
+
+  it('"is a priority" comes after the numbered ones', () => {
+    expect(priorityLine(beside(words('priority', 'gym', 'is a priority')))).toBe(
+      '1 paperwork · 2 reading · 3 gym'
+    )
+  })
+
+  it('(guard) numbered priorities list as before', () => {
+    expect(priorityLine(beside(MOST).slice(1))).toBe('1 paperwork · 2 reading')
   })
 })
 

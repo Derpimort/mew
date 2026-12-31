@@ -24,7 +24,7 @@ vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
 import { useMew } from '../store'
 import { rule } from '../../domain/__tests__/referenceDay'
-import { budgetText } from '../../domain/planPrefs'
+import { budgetText, priorityPref } from '../../domain/planPrefs'
 import type { MemoryEvent, PrefPayload, PrefSpec } from '../../domain/types'
 
 const pristine = useMew.getState()
@@ -136,5 +136,41 @@ describe('task 256 (8a): "plan my week" reads a budget kept with words only', ()
     const kept = await weekOffer(FITNESS)
     expect(kept.flat(2).length, 'SPEC: the spec’d budget is offered sessions').toBeGreaterThan(0)
     expect(await weekOffer(twin(FITNESS))).toEqual(kept)
+  })
+})
+
+/* 8c, the lists (ruling): "what are my priorities" names a priority kept
+   with words only, at the rank its words read, the newer first on one rank */
+describe('task 256 (8c): "what are my priorities" names a priority kept with words only', () => {
+  const kept = (...prefs: PrefPayload[]): MemoryEvent[] =>
+    prefs.map((pref, i) => ({
+      id: `p${i}`,
+      ts: TUE(8, i).getTime(),
+      kind: 'preference',
+      dayKey: '2026-06-09',
+      pref,
+    }))
+  const PAPERWORK = priorityPref('paperwork', 1, 'paperwork first')
+  const asked = async (memory: MemoryEvent[]) => {
+    vi.setSystemTime(TUE(9))
+    await freshStore(useMew, { at: TUE(9), memory, blocks: [], pristine })
+    await say('what are my priorities?')
+    return receipt()
+  }
+
+  it('"gym matters most", kept after paperwork at 1, is named first', async () => {
+    const gym: PrefPayload = {
+      kind: 'priority',
+      match: 'gym',
+      value: 'matters most',
+      stated: 'gym matters most',
+    }
+    expect(await asked(kept(PAPERWORK, gym))).toBe(
+      'Your priorities, in order: 1 gym · 2 paperwork.'
+    )
+  })
+
+  it('(guard) numbered priorities answer as before', async () => {
+    expect(await asked(kept(PAPERWORK))).toBe('Your priorities, in order: 1 paperwork.')
   })
 })
