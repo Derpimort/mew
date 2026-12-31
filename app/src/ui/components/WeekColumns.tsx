@@ -579,13 +579,15 @@ export function WeekColumns() {
                   if (consumeSuppressedClick()) return
                   openCard(b)
                 }
+                /* each band reaches 1 px into its own tile: the matching inner grip
+                   already owns that pixel, so a subpixel seam cannot change the target */
                 return (
                   <Fragment key={`${b.id}:grips`}>
                     <div
                       className="nxb-grip-out top"
                       data-grip={`${b.id}:top`}
                       aria-hidden="true"
-                      style={{ ...gripBox, top: tileTop - outTop, height: outTop }}
+                      style={{ ...gripBox, top: tileTop - outTop, height: outTop + 1 }}
                       onMouseDown={(e) => {
                         if (e.button !== 0) return
                         focusTileNow(b.id)
@@ -597,7 +599,7 @@ export function WeekColumns() {
                       className="nxb-grip-out bottom"
                       data-grip={`${b.id}:bottom`}
                       aria-hidden="true"
-                      style={{ ...gripBox, top: tileTop + blkH, height: outBottom }}
+                      style={{ ...gripBox, top: tileTop + blkH - 1, height: outBottom + 1 }}
                       onMouseDown={(e) => {
                         if (e.button !== 0) return
                         focusTileNow(b.id)
