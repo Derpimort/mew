@@ -3,7 +3,6 @@
    one. Through the real store. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { activePrefsFrom } from '../../domain/memorySync'
 import { priorityOrder } from '../../domain/planPrefs'
 import { orderFor, workStopMin } from '../../domain/plannerTerms'
 import type { PrefPayload } from '../../domain/types'
@@ -22,7 +21,7 @@ vi.mock('../../adapters/notify', () => notifyMock())
 vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
-import { useMew } from '../store'
+import { activePrefsFrom, useMew } from '../store'
 
 const pristine = useMew.getState()
 const WED = new Date(2026, 5, 10, 9, 45)
