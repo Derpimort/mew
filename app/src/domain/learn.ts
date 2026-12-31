@@ -491,6 +491,12 @@ export function planDismissLine(pref: PrefPayload): string {
     : `Okay — ${pref.match} stays loose, placed wherever it fits best. ${RELEARN_PLACE} brings the offer back.`
 }
 
+/** The receipt for a rule let go from the memory console (task 91): the chat's
+    own forget line (execForget's), with its one undo. */
+export function letGoLine(match: string, value: string): string {
+  return `Let go of ${match} (${value}). "Undo that" brings it back.`
+}
+
 /** The line after "let me learn it": the pattern is open to learn again, and
     what the owner sees next. */
 export function relearnLine(match: string): string {
