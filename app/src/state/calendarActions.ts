@@ -13,6 +13,7 @@ import { ledgerDay } from '../adapters/calendar/sync'
 import type { RemoteCalendar } from '../adapters/calendar/types'
 import type { StoragePort } from '../adapters/storage'
 import { NEW_CALENDAR_DEFAULTS } from '../domain/project'
+import { sampleIds } from '../domain/sampleWeek'
 import { fromDayKey } from '../domain/time'
 import type { Block, Settings, VisibleTag } from '../domain/types'
 import type { MewState } from './store'
@@ -198,7 +199,20 @@ export function addGoogleCalendar(d: CalendarDeps, cal: RemoteCalendar): void {
     lastSyncAt: 0, // sync on the next tick
   })
   d.persistSettings(settings)
+  /* task 233: what the first sync sends, said at the add while a block of
+     the sample week stands in the window a sync reads */
+  if (!cal.readOnly) {
+    const win = syncWindow(new Date(s.nowMs))
+    const standing = s.blocks.filter((b) => b.dayKey >= win.startKey && b.dayKey < win.endKey)
+    if (sampleIds(standing, win.startKey).size > 0) d.say(sampleStaysLine(entry.name))
+  }
 }
+
+/** Task 233: the line at the add. What is true first (the sample is sent
+    nowhere), then what the calendar does get, a sample block the owner
+    changes among it, so nothing is held back unsaid. */
+const sampleStaysLine = (name: string) =>
+  `The sample week stays on this device, so none of its blocks go to ${name}. Each block you add goes there as Busy, and so does a sample block once you change it.`
 
 export function disconnectCalendar(d: CalendarDeps, calId: string): void {
   const s = d.get()
