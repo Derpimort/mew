@@ -188,10 +188,12 @@ export interface BrainSyncDeps {
   joining?: () => Promise<void>
   /** MEMORY S6: what Settings shows, after every change to it */
   status?: (status: BrainRecordsStatus) => void
-  /** Task 111: whether this device's copy is still the one numbered `copy`
-      (the write keeper's replaced()): a memory write read before a restore,
-      a put-back, a wipe or a start that landed since is dropped */
-  sameCopy?: (copy: number) => Promise<boolean>
+  /** Task 111: `write` if this device's copy is still the one numbered
+      `copy` (the write keeper's replaced()): a memory write read before a
+      restore, a put-back, a wipe or a start that landed since is dropped
+      (false). Task 277: the write starts in the turn of the answer, and a
+      replace that begins while it runs waits for it (keeper.writeIn) */
+  writeInCopy?: (copy: number, write: () => Promise<void>) => Promise<boolean>
 }
 
 /** PERF 9: one day of the store's memory, as the outbox's pass grouped it
@@ -246,7 +248,7 @@ export interface BrainSync {
       without `by` counts as this device's own. */
   origin(): { by?: string }
   /** Write memory rows and mark their pages, in one transaction. `copy`:
-      the copy the rows belong to (task 111, deps.sameCopy); a copy
+      the copy the rows belong to (task 111, deps.writeInCopy); a copy
       replaced since drops the write. `landed`: called once the rows are on
       this device, before the outbox's own work after it (task 137). */
   save(events: MemoryEvent[], copy?: number, landed?: () => void): Promise<void>

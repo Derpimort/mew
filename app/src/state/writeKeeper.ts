@@ -90,6 +90,12 @@ export interface WriteKeeper {
       `copy`. While a replace runs the answer waits for it: one that fails
       leaves the copy as it was. */
   same(copy: number): Promise<boolean>
+  /** Task 277: `same`, and the write in the same turn as its answer, so no
+      replace starts between the check and the write: the write's
+      transaction opens first. A replace that begins while it runs waits for
+      it to land, so it lands in the copy it was made for, never in the one
+      that comes in. false: the copy moved, and nothing was written. */
+  writeIn(copy: number, write: () => Promise<void>): Promise<boolean>
 }
 
 type Row = { id: string; ts?: number }
@@ -127,6 +133,8 @@ export function keepWrites<S extends StoragePort>(
      settles once the replace has, either way) */
   let copies = 0
   let underway: Promise<void> | null = null
+  /* task 277: writes past their copy check, until each settles */
+  const admitted = new Set<Promise<void>>()
   let lastErr: unknown = null
 
   const heldCount = () => TABLES.reduce((n, t) => n + held[t].size, 0)
@@ -265,6 +273,8 @@ export function keepWrites<S extends StoragePort>(
     replacing = true
     const landing = (async () => {
       try {
+        /* task 277: a write already past its copy check lands first */
+        while (admitted.size) await Promise.all(admitted)
         const out = await op()
         forget()
         copies++
@@ -296,6 +306,22 @@ export function keepWrites<S extends StoragePort>(
   async function same(copy: number): Promise<boolean> {
     while (underway) await underway
     return copies === copy
+  }
+
+  /** Task 277: once no replace runs, `write` if the copy is still `copy`,
+      started in the turn the answer is read. */
+  async function writeIn(copy: number, write: () => Promise<void>): Promise<boolean> {
+    while (underway) await underway
+    if (copies !== copy) return false
+    const going = write()
+    const settled = going.then(
+      () => {},
+      () => {}
+    )
+    admitted.add(settled)
+    void settled.then(() => admitted.delete(settled))
+    await going
+    return true
   }
 
   /** The export with what is on its way laid over it: each row's one
@@ -354,6 +380,7 @@ export function keepWrites<S extends StoragePort>(
       pending,
       replaced: () => copies,
       same,
+      writeIn,
     },
   }
   /* every row table's puts and deletes go through send */
