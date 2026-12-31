@@ -3300,7 +3300,12 @@ export function createExecutors(ctx: ExecCtx) {
   ): void {
     const id = `${RULE_FIT}${scope.dayKey ?? ''}|${scope.match ?? ''}`
     if (!dayPlanner) {
-      afterPlanner.set(id, () => offerRuleFit(scope, dayKey(new Date(get().nowMs)), after, place))
+      /* the chat's offer and the count in place wait apart: a rule taught in
+         chat and a row tapped in Settings before the chunk is in both answer */
+      const waits = place ? `${id}|${place}` : id
+      afterPlanner.set(waits, () =>
+        offerRuleFit(scope, dayKey(new Date(get().nowMs)), after, place)
+      )
       void loadDayPlanner()
       return
     }
