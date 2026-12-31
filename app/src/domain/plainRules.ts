@@ -70,10 +70,13 @@ export function parseWeeklyCount(text: string): { pref: PrefPayload; more?: Pref
   return { pref, more: [{ kind: 'duration-default', match: name, value: `${mins}m`, stated: t }] }
 }
 
-/* what a to-do starts with, and what names a time rather than a thing: "call
-   mom after lunch" and "gym after work" stay what they were */
-const TODO_VERB =
-  /^(?:call|ring|phone|e-?mail|text|message|write|send|reply|answer|buy|order|pay|book|fix|clean|tidy|pick|collect|read|finish|start|do|go|get|make|take|bring|check|submit|review|plan|prep|prepare|cook|meet|visit|see|watch|remember|remind|forget|move|put|push|pull|shift|block|schedule|add|hold|cancel|drop|delete|remove|swap|split|merge|done|undo|i|we|you|he|she|they|it|this|that|there|what|when|how|why|who|where|can|could|would|should|will|does|did|is|are|was|were)\b/i
+/* what a to-do or a sentence starts with, and what names a time rather than
+   a thing: "call mom after lunch" and "gym after work" stay what they were.
+   TODO_VERB is shared: the keyless grammar's names (parse.ts: a completion's,
+   and a block said with no verb) read it too. A hyphen after the word makes a
+   noun ("check-in", "follow-up") */
+export const TODO_VERB =
+  /^(?:call|ring|phone|e-?mail|text|message|ping|write|send|post|mail|reply|respond|answer|ask|tell|buy|order|pay|book|renew|return|deliver|fix|clean|tidy|wash|water|feed|pick|collect|grab|read|finish|start|do|go|get|make|take|bring|check|submit|file|sign|print|fill|update|follow|review|plan|prep|prepare|cook|meet|visit|see|watch|remember|remind|forget|try|find|keep|free|set|move|put|push|pull|shift|block|schedule|add|hold|repeat|cancel|drop|delete|remove|swap|split|merge|done|undo|i|we|you|he|she|they|it|this|that|there|what|which|when|how|why|who|where|can|could|would|should|shall|will|may|might|does|did|is|are|am|was|were|have|has|had|need|needs|want|wants|got|gotta|let(?:['’]?s)?|just|so|and|but|not)\b(?!-)/i
 const WHEN_WORD =
   /^(?:today|tonight|tomorrow|noon|midnight|breakfast|lunch(?:time)?|dinner|work|school|(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*|(?:the|this|next|each|every)\s+\w+)\b/i
 

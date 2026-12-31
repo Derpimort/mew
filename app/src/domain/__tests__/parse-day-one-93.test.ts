@@ -88,3 +88,96 @@ describe('task 93 group 2: a stated time with no verb places the block', () => {
     })
   })
 })
+
+/* review round 1 (m3): a contracted "is" is the "is" form */
+describe('task 93 round 1: "paperwork\'s done" completes paperwork', () => {
+  it.each<[string, string]>([
+    ["paperwork's done", 'paperwork'],
+    ["the report's done", 'report'],
+    ["deck's finished", 'deck'],
+  ])('"%s"', (text, query) => {
+    expect(read(text)).toMatchObject({ kind: 'complete', query })
+  })
+  it.each(["it's not done", "that's not done"])('"%s" is no completion', (text) => {
+    expect(read(text).kind).not.toBe('complete')
+  })
+})
+
+/* review round 1 (M1, M2): a line that names no block reads as it does on
+   the release branch: chat, a sentence, a status or a time a thing keeps */
+describe('task 93 round 1: talk is no block', () => {
+  it.each([
+    /* chat: the line's lead, or the name's */
+    ['thanks, see you at 5', 'chat'],
+    ['ok, lunch at 12:30', 'chat'],
+    ['cool, see you tonight', 'chat'],
+    ['see you at 5', 'capture'],
+    ['talk to you tonight', 'capture'],
+    ['catch you at 5', 'capture'],
+    /* "I have" leads a block only with its article */
+    ['I have to call mom at 5', 'capture'],
+    ['I have nothing tonight', 'capture'],
+    ['I have time at 3', 'capture'],
+    /* a name with its own verb, or a contracted "is" */
+    ['work starts at 9', 'capture'],
+    ['my day starts at 8', 'capture'],
+    ['school ends at 3', 'capture'],
+    ['the gym opens at 6', 'capture'],
+    ['flight lands at 9pm', 'capture'],
+    ["dinner's at 7", 'capture'],
+    /* a status */
+    ['home at 6', 'capture'],
+    ['busy tonight', 'capture'],
+    ['out tonight', 'capture'],
+    /* a to-do led by what to do, in #406's reader (M2) */
+    ['meet sam at 3', 'capture'],
+  ] as const)('"%s" stays a %s', (text, kind) => {
+    expect(read(text).kind).toBe(kind)
+  })
+})
+
+/* review round 1 (m1): names the verbless shape is for */
+describe('task 93 round 1: a name that only looks like a to-do places its block', () => {
+  it.each<[string, string, number]>([
+    ['I have a call at 3', 'call', 900],
+    ['follow-up at 2pm', 'follow-up', 840],
+    ['check-in at 9', 'check-in', 540],
+    ['drop-off at 8', 'drop-off', 480],
+    ['job interview at 10am', 'job interview', 600],
+    ['half marathon at 7am', 'half marathon', 420],
+  ])('"%s"', (text, title, startMin) => {
+    expect(read(text)).toMatchObject({ kind: 'plan', places: [{ title, startMin }] })
+  })
+})
+
+/* review round 1 (m2): a negated, partial or conditional "done" completes
+   nothing */
+describe('task 93 round 1: a "done" that is not yet done completes nothing', () => {
+  it('"paperwork not done" stays a capture', () => {
+    expect(read('paperwork not done').kind).toBe('capture')
+  })
+  it.each([
+    'paperwork almost done',
+    'paperwork still not finished',
+    "I've finished for the day",
+    'add gym once paperwork is done',
+    "let me know when it's done",
+    'call me if the deck is done',
+  ])('"%s" is no completion', (text) => {
+    expect(read(text).kind).not.toBe('complete')
+  })
+})
+
+/* review round 1 (M2): the to-do reader is #406's, shared, so its plain
+   ordering reads the words this task added too */
+describe('task 93 round 1: the shared to-do reader in a plain ordering', () => {
+  it('"paperwork after partner time" is still the ordering rule', () => {
+    expect(read('paperwork after partner time')).toMatchObject({
+      kind: 'remember',
+      pref: { kind: 'ordering', match: 'paperwork' },
+    })
+  })
+  it('"update the deck after standup", a to-do led by what to do, is no rule', () => {
+    expect(read('update the deck after standup').kind).not.toBe('remember')
+  })
+})
