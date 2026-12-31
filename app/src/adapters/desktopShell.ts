@@ -581,13 +581,18 @@ export function onShellTick(cb: () => void): void {
   void t.event.listen('mew://tick', () => cb())
 }
 
+/** The shell's words for a release the OS refused (mew-agent
+    release_refused): the key MEW holds stays bound. */
+const RELEASE_REFUSED = 'release refused: '
+
 /** Register the OS-global quick-capture hotkey, or release it (null) — #284.
     The shell validates by registering: true when the OS took it, else the
-    step it refused (task 117 review, m2): 'taken', a registration the OS
-    refused (the binding is owned elsewhere, or the accelerator didn't
-    parse), and the previous binding kept working. Off the shell this
-    resolves true without doing anything — the in-app ⌘/Ctrl+Shift+C carries
-    quick capture there. */
+    step it refused (task 117 review, m2): 'held', a release the OS refused
+    (alone, or a rebind's first step), so the key MEW holds stays bound and
+    nothing new is; 'taken', a registration the OS refused (the binding is
+    owned elsewhere, or the accelerator didn't parse), and the previous
+    binding kept working. Off the shell this resolves true without doing
+    anything — the in-app ⌘/Ctrl+Shift+C carries quick capture there. */
 export async function setCaptureHotkey(accel: string | null): Promise<true | 'held' | 'taken'> {
   const t = api()
   if (!t) return true
@@ -596,7 +601,8 @@ export async function setCaptureHotkey(accel: string | null): Promise<true | 'he
     return true
   } catch (err) {
     log.warn('hotkey/refused', { accel }, err)
-    return 'taken'
+    const words = err instanceof Error ? err.message : String(err)
+    return words.startsWith(RELEASE_REFUSED) ? 'held' : 'taken'
   }
 }
 

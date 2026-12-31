@@ -1490,7 +1490,7 @@ function HotkeyRow() {
         collision
           ? "that key's taken elsewhere — pick another and it's yours"
           : held
-            ? 'The OS kept this key with MEW. Tap the switch to release it again.'
+            ? `The OS kept ${accel ?? 'this key'} with MEW. Tap the switch to release it again.`
             : 'The same key, system-wide — even while MEW rests in the tray. In-app it always works.'
       }
     >

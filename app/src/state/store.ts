@@ -2102,9 +2102,10 @@ export interface MewState {
       Non-persisted, re-derived on every registration attempt; the Settings
       row reads it for the kind collision note. */
   hotkeyCollision: boolean
-  /** Task 117: the OS refused to release the capture hotkey, so the key is
-      still MEW's and the setting keeps it. Non-persisted, re-derived on every
-      registration attempt; the Settings row says so. */
+  /** Task 117: the OS refused to release the capture hotkey, alone or as a
+      rebind's first step, so the key is still MEW's and the setting keeps it
+      (review m1, m2). Non-persisted, re-derived on every registration
+      attempt; the Settings row names the key. */
   hotkeyHeld: boolean
   /** Task 117 (web): the browser's answer to "keep MEW's copy" — false, it
       may clear IndexedDB when its disk runs short, and Settings' backup row
@@ -4390,12 +4391,22 @@ export const useMew = create<MewState>((set, get) => {
      the validator; false lands as the collision flag the Settings row reads.
      The trigger needs no wiring of its own: the shell emits the tray's
      quick-capture route, which onTrayAction above already owns. */
+  /* task 117 review (m1): the key the shell last took, which the OS holds
+     until a release it takes */
+  let keyHeld: string | null = null
   async function syncCaptureHotkey(accel: string | null): Promise<boolean> {
-    const ok = (await setCaptureHotkey(accel)) === true
-    /* task 117: a refused release keeps the key with MEW; a refused bind is
-       a key another app holds */
-    set({ hotkeyCollision: !ok && accel !== null, hotkeyHeld: !ok && accel === null })
-    return ok
+    const answer = await setCaptureHotkey(accel)
+    if (answer === true) keyHeld = accel
+    /* task 117: a release the OS refused, alone or a rebind's first step,
+       keeps the key with MEW (review m2); a refused bind is a key another
+       app holds */
+    set({ hotkeyCollision: answer === 'taken', hotkeyHeld: answer === 'held' })
+    /* review m1: a restore whose settings turn the key off asks for a
+       release; refused, the setting stays on the key the OS holds, so the
+       switch is on and its tap releases */
+    if (answer === 'held' && keyHeld !== null && get().settings.globalCaptureHotkey !== keyHeld)
+      get().updateSettings({ globalCaptureHotkey: keyHeld })
+    return answer === true
   }
 
   /* what searchAll matches against, folded once per blocks, captures and

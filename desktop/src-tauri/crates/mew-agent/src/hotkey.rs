@@ -2,9 +2,10 @@
 //! tested: the shell hands in how to unregister and register a shortcut.
 
 /// The error the shell answers for a release the OS refused, so the webview can tell it
-/// from a registration the OS refused (another app holds that key): the OS's own words.
+/// from a registration the OS refused (another app holds that key): "release refused: "
+/// and the OS's own words. The webview reads that prefix (desktopShell.setCaptureHotkey).
 pub fn release_refused(e: impl std::fmt::Display) -> String {
-    e.to_string()
+    format!("release refused: {e}")
 }
 
 /// Moves the binding in `current` to `next`, or releases it (`next` is None).

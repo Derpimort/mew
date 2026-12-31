@@ -322,8 +322,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - Quitting MEW from the tray or the app menu, or installing an update on Windows, waits for a
   change still on its way to the device's copy, so the backup it writes holds that change. On the
   web, a browser that keeps MEW's copy only as space allows is named on Settings' Backup & restore
-  row, with a copy to download. Turning off the OS-wide capture key when the OS keeps it holds the
-  key with MEW, and Settings says so, with the switch to release it again.
+  row, with a copy to download. When the OS keeps the OS-wide capture key as you turn it off or
+  change it, the key stays with MEW, and Settings names it, with the switch to release it again.
 - A block that needs to move to tomorrow starts its search at the opening of your plannable day
   (08:00 by default), in both the move itself and its shift option, so a free 08:00–09:00 hour is
   used.
