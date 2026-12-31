@@ -388,7 +388,7 @@ describe('#73 — the laws hold', () => {
     expect(part2('Standup (part 2)')).toMatchObject({ startMin: 570, endMin: 600 })
     expect(byId('su-wed')).toMatchObject({ startMin: 540, endMin: 600 })
     expect(lastReply()).toBe(
-      'Split — Standup now runs 09:00–09:30, and Standup (part 2) picks up 09:30–10:00, just this one.'
+      'Split — Standup now runs 9:00–9:30, and Standup (part 2) picks up 9:30–10:00, just this one.'
     )
   })
 

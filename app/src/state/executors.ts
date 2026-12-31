@@ -3091,7 +3091,7 @@ export function createExecutors(ctx: ExecCtx) {
             notes
           )
         : false
-    return `Split — ${base} now runs ${fmtTime(geo.head.startMin)}–${fmtTime(geo.head.endMin)}${onWhen}, and ${tail.title} picks up ${fmtTime(tail.startMin)}–${fmtTime(tail.endMin)}${between}${driftNote}${shares}.${pacing}${choices ? ' The options for that overlap are on screen.' : ''}${ownWords}${back ? ' Putting it back is one tap away on screen.' : ''}`
+    return `Split — ${base} now runs ${fmtTime(geo.head.startMin)}–${fmtTime(geo.head.endMin)}${onWhen}, and ${tail.title} picks up ${fmtTime(tail.startMin)}–${fmtTime(tail.endMin)}${between}${driftNote}${shares}${membership && opts.scope === 'this' ? ', just this one' : ''}.${pacing}${choices ? ' The options for that overlap are on screen.' : ''}${ownWords}${back ? ' Putting it back is one tap away on screen.' : ''}`
   }
 
   /** Split every open occurrence a scope reaches around the same clock gap or
