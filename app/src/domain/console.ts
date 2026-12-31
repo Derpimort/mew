@@ -113,7 +113,9 @@ export interface MemoryConsoleData {
   budgets?: BudgetView[]
   shapes?: ShapeView[]
   /** task 256: the series the owner made, blocks that repeat, each in words
-      (seriesNamed); present only when the caller hands them in */
+      (seriesNamed). Only the spoken console carries them: the keyless reply
+      adds them to this data (adapters/model/rules.ts), so the Settings card
+      shows no series row and seriesNamed stays off the app's main chunk */
   series?: string[]
   pending: PendingOfferView[]
   /** matches on the won't-learn list (dismissed offers + forgotten rules),
@@ -136,9 +138,6 @@ export interface ConsoleInputs {
   /** the (band × task-type) profile from local memory, or null under its data
       floor. Optional: absent reads as no profile, so the rhythm keeps its two rows */
   energy?: EnergyProfile | null
-  /** task 256: the series the owner made, each in words (seriesNamed).
-      Optional: absent reads as none */
-  series?: readonly string[]
 }
 
 /** how many completions formed a rule — its match IS a normTitle key, so this
@@ -158,7 +157,6 @@ function ruleTitle(rule: LearnedRule): string {
 
 export function memoryConsole(input: ConsoleInputs): MemoryConsoleData {
   const { events, prefs, insights, energy, brainOnly } = input
-  const series = [...(input.series ?? [])]
 
   const rules = confirmedRulesFrom(events)
   const taskRules: TaskRuleView[] = rules.map((rule) => {
@@ -281,7 +279,6 @@ export function memoryConsole(input: ConsoleInputs): MemoryConsoleData {
     taskRules.length === 0 &&
     rhythm.length === 0 &&
     standingRules.length === 0 &&
-    series.length === 0 &&
     pending.length === 0 &&
     dismissed.length === 0
 
@@ -293,7 +290,6 @@ export function memoryConsole(input: ConsoleInputs): MemoryConsoleData {
     priorities,
     budgets,
     shapes,
-    ...(series.length ? { series } : {}),
     pending,
     dismissed,
     empty,

@@ -2,6 +2,7 @@
    still works through the grammar in domain/parse.ts; replies are templated.
    Ollama shares runIntent() so a weak local model gets the same composer. */
 
+import { consoleSummary } from '../../domain/console'
 import { evidenceAnswer } from '../../domain/evidence'
 import { insightsCard } from '../../domain/insights'
 import { ritualTasks } from '../../domain/nudges/weekly'
@@ -32,11 +33,19 @@ import type { ChatTurn, ModelPort, ProposeWeekArgs, ToolExecutor, WeekContext } 
 
 /* "what do you know about me?" (#330) — the memory console, spoken. The
    SAME domain presenter the Settings console renders (store threads it in as
-   knownLines), so keyless the reply and the card are one summary. */
-const knownReply = (ctx: WeekContext) =>
-  ctx.knownLines?.length
-    ? ctx.knownLines.join('\n')
+   knownLines), so keyless the reply and the card are one summary. Task 256:
+   the series the owner made join it here, one line of blocks that repeat
+   (the card shows none), so a series alone is known too */
+const knownReply = (ctx: WeekContext) => {
+  const series = seriesNamed(ctx.blocks ?? [], ctx.todayKey)
+  const lines =
+    ctx.knownConsole && series.length
+      ? consoleSummary({ ...ctx.knownConsole, series, empty: false })
+      : ctx.knownLines
+  return lines?.length
+    ? lines.join('\n')
     : `still getting to know you — I'll pick things up as we go.`
+}
 
 /* task 107: "what are my rules" — the standing rules by kind, each as the
    memory console words it, then the series the owner made (task 256),

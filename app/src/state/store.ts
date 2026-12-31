@@ -81,7 +81,6 @@ import {
   type TaskDuration,
 } from '../domain/insights'
 import { consoleSummary, memoryConsole } from '../domain/console'
-import { seriesNamed } from '../domain/seriesNamed'
 import { stampNew, withWhy } from '../domain/blockWhy'
 import { isRollCandidate, weeklyReview, type WeeklyReview } from '../domain/review'
 import { composeReviewOffer, shouldOfferReview } from '../domain/nudges/review'
@@ -3471,8 +3470,6 @@ function weekContext(
     ...standingRulebook(s), // #71: the card's rulebook, brain rows only once it answered
     insights,
     energy: energyProfile(lived, agg, now), // #15: rhythm rows, parity with the card
-    /* task 256: the series the owner made, said once as blocks that repeat */
-    series: seriesNamed(s.blocks, todayKey),
   })
   return {
     todayKey,
@@ -3494,6 +3491,9 @@ function weekContext(
        shows, over LOCAL memory (brain-off by law), so reply and card are one
        summary. Computed here so runIntent stays a pure render of ctx. */
     knownLines: consoleSummary(known),
+    /* task 256: the same console unrendered, so the keyless reply can add the
+       series the owner made (seriesNamed, read off the main chunk) */
+    knownConsole: known,
     /* task 107: the rules MEW learned and the owner confirmed, as the
        console names them, for "what are my rules" */
     learnedRules: known.taskRules.map((r) => ({ title: r.title, label: r.label })),
