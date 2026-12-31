@@ -1896,8 +1896,9 @@ function asMove(lower: string): string {
     ? `move ${m[1] ?? m[2] ?? m[3] ?? 'it'} to ${m[4]}`
     : lower
 }
-/** a name that says where the owner is ("home at 6", "busy tonight") */
-const STATUS_WORD = /^(?:home|out|in|busy|free|off|away|back|late|around|here|online|offline)$/i
+/** a name said as news ("home at 6", "busy tonight", "a check-up at 10") */
+const STATUS_WORD =
+  /^(?:home|out|in|busy|free|off|away|back|late|around|here|online|offline|check-up)$/i
 /** a name that ends in its own verb or a contracted "is" ("work starts at 9",
     "the gym opens at 6", "dinner's at 7"): a time a thing keeps, said as news */
 const SAYS_WHEN = /['’]s$|\b(?:starts|ends|begins|opens|closes|leaves|arrives|lands|finishes)$/i
