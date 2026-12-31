@@ -669,7 +669,8 @@ describe('#139 — and only while the words really are a live chip', () => {
         }),
       ]
     )
-    await say('plan my day')
+    rollTo(TUE(8, 31))
+    await settle()
     expect(
       chipMsgs()
         .at(-1)!
@@ -683,8 +684,14 @@ describe('#139 — and only while the words really are a live chip', () => {
   })
 
   it('a spent acknowledgment gets one line and no capture', async () => {
-    await rescueOffer()
-    await say('keep both')
+    await fresh([
+      block({ id: 'a', title: 'Deck', startMin: 17 * 60, endMin: 18 * 60 }),
+      block({ id: 'b', title: 'Inbox', startMin: 18 * 60, endMin: 18 * 60 + 30 }),
+      block({ id: 'c', title: 'Notes', startMin: 19 * 60, endMin: 19 * 60 + 30 }),
+    ])
+    await say('push everything after 4pm later by 30 min')
+    await settle()
+    await say('keep them as they are')
     await settle()
     expect(lastBody()).toBe('Good. Mewing away.')
     expect(captures()).toEqual([])
