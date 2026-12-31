@@ -314,6 +314,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- With your memory kept on this device and a brain connected, "put it back" after a restore also
+  takes back from the brain the rules the restore sent it, so a rule only the backup had stops
+  shaping your week. If the brain is away then, the rule stays out here, and the brain lets it go
+  once it answers.
 - Editing a standing rule in Settings now changes what MEW plans from it: the new words set the rule's
   shape, or if they give no planner reading the row keeps them as a note and says so ("I read no
   weekly budget in these words, so I keep them as a note."). "Undo that" takes back the change on

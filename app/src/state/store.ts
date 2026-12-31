@@ -1407,6 +1407,9 @@ interface RestoreSnapshot {
   json: string
   memory: MemoryEvent[]
   times: LedgerTimes | null
+  /** task 114: what the restore's replay sent the brain with the switch
+      off, for its put-back to take back */
+  brainSent: BrainSent[]
   /** null until the restore it belongs to is done */
   since: SinceRestore | null
   /** for the copy a put-back keeps: what it set aside, in counts, said when
@@ -1512,6 +1515,7 @@ async function readSnapshot(
         times?: LedgerTimes | null
         since?: SinceRestore
         what?: string
+        brainSent?: unknown
       }
     }
     if (got.restoreSnapshot?.id !== id) return null
@@ -1519,12 +1523,31 @@ async function readSnapshot(
       json,
       memory: got.memory ?? [],
       times: got.restoreSnapshot.times ?? null,
+      brainSent: brainSentOf(got.restoreSnapshot.brainSent),
       since: got.restoreSnapshot.since ?? null,
       what: got.restoreSnapshot.what ?? '',
     }
   } catch {
     return null
   }
+}
+
+/** Task 114: the way back's note of what its restore sent the brain; an
+    entry that does not read as one is left out */
+function brainSentOf(raw: unknown): BrainSent[] {
+  if (!Array.isArray(raw)) return []
+  const isPref = (p: unknown): p is PrefPayload =>
+    !!p &&
+    typeof p === 'object' &&
+    ['kind', 'match', 'value', 'stated'].every(
+      (k) => typeof (p as Record<string, unknown>)[k] === 'string'
+    )
+  return raw.flatMap((x: unknown) => {
+    const e = x as Partial<BrainSent> | null
+    if (!e || typeof e.kind !== 'string' || typeof e.match !== 'string') return []
+    const before = isPref(e.before) ? e.before : null
+    return [{ kind: e.kind, match: e.match, before }]
+  })
 }
 
 /** The one receipt line of the move (MEMORY S6). */
@@ -1671,8 +1694,78 @@ function pullLegacyChatDigests(): void {
    Task 72: the brain lists only its newest 30 preference pages, so a rule
    that list leaves out is asked for by its own page before it is written,
    and a launch with nothing changed writes nothing. A brain MEW has moved
-   into takes each rule as its record (mirrorOff). */
+   into takes each rule as its record (mirrorOff). A put-back lets go of the
+   note for each rule its restore sent and its copy decides, so the replay
+   sends that copy again (task 114, takeBackRestoreSends). */
 const replayedPrefs = new Set<string>()
+
+/** Task 114: a rule a restore's replay sent the brain with the switch off,
+    with the brain's copy of it just before (null where it held none). */
+export type BrainSent = {
+  kind: PrefPayload['kind']
+  match: string
+  before: PrefPayload | null
+}
+/** Task 114: what the replay sends while restore `id`'s way back is held in
+    this tab, kept with that way back (`brainSent` in its copy) so its
+    put-back takes back exactly that. `backup`: each rule as the backup
+    decides it, its value or null where it lets the rule go; a send of
+    anything else is a change made since, not the restore's. `kept`: the
+    restore has written its copy for the last time, so a send noted after
+    that writes the copy again (keepRestoreSends). */
+let restoreSends: {
+  id: string
+  backup: Map<string, string | null>
+  sent: BrainSent[]
+  kept: boolean
+} | null = null
+/** the rules a backup's memory decides, as restoreSends keeps them */
+function decidedBy(memory: readonly MemoryEvent[]): Map<string, string | null> {
+  const { live, tombstoned } = localPrefState(memory)
+  const decided = new Map<string, string | null>()
+  for (const p of live) decided.set(prefKey(p), p.value)
+  for (const k of tombstoned.keys()) decided.set(k, null)
+  return decided
+}
+/** a page the replay sent: noted when it is the held restore's own */
+function noteRestoreSend(p: PrefPayload, gone: boolean, fromBrain: readonly PrefPayload[]) {
+  const r = restoreSends
+  const key = prefKey(p)
+  if (!r || useMew.getState().restoreSnapshot?.id !== r.id) return
+  if (r.backup.get(key) !== (gone ? null : p.value)) return
+  if (r.sent.some((x) => prefKey(x) === key)) return
+  const before = fromBrain.find((b) => prefKey(b) === key) ?? null
+  r.sent.push({ kind: p.kind, match: p.match, before })
+  if (r.kept) keepRestoreSends()
+}
+/** the way back's copy, with what the restore's replay sent */
+function withBrainSent(json: string, sent: readonly BrainSent[]): string {
+  const got = JSON.parse(json) as { restoreSnapshot?: Record<string, unknown> }
+  return JSON.stringify({ ...got, restoreSnapshot: { ...got.restoreSnapshot, brainSent: sent } })
+}
+let keepingSends: Promise<unknown> = Promise.resolve()
+let keepQueued = false
+/** a send noted once the restore wrote its copy: the copy is written again,
+    one write at a time, each built from the copy and the notes as they
+    stand when it starts (so sends noted together make one write) */
+function keepRestoreSends(): void {
+  if (keepQueued) return
+  keepQueued = true
+  keepingSends = keepingSends
+    .then(async () => {
+      keepQueued = false
+      const r = restoreSends
+      const held = useMew.getState().restoreSnapshot
+      if (!r?.kept || held?.id !== r.id) return
+      const json = withBrainSent(held.json, r.sent)
+      useMew.setState({ restoreSnapshot: { id: r.id, json } })
+      await writeRestoreSnapshot(json)
+    })
+    .catch((err: unknown) =>
+      log.warn('restore/way-back', { note: 'the copy on disk keeps what it had' }, err)
+    )
+}
+
 function replayLocalPrefs(fromBrain: PrefPayload[]): void {
   const s = useMew.getState()
   if (following || !s.hydrated || !brainOn()) return
@@ -1688,11 +1781,13 @@ function replayLocalPrefs(fromBrain: PrefPayload[]): void {
     const todo = [
       ...plan.remember.map((p) => ({
         p,
+        gone: false,
         id: `${brainKey}|${prefKey(p)}|${p.value}`,
         page: () => stack.prefPage(p),
       })),
       ...plan.forget.map((p) => ({
         p,
+        gone: true,
         id: `${brainKey}|${prefKey(p)}|forgotten`,
         page: () => stack.forgottenPrefPage(p),
       })),
@@ -1706,11 +1801,19 @@ function replayLocalPrefs(fromBrain: PrefPayload[]): void {
     const release = (from: number) => {
       for (const t of todo.slice(from)) replayedPrefs.delete(t.id)
     }
+    /* task 114: what a held restore's replay sends is noted for its put-back */
+    const byKey = new Map(todo.map((t) => [prefKey(t.p), t]))
     let sent: number | null
     try {
       sent = await records.offWrite(
         todo.map((t) => prefRef(t.p)),
-        { ifChanged: true }
+        {
+          ifChanged: true,
+          sent: (ref) => {
+            const t = byKey.get(ref.key)
+            if (t) noteRestoreSend(t.p, t.gone, fromBrain)
+          },
+        }
       )
     } catch {
       return release(0)
@@ -1725,6 +1828,7 @@ function replayLocalPrefs(fromBrain: PrefPayload[]): void {
         await brainChunk.ingestWord(t.page())
         if (!(await brain.health())) return release(i)
         wrote = true
+        noteRestoreSend(t.p, t.gone, fromBrain)
       }
     // re-read the brain's copy; no second replay, the ledger already holds these
     if (wrote)
@@ -4741,7 +4845,7 @@ export const useMew = create<MewState>((set, get) => {
             landed = true
             return await whileLanding(async () => {
               await landImport('put-back')
-              await endPutBack(id, kept)
+              await endPutBack(id, kept, snap.brainSent)
             })
           }
           /* task 139: a close's journal still waiting is laid first, so what
@@ -4789,7 +4893,7 @@ export const useMew = create<MewState>((set, get) => {
             await landImport('put-back', kept ? () => records.putBackImported() : undefined)
             /* #330: its line is said while it lands, so a copy it keeps is
                offered after that line (5512) */
-            await endPutBack(id, kept)
+            await endPutBack(id, kept, snap.brainSent)
             return false
           })
           if (cut) {
@@ -5220,6 +5324,19 @@ export const useMew = create<MewState>((set, get) => {
     const wrote = earlier !== false && (await writeRestoreSnapshot(snapshot))
     if (wrote === false) return desktopShellLoaded() ? 'copy-waits' : 'needs-reload'
     set({ restoreSnapshot: { id, json: snapshot } })
+    /* task 114: with the switch off, what this restore's replay sends the
+       brain is noted for its put-back (an earlier restore's notes stay with
+       its own copy) */
+    const sendsWere = restoreSends
+    const incoming = (JSON.parse(json) as { memory?: unknown }).memory
+    restoreSends = kept
+      ? null
+      : {
+          id,
+          backup: decidedBy(Array.isArray(incoming) ? (incoming as MemoryEvent[]) : []),
+          sent: [],
+          kept: false,
+        }
     /* SEC 2: what of the backup's this device keeps its own of, for the line */
     const theirs = (JSON.parse(json) as { settings?: Settings | null }).settings
     const aside = theirs ? restoredSettings(theirs, get().settings).aside : {}
@@ -5239,6 +5356,7 @@ export const useMew = create<MewState>((set, get) => {
     if (kept && (!landed || !seated())) await records.resume().catch(() => {})
     /* nothing was restored here: an earlier restore's way back stays */
     if (!landed) {
+      restoreSends = sendsWere
       set({ restoreSnapshot: was })
       cutBySeat()
       return 'not-here'
@@ -5286,11 +5404,82 @@ export const useMew = create<MewState>((set, get) => {
     post([line])
     /* what changes from here on is what a put-back would set aside */
     const since: SinceRestore = { at: line.ts, msg: line.id, ...printsNow() }
-    const done = JSON.stringify({ ...before, restoreSnapshot: { id, times, since } })
+    /* task 114: with what its replay has sent so far */
+    const brainSent = restoreSends?.id === id ? [...restoreSends.sent] : []
+    const done = JSON.stringify({
+      ...before,
+      restoreSnapshot: { id, times, since, ...(brainSent.length ? { brainSent } : {}) },
+    })
     set({ restoreSnapshot: { id, json: done } })
     /* a failed second write keeps the first copy on disk */
     await writeRestoreSnapshot(done)
+    /* task 114: a send noted from here on writes the copy again */
+    if (restoreSends?.id === id) {
+      restoreSends.kept = true
+      if (restoreSends.sent.length > brainSent.length) keepRestoreSends()
+    }
     return 'restored'
+  }
+
+  /** Task 114: with the switch off, a put-back takes back from the brain
+      what its restore's replay sent there (`sent`), as an undo with the
+      switch off puts back what its step sent (undoOffMirror):
+      - a rule the copy put back decides goes as that copy holds it, by the
+        replay: this session's note that it sent that copy already (from
+        before the restore) is let go, so the replay sends it again;
+      - one it leaves undecided goes back to the brain's own copy where the
+        brain held one before the restore;
+      - and it is let go where the brain held none. That kind also leaves a
+        tombstone here, as a forget does, so the rule stays out while the
+        brain does not answer, and the next replay lets the brain's copy go.
+      The rulebook reads that at once, and the brain is read again once the
+      pages are sent. A brain MEW has moved into takes each as its record; a
+      brain never moved takes the older pages. A second run finds each
+      tombstone in place, and writes the brain's own copies again. */
+  function takeBackRestoreSends(sent: readonly BrainSent[]) {
+    if (!sent.length || brainRecordsOn()) return
+    const here = decidedBy(get().memory)
+    const brainKey = effectiveBrainKey(get().settings)
+    const now = get().nowMs
+    const today = dayKey(new Date(now))
+    const back: PrefPayload[] = []
+    let cache = brainPrefs
+    for (const s of sent) {
+      const key = prefKey(s)
+      const copy = here.get(key) === null ? null : s.before
+      if (cache) cache = [...cache.filter((p) => prefKey(p) !== key), ...(copy ? [copy] : [])]
+      if (here.has(key)) {
+        replayedPrefs.delete(`${brainKey}|${key}|${here.get(key) ?? 'forgotten'}`)
+        continue
+      }
+      if (copy) back.push(copy)
+      else
+        logMemory({
+          kind: 'forgotten_pref',
+          dayKey: today,
+          pref: { kind: s.kind, match: s.match, value: '', stated: '' },
+        })
+    }
+    setBrainPrefs(cache)
+    if (!brainOn()) return
+    if (!back.length) return refreshBrainPrefs()
+    /* the brain's own copies, as this device's records (as an undo writes them) */
+    const theirs = back.map((p): MemoryEvent => ({
+      id: `${prefKey(p)}@${now.toString(36)}`,
+      ts: now,
+      kind: 'preference',
+      dayKey: today,
+      pref: p,
+    }))
+    void records
+      .offWrite(back.map(prefRef), { rows: theirs })
+      .then(async (n) => {
+        if (n === null) await olderPages((k) => back.map((p) => k.prefPage(p)))
+      })
+      .catch((err: unknown) => {
+        log.warn('brain/off-write', { note: 'the put-back is kept on this device' }, err)
+      })
+      .then(() => refreshBrainPrefs())
   }
 
   /** The put-back of restore `id`, its import landed, is finished (task
@@ -5299,7 +5488,7 @@ export const useMew = create<MewState>((set, get) => {
       import's mark goes. `kept`: the brain's pages come back with it. The
       writer's (task 77, H8): from a tab whose seat moved, nothing more is
       done or said, and the new writer finishes it (resumePutBack). */
-  async function endPutBack(id: string, kept: boolean) {
+  async function endPutBack(id: string, kept: boolean, sent: readonly BrainSent[] = []) {
     if (!seated()) return
     const p = brainRecordsOn() ? await records.putBackState() : null
     if (p?.id === id) {
@@ -5307,6 +5496,8 @@ export const useMew = create<MewState>((set, get) => {
       await records.finishPutBack()
     }
     if (!seated()) return
+    if (!kept) takeBackRestoreSends(sent)
+    if (restoreSends?.id === id) restoreSends = null
     get().tick()
     const said = putBackLineId('said', id)
     if (!get().chat.some((m) => m.id === said)) {
@@ -5508,7 +5699,16 @@ export const useMew = create<MewState>((set, get) => {
             /* a copy on disk that does not parse (#291 J2) stays out of reach at
                every start, so its line is said now, claiming no brain part */
             const brainPart = p !== null || (snap !== 'unread' && !!snap?.times)
-            await endPutBack(id, brainRecordsOn() && brainPart)
+            /* task 114: with the switch off, what the restore sent the brain,
+               from its copy (one that does not read takes nothing back) */
+            const sent =
+              !brainRecordsOn() && brainOn()
+                ? await snapshotFor(id, get().restoreSnapshot).then(
+                    (x) => (x && x !== 'unread' ? x.brainSent : []),
+                    () => []
+                  )
+                : []
+            await endPutBack(id, brainRecordsOn() && brainPart, sent)
           })
         } finally {
           puttingBack = resuming = null

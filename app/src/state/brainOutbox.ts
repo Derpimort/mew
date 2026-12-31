@@ -2086,6 +2086,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
         }
         await deps.brain.putRecord(page)
         sent++
+        opts.sent?.(ref)
       }
       return sent
     },
