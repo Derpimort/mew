@@ -11,7 +11,6 @@ import type { PrefPayload } from '../types'
 import { ownStarts, ruleBentBy } from '../mover'
 import { plannerTermsFor, workStopMin } from '../plannerTerms'
 import { parseWorkStop } from '../plainRules'
-import { priorityPref } from '../planPrefs'
 import { ritualTasks } from '../nudges/weekly'
 import { localPrefState } from '../prefMerge'
 import { asPlannerPrefs } from '../standing'
@@ -65,8 +64,10 @@ describe('task 252: a work stop said in plain words is the one the planner reads
   })
 })
 
-describe('task 252: a standing time with a length and a weight is held by a drift (pure)', () => {
-  /* "gym is always at 9am", "gym takes 60 min", and gym is the owner's first priority */
+describe('task 252: a usual time with no weight is a default (pure)', () => {
+  /* "gym is always at 9am" and "gym takes 60 min". A weight makes it a standing time that a
+     drift holds; the drift reads a priority and "stays put" before it, so that is proven
+     through the real drift, in state/__tests__/standing-drift-252.test.ts (review m2) */
   const GYM = { title: 'gym', tag: 'health' as const, startMin: 9 * 60, endMin: 10 * 60 }
   const AT_NINE: PrefPayload = {
     kind: 'time-default',
@@ -80,12 +81,6 @@ describe('task 252: a standing time with a length and a weight is held by a drif
     value: '60m',
     stated: 'gym takes 60 min',
   }
-  const FIRST = priorityPref('gym', 1, 'gym is my top priority')
-
-  it('the day proposal’s standing time stays where it is', () => {
-    expect(ownStarts(GYM, [AT_NINE, LENGTH, FIRST]), 'a drift leaves it at 9:00').toBe('held')
-  })
-
   it('(guard) a usual time with no weight is a default, so a drift may move it', () => {
     expect(ownStarts(GYM, [AT_NINE, LENGTH])).not.toBe('held')
   })
