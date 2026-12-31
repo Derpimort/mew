@@ -74,7 +74,7 @@ function dayName(offset: number | undefined, today?: string): string {
 }
 const onDay = (offset: number | undefined, today?: string) => {
   const d = dayName(offset, today)
-  return offset != null && offset > 1 ? `on ${d}` : d
+  return offset != null && (offset > 1 || offset < 0) ? `on ${d}` : d
 }
 /** a start the model gave to pick one of several blocks: a clock time as it
     reads, any other words in quotes */
@@ -195,6 +195,8 @@ export function offerLine(name: string, input: unknown, today?: string): string 
     }
     case 'complete_task':
       return join(['mark', target(o), 'done'])
+    case 'uncomplete_task':
+      return join(['reopen', target(o), onDay(int(o.fromDayOffset, -6, 6), today)])
     case 'move_task': {
       const day = dayName(int(o.toDayOffset, 0, 13), today)
       const at = hhmm(int(o.toStartMin, 0, 1439))

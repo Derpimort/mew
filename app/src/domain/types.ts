@@ -76,6 +76,13 @@ export interface Block {
       calendar let go; outsideText.ts's ownCopy). Someone else wrote that title, so
       the model reads it quoted, as it read the event. A title written anew drops it. */
   takenFrom?: string
+  /** SEC 5d (task 222): the calendar whose event a block's TITLE repeats, when the
+      block itself is MEW's own piece: one placed or retitled under an invite's words
+      (12 characters of them in a row, or a short title that is not plain words,
+      whole), by the model or the owner alike (modelCopy.ts's markOf). The model reads
+      the title quoted, as it reads the event's. Unlike takenFrom, it says nothing of
+      the block's time: the piece plans and yields as any other. */
+  titleFrom?: string
   /** Optional events don't hard-block time: invisible to free-slot search,
       load math, the now-headline and close-the-loop; rendered as a thin tint. */
   optional?: boolean
@@ -262,6 +269,8 @@ export interface ChatChoice {
   label: string
   reply: string
   picked?: boolean
+  /** the offer family a spent label belongs to, when its words need a next step */
+  family?: 'series' | 'rescue' | 'ack' | 'todo'
   /** what the pick would do to the week (domain/preview.ts): every chip MEW
       posts carries one, `ghosts: []` when the pick leaves the week as it is.
       Optional on the type so chips stored before it rehydrate as they were. */
@@ -942,8 +951,8 @@ export interface ScheduleIntent {
         chip that holds its first day alone */
     offer?: {
       prompt: string
-      series: { label: string; reply: string }
-      once: { label: string; reply: string }
+      series: { label: string; reply: string; family?: 'series' }
+      once: { label: string; reply: string; family?: 'series' }
     }
     /** "every month": the words left the title, and the block is held once */
     repeatOnce?: boolean

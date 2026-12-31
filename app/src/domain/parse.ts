@@ -258,9 +258,11 @@ function repeatOf(
       series: {
         label: e.say,
         reply: `repeat ${clause.replace(/^\s*(?:block|schedule|add|hold|plan)\b/i, '').trim()}`,
+        family: 'series' as const,
       },
       once: {
         label: `just ${day}`,
+        family: 'series' as const,
         reply: `add ${once} ${w === 'today' || w === 'tomorrow' ? w : `on ${day.toLowerCase()}`}`,
       },
     },
@@ -791,6 +793,34 @@ function noteOf(raw: string): NonNullable<ScheduleIntent['pref']> {
 const RULE_SHAPED =
   /\b(?:every|always|each\s+(?:week|day|morning|evening|night|month)|(?:\d+|once|twice|one|two|three|four|five|six|seven)\s*(?:times?|x)?\s+(?:a|per|each)\s+week|comes?\s+(?:before|after)|priority|priorities)\b|^i\s+(?:stop|start)\b/i
 
+const SPENT_CHIP_LABELS = new Set([
+  'keep it in my brain',
+  'keep it on this device',
+  'make it a to-do',
+  'use this day',
+  'at your minimums',
+  'meals only',
+  'keep what i had',
+  'send them too',
+  'end it where it was',
+  'bring them in',
+  'let them go',
+  'keep both',
+  'keep it here',
+  'just today',
+  'leave as-is',
+  'keep the day as it is',
+  'keep them',
+  'keep it as planned',
+  'keep them as they are',
+  'keep things as they are',
+  'not now',
+  // Chips stored before family ids keep their original roll label.
+  'roll to tomorrow',
+])
+const SPENT_SERIES_LABEL =
+  /^(?:every (?:other )?|just )(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)$/
+
 /** "today" / "tomorrow" / "tonight" / a weekday → days from today */
 function dayWordOffset(word: string, now: Date): number | null {
   const w = word.toLowerCase()
@@ -1263,13 +1293,18 @@ export const REFERENT = '@referent'
     answers with its own question. */
 export const PLURAL_REFERENT = '@them'
 const PLURAL_POINTER = /^(?:them|these|those)(?:\s+(?:ones|blocks))?$/i
-function pluralQuery(phrase: string): string | null {
-  const p = phrase
+function trimCourtesy(phrase: string): string {
+  return phrase
     .trim()
     .replace(/^please\s+/i, '')
     .replace(/[?.!]+$/, '')
+    .replace(/\s+(?:please|pls|thanks)$/i, '')
+    .replace(/[?.!]+$/, '')
     .trim()
-  return PLURAL_POINTER.test(p) ? PLURAL_REFERENT : null
+}
+
+function pluralQuery(phrase: string): string | null {
+  return PLURAL_POINTER.test(trimCourtesy(phrase)) ? PLURAL_REFERENT : null
 }
 
 /** Done-pick sentinel (task 88, review r1 on #345): "the one", "the block"
@@ -2150,6 +2185,26 @@ function verblessBlock(clause: string, line: string): boolean {
 }
 
 export function parseCommand(text: string, now: Date): ScheduleIntent {
+  const pluralReopen = trimCourtesy(text).toLowerCase()
+  const pluralDay = reopenDayPin(pluralReopen, now)
+  const pluralHead =
+    pluralDay == null
+      ? pluralReopen
+      : stripRemoveDayPhrases(pluralReopen)
+          .replace(/\b(?:today|yesterday|tomorrow)\b/g, ' ')
+          .trim()
+  if (pluralHead === 'reopen all of them' || pluralHead === 'reopen all them')
+    return {
+      kind: 'uncomplete',
+      query: '@done-all',
+      ...(pluralDay != null ? { fromDayOffset: pluralDay } : {}),
+    }
+  if (pluralHead === 'reopen both')
+    return {
+      kind: 'uncomplete',
+      query: '@done-both',
+      ...(pluralDay != null ? { fromDayOffset: pluralDay } : {}),
+    }
   /* "2.30pm" is 2:30pm (ruling 3988); "7:30 a.m." is 7:30am (ruling 4329) */
   const said = text
     /* "7:30p.m." and "7p.m." too: a digit gives no word boundary (aab12ed) */
@@ -2543,7 +2598,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
         ? undoneM[1]
         : stripRemoveDayPhrases(undoneM[1]).replace(/\b(?:today|yesterday|tomorrow)\b/g, ' ')
     const { at, rest } = extractTargetAt(named)
-    const whole = referentQuery(named)
+    const whole = referentQuery(trimCourtesy(named))
     const atRef = whole?.match(/^@at:(\d+)$/)
     const head = rest
       .trim()
@@ -2963,6 +3018,13 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
   if (CHAT_LINE.test(trimmed) || /\?$/.test(trimmed)) {
     return { kind: 'chat' }
   }
+
+  /* known chip-label shapes are conversation with or without the chip in chat;
+     the typed-line router answers spent ones. An ordinary series or move has
+     already returned above by the time these fallbacks run */
+  const spentLabel = trimmed.toLowerCase().replace(/[.!?]+$/, '')
+  if (SPENT_CHIP_LABELS.has(spentLabel) || SPENT_SERIES_LABEL.test(spentLabel))
+    return { kind: 'chat' }
 
   /* task 86 (g): a line that reads as a standing rule is kept as one: the
      kind it fits, or in the owner's words, never a to-do */

@@ -95,6 +95,7 @@ import type { KeptRule, OutboxLedger } from '../adapters/brain/syncStore'
 import { META_SLUG } from '../adapters/brain/senseNames'
 import type { StateRef } from '../domain/memorySync'
 import type { MemoryEvent } from '../domain/types'
+import { trackOutboxWrite } from './pendingWrites'
 
 /* The switch, set from the setting (brainRecordsWanted) on every store
    change. */
@@ -246,14 +247,20 @@ export interface BrainSync {
   origin(): { by?: string }
   /** Write memory rows and mark their pages, in one transaction. `copy`:
       the copy the rows belong to (task 111, deps.sameCopy); a copy
-      replaced since drops the write. */
-  save(events: MemoryEvent[], copy?: number): Promise<void>
+      replaced since drops the write. `landed`: called once the rows are on
+      this device, before the outbox's own work after it (task 137). */
+  save(events: MemoryEvent[], copy?: number, landed?: () => void): Promise<void>
   /** Delete memory rows and mark their pages, in one transaction (`copy`
-      as for save). */
-  remove(ids: string[], copy?: number): Promise<void>
+      and `landed` as for save). */
+  remove(ids: string[], copy?: number, landed?: () => void): Promise<void>
   /** Fold summaries and remove raw/absorbed rows in one local transaction
-      (`copy` as for save). */
-  fold(events: MemoryEvent[], removeIds: string[], copy?: number): Promise<void>
+      (`copy` and `landed` as for save). */
+  fold(
+    events: MemoryEvent[],
+    removeIds: string[],
+    copy?: number,
+    landed?: () => void
+  ): Promise<void>
   /** Whether this install writes the row's day/week page (own or adopted). */
   canFold(event: MemoryEvent): boolean
   /** Send what is due now; `all` (a reconnect, the window closing) sends
@@ -365,11 +372,22 @@ export function createBrainSync(deps: BrainSyncDeps): BrainSync {
         throw err
       }
     ))
+  /* task 137: a memory write an import waits for, with the chunk load it
+     waits for (pendingWrites.outboxWritesSettled), until its rows are on
+     this device: the outbox's work after that (the drain's timer, the
+     Settings count) is no part of it (review m2) */
+  const write = (change: boolean, run: (o: BrainSync, landed: () => void) => Promise<void>) => {
+    let landed!: () => void
+    const onDevice = new Promise<void>((resolve) => (landed = resolve))
+    const call = load().then((o) => run(o, landed))
+    void trackOutboxWrite(Promise.race([onDevice, call]), change)
+    return call
+  }
   return {
     origin: () => (recordsOn && outbox ? outbox.origin() : {}),
-    save: async (events, copy) => (await load()).save(events, copy),
-    remove: async (ids, copy) => (await load()).remove(ids, copy),
-    fold: async (events, ids, copy) => (await load()).fold(events, ids, copy),
+    save: (events, copy) => write(true, (o, landed) => o.save(events, copy, landed)),
+    remove: (ids, copy) => write(true, (o, landed) => o.remove(ids, copy, landed)),
+    fold: (events, ids, copy) => write(false, (o, landed) => o.fold(events, ids, copy, landed)),
     canFold: (event) => outbox?.canFold(event) ?? false,
     drain: async (all) => (await load()).drain(all),
     restored: async () => (await load()).restored(),
