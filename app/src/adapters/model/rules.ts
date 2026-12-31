@@ -356,6 +356,7 @@ export function runIntent(
       const out = intent.more?.length
         ? exec.rememberAll({ prefs: [intent.pref, ...intent.more] })
         : exec.remember(intent.pref)
+      if (out.startsWith('I already hold ')) return out
       /* task 86: a line that may be a to-do after all is kept as the rule it
          reads as, with the to-do one tap away: (g) one that fits no kind, in
          the owner's words; (f) an order said bare ("taxes before april") */
