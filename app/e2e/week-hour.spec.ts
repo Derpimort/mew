@@ -341,7 +341,14 @@ test.describe('task 89: the Week holds an hour at laptop size', () => {
     const bottom = await edgeTarget(page, 'Paperwork', 'bottom')
     expect(bottom.grip, `the bottom edge is a resize grip (it reaches ${bottom.what})`).toBe(true)
     expect(bottom.height, 'the bottom grip is 24 px tall or more').toBeGreaterThanOrEqual(24)
-    await dragFrom(page, bottom.x, bottom.y, bottom.x, await yOf(page, THU, H(14, 5)))
+    const bottomGrab = bottom.y - (await yOf(page, THU, H(13, 5)))
+    await dragFrom(
+      page,
+      bottom.x,
+      bottom.y,
+      bottom.x,
+      (await yOf(page, THU, H(14, 5))) + bottomGrab
+    )
     await expect
       .poll(() => stored(page, 'e89-paper'), { message: 'the bottom grip took the end to 14:05' })
       .toBe(span(THU, H(12, 5), H(14, 5)))
@@ -352,7 +359,8 @@ test.describe('task 89: the Week holds an hour at laptop size', () => {
     const top = await edgeTarget(page, 'Paperwork', 'top')
     expect(top.grip, `the top edge is a resize grip (it reaches ${top.what})`).toBe(true)
     expect(top.height, 'the top grip is 24 px tall or more').toBeGreaterThanOrEqual(24)
-    await dragFrom(page, top.x, top.y, top.x, await yOf(page, THU, H(11, 5)))
+    const topGrab = top.y - (await yOf(page, THU, H(12, 5)))
+    await dragFrom(page, top.x, top.y, top.x, (await yOf(page, THU, H(11, 5))) + topGrab)
     await expect
       .poll(() => stored(page, 'e89-paper'), { message: 'the top grip took the start to 11:05' })
       .toBe(span(THU, H(11, 5), H(14, 5)))

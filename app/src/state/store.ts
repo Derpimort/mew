@@ -12127,9 +12127,6 @@ export const useMew = create<MewState>((set, get) => {
           prefs,
           true
         )
-        const back = held.length
-          ? offerPutBack(target.id, from, todayKey, held, target.external)
-          : false
         /* the owner's gesture: owner words, one sentence, then the way back */
         const shared = dropOverlapNotes(
           after,
@@ -12140,6 +12137,9 @@ export const useMew = create<MewState>((set, get) => {
           prefs,
           held
         )
+        const back = shared.length
+          ? offerPutBack(target.id, from, todayKey, shared, target.external)
+          : false
         reply = `Resized — ${target.title.split('—')[0].trim()} now runs ${fmtTime(next.startMin)}–${fmtTime(next.endMin)} (${next.endMin - next.startMin} min)${shared.length ? ` — it ${notesText(shared)}` : ''}.${target.external ? ' It is your own copy now; your calendar keeps the original.' : ''}${back ? ' Putting it back is one tap away on screen.' : ''}`
       } else {
         dragRow = null

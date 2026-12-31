@@ -836,6 +836,8 @@
   right: 10px;
   font-size: 16px;
   line-height: 1;
+  min-width: 24px;
+  min-height: 24px;
   padding: 4px 6px;
   color: var(--muted);
   background: none;
@@ -867,15 +869,20 @@
      this, a line that names two long calendar names (#80) grew the card past
      the week and over the chat. With it, the line ends in its ellipsis. */
   min-width: 0;
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    'body steps'
+    'acts acts';
   align-items: center;
-  gap: 18px;
+  gap: 8px 18px;
   padding: 12px 18px;
   box-shadow: none;
   border-color: var(--line);
   border-radius: 14px;
 }
 .nx-card.dock .cbody {
+  grid-area: body;
   min-width: 0;
 }
 .nx-card.dock .ct {
@@ -894,16 +901,17 @@
   margin-top: 7px;
 }
 .nx-card.dock .cacts {
+  grid-area: acts;
   margin-top: 0;
-  margin-left: auto;
-  flex-wrap: nowrap;
+  margin-left: 0;
+  flex-wrap: wrap;
 }
 /* task 89: the dock's 'longer' and 'shorter', the pointer's other way to resize
    where an hour is about 23 px tall: tinted rounded chips, 24 px targets or
-   more, no border on any one edge. Stacked, they take the width of one chip
-   from the card's row (the dock is as wide as the 730 px Week), and the two
-   fit in the card's own height. */
+   more, no border on any one edge. Stacked at the first row's end, they leave
+   the title and time their own column; the actions take the second row. */
 .nx-card .csteps {
+  grid-area: steps;
   display: flex;
   flex-direction: column;
   flex: none;
