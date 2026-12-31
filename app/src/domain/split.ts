@@ -2,8 +2,9 @@
    first piece keeps the block's start and ends where the gap opens; the second
    starts where the gap closes. Pure geometry, shared by every door that splits:
    the typed "split the deck around the 1pm call", the keyed split_block tool,
-   and the rescue chip's "split the deck around 13:00-13:45, keep 45m after".
-   The executor (store.ts execSplit) owns targeting, the laws (a calendar block
+   the rescue chip's "split the deck around 13:00-13:45, keep 45m after", and
+   the dock or keyless "split it in two" (halvesGeometry keeps both pieces
+   contiguous). The executor (store.ts execSplit) owns targeting, the laws (a calendar block
    splits as MEW's own copy, a series asks its scope, part 2 lands where the
    split puts it, named, with the way back) and the one mutation, so the three
    doors can never drift apart. */
@@ -43,6 +44,25 @@ export function splitGeometry(
     ok: true,
     head: { startMin: block.startMin, endMin: gapStartMin },
     tail: { startMin: gapEndMin, endMin: gapEndMin + restMin },
+  }
+}
+
+/** Two contiguous pieces that together keep the block's exact span. */
+export function halvesGeometry(
+  block: Pick<Block, 'startMin' | 'endMin'>,
+  into: 'halves' | { headMin: number } = 'halves'
+): SplitGeometry {
+  const length = block.endMin - block.startMin
+  const headMin = into === 'halves' ? Math.floor(length / 2) : into.headMin
+  const tailMin = length - headMin
+  if (!Number.isInteger(headMin) || headMin < SPLIT_MIN_PIECE)
+    return { ok: false, reason: 'short-head' }
+  if (!Number.isInteger(tailMin) || tailMin < SPLIT_MIN_PIECE)
+    return { ok: false, reason: 'short-tail' }
+  return {
+    ok: true,
+    head: { startMin: block.startMin, endMin: block.startMin + headMin },
+    tail: { startMin: block.startMin + headMin, endMin: block.endMin },
   }
 }
 

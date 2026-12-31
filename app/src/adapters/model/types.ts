@@ -239,9 +239,13 @@ export interface MergeArgs {
 export interface SplitArgs {
   /** the block to split, as the owner named it */
   query: string
+  /** a dock split's already-resolved target */
+  id?: string
   /** the gap to split around: a clock range, or another block (its title words
-      plus `at`, e.g. the 1pm call) */
-  around: { startMin: number; endMin: number } | { query: string; at?: string }
+      plus `at`, e.g. the 1pm call); omitted for a split in two */
+  around?: { startMin: number; endMin: number } | { query: string; at?: string }
+  /** two contiguous pieces, evenly or with the first piece's stated length */
+  into?: 'halves' | { headMin: number }
   /** the start time pinning which of several same-named blocks */
   at?: string
   /** how long the second piece runs — the rescue chip's "keep Nm after"; without

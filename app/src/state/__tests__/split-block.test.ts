@@ -8,8 +8,9 @@
    asks which; a gap outside the block or a too-short piece asks; part 2 lands
    over a fixed or protected block, named, with the way back on screen (PLANNER
    1c), while a paced breather yields (#324); one undo takes the whole split
-   back. The granular-ops harness (a scripted local model fires the
-   executor); no jsdom. */
+   back. The dock's direct-id split covers contiguous halves through the same
+   executor. The granular-ops harness (a scripted local model fires the executor);
+   no jsdom. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Block, ChatMessage, MemoryEvent, Settings } from '../../domain/types'
@@ -334,6 +335,21 @@ describe('#73 — split the deck around the 1pm call', () => {
     expect(snapshot()).toBe(before)
     expect(part2()).toBeUndefined()
     expect(undo.startsWith('Undone')).toBe(true)
+  })
+
+  it('the dock splits its resolved block in two, with one receipt and undo', async () => {
+    await fresh([DECK()])
+    await useMew.getState().splitInTwo('deck')
+    await settle()
+    expect(byId('deck')).toMatchObject({ startMin: 720, endMin: 810 })
+    expect(part2()).toMatchObject({ startMin: 810, endMin: 900 })
+    expect(lastReply()).toBe(
+      'Split — Deck now runs 12:00–13:30, and Deck (part 2) picks up 13:30–15:00.'
+    )
+    await say('undo that')
+    await settle()
+    expect(byId('deck')).toMatchObject({ startMin: 720, endMin: 900 })
+    expect(part2()).toBeUndefined()
   })
 })
 

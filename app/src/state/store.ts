@@ -2179,6 +2179,11 @@ export interface MewState {
     toStartMin: number,
     durationMin?: number
   ): 'moved' | 'resized' | 'external' | 'conflict' | 'noop'
+  /** Take ownership of a calendar block without changing its slot, through the
+      same move executor and put-back a drag uses. */
+  makeOwnCopy(blockId: string): void
+  /** Split the dock's resolved block into contiguous halves through execSplit. */
+  splitInTwo(blockId: string): Promise<void>
   toggleProtected(blockId: string): void
   /** Delete a block outright from its detail card (#334) — the block-card remove
       affordance. Shares the chat proposal's confirm path (removeBlocksConfirmed):
@@ -6229,7 +6234,7 @@ export const useMew = create<MewState>((set, get) => {
      the week as it is, its preview carrying the overlap notes as data. A
      calendar event the gesture made MEW's own copy comes back as that event:
      its ghost carries the calendar link (`relinks`), so the pick restores it
-     exactly as undo does. */
+     exactly as undo does. Taking a copy in place offers that same link back. */
   function offerPutBack(
     blockId: string,
     from: { dayKey: string; startMin: number; endMin: number },
@@ -6243,7 +6248,8 @@ export const useMew = create<MewState>((set, get) => {
     const s = get()
     const b = s.blocks.find((x) => x.id === blockId)
     const word = dayWord(from.dayKey, todayKey)
-    if (!b || !word || (!notes.length && !bent)) return false
+    if (!b || !word || (!notes.length && !bent && !link)) return false
+    const copyOnly = !!link && !notes.length && !bent
     const base = b.title.split('—')[0].trim()
     const resized = from.endMin - from.startMin !== week.duration(b)
     const back = {
@@ -6270,7 +6276,9 @@ export const useMew = create<MewState>((set, get) => {
     const msg = choicesMsg(
       ask
         ? ask
-        : `${base} sits ${placementLabel(b, todayKey)}, as you asked: it ${notesText(notes)}. It stood ${placementLabel(from, todayKey)} before.`,
+        : copyOnly
+          ? `${base} is your own copy now; your calendar keeps the original. It stood ${placementLabel(from, todayKey)} as a calendar event before.`
+          : `${base} sits ${placementLabel(b, todayKey)}, as you asked: it ${notesText(notes)}. It stood ${placementLabel(from, todayKey)} before.`,
       [
         ...(ask
           ? [
@@ -11944,6 +11952,32 @@ export const useMew = create<MewState>((set, get) => {
       dragRow = null
       post([row ? choicesMsg(reply, row) : mewMsg(reply)])
       return resized ? 'resized' : 'moved'
+    },
+    makeOwnCopy(blockId) {
+      const target = get().blocks.find((b) => b.id === blockId)
+      if (!target?.external) return
+      snapshotForUndo()
+      dragRow = null
+      let reply: string
+      try {
+        reply = moveResolved(target, target.dayKey, target.startMin, undefined, false, 'gesture')
+      } finally {
+        gathered = null
+      }
+      markUndoLeft()
+      const row = dragRow
+      dragRow = null
+      post([row ? choicesMsg(reply, row) : mewMsg(reply)])
+    },
+    async splitInTwo(blockId) {
+      if (!exReady()) return tapOnceIn(() => get().splitInTwo(blockId))
+      const target = get().blocks.find((b) => b.id === blockId)
+      if (!target || target.status !== 'open' || week.isAllDay(target)) return
+      snapshotForUndo()
+      const line = runChange('split', { query: target.title }, () =>
+        ex().execSplit({ id: blockId, query: target.title, into: 'halves', scope: 'this' })
+      )
+      post([mewMsg(line)])
     },
     setAttention(blockId, attention) {
       const s = get()

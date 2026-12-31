@@ -1516,25 +1516,32 @@ export function extractSeriesScope(text: string): {
 /** The typed split ask (#73). The target's own time ("the 12:00 deck", "deck
     at 12:00") pins which of several same-named blocks; the around side is a
     clock range or another block, whose time pins which ("the 1pm call"). A
-    trailing day phrase (today, tomorrow, on <weekday>) pins the day. The
-    rescue chip's exact ask ("…, keep 45m after") rides ahead of this grammar
+    trailing day phrase (today, tomorrow, on <weekday>) pins the day. "In two",
+    "in half" and "into two 30 min blocks" request contiguous pieces instead.
+    The rescue chip's exact ask ("…, keep 45m after") rides ahead of this grammar
     in the rules floor (rescue.ts parseSplitAsk) and never reaches here. */
 const SPLIT_DAY =
   /\s+(?:on\s+)?(today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)$/i
 
 function parseSplit(text: string, now: Date): ScheduleIntent | null {
-  const m = text.match(/^split\s+(.+?)\s+around\s+(.+?)\.?$/i)
-  if (!m) return null
-  let around = m[2].trim()
   let dayOffset: number | undefined
-  const dayM = around.match(SPLIT_DAY)
+  const dayM = text.match(SPLIT_DAY)
   if (dayM && dayM.index != null) {
     const d = parseDayOffset(dayM[1], now)
     if (d) {
       dayOffset = d.offset
-      around = around.slice(0, dayM.index).trim()
+      text = text.slice(0, dayM.index).trim()
     }
   }
+  const m = text.match(/^split\s+(.+?)\s+around\s+(.+?)\.?$/i)
+  const timed = m
+    ? null
+    : text.match(/^split\s+(.+?)\s+into\s+two\s+(\d+)\s*(?:m|min(?:ute)?s?)\s+blocks?\.?$/i)
+  const halves =
+    m || timed ? null : text.match(/^split\s+(.+?)\s+(?:in\s+(?:two|half)|into\s+two)\.?$/i)
+  const targetWords = m?.[1] ?? timed?.[1] ?? halves?.[1]
+  if (!targetWords) return null
+  let around = m?.[2].trim() ?? ''
   /* a split chip re-asking a rescue split carries its length: ", keep 45m after" */
   let tailMin: number | undefined
   const keepM = around.match(/\s*,\s*keep\s+(\d+)\s*m(?:in(?:ute)?s?)?\s+after$/i)
@@ -1542,10 +1549,10 @@ function parseSplit(text: string, now: Date): ScheduleIntent | null {
     tailMin = Number(keepM[1])
     around = around.slice(0, keepM.index).trim()
   }
-  const refQ = referentQuery(m[1])
-  const target = extractTargetAt(m[1])
+  const refQ = referentQuery(targetWords)
+  const target = extractTargetAt(targetWords)
   const query = refQ ?? cleanTitle(stripTimeWords(target.rest))
-  if (!query || !around) return null
+  if (!query) return null
   const base = {
     kind: 'split' as const,
     query,
@@ -1555,6 +1562,9 @@ function parseSplit(text: string, now: Date): ScheduleIntent | null {
     ...(dayOffset != null ? { dayOffset } : {}),
     ...(tailMin != null && tailMin > 0 ? { tailMin } : {}),
   }
+  if (timed) return { ...base, split: { into: { headMin: Number(timed[2]) }, ...day } }
+  if (halves) return { ...base, split: { into: 'halves', ...day } }
+  if (!around) return null
   const range = parseClockRange(around)
   if (range) {
     return { ...base, split: { gapStartMin: range.startMin, gapEndMin: range.endMin, ...day } }

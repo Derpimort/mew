@@ -2,7 +2,13 @@
    ask, the keyed split_block tool, the rescue chip), the part-2 title, the
    typed clock range, and the keyless grammar that reads "split X around …". */
 import { describe, expect, it } from 'vitest'
-import { nextPartTitle, parseClockRange, splitGeometry, SPLIT_MIN_PIECE } from '../split'
+import {
+  halvesGeometry,
+  nextPartTitle,
+  parseClockRange,
+  splitGeometry,
+  SPLIT_MIN_PIECE,
+} from '../split'
 import { parseCommand } from '../parse'
 
 const DECK = { startMin: 12 * 60, endMin: 15 * 60 } // 12:00–15:00, 180 min
@@ -58,6 +64,35 @@ describe('splitGeometry', () => {
     expect(splitGeometry({ startMin: 21 * 60, endMin: 23 * 60 + 30 }, 22 * 60, 23 * 60)).toEqual({
       ok: false,
       reason: 'past-midnight',
+    })
+  })
+})
+
+describe('halvesGeometry', () => {
+  it('splits an hour into two contiguous 30 min pieces', () => {
+    expect(halvesGeometry({ startMin: 720, endMin: 780 })).toEqual({
+      ok: true,
+      head: { startMin: 720, endMin: 750 },
+      tail: { startMin: 750, endMin: 780 },
+    })
+  })
+
+  it('honours a stated first-piece length and keeps the rest', () => {
+    expect(halvesGeometry({ startMin: 720, endMin: 840 }, { headMin: 30 })).toEqual({
+      ok: true,
+      head: { startMin: 720, endMin: 750 },
+      tail: { startMin: 750, endMin: 840 },
+    })
+  })
+
+  it('refuses a piece under 15 min without changing the span', () => {
+    expect(halvesGeometry({ startMin: 720, endMin: 740 })).toEqual({
+      ok: false,
+      reason: 'short-head',
+    })
+    expect(halvesGeometry({ startMin: 720, endMin: 840 }, { headMin: 110 })).toEqual({
+      ok: false,
+      reason: 'short-tail',
     })
   })
 })

@@ -1037,6 +1037,47 @@ describe('a seeded Tuesday morning', () => {
       expect(useMew.getState().settings.dismissedEvents ?? []).not.toContain('cal-a:evt-1')
     })
 
+    it('the dock takes over a calendar block in place, with the drag receipt and put-back', async () => {
+      await fresh(TUE(9, 40))
+      const tue = dayKey(TUE(0))
+      const ext = {
+        id: 'ext-own',
+        title: 'Synced review',
+        tag: 'work' as const,
+        dayKey: tue,
+        startMin: 20 * 60,
+        endMin: 20 * 60 + 30,
+        protected: true,
+        status: 'open' as const,
+        calendarRefs: [],
+        estimateSource: 'user' as const,
+        external: { calId: 'cal-a', eventId: 'evt-own' },
+      }
+      useMew.setState({ blocks: [...useMew.getState().blocks, ext] })
+      useMew.getState().makeOwnCopy('ext-own')
+      expect(useMew.getState().blocks.find((b) => b.id === ext.id)).toMatchObject({
+        dayKey: tue,
+        startMin: 20 * 60,
+        endMin: 20 * 60 + 30,
+        external: undefined,
+      })
+      expect(useMew.getState().settings.dismissedEvents).toContain('cal-a:evt-own')
+      expect(lastDoneOrMoved()).toContain(
+        'It is your own copy now; your calendar keeps the original.'
+      )
+      await settle()
+      const offer = chat()
+        .filter((m) => m.choices?.some((c) => c.id === 'back'))
+        .at(-1)!
+      const back = offer.choices!.find((c) => c.id === 'back')!
+      expect(back.label).toBe('put it back')
+      expect(back.preview!.ghosts[0].relinks).toEqual(ext.external)
+      await useMew.getState().pickChoice(offer.id, back.id)
+      await settle()
+      expect(useMew.getState().blocks.find((b) => b.id === ext.id)).toEqual(ext)
+      expect(useMew.getState().settings.dismissedEvents ?? []).not.toContain('cal-a:evt-own')
+    })
+
     it('a drop back onto the same slot is a no-op (a click, not a move)', async () => {
       await fresh(TUE(9, 40))
       const r = reply()
