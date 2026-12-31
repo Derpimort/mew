@@ -261,9 +261,13 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- A piece of a day's shape that was carried or moved to another day now stays there when you ask
+  for today's shape again on that day ("propose today again"). It used to be taken for one of that
+  day's own pieces.
 - After MEW starts again, the chat reads in the order you saw it. An offer MEW made while it was
   answering you comes back under the reply it followed, and lines said in the same moment keep
-  their order.
+  their order. Lines saved before this version stay in the order they were saved, and a line said
+  while your clock is behind the chat's last line (a clock set back, say) is placed by its own time.
 - A rule you say in plain words, before you connect a model, is kept as a rule. "Fitness is my top
   priority, then paperwork, then work", "lunch is 45 minutes, any time between 11:00 and 13:30", "I
   stop work at 16:45", "fitness 3 times a week, 40 min" and "paperwork after partner time" each set
