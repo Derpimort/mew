@@ -28,7 +28,7 @@ import type {
 } from './types'
 import { DEFAULT_PLANNABLE_HOURS } from './types'
 import { addDaysKey, dayKey, fmtDowLong, fmtTime, minOfDay } from './time'
-import { findFreeSlot, nextFreeSlot } from './week'
+import { findFreeSlot, freeWindows, nextFreeSlot } from './week'
 import { aggregates } from './memory'
 import {
   BAND_TO_WINDOW,
@@ -118,6 +118,29 @@ function preferredWindows(cls: FocusClass, profile: EnergyProfile): TimeWindow[]
   return WINDOW_ORDER.filter((w) => winning.has(w))
 }
 
+/** Task 254: the words a typed ask uses for a time or a length the owner
+    said for the item ("held for gym (your standing rule)") */
+const STANDING = 'your standing rule'
+
+/** Task 254: the first day, today on, whose standing time is still ahead and
+    clear for the whole length: where a typed "add gym" lands it, offered clean */
+function standingDay(
+  blocks: readonly Block[],
+  todayKey: string,
+  nowMin: number,
+  at: number,
+  durationMin: number,
+  bufferMin = 0
+): string | null {
+  for (let off = 0; off <= HORIZON_DAYS; off++) {
+    if (off === 0 && at < nowMin + NOW_GAP_MIN) continue
+    const key = addDaysKey(todayKey, off)
+    const free = freeWindows([...blocks], key, at, at + durationMin, bufferMin)
+    if (free.some((w) => w.startMin === at && w.endMin === at + durationMin)) return key
+  }
+  return null
+}
+
 /** The earliest clear slot of `durationMin` that starts inside one of the
     preferred windows, scanning today (from now+gap) forward. Returns null when
     no preferred window has room in the horizon — the caller then offers the
@@ -187,7 +210,10 @@ export function offerBody(title: string, offer: InboxOffer, todayKey: string): s
     answers "what fits now". `opts.energyFit` false omits the energy read (the
     Settings.energyFit 'off' gear), leaving the honest floor. An item a planner
     rule in `opts.prefs` speaks for is offered its clean placement from the
-    typed ask's ranking instead (task 83). */
+    typed ask's ranking instead (task 83). A time or a length the owner said
+    for an item ("gym is always at 9am", "deck review takes 90 min") is read
+    as the typed ask reads it: the offer is that time, the next day it is
+    ahead and clear, for that length (task 254). */
 export function fitOffers(
   inbox: readonly InboxItem[],
   blocks: readonly Block[],
@@ -205,6 +231,10 @@ export function fitOffers(
     read?: (prefs: readonly PrefPayload[]) => PrefPayload[]
     /** MEW's meeting buffer, as the typed ask keeps it */
     bufferMin?: number
+    /** task 254: only the items a rule the owner set speaks for (a time or a
+        length said for it, or a planner rule); an item none names gets no
+        offer here, so the caller keeps its own (the card, the rail's place) */
+    ruled?: boolean
   }
 ): InboxOffer[] {
   const hours = opts?.hours ?? DEFAULT_PLANNABLE_HOURS // #22: the owner's plannable day
@@ -219,15 +249,16 @@ export function fitOffers(
   for (const item of inbox) {
     if (item.status !== 'open') continue
 
-    /* the same resolver the executor uses at placement (#328): a confirmed rule
-       fills the duration/tag it left open, and a FIRM window it pins outranks
-       the learned profile (stated/confirmed word wins). Stated PrefPayloads and
-       history stay for the actual placement (placeCaptureAt); the OFFER reads
-       the confirmed rule + energy so the proposal already matches the owner. */
+    /* the same resolver the typed ask uses (#328): a time or a length the
+       owner said for it fills what the item left open, then a confirmed rule
+       fills the duration/tag and a FIRM window it pins outranks the learned
+       profile (stated/confirmed word wins). Task 254: the OFFER reads the
+       stated rules, so the owner sees them before the tap, and the tap
+       (placeCaptureAt) lands where the offer said. History stays out. */
     const res = resolveTaskSpec(
       item.title,
       { tag: item.tag, durationMin: item.durationMin },
-      [],
+      [...(opts?.prefs ?? [])],
       undefined,
       learned
     )
@@ -235,6 +266,23 @@ export function fitOffers(
     const tag: Tag = res.spec.tag ?? item.tag ?? 'work'
     const cls = classify(item, tag, durationMin)
     const ruleFirm = res.spec.window != null && res.spec.windowFirm === true
+    /* task 254: a length the owner said for it, credited in the typed ask's words */
+    const lengthSaid = res.applied.some((p) => p.kind === 'duration-default')
+    const credit = (why: string) => (lengthSaid ? (why ? `${why} (${STANDING})` : STANDING) : why)
+    const at = res.spec.startMin
+    const day =
+      at != null ? standingDay(blocks, todayKey, nowMin, at, durationMin, opts?.bufferMin) : null
+    if (at != null && day) {
+      offers.push({
+        itemId: item.id,
+        dayKey: day,
+        startMin: at,
+        durationMin,
+        fitsEnergy: false,
+        reason: STANDING,
+      })
+      continue
+    }
 
     /* task 83: a planner rule the owner set for this item (an order, an
        anchor, a flex window, a budget, the work stop) places the offer through
@@ -280,14 +328,17 @@ export function fitOffers(
           startMin: clean.startMin,
           durationMin,
           fitsEnergy: false,
-          reason: [kept || !clean.notes.length ? clean.why : '', notesText(clean.notes), pastStop]
-            .filter(Boolean)
-            .join('; '),
+          reason: credit(
+            [kept || !clean.notes.length ? clean.why : '', notesText(clean.notes), pastStop]
+              .filter(Boolean)
+              .join('; ')
+          ),
         })
       }
       continue
     }
 
+    if (opts?.ruled && !lengthSaid) continue // no rule the owner set names it
     let preferred: TimeWindow[] = []
     if (ruleFirm) preferred = [res.spec.window as TimeWindow]
     else if (profile) preferred = preferredWindows(cls, profile)
@@ -315,7 +366,7 @@ export function fitOffers(
       startMin: slot.startMin,
       durationMin,
       fitsEnergy,
-      reason: reasonFor(fitsEnergy, cls, window, ruleFirm, durationMin),
+      reason: credit(reasonFor(fitsEnergy, cls, window, ruleFirm, durationMin)),
     })
   }
 
