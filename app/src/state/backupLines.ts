@@ -77,26 +77,26 @@ export const backupLines = {
      that made it; another tab shows its line in these words, with no chip ── */
   /** a put-back line's sentence about what it set aside */
   tabKeptThere:
-    ' What changed since is kept in the tab where you put it back, while it stays open.',
+    ' What changed since is kept in the tab where you put it back, until that tab is reloaded or closed.',
   /** the ask before a put-back that sets something aside */
   askKeptThere:
-    ', for as long as the tab where you restored it stays open, and one tap there brings it back.',
+    ', until the tab where you restored it is reloaded or closed, and one tap there brings it back.',
   /** a restore's line: its one tap, and where its way back is */
   restoreTapThere: 'One tap in the tab where you restored it puts it back',
   restoreKeptThere:
-    ' Its way back is kept in the tab where you restored it, while that tab stays open.',
+    ' Its way back is kept in the tab where you restored it, until that tab is reloaded or closed.',
   /** a way back typed in a tab that holds no copy of it */
   bringBackThere:
-    'What the put-back set aside is kept in the tab where you put it back, while that tab stays open: one tap there brings it back.',
+    'What the put-back set aside is kept in the tab where you put it back, until that tab is reloaded or closed: one tap there brings it back.',
   putBackThere:
-    'The way back from that restore is kept in the tab where you restored it, while that tab stays open: one tap there puts it back.',
+    'The way back from that restore is kept in the tab where you restored it, until that tab is reloaded or closed: one tap there puts it back.',
   /** task 197: a restore made while an earlier one's way back was still
       offered: where the copy from before these restores is (`path` on the
       desktop, null on the web), and its chip */
   earlierKept: (path: string | null) =>
     path
       ? ` What you had before these restores stays in ${path}, and "put back the earlier copy" brings it back.`
-      : ' What you had before these restores is kept in the tab where you restored them, while that tab stays open, and "put back the earlier copy" there brings it back.',
+      : ' What you had before these restores is kept in the tab where you restored them, until that tab is reloaded or closed, and "put back the earlier copy" there brings it back.',
   /** the same on the web, made in a tab that holds no copy of the earlier
       way back (it went with a reload, or stays in the tab this one took the
       seat from). Where it was kept, in the past tense, and what this tab
