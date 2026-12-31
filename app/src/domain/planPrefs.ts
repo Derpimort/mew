@@ -111,11 +111,13 @@ export function rankIn(p: PrefPayload, prefs: readonly PrefPayload[]): number | 
   return 1 + Math.max(0, ...prefs.map((x) => (x.kind === 'priority' ? (rankOf(x) ?? 0) : 0)))
 }
 
-/** The priority rules in rank order. `prefs` comes newest first (the merged
-    rulebook), so of two rules on one rank the newer one leads. */
+/** The priority rules in rank order, each at the rank the planner reads
+    (rankIn: a rule kept with words only too, task 256). `prefs` comes newest
+    first (the merged rulebook), so of two rules on one rank the newer one
+    leads. */
 export function prioritiesFrom(prefs: readonly PrefPayload[]): PrefPayload[] {
   return prefs
-    .map((p, i) => ({ p, i, rank: p.kind === 'priority' ? rankOf(p) : null }))
+    .map((p, i) => ({ p, i, rank: p.kind === 'priority' ? rankIn(p, prefs) : null }))
     .filter((x): x is { p: PrefPayload; i: number; rank: number } => x.rank != null)
     .sort((a, b) => a.rank - b.rank || a.i - b.i)
     .map((x) => x.p)
