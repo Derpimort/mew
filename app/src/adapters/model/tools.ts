@@ -290,7 +290,7 @@ export const MEW_TOOLS: NeutralTool[] = [
             'Start time of the intended done block ("9:00", "9am") — pins which when several share the title',
         },
       },
-      required: [],
+      required: ['query'],
       additionalProperties: false,
     },
   },
