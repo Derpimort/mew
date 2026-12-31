@@ -6,7 +6,15 @@
    paths say the same thing. Read-only: nothing here changes the week. */
 
 import { fitCheck, type FitPart, type FitReport, type ReadPrefs } from './fit'
-import { budgetFor, budgetLedger, ledgerLine, spanText, standingText } from './ledger'
+import {
+  budgetFor,
+  budgetLedger,
+  budgetTag,
+  ledgerLine,
+  spanText,
+  standingText,
+  type BudgetSpec,
+} from './ledger'
 import { priorityLine } from './planPrefs'
 import { plannableLabel } from './plannable'
 import { addDaysKey, dayWord, fmtDow, fmtShortDate, fmtTime, fromDayKey, weekKeys } from './time'
@@ -117,6 +125,38 @@ export function budgetsReply(inp: PlanningInputs, about?: string): string {
   return lines.length
     ? `Your budgets this week:\n${lines.map((l) => `• ${l.line}`).join('\n')}`
     : `Your week has its budgets still to set. Say "at least 21h of personal time a week" and I'll keep count.`
+}
+
+/** Task 102: the budgets reader's one tap, when a budget it read still asks
+    for time this week. The tap says a week ask (domain/weekAsk.ts): the
+    engine's offer of what the budgets still ask comes with its previews, and
+    the pick places it. Null when each one is covered, or when the budget
+    counts an area ("work"), which no one block is titled for. */
+export function budgetsTap(
+  inp: PlanningInputs,
+  about?: string
+): { label: string; reply: string } | null {
+  const week = weekKeys(fromDayKey(inp.todayKey))
+  const asks = (match: string, spec: BudgetSpec) => {
+    if (budgetTag(match)) return false
+    const l = ledgerLine(inp.blocks, match, spec, week, inp.todayKey)
+    const short = l.toFloor > 0 || (spec.floor == null && l.toTarget > 0)
+    return l.daysLeft > 0 && (short || l.shortDays.length > 0)
+  }
+  const label = 'plan the rest this week'
+  if (about) {
+    const b = budgetFor(inp.prefs, about)
+    if (!b || !asks(b.match, b.spec)) return null
+    /* a name the week ask reads as its own words: else every budget's */
+    return /^[a-z][a-z\s'-]*$/i.test(b.match)
+      ? { label, reply: `plan ${b.match} this week` }
+      : { label, reply: 'plan my budgets this week' }
+  }
+  return inp.prefs.some(
+    (p) => p.kind === 'budget' && p.spec?.t === 'budget' && asks(p.match, p.spec)
+  )
+    ? { label, reply: 'plan my budgets this week' }
+    : null
 }
 
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1)

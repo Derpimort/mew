@@ -242,6 +242,18 @@ describe('makeChatBatcher — one write per quiet minute', () => {
     expect(flush.mock.calls[1][1]).toBe('2026-06-10')
   })
 
+  it('replaces a pending turn when its id arrives again with new words', () => {
+    const flush = vi.fn()
+    const b = makeChatBatcher(flush, 60_000)
+    b.add({ ...turn('same'), body: '75 min' }, D)
+    b.add({ ...turn('same'), body: '90 min' }, D)
+    b.flushNow()
+    expect(flush).toHaveBeenCalledOnce()
+    expect(flush.mock.calls[0][0]).toEqual([
+      expect.objectContaining({ id: 'same', body: '90 min' }),
+    ])
+  })
+
   it('flushNow drains immediately and an empty drain is silent', () => {
     const flush = vi.fn()
     const b = makeChatBatcher(flush, 60_000)

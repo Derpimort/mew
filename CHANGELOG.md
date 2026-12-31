@@ -24,6 +24,20 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Added
 
+- "Plan my week" places what you ask for and what your budgets still ask, from now to Sunday.
+  "Plan my week: paperwork 4h, gaming 3 sessions, partner time long block, personal time 21h"
+  puts each amount on the days your rules allow, by your priorities: paperwork on its days, the
+  evening floats its uses name, the sessions inside their cap on the days with the most room
+  after work, one longer weekend block, the daily floors (after dinner when you said so). The
+  reply names what each item came to, and anything the week has room for only in part, with how
+  much. "Plan fitness this week" places just that. Each is one offer, your whole week or just
+  what you asked, with a preview; one tap places it. A pick the week moved under comes back
+  worked out afresh in the same reply, and a day plan keeps a capped session budget to its cap.
+  "How are my budgets?" ends with one tap that plans what they still ask, as the same offer,
+  and a day plan holds each budget's daily share ("partner time after dinner" lands there).
+- A one-hour Week block keeps a readable title at laptop size. Resize grips are 24 px where there
+  is room and share a tight band evenly, and a resize starts where it was pressed. The dock's
+  "longer" and "shorter" chips step 15 minutes, with one receipt for consecutive taps.
 - Point at an option and see the day it would make. Hover or focus a chip in the chat or a plan
   card, and the Focus view draws what it adds and moves on the dial and in the day list, the Week
   grid shows it on its day, and a line at the foot of the panel says it in words ("tomorrow: Lunch
@@ -118,6 +132,16 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   away; when the run opens your hours, the line says that. "Place it" on an inbox capture follows
   your rules the way a typed ask does: an order, a usual time, a window, a weekly budget and your
   work stop.
+- By keys, the first Tab goes to a "to chat" link, so the chat input is one Tab and Enter from any
+  load. The chat input shows a clear edge while you type, and a done or past block in the Week shows
+  its focus ring at full strength. A screen reader hears what each button is about ("keep as is:
+  Thursday's plan", "done: Inbox sweep"), finds the page's main area, its views and headings, and
+  hears Done, Open again, Remove and Hold or Release from the Week's block card said in the Week.
+  When MEW asks the same thing again, only the newest card's buttons answer, and the "↓ new" button
+  says it shows the new messages. In the Week, Shift+Alt with up or down moves a block's start, a
+  block with focus shows its card beside it, and at the week's edge the same Shift+arrow again takes
+  a block on to the next or last week. The block card's Move moves the block at once and offers two
+  other free times, each showing its move in the Week before you choose it.
 
 ### Changed
 
@@ -291,6 +315,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   says "gym keeps its usual time". Anywhere else it says "gym stays at 10:00 (off its usual 9:00)",
   as a moved block's reply names the usual time it leaves. A block whose rule gives it room either
   side, sitting inside that room, gets "fitness stays at 17:50, near its usual 17:45".
+- A card's button typed while the card is open does what the button does ("not now", "yes,
+  always", "Done", "bring it back"), and MEW says which card the words answered; with two open
+  cards that share a button, the newest answers and the others stay open. A plan's shape typed
+  by name ("front-loaded") picks it. A Done or +15 whose block can no longer take it (a Done whose
+  block is already done, a +15 whose block has begun) leaves your words to read as they do with no
+  card, and a question ("done?") stays a question.
 - A meeting in two calendar files you import (.ics) is one block that names both, as it is for two
   Google calendars, and so is a meeting in a file and on a Google calendar you connect. Two blocks
   a week already holds for one such meeting become one on the next import or pull, the one you

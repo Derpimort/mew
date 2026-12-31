@@ -20,6 +20,7 @@ import type {
   Tag,
   ChatMessage,
   Settings,
+  StoredScenario,
 } from '../domain/types'
 import {
   addDaysKey,
@@ -113,6 +114,7 @@ import {
   type PlanningContextArgs,
   type ProposeDayArgs,
   type ProposeScenariosArgs,
+  type ProposeWeekArgs,
   type RelativeMoveArgs,
   type RememberAllArgs,
   type RemoveArgs,
@@ -135,9 +137,10 @@ import {
   priorityOrder,
   rankOf,
 } from '../domain/planPrefs'
-import { budgetsReply, fitReply, planningContextText } from '../domain/planningContext'
+import { budgetsReply, budgetsTap, fitReply, planningContextText } from '../domain/planningContext'
 import { REMOVE_NAMED, choicePicked } from '../domain/choices'
-import type { DayCtx, DayProposal } from '../domain/dayProposal'
+import type { DayCtx, DayProposal, WeekLine, WeekPiece } from '../domain/dayProposal'
+import { spanText } from '../domain/ledger'
 import { keptOrderText, piecesLine, workStopMin } from '../domain/plannerTerms'
 import {
   type PlacementNote,
@@ -791,7 +794,15 @@ export function createExecutors(ctx: ExecCtx) {
   /* one named object (#165) — see PlanArgs. `report.landed` gathers the index
      of each place that landed on the week, for a caller that keeps the rest
      (task 96) */
-  function execPlan(args: PlanArgs, report?: { landed: Set<number> }): string {
+  function execPlan(
+    args: PlanArgs,
+    report?: {
+      landed?: Set<number>
+      /* task 102: a week's pick adds each piece as its offer showed them, side
+         by side already, so a piece beside one of its name asks nothing */
+      quietTwins?: boolean
+    }
+  ): string {
     const { places, frees } = args
     const s = get()
     const now = new Date(s.nowMs)
@@ -1020,7 +1031,7 @@ export function createExecutors(ctx: ExecCtx) {
           if (!made) continue // that day is full — skip just this occurrence, keep the series
           blocks = [...blocks, made]
           targetedIds.push(made.id) // a series is many blocks → no single referent (#320)
-          report?.landed.add(i)
+          report?.landed?.add(i)
           /* task 132: a series is paced on the days this plan covers (today
              and the week on screen); a later week is paced when a plan covers it */
           if (made.tag === 'work' && !week.isBackground(made) && covered.has(occ.dayKey))
@@ -1081,7 +1092,7 @@ export function createExecutors(ctx: ExecCtx) {
          is named in the receipt, and moving it instead is the one tap */
       const existing = p.fresh ? undefined : sameName
       /* task 144: the rest of a line lands beside the line's own blocks */
-      const twin = p.fresh && !ctx.restTap ? sameName : undefined
+      const twin = p.fresh && !ctx.restTap && !report?.quietTwins ? sameName : undefined
       /* #135: a re-plan has ONE length for choosing its slot and for the block
          that lands there: the length the owner stated this turn, else the block's
          own. Scoring with one and moving with the other landed it over the next
@@ -1257,7 +1268,7 @@ export function createExecutors(ctx: ExecCtx) {
         blocks = week.move(blocks, existing.id, key, landStart, replanLen)
         const moved = blocks.find((b) => b.id === existing.id)!
         targetedIds.push(moved.id) // #320
-        report?.landed.add(i)
+        report?.landed?.add(i)
         if (week.isDeep(moved)) placedDeep = moved
         if (moved.tag === 'work' && !week.isBackground(moved)) touchedDays.add(key)
         const clashPart = grant
@@ -1398,7 +1409,7 @@ export function createExecutors(ctx: ExecCtx) {
          clean place for it waits as the one-tap alternative */
       blocks = [...blocks, placed]
       targetedIds.push(placed.id) // #320
-      report?.landed.add(i)
+      report?.landed?.add(i)
       if (week.isDeep(placed)) placedDeep = placed
       if (placed.tag === 'work' && !week.isBackground(placed)) touchedDays.add(key)
       if (!week.isBackground(placed)) trackForEstimate(placed, p.durationStated) // #322
@@ -4092,7 +4103,9 @@ export function createExecutors(ctx: ExecCtx) {
        are already the honest quote (pre-sized under "always", as asked
        otherwise), so each carries its own stated flag and nothing is pre-sized
        a second time */
-    requote = false
+    requote = false,
+    /* task 102: a stale pick's re-offer says why it is fresh in the same reply */
+    lead = ''
   ): string {
     const { prompt } = args
     const specs = args.tasks as (ScenarioTaskSpec & { durationStated?: boolean })[]
@@ -4181,11 +4194,111 @@ export function createExecutors(ctx: ExecCtx) {
     const body =
       prompt.trim() ||
       `${spell(scenarios.length)} ways this week could hold it — pick the one that feels right.`
-    post([scenariosMsg(body, scenarios)])
+    post([scenariosMsg(lead ? `${lead} ${body}` : body, scenarios)])
     /* the CHOICES_POSTED token is deliberately shared with offer_choices: one
        token means "the ask is on screen — end the turn", for every model and
        for the keyless floor, so the two paths can never disagree. */
     return `${CHOICES_POSTED}: ${scenarios.map((sc) => `"${sc.name}"`).join(' · ')}. END your turn here; the pick (or the user's own typed words) arrives as the next user message.`
+  }
+
+  /* one named object (#165) — see ProposeWeekArgs. `lead` stays a second
+     parameter, as proposeScenarios' `requote` does: only a stale pick's
+     re-offer sets it. Task 102: the week a week ask places, from today to
+     Sunday (domain/weekProposal.ts, in the planner's chunk), posted as one
+     picker: the whole week (each day's rules too) and the items alone, each
+     with its preview. Proposing mutates nothing; the pick applies the stored
+     places through the plan executor, as a scenario's pick does. */
+  function execProposeWeek(
+    args: ProposeWeekArgs,
+    lead: { picker: string; alone: string } = { picker: '', alone: '' }
+  ): string {
+    if (!dayPlanner) {
+      const away = plannerReload('the week')
+      get().noteNotLoaded(away)
+      return `${CHOICES_POSTED}: ${away} END your turn here; the owner's tap reloads MEW.`
+    }
+    const s = get()
+    const todayKey = dayKey(new Date(s.nowMs))
+    const [blocks, , stored, dayCtx] = dayInputs(todayKey)
+    const hist = histDurations(s)
+    const learned = learnedRules(s)
+    /* a session's or a single block's length, resolved as a plan's is */
+    const items = args.items.map((it) => ({
+      ...it,
+      lengthMin:
+        it.lengthMin ??
+        resolveTaskSpec(it.title, {}, [...stored], hist, learned).spec.durationMin ??
+        60,
+    }))
+    const plan = dayPlanner.proposeWeek(blocks, stored, dayCtx, { ...args, items })
+    const bare = !args.items.length
+    const asked = bare ? 'just your budgets' : 'just what you asked'
+    const option = (name: string, line: string, ps: WeekPiece[]): StoredScenario => ({
+      id: uid(),
+      name,
+      line,
+      todayKey,
+      places: ps.map((p) => ({
+        title: p.title,
+        tag: p.tag,
+        dayOffset: plan.days.indexOf(p.dayKey),
+        startMin: p.startMin,
+        durationMin: p.endMin - p.startMin,
+        durationStated: true,
+        /* each piece is a block of its own: one of the same name that day
+           (an evening float beside a morning piece) stays as it is */
+        fresh: true,
+      })),
+      dayLoad: ps.reduce<Record<string, number>>(
+        (m, p) => ({ ...m, [p.dayKey]: (m[p.dayKey] ?? 0) + p.endMin - p.startMin }),
+        {}
+      ),
+      /* the ask itself, so a stale pick works the week out again */
+      week: args,
+    })
+    const options: StoredScenario[] = []
+    if (!args.only && plan.all.length)
+      options.push(
+        option(
+          'your whole week',
+          !bare
+            ? "your days' rules, and what you asked around them"
+            : plan.lines.length
+              ? "your days' rules, and what your budgets ask around them"
+              : "your days' rules",
+          plan.all
+        )
+      )
+    if (plan.asked.length && (args.only || plan.asked.length < plan.all.length))
+      options.push(
+        option(
+          asked,
+          bare
+            ? 'only what your budgets ask, clear of your standing times'
+            : 'only what you asked, clear of your standing times',
+          plan.asked
+        )
+      )
+    const live = options.filter((sc) => validateScenario(s.blocks, sc))
+    /* a stale pick's lead: its "here is a fresh look" only before a picker */
+    const opening = (t: string) => (t ? `${Cap(t)} ` : '')
+    if (!live.length)
+      return `${opening(lead.alone)}${plan.short.length ? plan.short.join(' ') : 'This week already holds what you asked, from today to Sunday.'}`
+    const days = (ks: string[]) =>
+      joinHuman(ks.map((k) => (k === todayKey ? 'today' : fmtDowLong(k))))
+    const lineOf = (l: WeekLine) =>
+      `• ${l.title} ${l.unit === 'count' ? `${l.got} session${l.got === 1 ? '' : 's'}` : spanText(l.got)}${l.days.length ? `: ${days(l.days)}` : ''}${l.long ? `, with ${spanText(l.long.endMin - l.long.startMin)} on ${fmtDowLong(l.long.dayKey)}` : ''}`
+    const what = !args.only
+      ? 'your week'
+      : bare
+        ? 'what your budgets still ask'
+        : joinHuman(args.items.map((i) => i.title))
+    const head =
+      live.length > 1
+        ? `${opening(lead.picker)}Here's ${what} from today to Sunday: your whole week, with each day's rules, or ${asked}. One tap places either.`
+        : `${opening(lead.picker)}Here's ${what} from today to Sunday. One tap places it.`
+    post([scenariosMsg([head, ...plan.lines.map(lineOf), ...plan.short].join('\n'), live)])
+    return `${CHOICES_POSTED}: ${live.map((sc) => `"${sc.name}"`).join(' · ')}. END your turn here; the pick (or the user's own typed words) arrives as the next user message.`
   }
 
   /* one named object (#165) — see RemoveArgs. The body reads its pins through
@@ -4442,7 +4555,13 @@ export function createExecutors(ctx: ExecCtx) {
     /* task 101: the week's answer rides the planner chunk */
     if (args.reply === 'week')
       return dayPlanner ? dayPlanner.weekFitReply(inp) : plannerReload('your week')
-    if (args.reply === 'budgets') return budgetsReply(inp, args.about)
+    if (args.reply === 'budgets') {
+      /* task 102: a budget still short offers one tap that plans what the
+         budgets ask; reading changes nothing */
+      const read = budgetsReply(inp, args.about)
+      const tap = budgetsTap(inp, args.about)
+      return tap ? postChoices(read, [tap]) : read
+    }
     const span = Math.min(7, Math.max(1, Math.round(args.span ?? 1)))
     return planningContextText(inp, dayOffset, span)
   }
@@ -5153,6 +5272,7 @@ export function createExecutors(ctx: ExecCtx) {
     execPlanningContext,
     execProposeDay,
     execProposeScenarios,
+    execProposeWeek,
     execQueryBrain,
     execQueryBrainForModel,
     execRelativeMove,

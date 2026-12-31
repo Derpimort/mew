@@ -226,6 +226,94 @@ describe('PERF 13: the grid drag works once a frame, on the last pointer positio
   })
 })
 
+/* task 89 (the walk's F5): a real drag swallows the click that trails it, and only that one. A
+   drop that carries the block to another column remounts its tile, so the trailing click lands
+   on the grid, never on the block whose onClick takes the swallow back. */
+describe('task 89: a drag swallows the one click that trails it, never a later one', () => {
+  it('the click right after the drop is the one swallowed', () => {
+    const drag = mount(1440)
+    press(drag)
+    move(10 * 60)
+    runFrame()
+    fire('mouseup')
+    expect(drag.consumeSuppressedClick()).toBe(true)
+    expect(drag.consumeSuppressedClick()).toBe(false)
+  })
+
+  it('when no block takes the trailing click, the next click on a block opens it', async () => {
+    const drag = mount(1440)
+    press(drag)
+    move(10 * 60)
+    runFrame()
+    fire('mouseup')
+    expect(store.dragMove).toHaveBeenCalledExactlyOnceWith(BLOCK.id, DAY, 10 * 60)
+    /* the trailing click went to the grid; the input's turn ends */
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    runFrame()
+    expect(drag.consumeSuppressedClick()).toBe(false)
+  })
+
+  it('a press that never crosses the threshold swallows nothing', () => {
+    const drag = mount(1440)
+    press(drag)
+    fire('mouseup')
+    expect(drag.consumeSuppressedClick()).toBe(false)
+  })
+})
+
+describe('a resize keeps where on the grip the press began', () => {
+  it('a threshold move from the outer part does not leap; an hour carried from there adds an hour', () => {
+    const drag = mount(1440)
+    const pressBottom = (offset: number) =>
+      drag.beginResize(BLOCK, 'bottom', {
+        button: 0,
+        clientX: 50,
+        clientY: BLOCK.endMin + offset,
+        preventDefault() {},
+        stopPropagation() {},
+        currentTarget: { closest: () => ({ focus() {} }) },
+      } as unknown as React.MouseEvent)
+
+    pressBottom(15)
+    move(BLOCK.endMin + 19)
+    runFrame()
+    fire('mouseup')
+    expect(
+      store.dragMove,
+      'the threshold move adds only the snap step, never the old outer-grip leap'
+    ).toHaveBeenCalledExactlyOnceWith(BLOCK.id, DAY, BLOCK.startMin, 65)
+
+    pressBottom(15)
+    move(BLOCK.endMin + 15 + 60)
+    runFrame()
+    fire('mouseup')
+    expect(store.dragMove).toHaveBeenNthCalledWith(2, BLOCK.id, DAY, BLOCK.startMin, 120)
+  })
+})
+
+/* Task 89: the tile is drawn 1.5 px below its start line. At a 560 px day that is
+   about 4 minutes, and the 5-minute snap rounded a grab measured from the tile's box
+   into a 5-minute shift: a block carried straight across landed 5 minutes late */
+describe('task 89: a level carry lands where the pointer put it', () => {
+  it('at a 560 px day, a press on the tile and a level move land the block where it was', () => {
+    const H = 560
+    const drag = h.render(() => useGridDrag(H, () => {}))
+    drag.gridRef.current = grid as unknown as HTMLDivElement
+    const line = (BLOCK.startMin / (24 * 60)) * H
+    drag.beginPress(BLOCK, {
+      button: 0,
+      clientX: 50,
+      clientY: line + 8,
+      preventDefault() {},
+      currentTarget: { focus() {}, getBoundingClientRect: () => ({ top: line + 1.5 }) },
+    } as unknown as React.MouseEvent)
+    fire('mousemove', { clientX: 60, clientY: line + 8 })
+    runFrame()
+    fire('mouseup')
+    expect(store.dragMove, 'a level carry within its day moves nothing').not.toHaveBeenCalled()
+  })
+})
+
 /* Review B1 (task 91): the Week dock is a layer whose scope is the whole week,
    and a press focuses the pressed block, so Escape mid-drag reached the dock
    first (the layers' handler runs in the capture phase and ends the round):

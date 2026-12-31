@@ -4,7 +4,7 @@
    DERIVED from the chat itself (a picked flag, a newer user message), never
    stored — the same computed-not-stored law as liveNow. */
 
-import type { ChatChoice, ChatMessage } from './types'
+import type { ChatChoice, ChatMessage, NudgeAction } from './types'
 
 /** The which-block ask's "both" / "all of them" chip: its pick removes exactly
     the blocks the ask named, read from its preview by id (task 138) */
@@ -64,6 +64,49 @@ export function scenariosActive(chat: ChatMessage[], msg: ChatMessage): boolean 
   return (
     (msg.scenarios?.length ?? 0) > 0 && !scenarioPicked(msg) && !choicesSuperseded(chat, msg.id)
   )
+}
+
+/* Nudge cards (task 92): a tick can ask the same thing again while an older
+   card still waits (the right-size ask comes back after its cooldown). The
+   newest card is the live one. An older card that asks the same keeps its
+   words, and its actions go inert, so the same action is never offered twice.
+   The same ask is the same kind of nudge about the same thing, with the same
+   actions: its type, its whole payload and its action ids. A card with no
+   actions asks nothing. "Newer" is a later time, not a later place in the
+   chat: a start reads the chat back from storage, and two cards made in the
+   same millisecond can come back in either order, so a tie makes neither card
+   inert. Shared by the store's nudgeAction guard and the log. */
+
+/** The ask a nudge card makes, or null for any other row. */
+function nudgeAsk(m: ChatMessage): string | null {
+  if (m.role !== 'nudge' || !m.nudgeType || !m.actions?.length) return null
+  const p = m.payload ?? {}
+  const fields = Object.keys(p)
+    .sort()
+    .map((k) => [k, p[k]])
+  return JSON.stringify([m.nudgeType, fields, m.actions.map((a) => a.id)])
+}
+
+/** The ids of the nudge cards that a later card in the chat asks again: two passes. */
+export function nudgesAskedAgain(chat: readonly ChatMessage[]): ReadonlySet<string> {
+  const latest = new Map<string, number>()
+  const asks = chat.map(nudgeAsk)
+  asks.forEach((ask, i) => {
+    if (ask != null) latest.set(ask, Math.max(latest.get(ask) ?? -Infinity, chat[i].ts))
+  })
+  const again = new Set<string>()
+  asks.forEach((ask, i) => {
+    if (ask != null && chat[i].ts < latest.get(ask)!) again.add(chat[i].id)
+  })
+  return again
+}
+
+/** True when a later card in the chat asks what this nudge card asks. */
+export function nudgeAskedAgain(chat: readonly ChatMessage[], msgId: string): boolean {
+  const msg = chat.find((m) => m.id === msgId)
+  const ask = msg ? nudgeAsk(msg) : null
+  if (ask == null) return false
+  return chat.some((m) => m.ts > msg!.ts && nudgeAsk(m) === ask)
 }
 
 /* ── a remove ask answered in words (#131) ─────────────────────────────
@@ -233,4 +276,60 @@ export function typedRemoveAnswer(
   const time = bare.match(/^(?:the\s+)?(?:one\s+at\s+)?(\d{1,2}:\d{2})(?:\s+one)?$/)
   if (time) return pick(one(options.filter((c) => label(c).endsWith(time[1]))))
   return null
+}
+
+/** a line that ends in a question mark asks; it answers no card */
+const ASKS = /\?\s*$/
+
+/** Task 258: an open nudge's button, typed. A nudge's card shows its buttons
+    until one is tapped, so while a card is open, a line that reads as one of
+    its buttons (case, surrounding space and one end mark aside, as a chip's
+    label reads) is that button's tap. The newest open card whose button reads
+    so is the one; `others` counts the earlier open cards with a button that
+    reads the same, so the receipt can say which card it answered. Two buttons
+    of one card that read the same answer for neither.
+
+    Review of task 258: only a button that acts now reads (`acts`, the store's
+    word: a reminder's Done whose block is done acts no more), and a line that
+    asks ("done?") is a question, never a tap, as #426 reads it.
+
+    Pure: the store routes the answer through nudgeAction, the tap's own path. */
+export function typedNudgeAction(
+  chat: ChatMessage[],
+  text: string,
+  acts: (m: ChatMessage, a: NudgeAction) => boolean = () => true
+): { msgId: string; actionId: string; others: number } | null {
+  if (ASKS.test(text)) return null
+  const said = norm(text)
+  if (!said) return null
+  let hit: { msgId: string; actionId: string } | null = null
+  let others = 0
+  for (let i = chat.length - 1; i >= 0; i--) {
+    const m = chat[i]
+    if (!m.nudgeType || m.resolved || !m.actions?.length) continue
+    const same = m.actions.filter((a) => norm(a.label) === said && acts(m, a))
+    if (!same.length) continue
+    if (hit) others++
+    else if (same.length > 1) return null
+    else hit = { msgId: m.id, actionId: same[0].id }
+  }
+  return hit && { ...hit, others }
+}
+
+/** Task 258: a shown scenario's name, typed. While the scenario cards are
+    shown and none is picked, a line that reads as one card's name is its
+    pick ("front-loaded", or "front loaded" as it is often typed). A line
+    that asks ("front-loaded?") names none. Pure: the store routes it
+    through pickScenario, the tap's own path. */
+export function typedScenarioName(
+  chat: ChatMessage[],
+  text: string
+): { msgId: string; scenarioId: string } | null {
+  if (ASKS.test(text)) return null
+  const said = norm(text).replace(/-/g, ' ')
+  if (!said) return null
+  const shown = chat.findLast((m) => (m.scenarios?.length ?? 0) > 0)
+  if (!shown || !scenariosActive(chat, shown)) return null
+  const named = shown.scenarios!.filter((x) => norm(x.name).replace(/-/g, ' ') === said)
+  return named.length === 1 ? { msgId: shown.id, scenarioId: named[0].id } : null
 }
