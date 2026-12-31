@@ -847,4 +847,51 @@ describe('task 279: a put-back takes back what the restore sent the brain on the
       .not.toContain('piano starts 18:00')
     expect(recordOf('piano')?.status, "the backup's piano is retired on the brain").toBe('retired')
   })
+
+  /* (c) the switch turned on between the restore and its put-back, on a
+     brain MEW moved into: the restore's replay sent the backup's piano as
+     this device's record, and the start the switch makes keeps it there */
+  it('(c) the switch turned on between the restore and the put-back: piano is retired on the brain after the put-back and one start, and the rulebook is as before', async () => {
+    const meta = renderRecord({
+      rec: 'meta',
+      format: RECORD_V,
+      brainId: 'brain-switched-on',
+      migratedAt: 0,
+    })
+    h.pages.set(META_SLUG, { body: meta.body, tags: meta.tags, updatedAt: 1, deletedAt: null })
+    await boot('http://brain-switched-on.example.test:3131')
+    expect(recordOf('gym'), 'SPEC: the launch sent gym as its record').toEqual({
+      status: 'active',
+      value: 'starts 07:00',
+    })
+
+    await restore()
+    expect(recordOf('piano'), "SPEC: the restore's replay sent the backup's piano").toEqual({
+      status: 'active',
+      value: 'starts 18:00',
+    })
+
+    useMew.getState().updateSettings({ brainRecords: true })
+    await run(5_000)
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    await run(5_000)
+    expect(recordOf('piano')?.status, 'SPEC: with the switch on, piano is still there').toBe(
+      'active'
+    )
+
+    await putBack()
+    expect(
+      mewSaid(/^Put back: your data is as it was before the restore\./),
+      'SPEC: the put-back is said'
+    ).toHaveLength(1)
+    expect(ownRules(), "SPEC: this device's own rules are as before").toEqual(['gym starts 07:00'])
+    expect
+      .soft(recordOf('piano')?.status, 'right after the put-back, piano is retired on the brain')
+      .toBe('retired')
+    await relaunch()
+    expect(rulebook(), 'the week plans as before the restore: no piano').toEqual([
+      'gym starts 07:00',
+    ])
+    expect(recordOf('piano')?.status, "the backup's piano is retired on the brain").toBe('retired')
+  })
 })
