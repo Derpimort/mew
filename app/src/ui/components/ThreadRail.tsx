@@ -23,6 +23,8 @@ interface Row {
   state: ThreadState
   id: string
   title: string
+  /** the title whole, for the actions' names (task 92): "done: Inbox sweep" */
+  name: string
   meta: string
   actions: RowAction[]
 }
@@ -70,6 +72,7 @@ export function ThreadRail({ onOpen }: { onOpen: (blockId: string) => void }) {
     state,
     id: b.id,
     title: short(b.title),
+    name: b.title.split('—')[0].trim(),
     meta,
     actions,
   })
@@ -106,6 +109,7 @@ export function ThreadRail({ onOpen }: { onOpen: (blockId: string) => void }) {
       state: 'unplaced',
       id: c.id,
       title: short(c.title),
+      name: c.title.split('—')[0].trim(),
       meta: 'captured · no time yet',
       actions: [{ label: 'place', run: () => placeCapture(c.id) }],
     })),
@@ -190,6 +194,7 @@ export function ThreadRail({ onOpen }: { onOpen: (blockId: string) => void }) {
                       key={a.label}
                       variant="chip"
                       size="sm"
+                      aria-label={`${a.label}: ${r.name}`}
                       onClick={(e) => {
                         e.stopPropagation() // some actions set a card the stage click would clear
                         a.run()

@@ -48,10 +48,11 @@ export function wholeEvents(
   return { blocks: all, keys: [...new Set(keys)] }
 }
 
-/** A calendar's name as a block reads it: "Google · Work (primary)" → "Work". */
-function shortName(cal: ConnectedCalendar): string {
+/** A calendar's name as a block reads it: "Google · Work (primary)" → "Work",
+    and an imported file's "ICS · Family" → "Family" (task 99). */
+export function shortName(cal: ConnectedCalendar): string {
   return cal.name
-    .replace(/^google\s*·\s*/i, '')
+    .replace(/^(?:google|ics)\s*·\s*/i, '')
     .replace(/\s*\(primary\)\s*$/i, '')
     .trim()
 }

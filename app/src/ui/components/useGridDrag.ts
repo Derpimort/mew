@@ -121,7 +121,15 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
     const el = e.currentTarget as HTMLElement
     el.focus({ preventScroll: true })
     pressRef.current = { startX: e.clientX, startY: e.clientY, armed: false }
-    const grabOffsetPx = e.clientY - el.getBoundingClientRect().top
+    /* the grab is measured from the block's start line, where the drop reads its
+       top (dropTarget), not from the tile's box: the tile is drawn 1.5 px below that
+       line, about 4 minutes of a 560 px day, which the 5-minute snap rounded into a
+       level carry landing 5 minutes late (task 89) */
+    const gridTop = gridRef.current?.getBoundingClientRect().top
+    const grabOffsetPx =
+      gridTop === undefined
+        ? e.clientY - el.getBoundingClientRect().top
+        : e.clientY - gridTop - (b.startMin / (24 * 60)) * H
     captureColumns()
     pressSeedRef.current = startDrag(b, grabOffsetPx)
     holdGesture()
@@ -139,7 +147,10 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
     })
     pressRef.current = { startX: e.clientX, startY: e.clientY, armed: false }
     captureColumns()
-    pressSeedRef.current = startResize(b, edge)
+    const gridTop = gridRef.current?.getBoundingClientRect().top
+    const edgeMin = edge === 'top' ? b.startMin : b.endMin
+    const grabOffsetPx = gridTop === undefined ? 0 : e.clientY - gridTop - (edgeMin / (24 * 60)) * H
+    pressSeedRef.current = startResize(b, edge, grabOffsetPx)
     holdGesture()
   }
 
@@ -253,7 +264,14 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
         reset() // never crossed threshold → a click; the block's onClick pins it
         return
       }
-      suppressClickRef.current = true // swallow the click that trails a real drag
+      /* swallow the click that trails a real drag, and only that one: it comes in this
+         input's turn, on the block, or on the grid when the drop carried the tile to
+         another column; once the turn ends the swallow goes, so the next click on a
+         block opens it (task 89) */
+      suppressClickRef.current = true
+      setTimeout(() => {
+        suppressClickRef.current = false
+      }, 0)
       reset()
       const changed = cur.mode === 'resize' ? isResized(cur) : isMoved(cur)
       if (!changed) return // dropped home → no-op, no chat

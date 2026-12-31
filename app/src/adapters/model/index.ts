@@ -31,6 +31,7 @@ export type {
   PlaceSpec,
   PlanArgs,
   ProposeScenariosArgs,
+  ProposeWeekArgs,
   RelativeMoveArgs,
   ResizeArgs,
   SuggestSlotsArgs,
