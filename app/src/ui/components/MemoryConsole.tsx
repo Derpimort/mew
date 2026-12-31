@@ -108,7 +108,7 @@ export interface FitHereView {
     no rule, so it brings no count; while an edit holds a line, that line is
     what the region says, and a count from an earlier save waits until the
     edit ends. A rule whose edited words give no planner spec says it stays as a
-    note in this same region. */
+    note in this same region, but only when it has no fit and its taps to show. */
 export function FitInPlace({
   fit,
   onPick,
@@ -120,7 +120,7 @@ export function FitInPlace({
   held?: string
   note?: string
 }) {
-  if (held || note)
+  if (held || (note && !fit))
     return (
       <div role="status" style={SRC}>
         {held || note}
