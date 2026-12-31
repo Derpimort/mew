@@ -124,17 +124,15 @@ import {
 } from '../adapters/model'
 import { type ScenarioTask, generateScenarios, validateScenario } from '../domain/scenarios'
 import {
-  flexRule,
   lengthText,
   movedOrder,
   namedIn,
-  parseBudget,
-  parseFlex,
   prefValueText,
   priorityChanges,
   priorityLine,
   priorityOrder,
   rankOf,
+  specFromWords,
 } from '../domain/planPrefs'
 import { budgetsReply, fitReply, planningContextText } from '../domain/planningContext'
 import { REMOVE_NAMED, choicePicked } from '../domain/choices'
@@ -3436,53 +3434,6 @@ export function createExecutors(ctx: ExecCtx) {
     return before && after && dayPlanner ? dayPlanner.standingChange(before, after) : ''
   }
 
-  /** A console edit is remembered by its new words, never by the spec the row
-      used to carry. `edited` is set only on that path; the model's own specs
-      still arrive unchanged. */
-  function editedSpec(pref: PrefPayload): PrefPayload['spec'] {
-    if (pref.kind === 'priority') {
-      const rank = rankOf({ ...pref, spec: undefined })
-      if (rank == null) return undefined
-      const tag = pref.spec?.t === 'priority' ? pref.spec.tag : undefined
-      return { t: 'priority', rank, ...(tag ? { tag } : {}) }
-    }
-    if (pref.kind === 'anchor') {
-      const atMin = parseTimeValue(pref.value)
-      if (atMin == null) return undefined
-      const old = pref.spec?.t === 'anchor' ? pref.spec : null
-      return { ...old, t: 'anchor', atMin, toleranceMin: old?.toleranceMin ?? 0 }
-    }
-    if (pref.kind === 'budget') {
-      /* parseBudget reads a whole sentence. The console keeps match and value
-         apart, so put the match back where its grammar expects it. */
-      const text = pref.value.replace(/\b(?:a|per|each|every) week\b/i, `of ${pref.match} a week`)
-      const spec = parseBudget(text, pref.stated)?.spec
-      if (spec?.t !== 'budget') return undefined
-      const days = pref.spec?.t === 'budget' ? pref.spec.days : undefined
-      return days?.length ? { ...spec, days } : spec
-    }
-    if (pref.kind === 'flex') {
-      const direct = parseFlex(`${pref.match} ${pref.value}`, pref.stated)
-      if (direct) return direct.spec
-      const m = pref.value.match(
-        /^(.+?),?\s+starting between\s+(\S+(?:\s*[ap]m)?)\s+and\s+(\S+(?:\s*[ap]m)?)$/i
-      )
-      const len = m?.[1]
-        .trim()
-        .match(
-          /^(\d+(?:\.\d+)?)(?:\s*(?:-|–|to)\s*(\d+(?:\.\d+)?))?\s*(h|hrs?|hours?|m|mins?|minutes?)$/i
-        )
-      if (!m || !len) return undefined
-      return flexRule(pref.match, m[2], m[3], [len[1], len[2], len[3]], pref.stated)?.spec
-    }
-    if (pref.kind === 'ordering') {
-      const m = pref.value.trim().match(/^(after|before)\s+(?:the\s+|my\s+)?(.+?)\s*$/i)
-      if (!m || m[1].toLowerCase() !== 'after') return undefined
-      return { t: 'if-then', when: `${m[2]} is done`, then: pref.match }
-    }
-    return undefined
-  }
-
   function execRemember(
     said: PrefPayload,
     more: readonly PrefPayload[] = [],
@@ -3495,7 +3446,7 @@ export function createExecutors(ctx: ExecCtx) {
     }
     const next = { ...said }
     if (edited) {
-      const spec = editedSpec(said)
+      const spec = specFromWords(said)
       if (spec) next.spec = spec
       else delete next.spec
     }
