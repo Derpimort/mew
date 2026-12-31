@@ -749,6 +749,10 @@ const letHeldGo = () => {
   heldName = null
   heldLineIds.clear()
 }
+/** Task 276 (review M1): a row is on its way, held for a retry or sent and
+    not landed. A round sends every held row, so `held()` alone reads 0
+    while that round's writes are out */
+const onItsWay = () => Object.keys(storage.keeper.pending()).length > 0
 /** Task 109 (review M1): the window as it is now, with what the keeper
     holds, in a copy of its own on the desktop (task 273: on the held line,
     under this window's name). Its name, or null when none was written. */
@@ -4115,10 +4119,10 @@ export const useMew = create<MewState>((set, get) => {
       () => {
         backupTimer = null
         void flushBackup()
-        /* task 273: the window's copy follows it while rows are held, and
-           ends once none is (the keeper says "Saved" only after its
-           trouble line) */
-        if (heldName) void (storage.keeper.held() ? keepHeldWindow() : heldEnds())
+        /* task 273: the window's copy follows it while rows are on their
+           way (held, or a round's sent: task 276), and ends once none is
+           (the keeper says "Saved" only after its trouble line) */
+        if (heldName) void (onItsWay() ? keepHeldWindow() : heldEnds())
       },
       Math.max(0, due - now)
     )
@@ -4162,11 +4166,12 @@ export const useMew = create<MewState>((set, get) => {
     async (writesWithin?: number) => {
       /* task 276: the exit's share for writes on their way is measured
          once, across this wait and the backup's; the held copy's write
-         comes out of the rest */
+         comes out of the rest. Past the share, a copy this window kept is
+         written again while its rows are still sent (review M1) */
       const until = Date.now() + (writesWithin ?? 0)
       if (writesWithin == null) await writesLanded()
       else await writesLandedWithin(writesWithin)
-      if (storage.keeper.held()) await keepHeldWindow()
+      if (storage.keeper.held() || (heldName && onItsWay())) await keepHeldWindow()
       return flushOnTheWayOut(writesWithin == null ? undefined : Math.max(0, until - Date.now()))
     }
   )
@@ -4219,8 +4224,10 @@ export const useMew = create<MewState>((set, get) => {
     settleHeldLines('saved on this device')
     return endHeldWindow()
   }
-  /* review m2: a copy whose rows have all landed ends on the way out too */
-  const heldLandedEnds = () => (heldName && !storage.keeper.held() ? heldEnds() : undefined)
+  /* review m2: a copy whose rows have all landed ends on the way out too
+     (task 276, review M1: none is held or sent; past the exit's share a
+     sent row has not landed) */
+  const heldLandedEnds = () => (heldName && !onItsWay() ? heldEnds() : undefined)
   const landedGoes = async () => {
     await heldLandedEnds()
     return true
