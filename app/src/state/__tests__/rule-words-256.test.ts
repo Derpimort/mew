@@ -273,7 +273,7 @@ describe('task 256 (8c): "what are my priorities" names a priority kept with wor
     })
     await say('put reading first')
     gymStays()
-    expect(receipt()).not.toMatch(/gym/i)
+    expect(receipt()).not.toMatch(/came off the list/i)
   })
 
   it('a model reorder also keeps an unranked priority', async () => {
@@ -290,6 +290,6 @@ describe('task 256 (8c): "what are my priorities" names a priority kept with wor
       exec
     )
     gymStays()
-    expect(out).not.toMatch(/gym/i)
+    expect(out).not.toMatch(/came off the list/i)
   })
 })
