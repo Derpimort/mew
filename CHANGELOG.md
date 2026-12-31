@@ -360,9 +360,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   on that day can move, the line names what stays.
 - Quitting MEW from the tray or the app menu, or installing an update on Windows, waits for a
   change still on its way to the device's copy, so the backup it writes holds that change. A change
-  still on its way when the quit can wait no longer goes into that backup as it was sent. On the
-  web, a browser that keeps MEW's copy only as space allows is named on Settings' Backup & restore
-  row, with a copy to download. When the OS keeps the OS-wide capture key as you turn it off or
+  still on its way when the quit can wait no longer goes into that backup as it was sent, and so
+  does one in every backup, download and kept copy of your week. On the web, a browser that keeps
+  MEW's copy only as space allows is named on Settings' Backup & restore row, with a copy to
+  download. When the OS keeps the OS-wide capture key as you turn it off or
   change it, the key stays with MEW, and Settings names it, with the switch to release it again.
 - A rule MEW keeps in your own words now shapes your plans: a weekly budget in words ("fitness 3
   sessions a week"), an ordering with a verb ("paperwork comes after the walk"), and a priority in
