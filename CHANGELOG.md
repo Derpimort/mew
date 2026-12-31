@@ -337,10 +337,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
-- After MEW says this device is refusing your changes, "Saved: everything from this window is on
+- After "Your latest changes are held in this window", "Saved: everything from this window is on
   this device now" waits until every change on its way has landed, one you made meanwhile
-  included. If this device refuses that one too, nothing says it was saved, and the copy MEW kept
-  for you stays offered.
+  included. If this device refuses that one too, nothing says it was saved; on the desktop, the
+  copy MEW kept for you stays offered.
 - Keyless reopen requests accept a trailing "please", "pls" or "thanks". "Reopen all of them" and
   "reopen both" reopen the consecutive completions or chooser options just named, with each one's
   day and time and one undo to complete them again. "All of them" takes the whole run, while "both"
