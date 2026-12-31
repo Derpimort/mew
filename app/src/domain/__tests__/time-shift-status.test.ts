@@ -59,6 +59,7 @@ describe('a move reads the amount beside its direction', () => {
     ['push the 3 back 30', '@at:900', 30],
     ['push it back 2 hrs', '@referent', 120],
     ['push Sprint review 2 back 30', 'Sprint review 2', 30],
+    ['push the 1:1 with Dana back 30', '1:1 with Dana', 30],
   ] as const)('%s keeps its whole target and amount', (line, query, relStartMin) => {
     expect(parseCommand(line, NOW)).toEqual({ kind: 'move', query, relStartMin })
   })
