@@ -98,13 +98,13 @@ describe('task 93 group 1: "I finished paperwork" completes it', () => {
 })
 
 describe('task 93 groups 2 and 3: "fitness at 6pm" places it', () => {
-  it('lands fitness at 18:00 today as personal, one undo takes it back, and the inbox stays empty', async () => {
+  it('lands fitness at 18:00 today as health, one undo takes it back, and the inbox stays empty', async () => {
     await boot()
     await say('fitness at 6pm')
     expect(tasks().map((b) => [b.title, b.dayKey, b.startMin])).toEqual([
       ['fitness', TODAY, 18 * 60],
     ])
-    expect(tasks()[0].tag).not.toBe('work')
+    expect(tasks()[0].tag).toBe('health')
     expect(lastMew()).toMatch(/18:00/)
     expect(inbox()).toEqual([])
     await say('undo that')
@@ -119,7 +119,18 @@ describe('task 93 groups 2 and 3: "fitness at 6pm" places it', () => {
     expect(fitness.startMin).toBe(18 * 60)
     await say('done')
     expect(statusOf(fitness.id)).toBe('open')
-    expect(lastMew()).toMatch(/18:00/)
+    expect(lastMew()).toMatch(/fitness starts at 18:00 — its Done comes once it starts/i)
+    expect(inbox()).toEqual([])
+  })
+
+  it('a bare "done" for a block on a later day names its day', async () => {
+    await boot()
+    await say('team sync tomorrow at 10')
+    const sync = tasks()[0]
+    expect([sync.title, sync.dayKey, sync.startMin]).toEqual(['team sync', '2026-06-10', 10 * 60])
+    await say('done')
+    expect(statusOf(sync.id)).toBe('open')
+    expect(lastMew()).toMatch(/team sync is Wednesday at 10:00 — its Done comes once it starts/i)
     expect(inbox()).toEqual([])
   })
 })
