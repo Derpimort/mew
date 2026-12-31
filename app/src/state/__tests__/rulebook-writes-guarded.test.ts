@@ -68,8 +68,20 @@ const RULEBOOK = new Set(['learned_rule', 'dismissed_rule', 'preference'])
     - `reopenDone` (task 88) deletes a `completed` event, MEW's own
       bookkeeping by kind, when a done block opens again. Its callers guard
       it one level up: the checkbox and the card take a snapshot and a mark
-      around it, and the floor's uncomplete runs through runChange. */
-const EXEMPT = ['execRemember', 'execUndo', 'keepUndoneHere', 'undoAdoption', 'reopenDone']
+      around it, and the floor's uncomplete runs through runChange.
+    - `openFirstWeek` (task 87) lets the demo week go when onboarding ends on
+      a profile that holds nothing of the owner's own. It runs only while no
+      rule is theirs (`nothingOwn`), so what it deletes is the demo's history
+      and MEW's own bookkeeping about it, never a rule; and "undo that" must
+      not bring the demo back. */
+const EXEMPT = [
+  'execRemember',
+  'execUndo',
+  'keepUndoneHere',
+  'undoAdoption',
+  'reopenDone',
+  'openFirstWeek',
+]
 
 /** PLANNER slice 2: the shared cores behind forget and reorder. A core writes
     unguarded on purpose (its callers take the one snapshot for the whole
@@ -78,15 +90,26 @@ const EXEMPT = ['execRemember', 'execUndo', 'keepUndoneHere', 'undoAdoption', 'r
     core, or inside a tool-path function. `reorderCore` is the reorder and its
     reply, shared by reorder_priorities and a ranked remember (review #255).
     `keepObserved` (slice 8) keeps a rule the owner confirmed from an offer;
-    the offer's tap takes the one snapshot around it. */
-const CORES = ['forgetPrefCore', 'keepPrefs', 'applyPriorityOrder', 'reorderCore', 'keepObserved']
+    the offer's tap takes the one snapshot around it. `dropPrefRows` (task 86)
+    takes back exactly the rows one line wrote, for its "make it a to-do" tap. */
+const CORES = [
+  'forgetPrefCore',
+  'keepPrefs',
+  'applyPriorityOrder',
+  'reorderCore',
+  'keepObserved',
+  'dropPrefRows',
+]
 /** reached only through runChange from the executor wrapper (execRemember's
-    reason above); the pin checks that every call to the two new ones sits
+    reason above); the pin checks that every call to the pinned ones sits
     inside runChange. (execRemember itself is also called by the console's
     saveStandingPref and a nudge action, older paths this slice leaves as
     they are.) */
-const TOOL_PATH = ['execRemember', 'execForget', 'execReorderPriorities']
-const PINNED_TOOL_PATH = ['execForget', 'execReorderPriorities']
+const TOOL_PATH = ['execRemember', 'execForget', 'execReorderPriorities', 'execRuleToTodo']
+/* task 86: execRuleToTodo ("make it a to-do") takes back its line's row
+   through the core and captures the words, under the one snapshot its
+   wrapper takes */
+const PINNED_TOOL_PATH = ['execForget', 'execReorderPriorities', 'execRuleToTodo']
 
 interface Site {
   file: string

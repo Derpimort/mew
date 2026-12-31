@@ -30,6 +30,8 @@ const h = vi.hoisted(() => ({
   calls: [] as { m: string; arg: unknown }[],
   /* mew-backup.json on the desktop's disk */
   backup: null as string | null,
+  /* every backup written over it (task 87) */
+  written: [] as string[],
 }))
 
 vi.mock('../../adapters/storage', () => {
@@ -62,7 +64,7 @@ vi.mock('../../adapters/desktop', () => ({
   hasBackup: async () => h.backup !== null,
   keepBackup: async () => 'Documents/MEW/mew-backup-kept-2026-06-10.json',
   backupPath: (file = 'mew-backup.json') => `Documents/MEW/${file}`,
-  setCaptureHotkey: async () => true,
+  writeBackup: async (json: string) => void h.written.push(json),
 }))
 vi.mock('../../adapters/notify', () => notifyMock())
 vi.mock('../../adapters/brain/gbrainHttp', () => ({
@@ -89,6 +91,7 @@ vi.mock('../../adapters/brain/gbrainHttp', () => ({
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
 import { useMew } from '../store'
+import { untouchedSeed } from '../seedPrint'
 
 const pristine = useMew.getState()
 const WED = new Date(2026, 5, 10, 9, 40)
@@ -164,10 +167,24 @@ const demoTitles = () => [
   ),
 ]
 
+/* task 87: the tour and the two steps' "later", then the plan step's
+   "later — an empty week" */
+function laterEmptyWeek() {
+  for (let i = 0; i < 3; i++) useMew.getState().advanceOnboarding()
+  expect(useMew.getState().onboardingStep, 'the plan step').toBe('plan')
+  useMew.getState().endOnboardingEmpty()
+}
+/* the week reads as the untouched seed */
+const untouched = () => {
+  const s = useMew.getState()
+  return untouchedSeed(s.settings.seedPrint, s)
+}
+
 beforeEach(() => {
   vi.useFakeTimers()
   h.calls.length = 0
   h.backup = null
+  h.written.length = 0
 })
 afterEach(() => {
   vi.clearAllTimers()
@@ -249,5 +266,58 @@ describe('task 108: the sample week never reaches the brain', () => {
     await useMew.getState().brainReady()
     await quietMinutes()
     for (const t of demo) expect(pages().filter((p) => p.includes(t))).toEqual([])
+  })
+})
+
+/* Task 87: "later — an empty week" lets the demo go and leaves the week
+   empty, and DS-1's two gates read that empty week as the untouched seed
+   still: no backup is written over the one on disk while its offer is open,
+   and the brain hears nothing. The owner's first block makes the week theirs,
+   and both gates open. */
+describe('task 87: the emptied week keeps the gates shut until the owner adds a block', () => {
+  it('the backup gate: with the offer open, nothing is written over mew-backup.json', async () => {
+    h.backup = BACKUP
+    await seededBoot()
+    await quietMinutes()
+    expect(
+      offers().filter((m) => !m.resolved),
+      'the restore offer is open'
+    ).toHaveLength(1)
+    laterEmptyWeek()
+    await quietMinutes()
+    expect(useMew.getState().blocks, 'the week is empty').toEqual([])
+    expect(untouched(), 'and reads as untouched').toBe(true)
+    expect(
+      offers().filter((m) => !m.resolved),
+      'the offer stays open'
+    ).toHaveLength(1)
+    expect(h.written, 'no backup over the one on disk').toEqual([])
+    expect(h.backup, 'which is as it was').toBe(BACKUP)
+
+    await useMew.getState().speak('block 1h for spec review today at 15')
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    await quietMinutes()
+    expect(untouched(), 'the week is the owner’s').toBe(false)
+    expect(useMew.getState().settings.seedPrint, 'the print goes').toBeUndefined()
+    expect(h.written.length, 'and the backup is written').toBeGreaterThan(0)
+  })
+
+  it('the brain gate: the brain hears nothing of the empty week', async () => {
+    await seededBoot()
+    await quietMinutes()
+    laterEmptyWeek()
+    await quietMinutes()
+    expect(useMew.getState().blocks, 'the week is empty').toEqual([])
+    expect(untouched(), 'and reads as untouched').toBe(true)
+    expect(carried(), 'not a page, a link or a recall').toEqual([])
+
+    await useMew.getState().speak('block 1h for spec review today at 15')
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    await quietMinutes()
+    expect(untouched(), 'the week is the owner’s').toBe(false)
+    expect(
+      pages().some((p) => /spec review/i.test(p)),
+      'and what they do goes'
+    ).toBe(true)
   })
 })

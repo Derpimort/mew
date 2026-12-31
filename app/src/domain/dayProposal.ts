@@ -580,8 +580,9 @@ export function proposeDay(
     every other block on the day stands in the draw. It gives the shapes
     other than the one those pieces make, with the pieces, which each shape
     takes back first. What the owner placed stays put, also a block of
-    theirs that MEW rolled onto the day. Null when the day holds none of
-    them, or no other shape. */
+    theirs that MEW rolled onto the day, and a piece carried or moved here
+    from another day (it leaves the mark behind, week.onDay). Null when the
+    day holds none of them, or no other shape. */
 export function otherShapes(
   blocks: readonly Block[],
   dayKey: string,
@@ -656,4 +657,8 @@ export {
 } from './seriesWords'
 /* task 101: where an over-full day's ask lands, and whether an offer is real */
 export { bendsFor, isReal, orderAsk, realOffers, yieldBackOffer } from './askOrder'
+/* task 90: a block placed in a taught meal window says why the meal still fits */
+export { mealRoomNotes } from './mealRoom'
 export { weekFitReply } from './weekFit'
+/* task 106: the blocks a changed rule leaves outside it, and the tap that fits them */
+export { ruleFitMove, ruleFitOffer } from './ruleFit'

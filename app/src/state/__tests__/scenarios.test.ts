@@ -352,7 +352,7 @@ const closeFlushRef = vi.hoisted(() => ({
    once, at the store's module init) */
 const lostRef = vi.hoisted(() => ({ all: [] as (() => void)[] }))
 const brainFake = {
-  ingests: [] as { slug: string; links?: string[] }[],
+  ingests: [] as { slug: string; links?: string[]; timeline?: { summary: string }[] }[],
   /* replaces the default push when set — a backfill test scripts a hang
      (the app "quits" mid-replay) or a mid-replay brain switch with it */
   /* a stand-in's own answer to a page; no answer reads as landed */
@@ -389,7 +389,11 @@ vi.mock('../../adapters/brain/gbrainHttp', () => ({
   createGbrainHttp: (cfg: { url(): string; token(): string; enabled(): boolean }) => {
     brainCfg.current = cfg
     return {
-      ingest: async (page: { slug: string; links?: string[] }) => {
+      ingest: async (page: {
+        slug: string
+        links?: string[]
+        timeline?: { summary: string }[]
+      }) => {
         /* dropIngests models the port's swallowed write failure (#250); the
            enabled() gate is the off-brain no-op — either way nothing lands,
            and the port answers so (task 147). */
@@ -2021,6 +2025,37 @@ describe('brain senses', () => {
     await vi.advanceTimersByTimeAsync(60_000)
     const weekWrites = brainFake.ingests.filter((p) => p.slug.startsWith('week/'))
     expect(weekWrites).toHaveLength(1) // user turn + mew reply coalesced
+  })
+
+  it('two coalesced dock steps persist and feed the brain their latest receipt', async () => {
+    await fresh(TUE(9, 40))
+    useMew.getState().updateSettings({ brainEnabled: true })
+    await useMew.getState().brainReady()
+    await say('block 60m for Dock proof today at 15')
+    const block = useMew.getState().blocks.find((b) => /^dock proof$/i.test(b.title))
+    expect(block, 'the owner-created block is present before the taps').toBeDefined()
+    if (!block) return
+    brainFake.reset()
+
+    expect(
+      useMew.getState().dragMove(block.id, block.dayKey, block.startMin, 75, `dock:${block.id}`)
+    ).toBe('resized')
+    expect(
+      useMew.getState().dragMove(block.id, block.dayKey, block.startMin, 90, `dock:${block.id}`)
+    ).toBe('resized')
+    await vi.advanceTimersByTimeAsync(0)
+
+    const receipts = fakeDb.chatAsc().filter((m) => /^Resized — dock proof/i.test(m.body))
+    expect(receipts, 'one stored receipt holds the second tap').toHaveLength(1)
+    expect(receipts[0].body).toContain('(90 min)')
+
+    await vi.advanceTimersByTimeAsync(60_000)
+    const writes = brainFake.ingests.filter((p) => p.slug.startsWith('week/'))
+    expect(writes, 'the run of taps is one day-page write').toHaveLength(1)
+    const lines = writes[0].timeline?.filter((t) => /^mew: Resized — dock proof/i.test(t.summary))
+    expect(lines, 'the brain hears the latest words, not the first tap').toEqual([
+      expect.objectContaining({ summary: expect.stringContaining('(90 min)') }),
+    ])
   })
 
   it('desktop sidecar: the shell handshake turns the brain on, Settings untouched', async () => {
@@ -6300,7 +6335,7 @@ describe('tool-call activity cards (#282)', () => {
     await say('plan tomorrow morning')
 
     expect(toolCards().map((m) => m.tool!.name)).toEqual(['plan', 'undoLast'])
-    expect(toolCards()[1].tool).toMatchObject({ verb: 'putting it back', state: 'done' })
+    expect(toolCards()[1].tool).toMatchObject({ verb: 'taking that back', state: 'done' })
     expect(chat().some((m) => m.choices?.length === 2)).toBe(true) // the chips message itself
   })
 
