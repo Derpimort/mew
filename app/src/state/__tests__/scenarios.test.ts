@@ -95,6 +95,10 @@ const desktopFake = {
   trayPushes: [] as { state: string; tooltip: string }[],
   hotkeyCalls: [] as (string | null)[],
   hotkeyRefuse: false, // models the OS holding the binding for another app
+  /* task 273: while heldOn, a held copy is kept (its text in held), as
+     mew-backup-held-2026-06-09.json; off, the shell keeps none */
+  heldOn: false,
+  held: null as string | null,
   reset() {
     this.tauri = false
     this.backup = null
@@ -119,6 +123,8 @@ const desktopFake = {
     this.trayPushes = []
     this.hotkeyCalls = []
     this.hotkeyRefuse = false
+    this.heldOn = false
+    this.held = null
   },
 }
 
@@ -292,8 +298,12 @@ vi.mock('../../adapters/desktop', () => ({
   restoreSnapshotPath: () => 'Documents/MEW/mew-backup-before-restore.json',
   writeRestoreSnapshot: async () => null,
   readRestoreSnapshot: async () => null,
-  /* task 109: no held copy is kept or offered here */
-  keepHeldCopy: async () => null,
+  /* task 109: no held copy is offered here; one is kept only while heldOn */
+  keepHeldCopy: async (json: string) => {
+    if (!desktopFake.heldOn) return null
+    desktopFake.held = json
+    return 'mew-backup-held-2026-06-09.json'
+  },
   heldCopies: async () => [],
   endHeldCopy: async () => null,
   onUpdateReady: (cb: (v: string) => void) => {
@@ -3638,8 +3648,9 @@ describe('DATA-SAFETY: storage trouble is seen and survived (M5, M6, m2, m5)', (
     expect(unsaved()).toEqual([])
   })
 
-  it('on the desktop the line says the backup on disk carries everything on screen', async () => {
+  it('on the desktop the line names the held copy, which carries everything on screen', async () => {
     desktopFake.tauri = true
+    desktopFake.heldOn = true
     await fresh(TUE(9, 40))
     await drain()
     await vi.advanceTimersByTimeAsync(31_000) // whatever the boot queued has gone
@@ -3653,11 +3664,11 @@ describe('DATA-SAFETY: storage trouble is seen and survived (M5, M6, m2, m5)', (
     const line = nudges('storage')
     expect(line).toHaveLength(1)
     expect(line[0].body).toBe(
-      `${HELD} Everything from this window is safe in Documents/MEW/mew-backup.json, written just now.`
+      `${HELD} Everything from this window is safe in Documents/MEW/mew-backup-held-2026-06-09.json, written just now.`
     )
     expect(line[0].actions!.map((a) => a.label)).toEqual(['open the folder'])
-    /* the backup carries the lines this device refused */
-    const onDisk = JSON.parse(desktopFake.backup!)
+    /* the copy it names carries the lines this device refused (task 273) */
+    const onDisk = JSON.parse(desktopFake.held ?? '{"chat":[]}')
     const ids = onDisk.chat.map((m: { id: string }) => m.id)
     for (const m of refused) expect(ids).toContain(m.id)
     expect(refused.every((m) => !fakeDb.chat.has(m.id))).toBe(true)
@@ -4114,24 +4125,26 @@ describe("DS-1: a seeded boot keeps the owner's backup", () => {
     expect(titles()).toContain(OWN)
   })
 
-  it("with mew-backup.json held unread, the storage line names today's dated copy", async () => {
+  it('with mew-backup.json held unread, the storage line names the held copy, and mew-backup.json stays', async () => {
     const theirs = ownWeek()
     desktopFake.readFails = true
+    desktopFake.heldOn = true
     await seededBoot(theirs)
     await say('block 1h for spec review today at 15')
     await vi.advanceTimersByTimeAsync(31_000)
     /* this device refuses its writes from here: the line names the copy
-       that holds the week, today's dated one, and the held file stays */
+       that holds the window, the held copy (task 273: today's dated one is
+       written again by the next start), and mew-backup.json stays */
     fakeDb.refuse.add('chat')
     await say('block 30m for inbox today at 16:30')
     await vi.advanceTimersByTimeAsync(1_000 + 5_000 + 15_000)
     const line = nudges('storage')
     expect(line).toHaveLength(1)
     expect(line[0].body).toBe(
-      `Your latest changes are held in this window, and I keep writing them to this device every half minute. Everything from this window is safe in Documents/MEW/mew-backup-${dayKey(new Date())}.json, written just now.`
+      `Your latest changes are held in this window, and I keep writing them to this device every half minute. Everything from this window is safe in Documents/MEW/mew-backup-held-2026-06-09.json, written just now.`
     )
     expect(desktopFake.backup).toBe(theirs)
-    expect(desktopFake.dated.at(-1)).toContain('inbox')
+    expect(desktopFake.held).toContain('inbox')
   })
 
   it("two starts on one held day write one dated file: the store keeps its name with the hold, a restore keeps this device's, and it goes with the hold (round 2, R2)", async () => {
