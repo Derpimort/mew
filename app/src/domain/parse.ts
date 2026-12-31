@@ -1775,7 +1775,10 @@ function plainCompletion(text: string): ScheduleIntent | null {
   const named =
     t.match(new RegExp(String.raw`^mark\s+(.+?)\s+(?:as\s+)?${DONE_WORD}$`))?.[1] ??
     t.match(/^i(?:\s+have|['’]ve)?\s+(?:just\s+)?(?:finished|completed)\s+(.+)$/)?.[1] ??
-    t.match(new RegExp(String.raw`^(.+?)\s+(?:is|was)\s+(?:all\s+)?${DONE_WORD}$`))?.[1] ??
+    /* "paperwork's done" is "paperwork is done" (review round 1, m3) */
+    t.match(
+      new RegExp(String.raw`^(.+?)(?:\s+(?:is|was)|['’]s)\s+(?:all\s+)?${DONE_WORD}$`)
+    )?.[1] ??
     t.match(new RegExp(String.raw`^(.+?)\s+${DONE_WORD}$`))?.[1]
   if (!named) return null
   const phrase = named.replace(/^(that|it|this)['’]s$/, '$1')
