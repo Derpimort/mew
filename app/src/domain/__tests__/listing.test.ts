@@ -228,6 +228,24 @@ describe('nextReadout — the next block and the free time', () => {
     expect(read([])).toBe('The rest of today is open.')
     expect(read([], 9 * 60 + 40, 15 * 60)).toBe("You're free at 15:00; the rest of today is open.")
   })
+
+  it('names tomorrow when its afternoon is open', () => {
+    expect(
+      nextReadout([], { todayKey: TODAY, dayKey: TOMORROW, nowMin: 9 * 60, atMin: 15 * 60 })
+    ).toBe("You're free at 15:00; the rest of tomorrow is open.")
+  })
+
+  it('names Friday when its remaining afternoon is open', () => {
+    const friday = addDaysKey(TODAY, 2)
+    expect(
+      nextReadout([blk({ dayKey: friday, startMin: 9 * 60, endMin: 11 * 60 })], {
+        todayKey: TODAY,
+        dayKey: friday,
+        nowMin: 9 * 60,
+        atMin: 15 * 60,
+      })
+    ).toBe("You're free at 15:00; the rest of friday is open.")
+  })
 })
 
 describe('listReadout — the laws', () => {

@@ -166,6 +166,33 @@ describe('task 94 B2: help shows working asks, with undo only when it applies', 
     expect(useMew.getState().blocks.filter((b) => b.title === 'fitness')).toEqual([])
     expect(inbox()).toEqual([])
   })
+
+  it('after a read spends the one-message undo hold, help offers no undo', async () => {
+    await boot()
+    await say('fitness at 6pm')
+    await say("what's next?")
+    await say('help')
+    expect(choices()).not.toContain('undo that')
+  })
+
+  it('after a read spends the one-message undo hold, a correction names no undo', async () => {
+    await boot()
+    await say('fitness at 6pm')
+    await say("what's next?")
+    await say("that's wrong")
+    expect(lastMew()).toBe('Your week is as it stands. I can read today, or plan it with you.')
+    expect(choices()).toEqual(["what's on today?", 'plan my day'])
+  })
+
+  it('two help turns keep the hold, so the offered undo still lands', async () => {
+    await boot()
+    await say('fitness at 6pm')
+    await say('help')
+    await say('help')
+    expect(choices()).toContain('undo that')
+    await choose('undo that')
+    expect(useMew.getState().blocks.filter((b) => b.title === 'fitness')).toEqual([])
+  })
 })
 
 describe('task 94 B3: corrections offer a way forward and capture nothing', () => {
