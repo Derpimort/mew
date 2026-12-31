@@ -348,16 +348,16 @@ export function applyWeekKey(
    pointer's other way to resize. One tap moves the block's end by one step of
    the drag's own snap, to where a bottom-edge drag of one grid line lands it
    (an end off the grid steps to the next line in that direction), through the
-   same dragMove door: one 'undo that' takes one step back. Where the step would
-   run past midnight, into the block right after, or under the 15-minute floor,
-   the button holds and says why: a tap never lays a block over another. */
+   same dragMove door: one 'undo that' takes one step back. Only midnight and the
+   15-minute floor hold it. A neighbour shares the time as the owner asked, with
+   the drag's receipt and way back. */
 
 export type DockStep =
   | { kind: 'resize'; toDurationMin: number }
   /** `why` is the card's own short line; `line` is what the live region says */
   | { kind: 'hold'; why: string; line: string }
 
-export function dockStep(b: Block, dir: 1 | -1, blocks: Block[]): DockStep {
+export function dockStep(b: Block, dir: 1 | -1, _blocks: Block[]): DockStep {
   const hold = (edge: WeekEdge, why: string): DockStep => ({
     kind: 'hold',
     why,
@@ -372,15 +372,5 @@ export function dockStep(b: Block, dir: 1 | -1, blocks: Block[]): DockStep {
   }
   if (b.endMin >= DAY_MIN) return hold('max-length', 'it runs to the end of the day')
   const end = Math.min(DAY_MIN, (Math.floor(b.endMin / SNAP_MIN) + 1) * SNAP_MIN)
-  const cmd = { kind: 'resize', toDurationMin: end - b.startMin } as const
-  const next = blocksForDay(blocks, b.dayKey).find(
-    (o) => o.id !== b.id && !isAllDay(o) && o.startMin < end && o.endMin > b.endMin
-  )
-  if (next)
-    return {
-      kind: 'hold',
-      why: `the room past ${fmtTime(b.endMin)} is taken`,
-      line: commitAnnouncement(b, cmd, 'conflict'),
-    }
-  return cmd
+  return { kind: 'resize', toDurationMin: end - b.startMin }
 }

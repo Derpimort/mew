@@ -889,10 +889,10 @@ phase = 'drag-reschedule'
         outlineColor: after?.borderTopColor ?? null,
         overlap: n
           ? {
-              left: Math.max(n.left, g.left),
-              top: Math.max(n.top, g.top),
-              right: Math.min(n.right, g.right),
-              bottom: Math.min(n.bottom, g.bottom),
+              left: Math.max(n.left, g.left + 4),
+              top: Math.max(n.top, g.top + 4),
+              right: Math.min(n.right, g.right - 4),
+              bottom: Math.min(n.bottom, g.bottom - 4),
             }
           : null,
         ghostZ: getComputedStyle(ghost).zIndex,

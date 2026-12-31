@@ -250,13 +250,16 @@ describe('a resize keeps where on the grip the press began', () => {
     move(BLOCK.endMin + 19)
     runFrame()
     fire('mouseup')
-    expect(store.dragMove, 'the threshold move keeps the edge where it was').not.toHaveBeenCalled()
+    expect(
+      store.dragMove,
+      'the threshold move adds only the snap step, never the old outer-grip leap'
+    ).toHaveBeenCalledExactlyOnceWith(BLOCK.id, DAY, BLOCK.startMin, 65)
 
     pressBottom(15)
     move(BLOCK.endMin + 15 + 60)
     runFrame()
     fire('mouseup')
-    expect(store.dragMove).toHaveBeenCalledExactlyOnceWith(BLOCK.id, DAY, BLOCK.startMin, 120)
+    expect(store.dragMove).toHaveBeenNthCalledWith(2, BLOCK.id, DAY, BLOCK.startMin, 120)
   })
 })
 
