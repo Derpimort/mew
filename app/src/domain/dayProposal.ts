@@ -45,7 +45,7 @@ import {
   type OptionPreview,
   type PlacementNote,
 } from './preview'
-import { mealClassOf, scaffoldDay } from './sustenance'
+import { mealClassOf, olderMealRule, scaffoldDay } from './sustenance'
 import { fmtTime, fromDayKey, weekKeys } from './time'
 import type {
   Block,
@@ -551,7 +551,9 @@ export function proposeDay(
       (p.spec.t === 'anchor' || p.spec.t === 'flex' || p.spec.t === 'float') &&
       open.has(p.match) &&
       !heldOn(day, p.match) &&
-      !atCap(p.match)
+      !atCap(p.match) &&
+      /* task 255 (review F1): a meal's older rule is no piece; its taught rule is */
+      !olderMealRule(p, prefs)
         ? [
             {
               p,

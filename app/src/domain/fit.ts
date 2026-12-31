@@ -35,6 +35,7 @@
 import { dowOf, minutesOn } from './ledger'
 import { budgetSpecOf } from './planPrefs'
 import { matchesPref } from './prefs'
+import { olderMealRule } from './sustenance'
 import { fmtTime } from './time'
 import type { Block, Dow, PlannableHours, PrefKind, PrefPayload } from './types'
 import { isAllDay, isBackground } from './week'
@@ -173,7 +174,8 @@ export function fitCheck(
   const passed: { match: string; at: number }[] = []
   for (const p of prefs) {
     const s = p.spec
-    if (!s || onDay(p.match)) continue
+    /* task 255 (review F1): a meal's older rule asks for nothing */
+    if (!s || onDay(p.match) || olderMealRule(p, prefs)) continue
     const part: FitPart | null =
       s.t === 'anchor' && s.durationMin
         ? {

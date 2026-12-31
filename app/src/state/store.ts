@@ -1233,6 +1233,8 @@ export const records = createBrainSync({
   now: () => Date.now(),
   onClose: registerCloseFlush,
   adopt: (batch) => useMew.getState().adoptBrainRecords(batch),
+  /* task 111: a memory write read before the copy was replaced lands nothing */
+  sameCopy: (copy) => storage.keeper.same(copy),
   /* MEMORY S6: the way back, kept before the move sends anything. DS-1: the
      brain waits while a seeded boot's offer is open (ready above), so the
      move never starts there; this answer is the same rule at the copy */
@@ -1722,8 +1724,17 @@ function replayLocalPrefs(fromBrain: PrefPayload[]): void {
       for (const [i, t] of todo.entries()) {
         if (!listed.has(prefKey(t.p)) && (await pageHolds(stack, t.page().slug, t.p.value)))
           continue
-        await brainChunk.ingestWord(t.page())
+        const went = await brainChunk.ingestWord(t.page())
+        /* a brain that stopped answering takes nothing more: this page and
+           every one after it wait for the next connect */
         if (!(await brain.health())) return release(i)
+        /* a page that did not go while the brain answers (task 242: a read
+           of the old page it may belong on went wrong) waits alone for a
+           later resend, and the pages after it still go */
+        if (went === false) {
+          replayedPrefs.delete(t.id)
+          continue
+        }
         wrote = true
       }
     // re-read the brain's copy; no second replay, the ledger already holds these
@@ -3836,7 +3847,10 @@ export const useMew = create<MewState>((set, get) => {
        the week, and a retry would be refused: it goes with the screen the
        writer's read replaces, and the line says a change here is not in it */
     const lost = storage.keeper.held() > 0
-    storage.keeper.reset()
+    /* task 111 (review m1): a follow replaces no copy, so it counts none: an
+       owner's save on its way meets the seat, which refuses it, and the
+       line says so */
+    storage.keeper.forget()
     /* task 171 (J1): an import's landing window goes with the seat, also
        one a failed read-back left open for the read that shows the import:
        a tab that follows writes nothing, and holds nothing for later */
@@ -4035,13 +4049,18 @@ export const useMew = create<MewState>((set, get) => {
   /* with brainRecords on, the outbox writes the rows with their marks; if it
      cannot (its chunk failed to load, its ledger failed), the rows are saved
      the plain way, and the next boot's safety net marks again any page that
-     had already landed */
+     had already landed. Task 111: both writes await before they land, so
+     each first asks whether the copy the rows belong to is still this
+     device's; a restore, a put-back, a wipe or a start that landed
+     meanwhile took them with it */
   const persistMemory = (evs: MewState['memory']) => {
     if (!evs.length || following || !doorsOpen) return // the ledger is outside writerOnly
     const owners = ownersWrite()
     if (brainRecordsOn()) {
-      records.save(evs).catch((err) => {
+      const copy = storage.keeper.replaced()
+      records.save(evs, copy).catch(async (err) => {
         if (seatMovedError(err)) return seatMovedUnder(owners)
+        if (!(await storage.keeper.same(copy))) return
         log.warn('brain-outbox/save', { note: 'saved on the device without a mark' }, err)
         storage.putMemory(evs).catch(() => {})
       })
@@ -4055,8 +4074,10 @@ export const useMew = create<MewState>((set, get) => {
     if (!ids.length || following || !doorsOpen) return
     const owners = ownersWrite()
     if (brainRecordsOn()) {
-      records.remove(ids).catch((err) => {
+      const copy = storage.keeper.replaced()
+      records.remove(ids, copy).catch(async (err) => {
         if (seatMovedError(err)) return seatMovedUnder(owners)
+        if (!(await storage.keeper.same(copy))) return
         log.warn('brain-outbox/remove', { note: 'removed on the device without a mark' }, err)
         storage.deleteMemory(ids).catch(() => {})
       })
@@ -6633,6 +6654,7 @@ export const useMew = create<MewState>((set, get) => {
     /* task 105 (rule 5): the block's own rule the drag took it away from,
        in owner words; the one message asks about it, the notes beside it */
     bent?: string,
+    setBy?: Block['setBy'],
     /* task 107 (review Y2): the reason the block had where it stood, which
        the way back brings back with the place (null: it had none) */
     whyThere?: Block['why'] | null
@@ -6647,6 +6669,7 @@ export const useMew = create<MewState>((set, get) => {
     const back = {
       ...ghostOf(resized ? 'resize' : 'move', b, from),
       ...(link ? { relinks: { ...link } } : {}),
+      ...(setBy ? { setBy } : {}),
       ...(whyThere !== undefined && !resized && !link ? { backWhy: whyThere } : {}),
     }
     /* task 105: what the way back would move out of its own way is named */
@@ -7348,7 +7371,7 @@ export const useMew = create<MewState>((set, get) => {
               return `Back as it was — ${b.title.split('—')[0].trim()} runs ${fmtTime(g.startMin)}–${fmtTime(g.endMin)} again.`
             }
             /* the way back is the owner's own earlier time: it offers no way back of its own */
-            const line = moveResolved(
+            const out = moveResolved(
               b,
               g.dayKey,
               g.startMin,
@@ -7357,9 +7380,11 @@ export const useMew = create<MewState>((set, get) => {
               'none',
               bendsOf(p, lead)
             )
+            if (g.setBy)
+              setBlocks(get().blocks.map((x) => (x.id === b.id ? { ...x, setBy: g.setBy } : x)))
             /* task 107 (review Y2): and the block has the reason it had there */
             if (g.backWhy !== undefined) whyBack(b.id, g)
-            return line
+            return out
           })
           .filter(Boolean)
           .join(' ')
@@ -8921,6 +8946,7 @@ export const useMew = create<MewState>((set, get) => {
             backNotes,
             target.external,
             bent ?? undefined,
+            target.setBy,
             target.why ?? null
           )
         : false
@@ -10412,7 +10438,9 @@ export const useMew = create<MewState>((set, get) => {
                 err
               )
             if (brainRecordsOn()) {
-              void records.fold(result.summaries, result.removedIds).catch(foldFailed)
+              /* task 111: a fold read before the copy was replaced lands nothing */
+              const copy = storage.keeper.replaced()
+              void records.fold(result.summaries, result.removedIds, copy).catch(foldFailed)
             } else {
               void (async () => {
                 if (storage.foldMemory)
@@ -12805,7 +12833,7 @@ export const useMew = create<MewState>((set, get) => {
           held
         )
         const back = shared.length
-          ? offerPutBack(target.id, from, todayKey, shared, target.external)
+          ? offerPutBack(target.id, from, todayKey, shared, target.external, undefined)
           : false
         reply = `Resized — ${target.title.split('—')[0].trim()} now runs ${fmtTime(next.startMin)}–${fmtTime(next.endMin)} (${next.endMin - next.startMin} min)${shared.length ? ` — it ${notesText(shared)}` : ''}.${target.external ? ' It is your own copy now; your calendar keeps the original.' : ''}${back ? ' Putting it back is one tap away on screen.' : ''}`
       } else {

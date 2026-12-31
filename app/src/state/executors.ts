@@ -318,6 +318,7 @@ export interface ExecCtx {
     notes: PlacementNote[],
     link?: Block['external'],
     bent?: string,
+    setBy?: Block['setBy'],
     /* task 107 (review Y2): the reason the block had where it stood */
     whyThere?: Block['why'] | null
   ) => boolean
@@ -1513,7 +1514,9 @@ export function createExecutors(ctx: ExecCtx) {
               placed,
               blocks,
               prefs,
-              landKey === todayKey ? minOfDay(now) : 0
+              landKey === todayKey ? minOfDay(now) : 0,
+              /* a said time's meal at the morning pass's length (review M1) */
+              { meals: s.settings.sustenanceMeals, learned }
             ) ?? [])
       if (mealRoom.length) landNotes = [...landNotes, ...mealRoom]
       /* a stated time's turns and their one tap: gone by today, "next friday"
@@ -1658,7 +1661,7 @@ export function createExecutors(ctx: ExecCtx) {
       else post([rest])
     }
     for (const b of putBacks)
-      offerPutBack(b.id, b.from, todayKey, b.notes, undefined, undefined, b.why)
+      offerPutBack(b.id, b.from, todayKey, b.notes, undefined, undefined, undefined, b.why)
     if (driftWas.size) offerDriftBack(driftWas, driftFor, todayKey)
     /* #12: any own flexible block left overlapping gets a real choice (chips) */
     const driftAsk = stuckDrifts.length ? offerDriftChoices(stuckDrifts, todayKey) : false
