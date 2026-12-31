@@ -23,6 +23,9 @@ vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
 import { useMew } from '../store'
+import { rule } from '../../domain/__tests__/referenceDay'
+import { budgetText } from '../../domain/planPrefs'
+import type { MemoryEvent, PrefPayload, PrefSpec } from '../../domain/types'
 
 const pristine = useMew.getState()
 const TUE = (h: number, m = 0) => new Date(2026, 5, 9, h, m) // Tuesday, June 9
@@ -34,6 +37,7 @@ const boot = async () => {
 const flush = () => settle((ms) => vi.advanceTimersByTime(ms))
 const say = async (t: string) => {
   await useMew.getState().speak(t)
+  await vi.dynamicImportSettled()
   await flush()
 }
 const receipt = () =>
@@ -98,5 +102,39 @@ describe('task 256 (7): a series made in plain talk is named among the owner’s
     await say('remember that paperwork is always at 20:30')
     await say('what are my rules')
     expect(receipt()).toBe('Your rules, by kind:\nFixed times: paperwork → starts 20:30')
+  })
+})
+
+/* 8a, through the store: a bare "plan my week" goes to the week engine when
+   the rulebook holds something it places (rules.ts shapesTheWeek), a budget
+   among them; a budget kept with words only is one, as its spec'd twin is */
+describe('task 256 (8a): "plan my week" reads a budget kept with words only', () => {
+  const FITNESS = rule('budget', 'fitness', { t: 'budget', unit: 'count', floor: 3 })
+  const twin = (p: PrefPayload): PrefPayload => {
+    const { spec, ...rest } = p
+    return { ...rest, value: budgetText(spec as Extract<PrefSpec, { t: 'budget' }>) }
+  }
+  const taught = (pref: PrefPayload): MemoryEvent[] => [
+    { id: 'p0', ts: TUE(8).getTime(), kind: 'preference', dayKey: '2026-06-09', pref },
+  ]
+  /** the week's offer to "plan my week": each option's fitness places */
+  const weekOffer = async (pref: PrefPayload) => {
+    vi.setSystemTime(TUE(9))
+    await freshStore(useMew, { at: TUE(9), memory: taught(pref), blocks: [], pristine })
+    await say('plan my week')
+    return useMew
+      .getState()
+      .chat.filter((m) => m.scenarios?.some((sc) => sc.week))
+      .map((m) =>
+        m.scenarios!.map((sc) =>
+          sc.places.filter((x) => /^fitness$/i.test(x.title)).map((x) => [x.dayKey, x.startMin])
+        )
+      )
+  }
+
+  it('the week engine offers the same fitness sessions for the twin', async () => {
+    const kept = await weekOffer(FITNESS)
+    expect(kept.flat(2).length, 'SPEC: the spec’d budget is offered sessions').toBeGreaterThan(0)
+    expect(await weekOffer(twin(FITNESS))).toEqual(kept)
   })
 })
