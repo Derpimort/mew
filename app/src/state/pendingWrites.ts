@@ -83,20 +83,17 @@ export function trackOutboxWrite<T>(write: Promise<T>, change: boolean): Promise
 }
 
 /** The longest an import waits for the outbox's writes (task 137). */
-export const IMPORT_WAIT_MS = 3_000
+const IMPORT_WAIT_MS = 3_000
 
 /** Task 137: resolves once the outbox's writes on their way have settled,
     with any begun meanwhile, or once IMPORT_WAIT_MS has passed: true when
     an owner's change is on its way still. An idle outbox adds no wait. */
 export async function outboxWritesSettled(): Promise<boolean> {
-  if (!outboxWrites.size) return false
   let timer: ReturnType<typeof setTimeout> | undefined
-  const bound = new Promise<'late'>((resolve) => {
-    timer = setTimeout(() => resolve('late'), IMPORT_WAIT_MS)
-  })
+  const bound = new Promise<void>((resolve) => (timer = setTimeout(resolve, IMPORT_WAIT_MS)))
   try {
     while (outboxWrites.size)
-      if ((await Promise.race([Promise.allSettled([...outboxWrites.keys()]), bound])) === 'late')
+      if (!(await Promise.race([Promise.allSettled(outboxWrites.keys()), bound])))
         return [...outboxWrites.values()].some(Boolean)
     return false
   } finally {

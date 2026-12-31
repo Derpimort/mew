@@ -285,9 +285,9 @@ const restoreLine = () => chip()?.msg
 /** the put-back's line */
 const putBackSaid = () => chat().findLast((m) => m.id.startsWith('putback-said-'))
 /* an import's line once it stopped waiting for a save: the words, as said */
-const SAVING = /still being saved/
+const SAVING = /still saving/
 const late = (chip: string) =>
-  ` A change you made just before this was still being saved after 3 seconds, so the copy kept for "${chip}" lacks it, and so does your data here.`
+  ` Your last change was still saving after 3 seconds, so the copy for "${chip}" and your data here lack it.`
 
 beforeEach(() => {
   vi.useFakeTimers()

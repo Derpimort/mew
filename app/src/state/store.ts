@@ -306,7 +306,6 @@ import { lazyBrain, type BrainStack } from './lazyBrain'
 import {
   beforeLeave,
   checkBeforeLeave,
-  IMPORT_WAIT_MS,
   outboxWritesSettled,
   trackWrites,
   writesInFlight,
@@ -1355,7 +1354,7 @@ const putBackLineId = (which: 'said' | 'wait' | 'again' | 'unread' | 'bring', id
     copy kept first (brought back by the `chip`) lacks it, and so does the
     import's data, as the late save is let go then (task 111) */
 const lateLine = (chip: string) =>
-  ` A change you made just before this was still being saved after ${IMPORT_WAIT_MS / 1000} seconds, so the copy kept for "${chip}" lacks it, and so does your data here.`
+  ` Your last change was still saving after 3 seconds, so the copy for "${chip}" and your data here lack it.`
 /** task 132: the tap that moves a series off what it shares time with */
 export const SERIES_CLASH = 'series-clash-'
 /* task 161 (round 5): the chip under a series the owner typed that keeps its
@@ -5060,7 +5059,7 @@ export const useMew = create<MewState>((set, get) => {
     const mine = holdForImport()
     try {
       /* task 137: a row saved just before, still on its way through the brain
-         outbox, is waited for (IMPORT_WAIT_MS at most), so the copy holds it */
+         outbox, is waited for (3 s at most), so the copy holds it */
       const late = await outboxWritesSettled()
       const asideId = uid()
       const asideJson = JSON.stringify({
@@ -5393,7 +5392,7 @@ export const useMew = create<MewState>((set, get) => {
     step: { atImport: boolean }
   ): Promise<RestoreTo> {
     /* task 137: a row saved just before, still on its way through the brain
-       outbox, is waited for (IMPORT_WAIT_MS at most), so the copy holds it */
+       outbox, is waited for (3 s at most), so the copy holds it */
     const late = await outboxWritesSettled()
     /* MEMORY S6b: the way back, kept before the import: the local copy as
        it is now, with the brain ledger's times */
