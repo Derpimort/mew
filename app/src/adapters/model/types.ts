@@ -137,6 +137,10 @@ export interface PlaceSpec {
       made as typed, and this chip, posted under the receipt, keeps its first
       day alone and takes the rest back */
   oneDay?: { label: string; body: string }
+  /** the keyless floor's (task 86, e): a weekly time said as a standing fact;
+      the receipt names the length, and a series of that name already standing
+      on that day and time makes nothing new */
+  standing?: boolean
 }
 export interface FreeSpec {
   dayOffset: number
@@ -323,6 +327,12 @@ export interface RelativeMoveArgs {
   at?: string
 }
 
+/** The records one line said, by name (#165; task 86): the first is the
+    rule the receipt leads with, the rest are kept with it in the same step. */
+export interface RememberAllArgs {
+  prefs: readonly import('../brain/types').PrefPayload[]
+}
+
 /** Everything `edit` needs, by name (#165). */
 export interface EditArgs {
   /** the block to reshape, as the owner named it */
@@ -422,6 +432,17 @@ export interface DuplicateArgs {
 export interface ForgetArgs {
   kind?: import('../../domain/types').PrefKind
   match: string
+}
+
+/** Task 86: a rule said in plain talk that was a to-do after all (a note kept
+    in the owner's words, an order said bare): the words go to the inbox in
+    place of the rule they were kept as, in one step. */
+export interface RuleToTodoArgs {
+  /** the words, as the owner said them */
+  title: string
+  /** the record those words were kept as, as their line wrote it: that one
+      record goes, and what stood under its name before it stands again */
+  rule: PrefPayload
 }
 
 /** PLANNER slice 2: the ranked priority list as it should stand, first first.
@@ -548,6 +569,14 @@ export interface ToolExecutor {
   /** Persist a standing rule the user stated. Brain-off it falls back to a
       local MemoryEvent — the feature works single-device; gbrain upgrades it. */
   remember(pref: import('../brain/types').PrefPayload): string
+  /** Persist the standing rules one line said, in one step (task 86, d:
+      "fitness 3 times a week, 40 min" is the budget and the length), so one
+      "undo that" takes them all back and the receipt names them all. */
+  rememberAll(args: RememberAllArgs): string
+  /** The words to the inbox in place of the rule they were kept as (task 86's
+      "make it a to-do"), one step, so one "undo that" brings the rule back
+      and takes the to-do out. */
+  ruleToTodo(args: RuleToTodoArgs): string
   /** Let go of a standing rule (PLANNER slice 2): a tombstone, so it stays
       gone with the brain on, undoable in one step. Letting a priority go moves
       the ones below it up. */

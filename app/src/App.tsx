@@ -8,6 +8,7 @@ import { Button } from './ui/primitives'
 import { OpenFailed } from './ui/components/OpenFailed'
 import Preloader from './ui/react-bits/preloader'
 import { curtainLifted, loadMotionFeaturesAfterCurtain } from './ui/motion/lazyFeatures'
+import { bootTheme, keptTheme, THEME_KEY } from './ui/bootTheme'
 
 /* A following tab's line and the handlers that keep its pages read-only
    (task 77) load when a tab first follows: most tabs never do. Until they
@@ -54,7 +55,9 @@ export default function App() {
   const openFailed = useMew((s) => s.openFailed)
   const page = useMew((s) => s.page)
   const pet = useMew((s) => s.settings.pet)
-  const themeMode = useMew((s) => s.settings.themeMode)
+  const storedTheme = useMew((s) => s.settings.themeMode)
+  /* task 235: the boot script's mark until the store has loaded (ui/bootTheme.ts) */
+  const themeMode = hydrated ? keptTheme(storedTheme) : bootTheme()
   const uiFont = useMew((s) => s.settings.uiFont)
   const startProfile = useMew((s) => s.startProfile)
   const hydrate = useMew((s) => s.hydrate)
@@ -131,6 +134,17 @@ export default function App() {
       window.removeEventListener('keydown', onActive)
     }
   }, [activity])
+
+  /* the choice, kept for the next start's first frame (task 235) */
+  useEffect(() => {
+    if (!hydrated) return
+    document.documentElement.classList.toggle('boot-white', themeMode === 'white')
+    try {
+      localStorage.setItem(THEME_KEY, themeMode)
+    } catch {
+      /* a storage that refuses: the next start paints carbon until its store loads */
+    }
+  }, [hydrated, themeMode])
 
   const rootClass = 'stl nx ns sys' + (themeMode === 'white' ? ' sys--light' : '')
 

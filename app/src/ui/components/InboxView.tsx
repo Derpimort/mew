@@ -37,6 +37,7 @@ function metaLine(item: InboxItem): string {
 export function InboxView({
   rows,
   draft,
+  note,
   todayKey,
   onDraftChange,
   onCapture,
@@ -47,6 +48,8 @@ export function InboxView({
 }: {
   rows: InboxRow[]
   draft: string
+  /** the capture box's own line (task 234: a key it held) */
+  note?: string
   todayKey: string
   onDraftChange: (v: string) => void
   onCapture: () => void
@@ -90,6 +93,11 @@ export function InboxView({
           add
         </Button>
       </form>
+      {/* a live region stands from the first paint, empty until it speaks
+          (a region that mounts with its words is often read by none) */}
+      <p className="inbox-sub" role="status">
+        {note}
+      </p>
 
       {rows.length === 0 ? (
         <p className="inbox-empty">Your inbox is clear.</p>

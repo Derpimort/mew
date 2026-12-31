@@ -13,6 +13,13 @@ export interface FocusLayout {
   dialDeferred: boolean
 }
 
+/** Task 69: the smallest window the Focus layouts hold in, VIEW 4's proof at
+    520×360. auto draws the minimised panel strip there, and the strip keeps its
+    all-day chips (from 300 px of height) and its next line (from 240 px). The
+    desktop window's minimum (tauri.conf.json) is this size, pinned by
+    desktopWindow.test.ts. */
+export const FOCUS_HOLDS = { width: 520, height: 360 } as const
+
 /* the smallest stage an explicit dial holds in: below 600 px wide the mode
    switch sits over the centre's callout, and below a 0.5 scale the labels drop
    under 10 px and the panel is pushed off screen */

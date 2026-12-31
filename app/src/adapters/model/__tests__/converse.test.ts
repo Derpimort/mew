@@ -78,6 +78,14 @@ function mockExec(): ToolExecutor & { calls: string[] } {
       calls.push('remember')
       return `Remembered — ${pref.match} ${pref.value}.`
     }),
+    ruleToTodo: vi.fn((args: { title: string }) => {
+      calls.push('ruleToTodo')
+      return `Captured "${args.title}".`
+    }),
+    rememberAll: vi.fn((args: { prefs: readonly { match: string; value: string }[] }) => {
+      calls.push('rememberAll')
+      return `Remembered — ${args.prefs.map((p) => `${p.match} ${p.value}`).join(', ')}.`
+    }),
     forget: vi.fn((args: { match: string }) => {
       calls.push('forget')
       return `Let go — ${args.match}.`
