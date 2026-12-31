@@ -144,6 +144,6 @@ describe('task 92: the dock’s Move offers two other times', () => {
     useMew.getState().moveToNextFree('late')
     expect(byId('late').startMin).toBe(15 * 60 + 15)
     const [receipt] = receipts() as [ChatMessage]
-    expect(receipt.choices?.map((c) => c.label)).not.toContain('today at 16:15')
+    expect(receipt.choices?.map((c) => c.label)).toEqual(['today at 17:00', 'tomorrow at 9:00'])
   })
 })
