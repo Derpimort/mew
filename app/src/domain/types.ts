@@ -201,6 +201,7 @@ export type NudgeId =
   | 'restore' // system offer (desktop backup found on first boot), not an engine nudge
   | 'reload' // system offer (a part that loads on first use did not arrive; state/reloadMew.ts), not an engine nudge
   | 'storage' // system line (this device did not take MEW's writes), not an engine nudge
+  | 'held-copy' // system offer (task 109: a copy a reload's line kept on the desktop), not an engine nudge
   | 'start-by'
   | 'pref-drift'
   | 'delegate'

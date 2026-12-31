@@ -13,9 +13,12 @@
 import { readFileSync, existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, resolve } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { REMOTE_OFFERS, REMOTE_ORIGIN } from '../model/contract'
 import { DEFAULT_SETTINGS } from '../../domain/types'
+import { effectiveBrain, WEB_ORIGINS } from '../brain/sidecar'
+
+afterEach(() => vi.unstubAllGlobals())
 
 const here = dirname(fileURLToPath(import.meta.url)) // app/src/adapters/__tests__
 const APP = resolve(here, '../../..') //                app/
@@ -164,6 +167,31 @@ describe('CSP — connect-src reaches every provider Settings offers', () => {
     const desktop = sources(desktopCsp())
     expect(web.filter((source) => !desktop.includes(source))).toEqual(Object.keys(WEB_ONLY))
     expect(desktop.filter((source) => !web.includes(source))).toEqual(Object.keys(DESKTOP_ONLY))
+  })
+
+  it('the Brain row agrees with every web connect-src origin, in both directions', () => {
+    vi.stubGlobal('location', { origin: 'https://mew.example' })
+    const offers = (brainUrl: string) =>
+      effectiveBrain({ brainEnabled: true, brainUrl, brainToken: '' }, false).on
+    const allowed = sources(webCsp()).filter((source) => source.startsWith('http'))
+    expect(WEB_ORIGINS).toEqual(allowed)
+    const known = [
+      ...new Set([
+        ...allowed,
+        'https://api.anthropic.com',
+        'https://api.openai.com',
+        'https://www.googleapis.com',
+        'https://accounts.google.com',
+        'http://localhost:11434',
+        'http://127.0.0.1:11434',
+        'http://localhost:3131',
+        'https://elsewhere.example',
+      ]),
+    ]
+    for (const origin of known) expect(offers(origin), origin).toBe(allowed.includes(origin))
+
+    expect(offers('https://mew.example/brain'), "connect-src 'self'").toBe(true)
+    expect(offers('https://elsewhere.example/brain')).toBe(false)
   })
 })
 

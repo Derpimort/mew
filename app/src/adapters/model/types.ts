@@ -3,6 +3,7 @@
    is the only thing allowed to touch the week. Tool results flow back to the
    model so replies are grounded in what actually happened, never guessed. */
 
+import type { MemoryConsoleData } from '../../domain/console'
 import type { Insights } from '../../domain/insights'
 import type { PrefPayload, Tag, TimeWindow, WeekItem, WhyAsk } from '../../domain/types'
 import { quoted } from '../../domain/quoted'
@@ -49,6 +50,10 @@ export interface WeekContext {
       the reply and the card can never drift. Optional: hand-built contexts stay
       valid; absent reads as the kind "still getting to know you" line. */
   knownLines?: string[]
+  /** The same memory console, unrendered (task 256): the keyless reply adds
+      the series the owner made (seriesNamed) and renders it with the same
+      presenter. Optional: absent reads as knownLines alone. */
+  knownConsole?: MemoryConsoleData
   /** Standing preferences — always on, every turn, newest first. */
   prefLines: string[]
   /** The ranked priorities as one line ("1 fitness · 2 paperwork · 3 work",

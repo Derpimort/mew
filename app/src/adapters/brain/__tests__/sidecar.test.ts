@@ -39,6 +39,32 @@ describe('effectiveBrain ranking', () => {
     expect(effectiveBrain(MINE)).toEqual({ url: MINE.brainUrl, token: MINE.brainToken, on: true })
   })
 
+  it('the web offers an endpoint its connect-src allows', () => {
+    const allowed = { ...MINE, brainUrl: 'http://localhost:11434' }
+    expect(effectiveBrain(allowed, false)).toEqual({
+      url: allowed.brainUrl,
+      token: allowed.brainToken,
+      on: true,
+    })
+  })
+
+  it('the web keeps a connect-src-blocked endpoint off and on-device', () => {
+    expect(effectiveBrain({ ...MINE, brainUrl: 'http://localhost:3131' }, false)).toEqual({
+      url: 'http://localhost:3131',
+      token: MINE.brainToken,
+      on: false,
+    })
+  })
+
+  it('the desktop still offers the endpoint the web policy blocks', () => {
+    const local = { ...MINE, brainUrl: 'http://localhost:3131' }
+    expect(effectiveBrain(local)).toEqual({
+      url: local.brainUrl,
+      token: local.brainToken,
+      on: true,
+    })
+  })
+
   it('a restart hands over fresh credentials; a final crash hands back the floor', () => {
     setSidecarBrain({ url: 'http://127.0.0.1:1000', token: 'gbrain_a' })
     setSidecarBrain({ url: 'http://127.0.0.1:2000', token: 'gbrain_b' })
