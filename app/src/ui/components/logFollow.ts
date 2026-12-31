@@ -89,8 +89,13 @@ export function createLogFollow(view: () => LogView | null, reads: LogFollowRead
   const toEnd = () => {
     const el = view()
     if (!el) return
+    const before = el.scrollTop
     el.scrollTop = el.scrollHeight
-    put = el.scrollHeight - el.clientHeight
+    /* only a scroll that moved the view brings a scroll event to read the
+       mark: one that moved nothing (the observer's call on a width-only
+       change, the view already at its end) leaves none, or a later scroll
+       of the owner's would read as the follow's own (review round 2, n1) */
+    if (el.scrollTop !== before) put = el.scrollTop
   }
   const newest = () => {
     const chat = reads.chat()
