@@ -4,7 +4,7 @@
    pending-nudge teaser. */
 
 import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { livedMemory, useMew, useLive } from '../../state/store'
+import { aggregatesOf, livedMemory, useMew, useLive } from '../../state/store'
 import type { Block } from '../../domain/types'
 import {
   dayKey,
@@ -19,7 +19,6 @@ import {
 } from '../../domain/time'
 import { duration, isAllDay } from '../../domain/week'
 import { blocksByDay } from '../../domain/blocksByDay'
-import { aggregates } from '../../domain/memory'
 import {
   dayLoadAria,
   dayLoadAssessment,
@@ -141,7 +140,8 @@ export function WeekColumns() {
         ? todayKey
         : keys[0]
 
-  const agg = useMemo(() => aggregates(memory, now), [memory, nowMs]) // eslint-disable-line react-hooks/exhaustive-deps
+  /* PERF 10: the day's one fold, read again on a new day or a new history */
+  const agg = useMemo(() => aggregatesOf(memory, fromDayKey(todayKey)), [memory, todayKey])
   const heavy = useMemo(
     () => findHeavyDay(blocks, todayKey, agg.realisticBestH),
     [blocks, todayKey, agg.realisticBestH]

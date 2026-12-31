@@ -207,6 +207,7 @@ const CALLS: [string, Record<string, unknown>][] = [
   ['batch_blocks', { dayOffset: 0, tag: 'work', op: 'move_to_day', toDayOffset: 3 }],
   ['complete_task', { query: 'personal time' }],
   ['complete_task', { query: 'gardening' }],
+  ['uncomplete_task', { query: 'personal time' }],
   ['remove_blocks', { query: 'inbox sweep' }],
   ['remove_blocks', { query: 'gardening' }],
   ['remove_blocks', { query: 'review' }],

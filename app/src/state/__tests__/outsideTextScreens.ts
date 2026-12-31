@@ -79,6 +79,8 @@ export const BASE_SCREENS: Record<string, string> = {
     '96423f6fcdd8ccb8',
   'SEC 5b: the property, no run of 12 characters of outside text reaches the model unquoted > a change or read through complete_task, and the next turn':
     '2d871430ef916f27',
+  'SEC 5b: the property, no run of 12 characters of outside text reaches the model unquoted > a change or read through uncomplete_task, and the next turn':
+    '153c202288f2e6e7',
   'SEC 5b: the property, no run of 12 characters of outside text reaches the model unquoted > a change or read through move_task, and the next turn':
     '3a6150a494185468',
   'SEC 5b: the property, no run of 12 characters of outside text reaches the model unquoted > a change or read through capture_intention, and the next turn':

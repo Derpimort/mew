@@ -442,7 +442,7 @@ vi.mock('../../adapters/brain/gbrainHttp', () => {
 })
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
-import { activePrefsFrom, useMew, wayBackHere } from '../store'
+import { activePrefsFrom, records, useMew, wayBackHere } from '../store'
 import { setBrainRecords } from '../brainSync'
 import { createGbrainHttp } from '../../adapters/brain/gbrainHttp'
 import { NO_SYNC_STATE, createMemoryOutboxLedger } from '../../adapters/brain/syncStore'
@@ -943,7 +943,7 @@ describe('MEMORY S6b — a restore keeps a way back', () => {
     expect(useMew.getState().captures.map((c) => c.title)).toEqual(['Call the dentist'])
     expect(memory().some((e) => e.id === 'p-piano')).toBe(true)
     expect(chip()!.msg.body).toBe(
-      "Brought back what the put-back set aside: 1 block, 1 capture, 1 chat message and 1 memory change. Your brain's pages for these records follow as soon as it answers."
+      "Brought back what the put-back set aside: 1 block, 1 capture, 1 chat message and 1 memory change. Your brain's pages for these records follow as soon as it answers, and what it holds beyond them comes back here too."
     )
     expect(chat().some((m) => /^Restored/.test(m.body) && m.id === chat().at(-1)!.id)).toBe(false)
   })
@@ -3546,5 +3546,153 @@ describe('task 114 — a put-back while a pass of the brain is in flight', () =>
       rec: 'preference',
       status: 'retired',
     })
+  })
+})
+
+describe("task 268 — what the brain's pass brings back after a restore is no change of the owner's", () => {
+  const holds = (id: string) => memory().some((e) => e.id === id)
+  const asked = () => chat().some((m) => m.choices?.some((c) => c.id.startsWith('set-aside-')))
+  /* the restore is made while the brain does not answer; once it answers,
+     its pass brings back from the brain's day page this device's own event
+     from before the restore (e-today), on a day the backup lacks */
+  const restoreWhileAway = async () => {
+    await boot()
+    h.brainDown = true
+    await restore()
+    expect(holds('e-today'), 'SPEC: the backup lacks e-today').toBe(false)
+    h.brainDown = false
+    for (let i = 0; i < 600 && !holds('e-today'); i++) await run(1_000)
+    expect(holds('e-today'), "SPEC: the brain's pass brings e-today back").toBe(true)
+  }
+
+  it("the restore line says what the brain's pages bring back once it answers", async () => {
+    await boot()
+    h.brainDown = true
+    await restore()
+    expect(mewSaid(/^Restored\./), 'SPEC: the restore is said').toHaveLength(1)
+    expect(mewSaid(/^Restored\./)[0].body).toMatch(
+      /^Restored\. Your brain's pages for these records follow as soon as it answers, and what it holds beyond them comes back here too\. /
+    )
+  })
+
+  it('a tap with only what the brain brought back since puts back at once', async () => {
+    await restoreWhileAway()
+    expect(chip(), 'SPEC: the way back is offered').not.toBeNull()
+    await putBack()
+    expect(asked(), 'the tap asks nothing').toBe(false)
+    expect(mewSaid(/^Put back:/), 'the put-back is said').toHaveLength(1)
+  })
+
+  it('and at the next start too', async () => {
+    await restoreWhileAway()
+    await relaunch()
+    expect(holds('e-today'), 'SPEC: e-today stays after the start').toBe(true)
+    expect(chip(), 'SPEC: the way back is offered after the start').not.toBeNull()
+    await putBack()
+    expect(asked(), 'the tap asks nothing').toBe(false)
+    expect(mewSaid(/^Put back:/), 'the put-back is said').toHaveLength(1)
+  })
+
+  it("an owner's change since is still asked about, and counted without what the brain brought", async () => {
+    await restoreWhileAway()
+    useMew.getState().toggleComplete('b-old')
+    await run(5_000)
+    await putBack()
+    expect(asked(), "SPEC (guard): the owner's change is asked about").toBe(true)
+    const ask = chat().findLast((m) => m.choices?.some((c) => c.id.startsWith('set-aside-')))!
+    expect(ask.body, 'one memory change: the done mark, without e-today').toMatch(
+      /\b1 memory change\b/
+    )
+  })
+
+  /* review m2: the merged read counts only the rows it changed. The owner
+     marks a block done while the brain is away, on e-today's own day, so
+     the merge that then brings e-today holds the owner's row too */
+  it("an owner's change on the day the brain's pass then merges still counts as theirs", async () => {
+    await boot()
+    h.brainDown = true
+    const yday = { ...REVIEW, id: 'b-yday', title: 'Old standup', dayKey: '2026-06-09' }
+    const backup = JSON.parse(BACKUP) as { blocks: unknown[] }
+    await useMew
+      .getState()
+      .importData(JSON.stringify({ ...backup, blocks: [...backup.blocks, yday] }))
+    await run(5_000)
+    expect(holds('e-today'), 'SPEC: the backup lacks e-today').toBe(false)
+    useMew.getState().toggleComplete('b-yday')
+    await run(5_000)
+    expect(
+      memory().some(
+        (e) => e.kind === 'completed' && e.dayKey === '2026-06-09' && e.id !== 'e-today'
+      ),
+      "SPEC: the done mark is on e-today's day"
+    ).toBe(true)
+    h.brainDown = false
+    for (let i = 0; i < 600 && !holds('e-today'); i++) await run(1_000)
+    expect(holds('e-today'), "SPEC: the brain's pass brings e-today back").toBe(true)
+
+    await putBack()
+    expect(asked(), "the owner's change is asked about").toBe(true)
+    const ask = chat().findLast((m) => m.choices?.some((c) => c.id.startsWith('set-aside-')))!
+    expect(ask.body, 'one memory change: the done mark, without e-today').toMatch(
+      /\b1 memory change\b/
+    )
+  })
+
+  /* review m1: an adoption that hands back a row made here as it is brings
+     nothing. The new device id's adoption, which moves `by`, is the next
+     row (review m4) */
+  it("an adoption that hands back the owner's own row unchanged leaves it the owner's change", async () => {
+    await restoreWhileAway()
+    useMew.getState().toggleComplete('b-old')
+    await run(5_000)
+    const mark = memory().findLast((e) => e.kind === 'completed' && e.dayKey === '2026-06-10')
+    expect(mark, 'SPEC: the done mark').toBeDefined()
+    useMew.getState().adoptBrainRecords({ put: [{ ...mark! }], del: [] })
+    await run(5_000)
+
+    await putBack()
+    expect(asked(), "the owner's change is asked about").toBe(true)
+    const ask = chat().findLast((m) => m.choices?.some((c) => c.id.startsWith('set-aside-')))!
+    expect(ask.body, 'one memory change: the done mark').toMatch(/\b1 memory change\b/)
+  })
+
+  /* review m4: a new device id's adoption (takeNewId) switches this device
+     to the new id first, then hands back each row made here with `by`
+     moved to it. The claims read the restore's copy: once the store reads
+     the new id, every row still under the old one leaves the put-back's
+     count, whatever this adoption did */
+  it("an adoption under a new device id that hands back the owner's row with only `by` moved leaves it out of the restore's copy", async () => {
+    await restoreWhileAway()
+    useMew.getState().toggleComplete('b-old')
+    await run(5_000)
+    const mark = memory().findLast((e) => e.kind === 'completed' && e.dayKey === '2026-06-10')
+    expect(mark, 'SPEC: the done mark').toBeDefined()
+    expect(mark!.by, 'SPEC: made under this device id').toBe(device())
+    const since = () =>
+      (
+        JSON.parse(useMew.getState().restoreSnapshot!.json) as {
+          restoreSnapshot: { since: { memory: Record<string, string> } }
+        }
+      ).restoreSnapshot.since.memory
+    expect(since()[mark!.id], "SPEC: the copy holds no print of the owner's mark").toBeUndefined()
+
+    /* the store reads the new id, as takeNewId leaves it (device = id) */
+    const NEW = 'device-new'
+    const origin = vi.spyOn(records, 'origin').mockReturnValue({ by: NEW })
+    try {
+      const fresh = { ...mark!, id: 'e-new', title: 'Fresh', by: NEW }
+      useMew.getState().adoptBrainRecords({ put: [{ ...mark!, by: NEW }, fresh], del: [] })
+      await run(5_000)
+      expect(
+        since()['e-new'],
+        'CONTROL: a row new here, under the new id, joins the copy'
+      ).toBeDefined()
+      expect(
+        since()[mark!.id],
+        "the owner's mark, back with only `by` moved, stays out"
+      ).toBeUndefined()
+    } finally {
+      origin.mockRestore()
+    }
   })
 })
