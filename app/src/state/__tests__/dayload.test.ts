@@ -400,7 +400,7 @@ describe('placing past the throughput line (#301)', () => {
     expect(offers).toHaveLength(1)
     expect(offers[0].choices?.some((c) => c.id === 'trim') ?? false).toBe(false)
     expect(offers[0].body).toBe(
-      "that's 9h of work against your usual 5; fitness, Workshop and Design sync stay as they are."
+      "that's 9h of work against your usual 5; fitness, Workshop and design sync stay as they are."
     )
     expect(blocks().find((b) => b.id === 'workshop')?.dayKey).toBe(TOMORROW)
     await useMew.getState().speak('block 30m for follow-ups tomorrow at 18')
@@ -437,7 +437,7 @@ describe('placing past the throughput line (#301)', () => {
     expect(offers).toHaveLength(1)
     expect(offers[0].choices?.some((c) => c.id === 'trim') ?? false).toBe(false)
     expect(offers[0].body).toBe(
-      "that's 8½h of work against your usual 5; fitness, Workshop and Design sync stay as they are."
+      "that's 8½h of work against your usual 5; fitness, Workshop and design sync stay as they are."
     )
   })
 

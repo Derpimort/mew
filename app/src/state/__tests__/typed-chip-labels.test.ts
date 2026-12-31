@@ -423,7 +423,9 @@ describe("#139 — a typed chip label is that chip's pick, in every family", () 
     await settle()
     expect(at('budget')).toEqual([THU, 8 * 60, 11 * 60])
     expect(captures()).toEqual([])
-    expect(lastBody()).toMatch(/^(Moved|Done)/)
+    expect(lastBody()).toBe(
+      'Board notes sits Thursday 8:00–11:00, as you asked: it keeps the day to your usual. It stood tomorrow 14:00–17:00 before.'
+    )
   })
 })
 
