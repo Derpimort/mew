@@ -149,6 +149,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Changed
 
+- On a laptop-sized window the conversation keeps its room, and the companion's stage gives way
+  first: a smaller picture, framed as at every other size with the whole face in view, clear of its
+  tag, the live row and its name. On the Focus dial, the label an option draws while you point at
+  it reads at 11 px at every dial size, inside the Focus pane and clear of the hour numerals, and
+  the name a block shows when you point at it stays inside the dial's edge.
 - "later — an empty week" at the end of the first-run steps now gives an empty week of your own:
   the demo week, its three weeks of sample history and what MEW said about it make way, and MEW
   says the week is yours and open. A profile that already holds something of yours (a block you
@@ -318,6 +323,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   takes back from the brain the rules the restore sent it, so a rule only the backup had stops
   shaping your week. If the brain is away then, the rule stays out here, and the brain lets it go
   once it answers.
+- With your memory kept in the brain, a change still being saved as a restore or a put-back starts
+  (a block ticked done a moment before, say) no longer lands in the copy that comes in.
+- A shape's piece put back by its chip is a set piece on its own day again, after a drag or a
+  named-time ask over held time. A piece that never had that mark gets none.
 - Editing a standing rule in Settings now changes what MEW plans from it: the new words set the rule's
   shape, or if they give no planner reading the row keeps them as a note and says so ("I read no
   weekly budget in these words, so I keep them as a note."). "Undo that" takes back the change on
