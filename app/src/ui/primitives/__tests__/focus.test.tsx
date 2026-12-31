@@ -117,7 +117,9 @@ describe('focus tokens & rings exist in the stylesheets (consistent ring + offse
   })
 
   it('a Week block keeps an outline in forced colours', () => {
-    expect(componentsCss).toMatch(/\.nxs1 \.nxb-blk:focus-visible\s*\{[^}]*outline:\s+transparent/)
+    expect(componentsCss).toMatch(
+      /\.nxs1 \.nxb-blk:focus-visible\s*\{[^}]*outline:\s*2px solid transparent/
+    )
   })
 
   it('SVG arcs ring via glow, not outline (outline is unreliable on SVG)', () => {
