@@ -214,6 +214,12 @@ export interface MoveArgs {
   toDayOffset?: number
   /** its new start, minutes from midnight */
   toStartMin?: number
+  /** keyless only: the destination was a bare hour, so an outside-hours start
+      asks before moving. Model tool calls leave this absent. */
+  bareHour?: boolean
+  /** keyless only: the morning reading of a bare 1–7, offered when it sits
+      inside the owner's hours. */
+  morningStartMin?: number
   /** #320: a relative shift for a referent follow-up ("30 min earlier" = −30).
       The executor computes the absolute start from the resolved block's CURRENT
       start, because only the live block knows it and a today-move needs an

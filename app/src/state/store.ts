@@ -77,7 +77,6 @@ import {
   normTitle,
   proposeKinderPlan,
   taskDurations,
-  trimMove,
   type TaskDuration,
 } from '../domain/insights'
 import { consoleSummary, memoryConsole } from '../domain/console'
@@ -225,6 +224,7 @@ import {
   writeSafetyBackup,
   type Snapshot,
 } from '../adapters/desktop'
+import { keptAnswer } from '../adapters/persistAnswer'
 import { trayShape, type TrayShape } from '../domain/tray'
 import {
   CHOICES_POSTED,
@@ -302,7 +302,14 @@ import { ReauthRequiredError } from '../adapters/calendar/types'
 import { BRAIN_LANDED, firstUse, NOT_LOADED, SEED_LANDED } from './firstUse'
 import type { CalendarDeps } from './calendarActions'
 import { lazyBrain, type BrainStack } from './lazyBrain'
-import { beforeLeave, checkBeforeLeave, trackWrites, writesSettled } from './pendingWrites'
+import {
+  beforeLeave,
+  checkBeforeLeave,
+  trackWrites,
+  writesInFlight,
+  writesLanded,
+  writesSettled,
+} from './pendingWrites'
 import { reloadMew, reloadOffer } from './reloadMew'
 import { claimSeat, seatEnv, type SeatEvents, type WriterSeat } from './writer'
 import { isSeedRow, onNoPage } from '../domain/seedRow'
@@ -2153,6 +2160,15 @@ export interface MewState {
       Non-persisted, re-derived on every registration attempt; the Settings
       row reads it for the kind collision note. */
   hotkeyCollision: boolean
+  /** Task 117: the OS refused to release the capture hotkey, alone or as a
+      rebind's first step, so the key is still MEW's and the setting keeps it
+      (review m1, m2). Non-persisted, re-derived on every registration
+      attempt; the Settings row names the key. */
+  hotkeyHeld: boolean
+  /** Task 117 (web): the browser's answer to "keep MEW's copy" — false, it
+      may clear IndexedDB when its disk runs short, and Settings' backup row
+      offers a copy. Null on the desktop, and before or without an answer. */
+  storageKept: boolean | null
   /** Rebind (accelerator string) or disable (null) the OS-global capture
       hotkey. The shell is the validator: only a binding the OS accepted
       persists — a refusal flips hotkeyCollision and keeps the old binding
@@ -3750,9 +3766,14 @@ export const useMew = create<MewState>((set, get) => {
      the start after it keeps and offers the backup). The shell's close and
      exit carry the same check (task 188, the second of the two to land). A
      write already under way still lands first (m4). */
-  const flushOnTheWayOut = () => (get().settings.backupHold ? backupsLanded() : flushBackup())
+  /* task 117: a write still on its way lands first, so the backup holds it;
+     the shell's exit waits 3 s at most */
+  const flushOnTheWayOut = async () => {
+    await writesLanded()
+    return get().settings.backupHold ? backupsLanded() : flushBackup()
+  }
   registerCloseFlush(
-    () => backupsUnderWay > 0 || (backupDirty && !get().settings.backupHold),
+    () => writesInFlight() || backupsUnderWay > 0 || (backupDirty && !get().settings.backupHold),
     flushOnTheWayOut
   )
   beforeLeave(flushOnTheWayOut)
@@ -4252,7 +4273,7 @@ export const useMew = create<MewState>((set, get) => {
     get,
     set,
     say: (body) => post([mewMsg(body)]),
-    offer: (body, calId) =>
+    offer: (body, calId, signedOut = false) =>
       post([
         {
           id: uid(),
@@ -4261,7 +4282,12 @@ export const useMew = create<MewState>((set, get) => {
           ts: nowFn(),
           nudgeType: 'storage',
           nudgeLabel: 'calendar cleanup',
-          actions: [{ id: 'retry-disconnect', label: 'try again', kind: 'primary' }],
+          actions: signedOut
+            ? [
+                { id: 'retry-disconnect', label: 'sign in and remove', kind: 'primary' },
+                { id: 'leave-disconnect', label: 'leave them', kind: 'secondary' },
+              ]
+            : [{ id: 'retry-disconnect', label: 'try again', kind: 'primary' }],
           payload: { calId },
         },
       ]),
@@ -4496,10 +4522,22 @@ export const useMew = create<MewState>((set, get) => {
      the validator; false lands as the collision flag the Settings row reads.
      The trigger needs no wiring of its own: the shell emits the tray's
      quick-capture route, which onTrayAction above already owns. */
+  /* task 117 review (m1): the key the shell last took, which the OS holds
+     until a release it takes */
+  let keyHeld: string | null = null
   async function syncCaptureHotkey(accel: string | null): Promise<boolean> {
-    const ok = await setCaptureHotkey(accel)
-    set({ hotkeyCollision: !ok })
-    return ok
+    const answer = await setCaptureHotkey(accel)
+    if (answer === true) keyHeld = accel
+    /* task 117: a release the OS refused, alone or a rebind's first step,
+       keeps the key with MEW (review m2); a refused bind is a key another
+       app holds */
+    set({ hotkeyCollision: answer === 'taken', hotkeyHeld: answer === 'held' })
+    /* review m1: a restore whose settings turn the key off asks for a
+       release; refused, the setting stays on the key the OS holds, so the
+       switch is on and its tap releases */
+    if (answer === 'held' && keyHeld !== null && get().settings.globalCaptureHotkey !== keyHeld)
+      get().updateSettings({ globalCaptureHotkey: keyHeld })
+    return answer === true
   }
 
   /* what searchAll matches against, folded once per blocks, captures and
@@ -6303,6 +6341,7 @@ export const useMew = create<MewState>((set, get) => {
     const lived = livedMemory(s)
     const throughput = dayThroughputMin(lived, aggregates(lived, now), todayKey)
     if (throughput == null) return spoke // data floor: no meter, no claims
+    const prefs = activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
     const lastFired = { ...s.engine.lastFired }
     const msgs: ChatMessage[] = []
     for (const k of [...days].sort()) {
@@ -6311,14 +6350,68 @@ export const useMew = create<MewState>((set, get) => {
       if (!a?.over) continue // zero nagging under the line
       const slot = dayLoadFiredKey(k)
       if (lastFired[slot]?.key === todayKey) continue // once per day per day-key
-      const trim = trimMove(s.blocks, k, todayKey, minOfDay(now), throughput)
-      /* no honest keyless trim → no chips faked; the density tint still
-         carries the truth (the rescue offers' zero-viable-options rule) */
-      if (!trim) continue
+      const trim =
+        dayPlanner?.trimMove(
+          s.blocks,
+          k,
+          todayKey,
+          minOfDay(now),
+          throughput,
+          prefs,
+          plannableOf(s.settings),
+          s.settings.meetingBufferMin ?? 0
+        ) ?? null
+      /* no honest keyless trim → no chip faked. The line belongs only to a
+         day whose every candidate is held, and it burns the same once-a-day key */
+      if (!trim) {
+        const held = (b: Block) =>
+          !!b.external ||
+          week.isFixedTime(b, prefs) ||
+          dayPlanner?.ownStarts(b, prefs, plannableOf(s.settings), {
+            dayKey: k,
+            blocks: s.blocks,
+          }) === 'held'
+        const openWork = (b: Block) =>
+          b.dayKey === k &&
+          b.tag === 'work' &&
+          b.status === 'open' &&
+          !b.optional &&
+          !week.isBackground(b) &&
+          !week.isAllDay(b) &&
+          (k !== todayKey || b.startMin >= minOfDay(now))
+        const names = [
+          ...new Set(
+            s.blocks.filter((b) => openWork(b) && held(b)).map((b) => b.title.split('—')[0].trim())
+          ),
+        ]
+        if (names.length && !s.blocks.some((b) => openWork(b) && !held(b))) {
+          msgs.push(
+            mewMsg(
+              `${a.line.replace(' — want me to keep it kind?', '')}; ${andList(names)} ${names.length === 1 ? 'stays as it is' : 'stay as they are'}.`
+            )
+          )
+          lastFired[slot] = { ts: s.nowMs, key: todayKey }
+          spoke.add(k)
+        }
+        continue
+      }
+      const block = s.blocks.find((b) => b.id === trim.blockId)
+      if (!block) continue
       msgs.push(
         choicesMsg(a.line, [
           { id: 'keep', label: 'keep it as planned', reply: 'ok, keep it as planned' },
-          { id: 'trim', label: 'trim to my usual', reply: trim.reply },
+          {
+            id: 'trim',
+            label: `move ${trim.title} to ${dayWord(trim.toDayKey, todayKey)} ${fmtTime(trim.toStartMin)}`,
+            reply: trim.reply,
+            preview: previewOf(todayKey, [
+              ghostOf('move', block, {
+                dayKey: trim.toDayKey,
+                startMin: trim.toStartMin,
+                endMin: trim.toEndMin,
+              }),
+            ]),
+          },
         ])
       )
       lastFired[slot] = { ts: s.nowMs, key: todayKey }
@@ -10092,6 +10185,8 @@ export const useMew = create<MewState>((set, get) => {
     commandPaletteMode: 'command',
     weeklyReviewOpen: false,
     hotkeyCollision: false,
+    hotkeyHeld: false,
+    storageKept: null,
 
     queryBrain(question: string) {
       /* PERF 25 (task 204): the answer is the executors' (state/executors.ts).
@@ -10410,7 +10505,13 @@ export const useMew = create<MewState>((set, get) => {
       /* the persisted binding registers on every desktop boot — and again
          after a restore re-hydrates (#284); null keeps the OS untouched
          beyond releasing whatever this session held */
+      /* task 117 (2, web): the browser's answer to "keep MEW's copy", for
+         Settings' backup row; the desktop keeps its copies in Documents/MEW */
       if (isTauri()) void syncCaptureHotkey(get().settings.globalCaptureHotkey)
+      else
+        void keptAnswer().then((kept) => {
+          if (kept !== get().storageKept) set({ storageKept: kept })
+        })
       /* the week is set: the chip reply reader loads in its own chunk now,
          and so does the backup chunk (#291 J7, PERF 16); a line said
          meanwhile (DS-1's word above, a put-back's) and a tap on the restore
@@ -11567,6 +11668,37 @@ export const useMew = create<MewState>((set, get) => {
         previewFresh(s.blocks, choice.preview, dayKey(new Date(s.nowMs)))
       ) {
         applyRestore(choice.preview, true)
+        return
+      }
+      /* #301: a fresh trim keeps the spoken move, then offers the exact way
+         back from its ghost. A day-relative stale pick falls through to the
+         ordinary chip guard below; it never re-targets a learned held block. */
+      if (
+        choice.id === 'trim' &&
+        choice.preview &&
+        previewFresh(s.blocks, choice.preview, dayKey(new Date(s.nowMs)))
+      ) {
+        await get().speak(choice.reply, { tap: true })
+        const g = choice.preview.ghosts[0]
+        const b = g.blockId ? get().blocks.find((x) => x.id === g.blockId) : undefined
+        if (
+          b &&
+          g.from &&
+          b.dayKey === g.dayKey &&
+          b.startMin === g.startMin &&
+          b.endMin === g.endMin
+        ) {
+          offerPutBack(
+            b.id,
+            { dayKey: g.from.dayKey, startMin: g.from.startMin, endMin: g.from.endMin },
+            dayKey(new Date(get().nowMs)),
+            [{ kind: 'other-day', text: 'keeps the day to your usual' }],
+            undefined,
+            undefined,
+            b.setBy,
+            b.why ?? null
+          )
+        }
         return
       }
       /* PLANNER slice 1 (design 1.5): an alternative MEW offered beside what it
@@ -12744,6 +12876,16 @@ export const useMew = create<MewState>((set, get) => {
           if (calId)
             answered = withCalendar(
               (c) => c.actions.retryCalendarDisconnect(calendarDeps, calId),
+              NOT_LOADED.calendarSettings,
+              true
+            )
+          break
+        }
+        case 'storage:leave-disconnect': {
+          const calId = String(payload.calId)
+          if (calId)
+            answered = withCalendar(
+              (c) => c.actions.leaveCalendarDisconnect(calendarDeps, calId),
               NOT_LOADED.calendarSettings,
               true
             )

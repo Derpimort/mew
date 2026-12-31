@@ -1362,16 +1362,34 @@ describe('global capture hotkey (#284)', () => {
     expect(shell.invokes).toContainEqual({ cmd: 'set_capture_hotkey', args: { accel: null } })
   })
 
-  it('a refusing shell resolves false, never throws — collision is a state, not an error', async () => {
-    const shell = fakeShell()
-    shell.win.__TAURI__.core.invoke = async () => {
-      throw new Error('HotKey already registered')
+  /* task 117 review (m2): the answer names the step the OS refused */
+  it.each([new Error('HotKey already registered'), 'HotKey already registered'])(
+    "a refusing shell resolves 'taken', never throws — collision is a state, not an error (%s)",
+    async (refusal) => {
+      const shell = fakeShell()
+      shell.win.__TAURI__.core.invoke = async () => {
+        throw refusal
+      }
+      vi.stubGlobal('window', shell.win)
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      await expect(setCaptureHotkey('CmdOrCtrl+Shift+C')).resolves.toBe('taken')
+      warn.mockRestore()
     }
-    vi.stubGlobal('window', shell.win)
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    await expect(setCaptureHotkey('CmdOrCtrl+Shift+C')).resolves.toBe(false)
-    warn.mockRestore()
-  })
+  )
+
+  it.each(['CmdOrCtrl+Shift+K', null])(
+    "a release the OS refused (the shell's \"release refused: \") resolves 'held': the old key is still MEW's (%s)",
+    async (accel) => {
+      const shell = fakeShell()
+      shell.win.__TAURI__.core.invoke = async () => {
+        throw 'release refused: HotKey is busy'
+      }
+      vi.stubGlobal('window', shell.win)
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      await expect(setCaptureHotkey(accel)).resolves.toBe('held')
+      warn.mockRestore()
+    }
+  )
 })
 
 describe('self-update bridge', () => {

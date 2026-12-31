@@ -25,8 +25,8 @@ export interface CalendarDeps {
   set: (patch: Partial<MewState>) => void
   /** posts one line of MEW's in the chat */
   say: (body: string) => void
-  /** offers a one-tap retry for a calendar whose events could not be removed */
-  offer: (body: string, calId: string) => void
+  /** offers the cleanup choices for a calendar whose events could not be removed */
+  offer: (body: string, calId: string, signedOut?: boolean) => void
   persistSettings: (settings: Settings) => void
   persistBlocks: (blocks: Block[]) => void
   dismissedSet: () => Set<string>
@@ -292,8 +292,16 @@ async function cleanupCalendarEvents(
   } catch (e) {
     failure = e
   }
-  if (failure instanceof ReauthRequiredError && !interactive) {
-    d.say(`Signed out — ${count} ${count === 1 ? 'event stays' : 'events stay'} on the calendar.`)
+  if (
+    (failure instanceof ReauthRequiredError && !interactive) ||
+    (interactive && stage === 'check')
+  ) {
+    d.offer(
+      `Signed out — ${count} ${count === 1 ? 'event stays' : 'events stay'} on the calendar. The record is kept on this device — "sign in and remove" deletes ${count === 1 ? 'it' : 'them'}; "leave them" forgets the record.`,
+      calId,
+      true
+    )
+    return
   } else if (failure) {
     /* A failed sign-in or delete is not proof that every event is gone: keep
        every row so the owner's interactive retry can finish the cleanup. */
@@ -322,4 +330,29 @@ export function retryCalendarDisconnect(d: CalendarDeps, calId: string): void {
     return
   }
   void cleanupCalendarEvents(d, calId, true)
+}
+
+export async function leaveCalendarDisconnect(d: CalendarDeps, calId: string): Promise<void> {
+  if (d.get().settings.calendars.some((c) => c.id === calId)) {
+    d.say('This calendar is connected again, so its sync holds the record. Nothing is forgotten.')
+    return
+  }
+  const otherTab = 'The record is kept on this device because MEW is open in another tab.'
+  if (!(await d.seatHeld())) {
+    d.say(otherTab)
+    return
+  }
+  try {
+    await d.storage.deleteSyncForCalendar(calId)
+  } catch {
+    d.say('The record is kept on this device because it could not be forgotten.')
+    return
+  }
+  if (!(await d.seatHeld())) {
+    d.say(otherTab)
+    return
+  }
+  d.say(
+    'The events MEW sent stay on the calendar, as you chose. Their record on this device is forgotten.'
+  )
 }
