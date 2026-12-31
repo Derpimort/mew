@@ -994,8 +994,7 @@
   position: relative;
   border-radius: 12px;
   cursor: pointer;
-  /* Outer grips render before every tile, in tree order, so this column adds
-     no stacking context above the drag ghost. */
+  isolation: isolate;
 }
 /* a focusable day column (it's a clickable region, made tabbable in WeekColumns).
    A plain outline would be clipped by the lane's own clipping, so the ring is a
