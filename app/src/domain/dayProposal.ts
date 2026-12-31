@@ -657,4 +657,6 @@ export {
 } from './seriesWords'
 /* task 101: where an over-full day's ask lands, and whether an offer is real */
 export { bendsFor, isReal, orderAsk, realOffers, yieldBackOffer } from './askOrder'
+/* task 90: a block placed in a taught meal window says why the meal still fits */
+export { mealRoomNotes } from './mealRoom'
 export { weekFitReply } from './weekFit'
