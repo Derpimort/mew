@@ -4,7 +4,7 @@
 import type { Block, Capture, ClearScope, PrefPayload, Tag } from './types'
 import { DEFAULT_PLANNABLE_HOURS, type PlannableHours } from './types'
 import { flexOverride, parseTimeValue } from './prefs'
-import { addDaysKey, fmtTime, fromDayKey, snapStart, uid } from './time'
+import { addDaysKey, fmtTime, fromDayKey, snapStart, uid, windowOf } from './time'
 
 /** Background holds the clock, not the user — a different axis from
     optional (which holds no time at all). Undefined ⇒ focus. */
@@ -851,11 +851,14 @@ export function nextFreeStartMin(nowMin: number): number {
     today, tomorrow, the rest of this week (to Sunday), or today on. Open or
     done is decided on top of this. */
 export function inClearDays(
-  b: Pick<Block, 'dayKey'>,
+  b: Pick<Block, 'dayKey' | 'startMin'>,
   scope: ClearScope | undefined,
   todayKey: string
 ): boolean {
   switch (scope) {
+    case 'morning':
+    case 'afternoon':
+      return b.dayKey === todayKey && windowOf(b.startMin) === scope
     case 'today':
       return b.dayKey === todayKey
     case 'tomorrow':
