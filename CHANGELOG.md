@@ -104,6 +104,13 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - On the desktop, Settings can connect an eligible ChatGPT plan: you sign in with OpenAI in your
   browser, the renewal stays in protected storage on this device, and MEW's tools run through the
   plan.
+- Change a rule about a kind of block and MEW counts the ones already placed from now to the end
+  of the week that sit outside it: "5 lunches this week sit outside that", with one tap to fit them
+  to it (drawn first, each kept on its own day, one undo step) or to leave them. "Plan thursday"
+  names a block outside a rule in the same way, and says the day already holds what your rules ask
+  only when it does. Settings' Lunch and Dinner rows show a meal rule you taught, its start and
+  length, as yours, and a tap there changes that same rule. A rule changed there or in the memory
+  console shows the same count right under it, with the same two taps.
 - An order you teach holds both ways, and from the inbox too. "Stretch before run" places stretch
   to end as the run starts, and the line says so ("before run, as you prefer"); a time you name
   past the run holds, with the slot before it one tap away. On a day whose run has started, stretch
@@ -331,6 +338,15 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   were just talking about, once it has started), and "fitness at 6pm", "team sync tomorrow at 10"
   and "I have a dentist appointment on friday at 10am" place the block at that time, as "block
   fitness at 6pm" does.
+- More of your first sentences work before you add a model key. "make it 4pm", "push paperwork to
+  tomorrow", "reschedule the dentist to next monday" and "I'll do fitness tomorrow instead" move the
+  block; "add paperwork this afternoon" places it inside the afternoon at its usual length, and so
+  does a morning or an evening said with its day ("add reading tomorrow evening"); "skip fitness
+  today" takes it off the day; "what should I do today?" offers a plan for the day and "help me
+  plan my day" plans it; "what fits today?" checks the day; "I'm running late, push everything by
+  30 minutes" and "push everything back 30 min" move what is still to come today and leave what has
+  started where it is; "free up tomorrow morning" keeps it free and names what still sits in it;
+  and "plan this week" opens the week's plan.
 - The events MEW puts on your calendar stay there once their week has passed, as a record of
   your weeks. A block you remove takes its event with it, and a block you move further out than the
   three weeks MEW syncs gets its event on its new day once that day is within them. A block you

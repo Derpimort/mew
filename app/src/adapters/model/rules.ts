@@ -148,6 +148,7 @@ export function runIntent(
             dayOffset: /^\d+$/.test(f.dayKey) ? Number(f.dayKey) : 0,
             startMin: f.startMin,
             endMin: f.endMin,
+            ...(f.part ? { part: f.part } : {}),
           })),
           ...(intent.left ? { left: intent.left } : {}),
         })

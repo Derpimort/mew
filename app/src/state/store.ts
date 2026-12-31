@@ -1278,6 +1278,24 @@ export const SERIES_CLASH = 'series-clash-'
 /* task 161 (round 5): the chip under a series the owner typed that keeps its
    first day alone; the series id follows */
 export const SERIES_ONE = 'series-one-'
+/** task 106: the tap that fits the blocks a rule names to it; the day (or
+    nothing, for the rest of the week), '|', and the rule's name (or nothing,
+    for every rule) follow */
+export const RULE_FIT = 'rule-fit-'
+/** Task 106 (review M2): the count in place once a tap answered it: the
+    tap's line takes the count's place, and the taps go (the same options,
+    none, as option-previews' guard lists) */
+function fitAnswered(here: RuleFitHere, line: string): RuleFitHere {
+  return { ...here, body: line, choices: [] }
+}
+/** Task 106 (review M2): where a rule changed outside chat shows its count */
+export type RuleFitPlace = 'meal' | 'console'
+export interface RuleFitHere {
+  match: string
+  place: RuleFitPlace
+  body: string
+  choices: ChatChoice[]
+}
 /** task 144: a rest-of-line chip; its tap is the second half of the line
     the owner typed, so it places without the twin offer */
 export const LINE_REST = 'line-rest-'
@@ -2026,6 +2044,10 @@ export interface MewState {
       console in Settings shows it with its chip. It settles once the chunk
       is in. */
   consoleReload: string | null
+  /** Task 106 (review M2): a rule changed in Settings' meal row or the memory
+      console counts the placed blocks outside it in place, under that row,
+      with the chat's two taps; null when none sit outside it. */
+  ruleFitHere: RuleFitHere | null
   /** PERF 7 round 3: a Settings calendar tap waits for the calendar chunk.
       The card's chunk controls wait with it (pressed, aria-busy), so a
       second tap during the wait starts nothing; they free once it acts. */
@@ -2139,7 +2161,11 @@ export interface MewState {
   /** Save a standing rule (stated preference) — the same remember path a typed
       rule takes; newest per kind+match wins. A rule's text that carries a
       key is held, and the line that says so comes back (task 234). */
-  saveStandingPref(pref: PrefPayload): string | void | Promise<void>
+  saveStandingPref(pref: PrefPayload, place?: RuleFitPlace): string | void | Promise<void>
+  /** Task 106 (review M2): a tap on the count in place: "fit them to it"
+      fits them in one undo step, and the line in place says where; "leave
+      them" clears it. */
+  pickRuleFitHere(choiceId: string): void
   /** Forget a standing rule: delete its preference event(s) so it stops
       applying (and refresh the brain-backed cache). */
   forgetStandingPref(pref: PrefPayload): void
@@ -6416,6 +6442,28 @@ export const useMew = create<MewState>((set, get) => {
     })
   }
 
+  /** Task 106: the fit tap: the blocks outside the rule, read as they are
+      now, fitted on their own days; one undo step, one line. */
+  function fitToRule(key: string): string {
+    if (!dayPlanner) return plannerReload('the week')
+    const [day, match] = key.split('|')
+    const s = get()
+    const at = new Date(s.nowMs)
+    const m = dayPlanner.ruleFitMove(s.blocks, rulebookNow(), {
+      todayKey: dayKey(at),
+      nowMin: minOfDay(at),
+      ...(day ? { dayKey: day } : {}),
+      ...(match ? { match } : {}),
+    })
+    if (!m.blocks) return m.line
+    const next = m.blocks
+    snapshotForUndo()
+    return runChange('move', { query: m.name }, () => {
+      setBlocks(next)
+      return m.line
+    })
+  }
+
   /** Task 138: the which-block ask's "both" takes exactly the blocks it
       named, by id, while each is where the ask saw it (the planner chunk
       reads which, and says so when they changed); one undo step */
@@ -6887,13 +6935,27 @@ export const useMew = create<MewState>((set, get) => {
         `${Cap(word)} changed since this shape was drawn. ${plannerReload(word)}`
       )
     const pr = proposalFor(key)
+    /* task 106: a block outside a rule is said, with the tap that fits it */
+    const fit = pr
+      ? null
+      : dayPlanner.ruleFitOffer(
+          get().blocks,
+          rulebookNow(),
+          { todayKey, nowMin: minOfDay(new Date(get().nowMs)), dayKey: key },
+          `${RULE_FIT}${key}|`
+        )
     post(
       pr
         ? [
             mewMsg(`${changed} Here is a fresh shape from the day as it stands.`),
             dayProposalMsg(pr, todayKey),
           ]
-        : [mewMsg(`${changed} It already holds what your rules and meals ask of it.`)]
+        : fit
+          ? [
+              mewMsg(changed),
+              fit.choices.length ? choicesMsg(fit.body, fit.choices) : mewMsg(fit.body),
+            ]
+          : [mewMsg(`${changed} It already holds what your rules and meals ask of it.`)]
     )
   }
 
@@ -9597,6 +9659,7 @@ export const useMew = create<MewState>((set, get) => {
     syncError: null,
     calendarReload: null,
     consoleReload: null,
+    ruleFitHere: null,
     calendarLanding: false,
     needsReconnect: false,
     keyOffer: null,
@@ -10820,6 +10883,7 @@ export const useMew = create<MewState>((set, get) => {
         (choice.id === REMOVE_NAMED ||
           choice.id === END_FILL ||
           choice.id.startsWith(SERIES_CLASH) ||
+          choice.id.startsWith(RULE_FIT) ||
           choice.preview?.ghosts.some((g) => g.restores)) &&
         !dayPlanner
       ) {
@@ -10932,6 +10996,10 @@ export const useMew = create<MewState>((set, get) => {
       }
       if (choice.id.startsWith(SERIES_ONE)) {
         post([mewMsg(keepOneOfSeries(choice.id.slice(SERIES_ONE.length)))])
+        return
+      }
+      if (choice.id.startsWith(RULE_FIT)) {
+        post([mewMsg(fitToRule(choice.id.slice(RULE_FIT.length)))])
         return
       }
       if (choice.id === REMOVE_NAMED) return removeNamed(choice)
@@ -12572,7 +12640,10 @@ export const useMew = create<MewState>((set, get) => {
          console stays as it is and its reload line says what brings it */
       if (pref && !exReady()) return tapOnceIn(() => get().bringBackRule({ pref, rule }), true)
       snapshotForUndo()
-      if (pref) ex().execRemember(pref)
+      if (pref) {
+        set({ ruleFitHere: null })
+        ex().execRemember(pref, [], 'console') // the console's own tap: its count shows there
+      }
       if (rule) {
         const drop = get()
           .memory.filter((e) => e.kind === 'dismissed_rule' && e.rule?.match === rule.match)
@@ -12587,7 +12658,7 @@ export const useMew = create<MewState>((set, get) => {
       }
       markUndoLeft()
     },
-    saveStandingPref(pref) {
+    saveStandingPref(pref, place = 'console') {
       /* task 234: a rule's text that carries a key is held before any write */
       const keyLine = doorHold(`${pref.match} ${pref.value} ${pref.stated}`, 'your rules')
       if (keyLine) return keyLine
@@ -12596,12 +12667,27 @@ export const useMew = create<MewState>((set, get) => {
          PERF 25 (task 204): that path is in the executors' chunk; a save
          before it is in waits for that one load and comes back through `save`
          (past the door, which has read this text once already), and when it
-         does not arrive, the console's reload line says what brings it */
+         does not arrive, the console's reload line says what brings it.
+         Task 106 (review M2): Settings and the console post nothing in chat;
+         a count of the blocks outside the rule shows under the row it changed
+         from, and `place` rides the one save closure to it */
       const save = (): void | Promise<void> => {
         if (!exReady()) return tapOnceIn(save, true)
-        ex().execRemember(pref)
+        set({ ruleFitHere: null })
+        ex().execRemember(pref, [], place)
       }
       return save()
+    },
+    pickRuleFitHere(choiceId) {
+      const here = get().ruleFitHere
+      if (!here) return
+      /* "leave them" clears it; "fit them to it" is the chat's own tap, one
+         undo step, and its line takes the count's place */
+      set({
+        ruleFitHere: choiceId.startsWith(RULE_FIT)
+          ? fitAnswered(here, fitToRule(choiceId.slice(RULE_FIT.length)))
+          : null,
+      })
     },
     forgetStandingPref(pref) {
       if (!prefHeld(pref)) return
