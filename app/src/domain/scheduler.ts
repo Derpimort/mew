@@ -274,7 +274,8 @@ export function scoreSlots(
     hours.startMin
   ).map((c): SlotCandidate => {
     const inWin = mealWins ? inMealWindow(mealWins, c) : false
-    /* a flex window holds the start when no meal or firm window speaks */
+    /* a flex window holds the start when no meal or firm window speaks (a
+       meal's own flex rule is its meal window, through mealWindowFor: task 255) */
     const flex = terms?.flex && !mealWins && !firmWindow ? flexTerm(terms.flex, c.startMin) : null
     const tod = mealWins
       ? inWin
