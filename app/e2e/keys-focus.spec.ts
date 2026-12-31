@@ -725,7 +725,7 @@ test.describe('keys only: focus never falls behind a dialog or to nowhere (task 
     const composer = page.getByLabel('compose message to MEW')
     await composer.pressSequentially('remember that paperwork comes after partner time')
     await composer.press('Enter')
-    await expect(page.locator('.session-scroll .log')).toContainText('Remembered')
+    await expect(page.getByRole('log', { name: 'chat session' })).toContainText('Remembered')
     await expect(page.locator('.mew-thinking')).toHaveCount(0)
     await tabTo(page, (x) => x.nav === 'settings', { back: true, max: 100 })
     await press(page, 'Enter', 800)
