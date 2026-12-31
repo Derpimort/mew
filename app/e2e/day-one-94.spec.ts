@@ -112,7 +112,11 @@ test('task 94: each keyless help chip runs and lands, and help itself captures n
   const cases: [string, string, RegExp][] = [
     ['plan my day', 'plan my day', /^Today is set:/],
     ["what's on today?", "what's on today?", /^here's today:/],
-    ['what are my rules?', 'what are my rules?', /still getting to know you/],
+    [
+      'what are my rules?',
+      'what are my rules?',
+      /^(?:still getting to know you|what i've picked up about you)/,
+    ],
     [
       'keep a rule',
       'show me how to keep a rule',
