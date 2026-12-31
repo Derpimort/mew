@@ -234,6 +234,19 @@ describe('resizeTo — one edge follows the cursor, the other stays anchored', (
     const r = resizeTo(startResize(block(), 'bottom'), yFor(662), 0, H) // 662 → 660
     expect(r.durationMin).toBe(60) // end 660, start 600
   })
+  it('subtracts the press offset from either grabbed edge before snapping', () => {
+    const bottom = startResize(block(), 'bottom', 15)
+    expect(resizeTo(bottom, yFor(720) + 15, 0, H)).toEqual({
+      toStartMin: 600,
+      durationMin: 120,
+    })
+    expect(resizeTo(bottom, yFor(780) + 15, 0, H).durationMin).toBe(180)
+    const top = startResize(block(), 'top', -15)
+    expect(resizeTo(top, yFor(540) - 15, 0, H)).toEqual({
+      toStartMin: 540,
+      durationMin: 180,
+    })
+  })
 })
 
 /* PLANNER slice 1b (owner answers Q1-Q3, manager's ruling on #249): every

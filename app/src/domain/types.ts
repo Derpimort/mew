@@ -292,6 +292,33 @@ export interface StoredScenario extends Scenario {
   /** the scenario's places as ghosts (domain/preview.ts scenarioPreview) —
       every scenario MEW posts carries one */
   preview?: OptionPreview
+  /** task 102: the week ask this option answers. A stale pick works it out
+      again from the week as it stands, rather than re-quoting the places */
+  week?: WeekAsk
+}
+
+/** One thing a week ask names (task 102): "paperwork 4h", "gaming 3
+    sessions", "partner time long block", or a bare "fitness". */
+export interface WeekItem {
+  /** as the owner said it, without the amount or the scope words */
+  title: string
+  /** the minutes asked for the week */
+  minutes?: number
+  /** the sessions asked for the week */
+  sessions?: number
+  /** "long block": one longer block on the weekend */
+  long?: boolean
+  /** a session's or a single block's length, when no rule gives one (the
+      executor resolves it as a plan's length is resolved) */
+  lengthMin?: number
+}
+
+/** "plan my week: …" (`only` unset: the day rules and the budgets too) or
+    "plan X this week" (`only`: just the items). No items: what the budgets
+    still ask. */
+export interface WeekAsk {
+  items: WeekItem[]
+  only?: boolean
 }
 
 /** A tool card's lifecycle (#282). `running` is only ever live — hydration maps

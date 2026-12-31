@@ -131,3 +131,42 @@ describe('BlockCard — one meeting on two calendars (#80)', () => {
     expect(html).not.toMatch(/class="cm" title=/)
   })
 })
+
+/* task 89: on a laptop Week an hour is about 23 px tall, so the dock's card is
+   the pointer's other way to resize. Only the view that passes onStep (the
+   Week dock) shows the two buttons; the rule they follow is weekKeys'
+   dockStep, and the browser case (e2e/week-hour.spec.ts) taps them. */
+describe("BlockCard — the Week dock's 'longer' and 'shorter' (task 89)", () => {
+  const dock = (block: Block) =>
+    renderToStaticMarkup(
+      <BlockCard
+        block={block}
+        isNow={false}
+        variant="dock"
+        onStep={() => null}
+        onClose={() => {}}
+      />
+    )
+
+  it('a timed block of its own shows both, as chips of the step kind', () => {
+    const html = dock(mk({ status: 'open' }))
+    expect(html).toContain('class="ca step"')
+    expect(html).toContain('>longer<')
+    expect(html).toContain('>shorter<')
+  })
+
+  it('a card without onStep (the dial, the Focus view) has neither', () => {
+    const html = render(mk({ status: 'open' }))
+    expect(html).not.toContain('>longer<')
+    expect(html).not.toContain('>shorter<')
+  })
+
+  it('a done block, a calendar event and an all-day label have neither, as none has a resize grip', () => {
+    for (const block of [
+      mk({ status: 'done' }),
+      mk({ status: 'open', external: { calId: 'g', eventId: 'e' } }),
+      mk({ status: 'open', allDay: true, startMin: 0, endMin: 24 * 60 }),
+    ])
+      expect(dock(block)).not.toContain('>longer<')
+  })
+})
