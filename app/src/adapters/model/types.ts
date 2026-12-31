@@ -23,6 +23,8 @@ export interface WeekContext {
   referent?: string
   realisticBestH: number | null
   mewsToday: number
+  /** Whether "undo that" can act now; help and corrections offer it only then */
+  undoOpen?: boolean
   /** Local pattern lines — the user's own history, computed on-device
       (domain/insights.ts). No brain I/O behind these, ever. */
   insightLines: string[]

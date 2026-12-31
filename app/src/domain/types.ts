@@ -910,8 +910,10 @@ export interface ScheduleIntent {
   /* capture / chat */
   title?: string
   reply?: string
-  /** keyless help: five working asks, each one a chip (task 94, B2) */
+  /** keyless help: working asks, each one a chip (task 94, B2) */
   help?: true
+  /** the keep-a-rule chip shows the form without writing it */
+  helpRule?: true
   /** a correction captures nothing: undo first, and a wrong day also offers
       tomorrow and a day pick (task 94, B3) */
   correction?: 'wrong' | 'day'

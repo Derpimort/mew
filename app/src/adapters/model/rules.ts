@@ -10,7 +10,7 @@ import { normalizeRrule } from '../../domain/recurrence'
 import { parseSplitAsk, type SplitAsk } from '../../domain/rescue'
 import { planGoesToPicker } from '../../domain/scenarios'
 import { RITUAL_ASK } from '../../domain/chipEffect' // #94: one home with the chip resolver
-import { weekdayOffset } from '../../domain/time'
+import { addDaysKey, fmtDowLong, weekdayOffset } from '../../domain/time'
 import {
   CLEAR_SCOPES,
   PREF_KINDS,
@@ -448,24 +448,35 @@ export function runIntent(
     case 'chat': {
       /* task 94: day-one help and corrections are working choices, not inbox
          items. Each help chip is an ask that already works keyless */
-      if (intent.help)
+      if (intent.help) {
+        const options = [
+          { label: 'plan my day', reply: 'plan my day' },
+          { label: "what's on today?", reply: "what's on today?" },
+          { label: 'what are my rules?', reply: 'what are my rules?' },
+          { label: 'keep a rule', reply: 'show me how to keep a rule' },
+        ]
+        if (ctx.undoOpen) options.push({ label: 'undo that', reply: 'undo that' })
         return quietIfChoices(
           exec.offerChoices({
             prompt:
-              'I can plan your day, show today, read your rules, keep a rule, and take back your last change — all keyless.',
-            options: [
-              { label: 'plan my day', reply: 'plan my day' },
-              { label: "what's on today?", reply: "what's on today?" },
-              { label: 'what are my rules?', reply: 'what are my rules?' },
-              {
-                label: 'remember that fitness takes 40 min',
-                reply: 'remember that fitness takes 40 min',
-              },
-              { label: 'undo that', reply: 'undo that' },
-            ],
+              'I can plan your day, show today, read your rules, and keep a rule. Pick one to try it.',
+            options,
           })
         )
+      }
+      if (intent.helpRule)
+        return 'Tell me a rule like "remember that fitness takes 40 min" and I\'ll keep it.'
       if (intent.correction) {
+        if (!ctx.undoOpen)
+          return quietIfChoices(
+            exec.offerChoices({
+              prompt: 'Your week is as it stands. I can read today, or plan it with you.',
+              options: [
+                { label: "what's on today?", reply: "what's on today?" },
+                { label: 'plan my day', reply: 'plan my day' },
+              ],
+            })
+          )
         const options = [{ label: 'undo that', reply: 'undo that' }]
         if (intent.correction === 'day')
           options.push(
@@ -482,7 +493,14 @@ export function runIntent(
           })
         )
       }
-      if (intent.pickDay) return "Which day should it be? Name it and I'll move it there."
+      if (intent.pickDay) {
+        const options = [1, 2, 3].map((offset) => {
+          const key = addDaysKey(ctx.todayKey, offset)
+          const label = offset === 1 ? 'tomorrow' : fmtDowLong(key).toLowerCase()
+          return { label, reply: `move it to ${label}` }
+        })
+        return quietIfChoices(exec.offerChoices({ prompt: 'Which day should it be?', options }))
+      }
       if (intent.reply) return intent.reply
       const hit = CHAT_REPLIES.find(([re]) => re.test(rawText))
       return hit

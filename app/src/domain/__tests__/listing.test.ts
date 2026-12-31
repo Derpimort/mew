@@ -191,9 +191,60 @@ describe('nextReadout — the next block and the free time', () => {
     ).toBe("Paperwork is on at 15:00, 14:30–16:00. You're free at 16:00.")
   })
 
+  it('reads free time through back-to-back and overlapping blocks, now and at', () => {
+    const day = [
+      blk({ title: 'Paperwork', startMin: 9 * 60, endMin: 10 * 60 }),
+      blk({ title: 'Fitness', startMin: 10 * 60, endMin: 11 * 60 }),
+    ]
+    expect(read(day)).toBe("Paperwork is on now, 9:00–10:00. You're free at 11:00.")
+    expect(read(day, 9 * 60 + 40, 9 * 60 + 45)).toBe(
+      "Paperwork is on at 9:45, 9:00–10:00. You're free at 11:00."
+    )
+    const overlap = [
+      blk({ title: 'Paperwork', startMin: 9 * 60, endMin: 10 * 60 + 30 }),
+      blk({ title: 'Fitness', startMin: 10 * 60, endMin: 11 * 60 }),
+    ]
+    expect(read(overlap)).toBe("Paperwork is on now, 9:00–10:30. You're free at 11:00.")
+  })
+
+  it('keeps optional and background entries out of next, counts a done block busy, and skips it next', () => {
+    expect(
+      read([
+        blk({ title: 'Background', attention: 'background' }),
+        blk({ title: 'Optional', optional: true, startMin: 10 * 60, endMin: 11 * 60 }),
+        blk({ title: 'Next open', startMin: 11 * 60, endMin: 12 * 60 }),
+      ])
+    ).toBe("Next is Next open at 11:00. You're free for 1h 20 min until then.")
+    expect(
+      read(
+        [blk({ title: 'Done block', status: 'done', startMin: 14 * 60, endMin: 16 * 60 })],
+        9 * 60 + 40,
+        15 * 60
+      )
+    ).toBe("Done block is on at 15:00, 14:00–16:00. You're free at 16:00.")
+  })
+
   it('keeps an open day and a free afternoon positive', () => {
-    expect(read([])).toBe('Today is open, with room for what you choose.')
+    expect(read([])).toBe('The rest of today is open.')
     expect(read([], 9 * 60 + 40, 15 * 60)).toBe("You're free at 15:00; the rest of today is open.")
+  })
+
+  it('names tomorrow when its afternoon is open', () => {
+    expect(
+      nextReadout([], { todayKey: TODAY, dayKey: TOMORROW, nowMin: 9 * 60, atMin: 15 * 60 })
+    ).toBe("You're free at 15:00; the rest of tomorrow is open.")
+  })
+
+  it('names Friday when its remaining afternoon is open', () => {
+    const friday = addDaysKey(TODAY, 2)
+    expect(
+      nextReadout([blk({ dayKey: friday, startMin: 9 * 60, endMin: 11 * 60 })], {
+        todayKey: TODAY,
+        dayKey: friday,
+        nowMin: 9 * 60,
+        atMin: 15 * 60,
+      })
+    ).toBe("You're free at 15:00; the rest of friday is open.")
   })
 })
 
