@@ -31,6 +31,10 @@ function mockExec(): ToolExecutor & { calls: string[] } {
       calls.push('complete')
       return `Marked ${args.query} done.`
     }),
+    uncomplete: vi.fn((args: { query: string }) => {
+      calls.push('uncomplete')
+      return `Reopened ${args.query}.`
+    }),
     /* move takes one named object since #165, so this stand-in reads the field
        rather than the first position — the string it returns is unchanged */
     move: vi.fn((args: { query: string }) => {

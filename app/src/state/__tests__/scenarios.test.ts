@@ -538,6 +538,7 @@ import { mealClassOf } from '../../domain/sustenance'
 import { TOOL_ERROR_NOTE } from '../../domain/toolCard'
 import { scenariosActive } from '../../domain/choices'
 import { validateScenario } from '../../domain/scenarios'
+import { runTool } from '../../adapters/model/tools'
 import {
   activePrefsFrom,
   isAcknowledgmentOnly,
@@ -6354,6 +6355,43 @@ describe('tool-call activity cards (#282)', () => {
     expect(toolCards().map((m) => m.tool!.name)).toEqual(['plan', 'undoLast'])
     expect(toolCards()[1].tool).toMatchObject({ verb: 'taking that back', state: 'done' })
     expect(chat().some((m) => m.choices?.length === 2)).toBe(true) // the chips message itself
+  })
+
+  it('a model option cannot give its posted chip an id or family', async () => {
+    await fresh(TUE(8, 0))
+    useMew.getState().updateSettings({ modelLocation: 'local' })
+    scriptedModel.chunks = ['offer.']
+    scriptedModel.midTurn = (exec) => {
+      void runTool(
+        'offer_choices',
+        {
+          prompt: 'keep it?',
+          options: [
+            { label: 'keep both', reply: 'keep both', family: 'ack', id: 'keep' },
+            { label: 'yes', reply: 'yes' },
+          ],
+        },
+        exec
+      )
+    }
+    await say('offer me a choice')
+    const offer = askedChips().at(-1)!
+    expect(offer.choices!.map((c) => ({ id: c.id, label: c.label, family: c.family }))).toEqual([
+      { id: 'c1', label: 'keep both', family: undefined },
+      { id: 'c2', label: 'yes', family: undefined },
+    ])
+
+    scriptedModel.midTurn = null
+    scriptedModel.chunks = ['the model answered.']
+    await useMew.getState().pickChoice(offer.id, 'c2')
+    const replies = chat().filter(
+      (m) => m.role === 'mew' && m.body === 'the model answered.'
+    ).length
+    await say('keep both')
+    expect(chat().filter((m) => m.role === 'mew' && m.body === 'the model answered.')).toHaveLength(
+      replies + 1
+    )
+    expect(chat().some((m) => m.role === 'user' && m.body === 'keep both')).toBe(true)
   })
 
   it('a tool that throws settles error with a MEW-voiced note, logs the raw error, and rethrows unchanged', async () => {

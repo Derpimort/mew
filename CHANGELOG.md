@@ -151,6 +151,16 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Changed
 
+- With a year of history, MEW's 5-second clock stays light. The numbers your week reads (your
+  realistic best, the carry-over, the insights, and which of your rules the last two weeks run
+  against) are worked out once a day, and again when your history or your rules change, for the
+  clock, the Week, the dial and Settings alike. The look for a habit or a week shape to offer runs
+  again once something it reads has changed. The Inbox's offers are found once a minute, so each
+  keystroke in the Inbox reads the list already made, and the clock's Inbox offer looks for a slot
+  only while an item still waits for today's offer.
+- With a year of history, "plan my week" and the Inbox's offers read each day of the week once
+  as they look for a slot, so they stay quick however long your history grows. A start reads MEW's
+  tables in one round: whether older chat waits comes from the same read as the newest chat.
 - On a laptop-sized window the conversation keeps its room, and the companion's stage gives way
   first: a smaller picture, framed as at every other size with the whole face in view, clear of its
   tag, the live row and its name. On the Focus dial, the label an option draws while you point at
@@ -321,6 +331,17 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- With a model key, "reopen X" opens that done block again, as it does without a key, and
+  "undo that" marks it done again.
+- Typing a chip's own words after its offer is answered does the act that still applies: keep memory
+  in your brain, make a kept note a to-do, use the shown day, or keep what you had. Acknowledgments
+  get one line, and answered offers name where that answer sits. Series and
+  rescue offers quote the chip's own command to type next. The labels and one-weekday series shapes
+  in MEW's no-chip backstop read as conversation, never as Inbox items or standing rules.
+- With your memory kept in the brain, a restore made while the brain is away says that what the
+  brain holds beyond the backup comes back here as well, and "put it back" counts only what you
+  changed since the restore, also after MEW restarts, so with only the brain's entries and its
+  lines about them back, a tap puts back at once.
 - With your memory kept on this device and a brain connected, "put it back" after a restore also
   takes back from the brain the rules the restore sent it, so a rule only the backup had stops
   shaping your week. If the brain is away then, the rule stays out here, and the brain lets it go
