@@ -328,6 +328,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   day: …" does, every task at the length you gave or your usual one, and "undo that" takes all of
   it back in one step. A block MEW places inside the window you gave a meal says so, and where the
   meal still fits that day.
+- The first things you say to MEW do what they say, also before you add a model key. "done", "I
+  finished paperwork" and "paperwork is done" mark the block done (a bare "done" is the block you
+  were just talking about, once it has started), and "fitness at 6pm", "team sync tomorrow at 10"
+  and "I have a dentist appointment on friday at 10am" place the block at that time, as "block
+  fitness at 6pm" does.
 - The events MEW puts on your calendar stay there once their week has passed, as a record of
   your weeks. A block you remove takes its event with it, and a block you move further out than the
   three weeks MEW syncs gets its event on its new day once that day is within them. A block you

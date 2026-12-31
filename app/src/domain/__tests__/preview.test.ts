@@ -354,10 +354,10 @@ describe('replyPreview — an unmarked [] means the week stays as it is', () => 
       ['remove', 'paper'],
       ['remove', 'personal'],
     ])
-    /* "mark … done" is a phrase only the model reads (the floor would jot it) */
+    /* "mark … done": the floor reads it as "done with …" (task 93), a touch */
     expect(replyPreview(lived, 'mark the paperwork done', TUE)).toMatchObject({
       ghosts: [],
-      unresolved: true,
+      touches: [{ blockId: 'paper', label: 'marked done' }],
     })
     expect(replyPreview(lived, 'rename paperwork to taxes', TUE)).toMatchObject({
       ghosts: [],
