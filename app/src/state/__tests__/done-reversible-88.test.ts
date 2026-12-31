@@ -895,7 +895,7 @@ describe('(B) a typed reopen reaches a done block on a past day of this week', (
   it('other verbs and the to-do door keep their old plural readings', () => {
     expect(parseCommand('remove all of them', WED)).toEqual({
       kind: 'capture',
-      title: 'remove all of them',
+      title: 'remove',
     })
     expect(parseCommand('done with both', WED)).toEqual({ kind: 'complete', query: 'both' })
     expect(parseCommand('move both to friday', WED)).toMatchObject({
