@@ -2077,6 +2077,10 @@ function verblessBlock(clause: string, line: string): boolean {
 }
 
 export function parseCommand(text: string, now: Date): ScheduleIntent {
+  const pluralReopen = trimCourtesy(text).toLowerCase()
+  if (pluralReopen === 'reopen all of them' || pluralReopen === 'reopen all them')
+    return { kind: 'uncomplete', query: '@done-all' }
+  if (pluralReopen === 'reopen both') return { kind: 'uncomplete', query: '@done-both' }
   /* "2.30pm" is 2:30pm (ruling 3988); "7:30 a.m." is 7:30am (ruling 4329) */
   const said = text
     /* "7:30p.m." and "7p.m." too: a digit gives no word boundary (aab12ed) */
@@ -2140,10 +2144,6 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
   const trimmed = text.trim()
   if (!trimmed) return { kind: 'chat', reply: '' }
   const lower = trimmed.toLowerCase()
-  const pluralReopen = trimCourtesy(lower)
-  if (pluralReopen === 'reopen all of them' || pluralReopen === 'reopen all them')
-    return { kind: 'uncomplete', query: '@done-all' }
-  if (pluralReopen === 'reopen both') return { kind: 'uncomplete', query: '@done-both' }
 
   /* "undo that" (#118): the same undo the keyed model calls, never a thought
      for the inbox. Whole-message phrases only, so "put it back at 3" stays a
