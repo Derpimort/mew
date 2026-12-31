@@ -363,52 +363,49 @@ describe('task 263 — with Google routed', () => {
 })
 
 describe('saved joins with different UIDs', () => {
-  it("the next pull comes apart once and keeps the owner's move on the followed block", async () => {
+  it('syncNow splits a Google-first join once, keeps valid owner fields, and writes nothing', async () => {
     const joined: Block = {
       ...old,
-      title: 'Team sync — owner moved',
-      dayKey: '2026-06-12',
-      startMin: 12 * 60,
-      endMin: 12 * 60 + 30,
+      tag: 'private',
+      protected: true,
       status: 'done',
-      why: {
-        by: 'owner',
-        act: 'moved',
-        on: '2026-06-10',
-        day: '2026-06-12',
-        start: 12 * 60,
-        from: { day: THU, start: 10 * 60 },
-      },
+      estimateSource: 'history',
+      calendarRefs: [GCAL, 'ics:Work'],
       external: {
         calId: GCAL,
         eventId: 'g-77',
         iCalUID: UID,
-        alsoOn: [{ calId: 'ics:Work', eventId: 'other@home', iCalUID: 'other@home' }],
+        alsoOn: [{ calId: 'ics:Work', eventId: OTHER }],
       },
     }
     await bootWithOld(false, [], joined)
-    google.events = [pulled({ iCalUID: OTHER })]
-    st().simulatePull(google.events)
+    google.events = [pulled()]
+    await st().syncNow()
     expect(syncs()).toHaveLength(2)
     const followed = syncs().find((b) => b.id === 'old-g')!
     expect(followed).toMatchObject({
-      title: 'Team sync — owner moved',
-      dayKey: '2026-06-12',
-      startMin: 12 * 60,
-      endMin: 12 * 60 + 30,
+      title: 'Team sync',
+      dayKey: THU,
+      startMin: 10 * 60,
+      endMin: 10 * 60 + 30,
+      tag: 'private',
+      protected: true,
       status: 'done',
+      estimateSource: 'history',
     })
     const other = syncs().find((b) => b.id !== 'old-g')!
-    expect(other).toMatchObject({ title: 'Team sync — owner moved', status: 'open' })
-    expect(other.external).toMatchObject({
-      calId: 'ics:Work',
-      eventId: 'other@home',
-      iCalUID: 'other@home',
+    expect(other).toMatchObject({
+      title: 'Team sync',
+      tag: 'private',
+      protected: true,
+      status: 'open',
+      estimateSource: 'history',
+      external: { calId: 'ics:Work', eventId: OTHER },
     })
     expect(google.writes).toEqual([])
 
     const week = st().blocks
-    st().simulatePull(google.events)
+    await st().syncNow()
     expect(st().blocks).toEqual(week)
   })
 })

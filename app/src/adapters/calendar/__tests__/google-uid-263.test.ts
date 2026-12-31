@@ -143,6 +143,7 @@ describe('task 263 — a Google block pulled before this change', () => {
 
 describe('saved joins whose UIDs disagree', () => {
   const UID = 'sync-1@acme'
+  const OTHER = 'other@home'
   const old = (): Block => ({
     id: 'old-g',
     title: 'Team sync',
@@ -156,77 +157,110 @@ describe('saved joins whose UIDs disagree', () => {
     estimateSource: 'user',
     external: { calId: GOOGLE.id, eventId: 'g-77' },
   })
+  /* Exactly what the app stores after a title-and-span join: the live link
+     holds its UID; the file link holds only its event id. Nothing moves. */
+  const googleFirst = (): Block => ({
+    ...old(),
+    tag: 'private',
+    protected: true,
+    status: 'done',
+    estimateSource: 'history',
+    calendarRefs: [GOOGLE.id, WORK.id],
+    external: {
+      calId: GOOGLE.id,
+      eventId: 'g-77',
+      iCalUID: UID,
+      alsoOn: [{ calId: WORK.id, eventId: OTHER }],
+    },
+  })
+  const fileFirst = (suffix: string): Block => ({
+    ...old(),
+    id: 'old-file',
+    calendarRefs: [WORK.id, GOOGLE.id],
+    external: {
+      calId: WORK.id,
+      eventId: `${UID}${suffix}`,
+      alsoOn: [{ calId: GOOGLE.id, eventId: 'g-77', iCalUID: UID }],
+    },
+  })
 
-  it("comes apart once, keeping the owner's fields on the followed block", () => {
-    const joined: Block = {
-      ...old(),
-      title: 'Team sync — owner moved',
-      dayKey: '2026-06-12',
-      startMin: 12 * 60,
-      endMin: 12 * 60 + 30,
-      status: 'done',
-      why: {
-        by: 'owner',
-        act: 'moved',
-        on: '2026-06-10',
-        day: '2026-06-12',
-        start: 12 * 60,
-        from: { day: '2026-06-11', start: 10 * 60 },
-      },
-      external: {
-        calId: GOOGLE.id,
-        eventId: 'g-77',
-        iCalUID: UID,
-        alsoOn: [{ calId: WORK.id, eventId: 'other@home', iCalUID: 'other@home' }],
-      },
-    }
-    const split = alone([sync(GOOGLE.id, elsewhere)], [GOOGLE], [joined])
+  it('a Google-first join splits on the next Google pull, once, with valid owner fields kept', () => {
+    const split = alone([sync(GOOGLE.id)], [GOOGLE], [googleFirst()])
     expect(split.blocks).toHaveLength(2)
+    expect(split.updated).toBe(1)
     const followed = split.blocks.find((b) => b.id === 'old-g')!
     expect(followed).toMatchObject({
-      title: 'Team sync — owner moved',
-      dayKey: '2026-06-12',
-      startMin: 12 * 60,
-      endMin: 12 * 60 + 30,
+      title: 'Team sync',
+      dayKey: '2026-06-11',
+      startMin: 10 * 60,
+      endMin: 10 * 60 + 30,
+      tag: 'private',
+      protected: true,
       status: 'done',
+      estimateSource: 'history',
+      external: { calId: GOOGLE.id, eventId: 'g-77', iCalUID: UID },
     })
     const other = split.blocks.find((b) => b.id !== 'old-g')!
-    expect(other).toMatchObject({ title: 'Team sync — owner moved', status: 'open' })
-    expect(other.external).toMatchObject({
-      calId: WORK.id,
-      eventId: 'other@home',
-      iCalUID: 'other@home',
+    expect(other).toMatchObject({
+      title: 'Team sync',
+      tag: 'private',
+      protected: true,
+      status: 'open',
+      estimateSource: 'history',
+      external: { calId: WORK.id, eventId: OTHER },
     })
 
-    const again = alone([sync(GOOGLE.id, elsewhere)], [GOOGLE], split.blocks)
+    const again = alone([sync(GOOGLE.id)], [GOOGLE], split.blocks)
     expect(again.blocks).toEqual(split.blocks)
+    expect(again.updated).toBe(0)
   })
 
-  it('a true pair with one UID stays joined', () => {
+  it('a Google-first join also splits when the file import reaches it', () => {
+    const split = alone(
+      [sync(WORK.id, { eventId: OTHER, iCalUID: OTHER })],
+      [WORK],
+      [googleFirst()]
+    )
+    expect(split.blocks).toHaveLength(2)
+    expect(split.updated).toBe(1)
+    expect(split.blocks.find((b) => b.id === 'old-g')).toMatchObject({
+      status: 'done',
+      external: { calId: WORK.id, eventId: OTHER },
+    })
+    expect(split.blocks.find((b) => b.id !== 'old-g')).toMatchObject({
+      status: 'open',
+      external: { calId: GOOGLE.id, eventId: 'g-77', iCalUID: UID },
+    })
+  })
+
+  it.each([
+    ['one-off', ''],
+    ['series instance', '|1781076000000'],
+    ['morning piece', '~morning'],
+  ])('a file-led %s and its Google copy stay one block through both pulls', (_kind, suffix) => {
+    const pair = fileFirst(suffix)
+    const fileEvent = sync(WORK.id, { eventId: `${UID}${suffix}` })
+    const imported = alone([fileEvent], [WORK], [pair])
+    expect(imported.blocks).toEqual([pair])
+    expect(imported.updated).toBe(0)
+    const pulled = alone([sync(GOOGLE.id)], [GOOGLE], imported.blocks)
+    expect(pulled.blocks).toEqual(imported.blocks)
+    expect(pulled.updated).toBe(0)
+  })
+
+  it('a saved join whose other live link has no UID yet stays joined', () => {
     const joined: Block = {
       ...old(),
+      calendarRefs: [GOOGLE.id, 'other@cal'],
       external: {
         calId: GOOGLE.id,
         eventId: 'g-77',
         iCalUID: UID,
-        alsoOn: [{ calId: WORK.id, eventId: UID, iCalUID: UID }],
-      },
-    }
-    const one = alone([sync(WORK.id)], [WORK], [joined])
-    expect(one.blocks).toHaveLength(1)
-  })
-
-  it('a saved join with a side that has no UID stays joined', () => {
-    const joined: Block = {
-      ...old(),
-      external: {
-        calId: GOOGLE.id,
-        eventId: 'g-77',
-        iCalUID: UID,
-        alsoOn: [{ calId: GOOGLE.id, eventId: 'g-other' }],
+        alsoOn: [{ calId: 'other@cal', eventId: 'g-other' }],
       },
     }
     const one = alone([sync(GOOGLE.id)], [GOOGLE], [joined])
-    expect(one.blocks).toHaveLength(1)
+    expect(one.blocks).toEqual([joined])
+    expect(one.updated).toBe(0)
   })
 })
