@@ -281,6 +281,7 @@ export function FocusOrbit({
     }, 1000)
     return () => clearInterval(id)
   }, [nowMs])
+  useEffect(() => dialStage(stageRef.current), [])
 
   // `nowH`/`viewDayKey` derive from clockNow() each render, so the React Compiler
   // can't prove this memo's inputs are stable and bails out. The manual deps are
@@ -422,12 +423,6 @@ export function FocusOrbit({
       return to ? (arcRefs.current.get(to) ?? null) : null
     },
   })
-  /* React 19 runs a changed callback ref's old cleanup. Keep this one stable so a
-     clock render cannot end the dial's hover watch; the cleanup is for unmount. */
-  const setStage = useCallback((stage: HTMLDivElement | null) => {
-    stageRef.current = stage
-    return dialStage(stage)
-  }, [])
   const promote = (id: string) => {
     setAttention(id, 'focus') // the inverse of the demote chip — id becomes the centre
     setKbFocus(id)
@@ -531,7 +526,7 @@ export function FocusOrbit({
 
   return (
     <div
-      ref={setStage}
+      ref={stageRef}
       className="nx-stage"
       style={{
         width: `calc(${OG.w}px * var(--dial-s, 1))`,

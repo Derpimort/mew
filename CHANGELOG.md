@@ -118,6 +118,16 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   away; when the run opens your hours, the line says that. "Place it" on an inbox capture follows
   your rules the way a typed ask does: an order, a usual time, a window, a weekly budget and your
   work stop.
+- By keys, the first Tab goes to a "to chat" link, so the chat input is one Tab and Enter from any
+  load. The chat input shows a clear edge while you type, and a done or past block in the Week shows
+  its focus ring at full strength. A screen reader hears what each button is about ("keep as is:
+  Thursday's plan", "done: Inbox sweep"), finds the page's main area, its views and headings, and
+  hears Done, Open again, Remove and Hold or Release from the Week's block card said in the Week.
+  When MEW asks the same thing again, only the newest card's buttons answer, and the "↓ new" button
+  says it shows the new messages. In the Week, Shift+Alt with up or down moves a block's start, a
+  block with focus shows its card beside it, and at the week's edge the same Shift+arrow again takes
+  a block on to the next or last week. The block card's Move moves the block at once and offers two
+  other free times, each showing its move in the Week before you choose it.
 
 ### Changed
 
@@ -288,6 +298,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 - Passing remarks such as "back at 3" and "I have a check-up at 10" stay captures for later; only
   an actual move ask changes a block's time.
+- A meeting in two calendar files you import (.ics) is one block that names both, as it is for two
+  Google calendars, and so is a meeting in a file and on a Google calendar you connect. Two blocks
+  a week already holds for one such meeting become one on the next import or pull, the one you
+  marked done kept. A meeting moved on both calendars is one block again once both say so, and
+  meanwhile the import says where the other copy stays. It also says when one of its events joins
+  a meeting already in the week, and a calendar you remove leaves the meeting on the other one.
 - A time or a length you said for something ("gym is always at 9am", "deck review takes 90 min")
   holds when you capture it for later, as it does when you add it by name. The Inbox offers it at
   that time, on the first day it is free, for that length, and says it is your standing rule; "place

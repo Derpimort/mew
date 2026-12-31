@@ -26,6 +26,9 @@ describe('#303 — the week grid is a keyboard application surface', () => {
     expect(html).toContain('arrows move between blocks')
     expect(html).toContain('shift with an arrow nudges a block 15 minutes')
     expect(html).toContain('alt with up or down resizes')
+    // task 92: the start's key pair, and the week's edge
+    expect(html).toContain('shift with alt and up or down moves its start')
+    expect(html).toContain('the same keys again take it to the next or last week')
   })
 
   it('ships the polite live region the nudge/resize announcements ride', () => {

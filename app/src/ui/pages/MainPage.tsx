@@ -6,6 +6,7 @@ import { useMew } from '../../state/store'
 import { FocusView } from '../focus/FocusView'
 import { CompanionStage } from '../components/CompanionStage'
 import { SessionLog } from '../components/SessionLog'
+import { CHAT_INPUT_ID } from '../components/chatInputId'
 import { ErrorBoundary } from '../components/ErrorBoundary'
 import { Button, Segc } from '../primitives'
 import { CommandPaletteHost } from '../components/CommandPaletteHost'
@@ -70,12 +71,23 @@ export function MainPage() {
     setChatOpen((open) => !open)
   }
   const toggleRef = useRef<HTMLButtonElement>(null)
+  /* task 92: the first Tab stop goes to the chat input, the page's most used
+     control and otherwise its last stop. Under 860 px the chat folds away, so
+     the link opens it first and focuses the input once it shows. */
+  const toChat = (event: React.MouseEvent) => {
+    event.preventDefault()
+    const focusInput = () => document.getElementById(CHAT_INPUT_ID)?.focus()
+    if (!chatOpen && toggleRef.current?.offsetParent) {
+      toggleChat()
+      requestAnimationFrame(focusInput)
+    } else focusInput()
+  }
   /* the Week's columns (weekStage.ts): asked for once the first paint is up */
   useEffect(() => startWeekAtIdle(), [])
   const week = useWeekStage(view)
   /* task 69: a Week on a stage narrower than it was laid out for says Focus
      fits, at the stage's foot (weekRoom.ts) */
-  const stageRef = useRef<HTMLDivElement>(null)
+  const stageRef = useRef<HTMLElement>(null)
   const stageW = useStageWidth(stageRef)
   const weekCramped = !!week.Week && stageW !== null && !weekHasRoom(stageW)
   /* Escape in the opened (folded) chat closes it and hands focus back to the
@@ -90,6 +102,9 @@ export function MainPage() {
 
   return (
     <div className={`main-page${chatOpen ? ' chat-open' : ''}`}>
+      <a className="skip-link" href={`#${CHAT_INPUT_ID}`} onClick={toChat}>
+        to chat
+      </a>
       {showOnboarding && (
         <ErrorBoundary label="the tour">
           <Suspense fallback={null}>
@@ -97,7 +112,7 @@ export function MainPage() {
           </Suspense>
         </ErrorBoundary>
       )}
-      <div
+      <main
         ref={stageRef}
         className={
           'left-stage' + (week.Week ? ' week-stage' : '') + (weekCramped ? ' week-cramped' : '')
@@ -118,8 +133,9 @@ export function MainPage() {
             the overlay's 24px inset, with a small gap. A narrower window wraps
             the links under the switch, as before. Left to right, top to bottom
             is also the Tab order: switch, inbox, settings. */}
-        <div
+        <nav
           className="stage-nav"
+          aria-label="views and pages"
           style={{
             position: 'absolute',
             top: 20,
@@ -177,9 +193,11 @@ export function MainPage() {
               {toggle.text}
             </button>
           </span>
-        </div>
+        </nav>
         {/* the stage (Focus dial / Week grid) is the heaviest render — canvas,
             geometry, motion. Contain a crash here so the session stays usable. */}
+        {/* the Focus view names itself (its dial's heading); the Week has no visible title */}
+        {week.Week && <h2 className="sr-only">Your week</h2>}
         <ErrorBoundary label="the stage">{week.Week ? <week.Week /> : <FocusView />}</ErrorBoundary>
         {/* a Week that could not load says so here, where the owner asked
             for it; the live region stays mounted so the line is read. In the
@@ -206,15 +224,23 @@ export function MainPage() {
             </div>
           )}
         </div>
-      </div>
-      <div id="main-chat" className="right-col" onKeyDown={onChatKeyDown}>
+      </main>
+      <section
+        id="main-chat"
+        className="right-col"
+        aria-labelledby="main-chat-heading"
+        onKeyDown={onChatKeyDown}
+      >
+        <h2 id="main-chat-heading" className="sr-only">
+          Chat with MEW
+        </h2>
         <CompanionStage />
         {/* the chat is the other independent panel — its own boundary so a bad
             message render never takes the stage down with it */}
         <ErrorBoundary label="the session">
           <SessionLog />
         </ErrorBoundary>
-      </div>
+      </section>
       {/* power-user surface (#169/#170/#171): one Cmd/Ctrl-K overlay hosting
           search + quick-capture. The host owns the hotkeys and renders nothing
           until opened; the palette itself loads on first open. */}
