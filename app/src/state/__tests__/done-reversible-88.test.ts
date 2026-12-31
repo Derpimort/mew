@@ -922,7 +922,7 @@ describe('(B) a typed reopen reaches a done block on a past day of this week', (
     await say('reopen both')
     const msg = chooser()
     expect(msg.body).toBe(
-      'two done blocks this week — Spec review today 9:00 or Notes tidy Monday 15:00? Which ones?'
+      'two done blocks this week — Spec review today 9:00 or Notes tidy Monday 15:00? Which ones? "reopen all of them" takes every one.'
     )
     expect(msg.choices!.map((c) => [c.label, c.reply])).toEqual([
       ['Spec review today 9:00', 'reopen Spec review today at 9:00'],
@@ -943,7 +943,7 @@ describe('(B) a typed reopen reaches a done block on a past day of this week', (
       blocks: s.blocks.map((b) => (b.id === 'spec' ? { ...b, status: 'done' as const } : b)),
     }))
     await say('reopen both')
-    expect(chooser().body).toBe('one done block this week — Spec review today 9:00? Which ones?')
+    expect(chooser().body).toBe('one done block this week — Spec review today 9:00? Which one?')
     expect(of('spec').status).toBe('done')
   })
 
@@ -958,9 +958,14 @@ describe('(B) a typed reopen reaches a done block on a past day of this week', (
     await say('reopen both')
     const msg = chooser()
     expect(msg.body).toBe(
-      'six done blocks this week — Spec review today 9:00, Extra 1 today 12:00, Extra 2 today 13:00, Extra 3 today 14:00, Extra 4 today 16:00, and one more? Which ones?'
+      'six done blocks this week — Spec review today 9:00, Extra 1 today 12:00, Extra 2 today 13:00, Extra 3 today 14:00, Extra 4 today 16:00, and one more? Which ones? "reopen all of them" takes every one.'
     )
     expect(msg.choices).toHaveLength(5)
+
+    await say('reopen all of them')
+    expect(
+      ['spec', 'notes', 'extra-1', 'extra-2', 'extra-3', 'extra-4'].map((id) => of(id).status)
+    ).toEqual(['open', 'open', 'open', 'open', 'open', 'open'])
   })
 
   it('"done with it thanks" keeps the old completion reading', async () => {
