@@ -146,6 +146,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   block with focus shows its card beside it, and at the week's edge the same Shift+arrow again takes
   a block on to the next or last week. The block card's Move moves the block at once and offers two
   other free times, each showing its move in the Week before you choose it.
+- The desktop app hosts a guarded local tool server, with an off switch in Settings; Claude Code
+  reaches MEW's tools through it.
 
 ### Changed
 
@@ -251,7 +253,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   the desktop to Documents/MEW/mew-backup-before-restore.json, replaced by the next restore; in the
   browser until a reload), and one tap on "put it back" returns your data and your brain's pages to
   how they stood, and the next sync keeps them that way. The chip stays ready while you keep
-  chatting, and typing "put it back" or "undo the restore" does the same. Another device's history
+  chatting, and typing "undo the restore" does the same, as does "put it back" while that chip is
+  the newest way back on screen. Another device's history
   in that backup stays whole: each device decides about its own events. When anything changed
   since the restore, the tap says what it would set aside and takes one more tap; it keeps a copy
   of that first (on the desktop in Documents/MEW/mew-backup-before-put-back.json; in the browser
@@ -312,7 +315,6 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   calendar that is already in the week now says "its 2 events in this window are already in the
   week, up to date", and how many of them stay off the week where you removed them. Two half-hour
   blocks back to back keep a line of space between them.
-
 - A key or a Claude sign-in token typed into the command palette's capture, the inbox's box or a
   rule's text in Settings stays out of your inbox, your rules and your backups, as it does in chat:
   the line there says so, and entering the same text again saves it as typed.
@@ -334,9 +336,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   change it, the key stays with MEW, and Settings names it, with the switch to release it again.
 - A rule MEW keeps in your own words now shapes your plans: a weekly budget in words ("fitness 3
   sessions a week"), an ordering with a verb ("paperwork comes after the walk"), and a priority in
-  words. "Gym matters most" puts gym first, in your plans, in "what are my priorities" and in the
-  memory console; beside a priority you numbered 1 the two tie in your plans, and the newer is
-  listed first. "Gym is not my top priority" or "gym matters least" places gym after your numbered
+  words with no number, as a model or a memory console edit can keep one. Gym kept as "above all"
+  goes first, in your plans, in "what are my priorities" and in the memory console; beside a
+  priority you numbered 1 the two tie in your plans, and the newer is listed first. "Gym is not my
+  top priority" or "gym matters least" places gym after your numbered
   priorities, and with none numbered it stays a note, unranked. "What are my rules" and "what do you
   know about me?" name a weekly series made in plain talk ("team sync tuesdays 10:00") as a
   repeating block, with "each weekday" or "every day" when it covers them.
@@ -381,8 +384,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   the Week and keeps both the edited words and the new rule's shape.
 - Disconnecting a calendar whose sign-in or event deletes fail keeps MEW's record of the events it
   sent there and offers a one-tap "try again" that signs in and retries only the cleanup. A true
-  sign-out says how many events stay on the calendar; with no events to remove, disconnect skips the
-  sign-in and its messages.
+  sign-out keeps the record too and offers "sign in and remove", or "leave them" to leave the
+  events and forget the record; with no events to remove, disconnect skips the sign-in and its
+  messages.
 - Ask MEW about your plan before you add a model key. "What are my rules" lists them by kind
   (priorities, fixed times, flexible pieces, budgets, floats, then the rest), each as the memory
   console words it. "Why is paperwork there?" or "why is budget review at 21:15 on friday?" says
@@ -593,9 +597,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   are offered first: one tap makes the series, the other holds just that day. "Every 1st monday" or
   "every last friday" holds the coming Monday or Friday once and says so, as "every month" does, and
   the title keeps its own name.
-- Disconnecting a Google calendar removes MEW's events there from this week and the two after it in
-  one request, and earlier ones stay as the calendar's own history: a sync that runs at the same
-  moment leaves that calendar to the disconnect, which cleans it up and then forgets it.
+- Disconnecting a Google calendar removes MEW's events there from this week and the two after it,
+  one event at a time, and earlier ones stay as the calendar's own history: a sync that runs at the
+  same moment leaves that calendar to the disconnect, which cleans it up and, once every delete has
+  gone through, forgets it.
 - A budget named for a kind of time counts every block of that kind. "At most 20h of work a week"
   counts each block in your work area, whatever its name, so "how are my budgets?" reads the week
   you planned ("work: 31h planned this week"), and the plan's "hour-plus work block" count reads
@@ -1027,8 +1032,6 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   flow, and the README shows how to read and edit MEW's pages in gbrain.
 - The app's animation runtime is now Motion 15.0.3, and its layout and drag code loads only when needed,
   making the first download smaller.
-- The desktop app hosts a guarded local tool server, with an off switch in Settings; Claude Code
-  reaches MEW's tools through it.
 - The desktop app builds on Windows and macOS again. The Focus view's panel component and its data
   module had names that differed only in case, which those systems read as one file, so the data
   module is now `nowPanelModel.ts`. A new lint check fails whenever two names in one folder differ

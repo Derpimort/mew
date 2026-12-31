@@ -1845,6 +1845,22 @@ function keepRestoreSends(): void {
       log.warn('restore/way-back', { note: 'the copy on disk keeps what it had' }, err)
     )
 }
+/** A restore's first copy of its way back, written in the same line as the
+    notes' writes (review of #470, m3): a write already in the line lands
+    first, and one queued meanwhile runs after it, when this copy is the
+    one held (`hold`, called once the copy is on disk), so it reads that
+    copy and writes no earlier one over it. The file is written whole
+    through one temp name, so two writes of it never overlap. An idle line
+    adds no wait. */
+function writeFirstCopy(json: string, hold: () => void): Promise<boolean | null> {
+  const wrote = keepingSends.then(async () => {
+    const ok = await writeRestoreSnapshot(json)
+    if (ok !== false) hold()
+    return ok
+  })
+  keepingSends = wrote.catch(() => {})
+  return wrote
+}
 /* task 268: the restore's own last write of its copy (restoreHeld), which a
    later write of that copy waits for */
 let restoreCopyWrite: Promise<unknown> = Promise.resolve()
@@ -4537,7 +4553,7 @@ export const useMew = create<MewState>((set, get) => {
     get,
     set,
     say: (body) => post([mewMsg(body)]),
-    offer: (body, calId) =>
+    offer: (body, calId, signedOut = false) =>
       post([
         {
           id: uid(),
@@ -4546,7 +4562,12 @@ export const useMew = create<MewState>((set, get) => {
           ts: nowFn(),
           nudgeType: 'storage',
           nudgeLabel: 'calendar cleanup',
-          actions: [{ id: 'retry-disconnect', label: 'try again', kind: 'primary' }],
+          actions: signedOut
+            ? [
+                { id: 'retry-disconnect', label: 'sign in and remove', kind: 'primary' },
+                { id: 'leave-disconnect', label: 'leave them', kind: 'secondary' },
+              ]
+            : [{ id: 'retry-disconnect', label: 'try again', kind: 'primary' }],
           payload: { calId },
         },
       ]),
@@ -5666,9 +5687,12 @@ export const useMew = create<MewState>((set, get) => {
     const care = offers ? await backupCareOrSay() : null
     if (offers && !care) return 'not-here'
     const earlier = await care?.keepEarlier(chat, get, set, kept && records.keepBrought)
-    const wrote = earlier !== false && (await writeRestoreSnapshot(snapshot))
+    /* review of #470 (m3): in the line the notes' writes go in, and held
+       here the moment it is on disk */
+    const wrote =
+      earlier !== false &&
+      (await writeFirstCopy(snapshot, () => set({ restoreSnapshot: { id, json: snapshot } })))
     if (wrote === false) return desktopShellLoaded() ? 'copy-waits' : 'needs-reload'
-    set({ restoreSnapshot: { id, json: snapshot } })
     /* task 114: with the switch off, what this restore's replay sends the
        brain is noted for its put-back (an earlier restore's notes stay with
        its own copy) */
@@ -13160,6 +13184,16 @@ export const useMew = create<MewState>((set, get) => {
           if (calId)
             answered = withCalendar(
               (c) => c.actions.retryCalendarDisconnect(calendarDeps, calId),
+              NOT_LOADED.calendarSettings,
+              true
+            )
+          break
+        }
+        case 'storage:leave-disconnect': {
+          const calId = String(payload.calId)
+          if (calId)
+            answered = withCalendar(
+              (c) => c.actions.leaveCalendarDisconnect(calendarDeps, calId),
               NOT_LOADED.calendarSettings,
               true
             )

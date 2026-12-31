@@ -70,6 +70,15 @@ const h = vi.hoisted(() => ({
   hold: null as { slug: string; until: Promise<void>; reached: boolean } | null,
   /* review m1: the brain goes quiet right after it takes this older page */
   quietAfter: null as string | null,
+  /* the desktop: a restore's way back is a file (the web keeps it in the tab) */
+  tauri: false,
+  /* the way back's file, and the one temp file its writes share */
+  file: null as string | null,
+  temp: null as string | null,
+  /* the other copies (the earlier way back, a put-back's set-aside copy) */
+  others: {} as Record<string, string>,
+  /* the next write of the way back's file waits before its rename */
+  copyHold: null as { until: Promise<void>; reached: boolean } | null,
 }))
 
 /* the backup shape, as brain-putback.test.ts has it: an export and an
@@ -130,7 +139,33 @@ vi.mock('../../adapters/brain/syncStore', async (importOriginal) => {
       }),
   }
 })
-vi.mock('../../adapters/desktop', () => desktopMock())
+vi.mock('../../adapters/desktop', () => ({
+  ...desktopMock(),
+  isTauri: () => h.tauri,
+  /* the way back's copy as the shell writes a file whole: its own temp
+     file first, then a rename over the file, with one temp name per file
+     (desktopShell's writeWhole). A rename whose temp file is gone fails,
+     and the write answers false */
+  writeRestoreSnapshot: async (json: string, which = 'restore') => {
+    if (!h.tauri) return null
+    if (which !== 'restore') {
+      h.others[which] = json
+      return true
+    }
+    h.temp = json
+    const hold = h.copyHold
+    if (hold && !hold.reached) {
+      hold.reached = true
+      await hold.until
+    }
+    if (h.temp === null) return false
+    h.file = h.temp
+    h.temp = null
+    return true
+  },
+  readRestoreSnapshot: async (which = 'restore') =>
+    !h.tauri ? null : which === 'restore' ? h.file : (h.others[which] ?? null),
+}))
 vi.mock('../../adapters/notify', () => notifyMock())
 vi.mock('../../adapters/brain/gbrainHttp', async () => {
   const { prefFromBody } = await import('../../adapters/brain/records')
@@ -378,6 +413,18 @@ const brainHolds = (p: PrefPayload) => {
     deletedAt: null,
   })
 }
+/** what a promise came to, read without awaiting it (a held one would
+    stall the fake clock) */
+const settled = <T>(p: Promise<T>) => {
+  const out: { done: boolean; value?: T } = { done: false }
+  void p.then((value) => Object.assign(out, { done: true, value }))
+  return out
+}
+/** the restore a way back's file belongs to */
+const fileId = () =>
+  h.file
+    ? ((JSON.parse(h.file) as { restoreSnapshot?: { id?: string } }).restoreSnapshot?.id ?? null)
+    : null
 /** review M1: the brain holds the next write of `slug` until `open()` */
 const holdAt = (slug: string) => {
   let open = () => {}
@@ -416,6 +463,8 @@ const putBackWhileHeld = async (open: () => void) => {
    timers cannot advance, so it loads once here, as a running app has it */
 beforeAll(async () => {
   await import('../brainOutbox')
+  /* the backup chunk too: a second restore keeps the first one's way back */
+  await import('../backupCare')
 })
 beforeEach(() => {
   vi.useFakeTimers()
@@ -431,6 +480,11 @@ beforeEach(() => {
   h.down = false
   h.hold = null
   h.quietAfter = null
+  h.tauri = false
+  h.file = null
+  h.temp = null
+  h.others = {}
+  h.copyHold = null
   setBrainRecords(false)
 })
 afterEach(() => {
@@ -634,5 +688,45 @@ describe("task 114 (review M1): a put-back while the restore's replay is still s
       'swim starts 06:00',
       'yoga starts 19:00',
     ])
+  })
+})
+
+describe("review (#470 m3): a restore's first copy goes in the line its notes are written in", () => {
+  /* the desktop, where the way back is a file. A first restore's replay is
+     held at its first page (yoga's), and a second restore begins. Its first
+     copy is written while that page goes and is noted, and a noted send
+     writes the copy again */
+  it("a send of the first restore noted while the second's first copy is written: the file ends as the second restore's copy, and that restore lands", async () => {
+    h.tauri = true
+    brainHolds(pref('swim', 'starts 06:00'))
+    brainHolds(pref('yoga', 'starts 19:00'))
+    await boot('http://brain-two-restores.example.test:3131')
+    const { hold, open } = holdAt(prefSlug({ kind: 'time-default', match: 'yoga' }))
+    await restore()
+    const first = fileId()
+    expect(first, "SPEC: the first restore's copy is on disk").toBe(
+      useMew.getState().restoreSnapshot?.id
+    )
+    expect(hold.reached, "SPEC: its replay waits at yoga's page").toBe(true)
+
+    let letGo = () => {}
+    h.copyHold = { until: new Promise<void>((r) => (letGo = r)), reached: false }
+    const second = settled(useMew.getState().importData(BACKUP))
+    await run(1_000)
+    expect(h.copyHold.reached, "SPEC: the second restore's first copy is being written").toBe(true)
+
+    /* yoga's page goes, and its send is noted */
+    open()
+    await run(1_000)
+    expect(olderPage('yoga'), "SPEC: the first restore's yoga page went").toBe('starts 20:00')
+    letGo()
+    await run(5_000)
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    await run(5_000)
+
+    expect(second, 'the second restore lands').toEqual({ done: true, value: 'restored' })
+    const now = useMew.getState().restoreSnapshot?.id
+    expect(now, 'SPEC: a second way back is held').not.toBe(first)
+    expect(fileId(), "the file holds the second restore's copy").toBe(now)
   })
 })
