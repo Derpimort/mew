@@ -58,7 +58,7 @@ const ledgerRow = (): SyncEntry => ({
 let state: MewState
 let ledger: Map<string, SyncEntry>
 let said: string[]
-let offered: { body: string; calId: string }[]
+let offered: { body: string; calId: string; signedOut?: boolean }[]
 let forgot: string[]
 let deps: CalendarDeps
 
@@ -92,10 +92,11 @@ beforeEach(() => {
     },
     seatHeld: async () => true,
   } as unknown as CalendarDeps
-  ;(deps as CalendarDeps & { offer: (body: string, calId: string) => void }).offer = (
-    body,
-    calId
-  ) => offered.push({ body, calId })
+  ;(
+    deps as CalendarDeps & {
+      offer: (body: string, calId: string, signedOut?: boolean) => void
+    }
+  ).offer = (body, calId, signedOut) => offered.push({ body, calId, signedOut })
 })
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
@@ -161,13 +162,20 @@ describe('disconnect ledger safety (task 244)', () => {
     ])
   })
 
-  it("a true signed-out answer keeps today's cleanup and names the events left behind", async () => {
+  it('a true signed-out answer keeps the record and offers both choices', async () => {
     account.failure = new ReauthRequiredError()
     disconnectCalendar(deps, CAL_ID)
     await settle()
-    expect(ledger).toHaveLength(0)
+    expect(ledger).toHaveLength(1)
     expect(account.deleted).toEqual([])
-    expect(said).toEqual(['Signed out — 1 event stays on the calendar.'])
+    expect(said).toEqual([])
+    expect(offered).toEqual([
+      {
+        calId: CAL_ID,
+        body: 'Signed out — 1 event stays on the calendar. The record is kept on this device — "sign in and remove" deletes them; "leave them" forgets the record.',
+        signedOut: true,
+      },
+    ])
   })
 
   it('a later successful disconnect removes the event and clears the kept ledger', async () => {

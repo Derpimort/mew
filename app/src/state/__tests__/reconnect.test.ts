@@ -187,6 +187,27 @@ async function boot() {
 const st = () => useMew.getState()
 const pauseLines = () => st().chat.filter((m) => /calendar sync is paused/i.test(m.body))
 const settle = () => new Promise((r) => setTimeout(r, 0))
+const seedSent = (id: string, eventId: string) =>
+  fakeDb.sync.set(`block:${id}`, {
+    id: `block:${id}`,
+    blockId: id,
+    calId: CAL,
+    eventId,
+    hash: `Deep work|${dayKey(new Date(st().nowMs))}|540|600`,
+  })
+const standInDisconnectOffer = (): ChatMessage => ({
+  id: 'stand-in-disconnect-offer',
+  role: 'nudge',
+  body: 'stand-in signed-out cleanup',
+  ts: st().nowMs,
+  nudgeType: 'storage',
+  nudgeLabel: 'calendar cleanup',
+  actions: [
+    { id: 'retry-disconnect', label: 'sign in and remove', kind: 'primary' },
+    { id: 'leave-disconnect', label: 'leave them', kind: 'secondary' },
+  ],
+  payload: { calId: CAL },
+})
 
 describe('the reconnect pause (#25)', () => {
   beforeEach(boot)
@@ -227,6 +248,49 @@ describe('the reconnect pause (#25)', () => {
     expect(st().needsReconnect).toBe(false)
   })
 
+  it('a signed-out disconnect keeps both sent rows and offers both choices', async () => {
+    seedSent('first', 'stand-in-one')
+    seedSent('second', 'stand-in-two')
+    account.expired = true
+    await st().disconnectCalendar(CAL)
+    await settle()
+    expect(fakeDb.sync).toHaveLength(2)
+    expect(account.deleted).toEqual([])
+    const offer = st().chat.findLast((m) => m.nudgeType === 'storage')
+    expect(offer?.body).toBe(
+      'Signed out — 2 events stay on the calendar. The record is kept on this device — "sign in and remove" deletes them; "leave them" forgets the record.'
+    )
+    expect(offer?.actions).toEqual([
+      { id: 'retry-disconnect', label: 'sign in and remove', kind: 'primary' },
+      { id: 'leave-disconnect', label: 'leave them', kind: 'secondary' },
+    ])
+  })
+
+  it('sign in and remove deletes the kept events and clears the record', async () => {
+    seedSent('first', 'stand-in-one')
+    seedSent('second', 'stand-in-two')
+    useMew.setState((s) => ({ chat: [...s.chat, standInDisconnectOffer()] }))
+    account.expired = true
+    await st().disconnectCalendar(CAL)
+    await st().nudgeAction('stand-in-disconnect-offer', 'retry-disconnect')
+    await settle()
+    expect(account.authCalls.at(-1)).toBe(true)
+    expect(account.deleted).toEqual(['stand-in-one', 'stand-in-two'])
+    expect(fakeDb.sync).toHaveLength(0)
+  })
+
+  it('leave them forgets the record and says the events stay', async () => {
+    seedSent('first', 'stand-in-one')
+    useMew.setState((s) => ({ chat: [...s.chat, standInDisconnectOffer()] }))
+    await st().nudgeAction('stand-in-disconnect-offer', 'leave-disconnect')
+    await settle()
+    expect(fakeDb.sync).toHaveLength(0)
+    expect(account.deleted).toEqual([])
+    expect(st().chat.map((m) => m.body)).toContain(
+      'The events MEW sent stay on the calendar, as you chose. Their record on this device is forgotten.'
+    )
+  })
+
   it('a failed delete offers a retry that removes the kept event on the tap', async () => {
     fakeDb.sync.set('block:work@acme', {
       id: 'block:work@acme',
@@ -241,7 +305,7 @@ describe('the reconnect pause (#25)', () => {
     expect(fakeDb.sync).toHaveLength(1)
     const offer = st().chat.findLast((m) => m.nudgeType === 'storage')!
     expect(offer.body).toContain('1 event stays on the calendar')
-    expect(offer.actions?.map((a) => a.id)).toContain('retry-disconnect')
+    expect(offer.actions).toEqual([{ id: 'retry-disconnect', label: 'try again', kind: 'primary' }])
 
     account.deleteError = null
     account.expired = true
