@@ -314,6 +314,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- Editing a standing rule in Settings now changes what MEW plans from it: the new words set the rule's
+  shape, or if they give no planner reading the row keeps them as a note and says so ("I read no
+  weekly budget in these words, so I keep them as a note."). "Undo that" takes back the change on
+  the Week and keeps both the edited words and the new rule's shape.
 - Disconnecting a calendar whose sign-in or event deletes fail keeps MEW's record of the events it
   sent there and offers a one-tap "try again" that signs in and retries only the cleanup. A true
   sign-out says how many events stay on the calendar; with no events to remove, disconnect skips the
