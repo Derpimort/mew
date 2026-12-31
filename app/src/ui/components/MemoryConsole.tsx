@@ -12,7 +12,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import type { MemoryConsoleData, StandingRuleView, TaskRuleView } from '../../domain/console'
 import { ruleSource } from '../../domain/console'
-import { rankOf, saysOnce } from '../../domain/planPrefs'
+import { budgetSpecOf, saysOnce } from '../../domain/planPrefs'
 import { batchAdminRule, type LearnedRule } from '../../domain/prefs'
 import { orderFor } from '../../domain/plannerTerms'
 import type { ChatChoice, PrefPayload, TimeWindow } from '../../domain/types'
@@ -37,7 +37,6 @@ const PRIMARY: CSSProperties = { fontSize: 10.5, color: 'var(--gold)' }
 
 const WINDOWS: (TimeWindow | 'any')[] = ['morning', 'afternoon', 'evening', 'any']
 const NO_SPEC: Partial<Record<PrefPayload['kind'], string>> = {
-  priority: 'I read no priority rank in these words, so I keep them as a note.',
   budget: 'I read no weekly budget in these words, so I keep them as a note.',
   anchor: 'I read no anchor time in these words, so I keep them as a note.',
   flex: 'I read no flexible window in these words, so I keep them as a note.',
@@ -51,9 +50,12 @@ function noSpecNote(pref: PrefPayload): string | undefined {
   if (pref.kind === 'ordering') {
     return orderFor(pref.match, [pref]) || batchAdminRule([pref]) ? undefined : NO_SPEC.ordering
   }
-  if (pref.kind === 'priority') {
-    return rankOf({ ...pref, spec: undefined }) == null ? NO_SPEC.priority : undefined
-  }
+  /* task 256: the planner reads every priority (its number, else rank 1 for
+     words that put it first, else the next rank: rankIn), so a priority
+     keeps no note; a budget is read by its words, so its note shows only
+     when they hold none */
+  if (pref.kind === 'priority') return undefined
+  if (pref.kind === 'budget') return budgetSpecOf(pref) ? undefined : NO_SPEC.budget
   return NO_SPEC[pref.kind]
 }
 

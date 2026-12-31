@@ -17,6 +17,7 @@
 
 import type { DayCtx, DayPiece, DayProposal } from './dayProposal'
 import { budgetTag, countsFor, dowOf, spanText, type BudgetSpec } from './ledger'
+import { budgetSpecOf } from './planPrefs'
 import { followedOn, orderFor, rankFor } from './plannerTerms'
 import { matchesPref } from './prefs'
 import { asPlannerPrefs } from './standing'
@@ -213,9 +214,11 @@ export function weekPlan(
   }
 
   /* ── what each item asks ── */
-  const budgets: Budget[] = prefs.flatMap((p) =>
-    p.spec?.t === 'budget' ? [{ match: p.match, spec: p.spec }] : []
-  )
+  /* a budget kept with words only asks by its words (task 256) */
+  const budgets: Budget[] = prefs.flatMap((p) => {
+    const spec = budgetSpecOf(p)
+    return spec ? [{ match: p.match, spec }] : []
+  })
   const items: WeekItem[] = ask.items.length
     ? ask.items
     : budgets.filter((b) => !budgetTag(b.match)).map((b) => ({ title: b.match }))

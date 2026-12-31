@@ -13,6 +13,19 @@ export function beforeLeave(flush: () => Promise<void>): void {
   flushers.push(flush)
 }
 
+/* task 109: what a reload asks once the writes have landed: whether what
+   the write keeper still holds goes with it (the store's close journal).
+   False keeps the page, and the store has said why */
+let leaveCheck: () => Promise<boolean> = () => Promise.resolve(true)
+
+/** Sets the check a reload makes before it goes (the store's, once). */
+export function checkBeforeLeave(check: () => Promise<boolean>): void {
+  leaveCheck = check
+}
+
+/** Whether a reload may go now: true unless the check keeps the page. */
+export const leaveHolds = (): Promise<boolean> => leaveCheck()
+
 /** The storage, with each of its promise-returning calls tracked. */
 export function trackWrites<S extends object>(storage: S): S {
   return new Proxy(storage, {
