@@ -22,6 +22,13 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ## [Unreleased]
 
+### Fixed
+
+- On the desktop, the line after "download a copy" says what MEW did: it handed the system a copy
+  to save as `mew-backup-<day>.json`, holding the window as it is now (or, when this device reads
+  nothing, what the window shows), and to look for it in Downloads before you reload MEW. In the
+  browser, which shows its own download, the line stays as it was.
+
 ## [2026.12.1] — 2026-12-31
 
 ### Added
