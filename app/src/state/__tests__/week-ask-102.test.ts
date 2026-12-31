@@ -310,6 +310,20 @@ describe('task 102 — the week ask places the amounts asked', () => {
     expect(total(of(week, 'partner time'))).toBeGreaterThanOrEqual(420)
     expect(total(of(week, 'personal time'))).toBeGreaterThanOrEqual(21 * 60)
   })
+
+  it('a work stop alone leaves a bare "plan my week" with the weekly ritual', async () => {
+    /* GUARD: the stop has no length, so the week engine has nothing of it
+       to place; the ritual reads it as the end of the working day */
+    await boot({
+      rules: [rule('anchor', 'work stop', { t: 'anchor', atMin: at(16, 45), toleranceMin: 0 })],
+    })
+    const n = chat().length
+    await say('plan my week')
+    const reply = chat().slice(n + 1)
+    expect(reply.length, 'a reply to the ask').toBeGreaterThan(0)
+    expect(reply.filter((m) => m.scenarios?.some((sc) => sc.week))).toEqual([])
+    expect(reply.filter((m) => /from today to Sunday/.test(m.body))).toEqual([])
+  })
 })
 
 describe('task 102 — "plan X this week"', () => {

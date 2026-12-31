@@ -528,12 +528,14 @@ async function runWeek(ask: ProposeWeekArgs, exec: ToolExecutor): Promise<string
   return out.startsWith(CHOICES_POSTED) ? '' : out
 }
 
-/** whether the owner has taught the planner anything a week can be shaped
-    from: a standing time, a flexible piece, a float or a budget */
+/** whether the owner has taught the planner anything the week engine
+    places: a standing time with a length, a flexible piece, a float or a
+    budget. A time with no length (a work stop) marks the day and is the
+    ritual's to read. */
 const shapesTheWeek = (prefs: WeekContext['prefs']) =>
   (prefs ?? []).some(
     (p) =>
-      p.spec?.t === 'anchor' ||
+      (p.spec?.t === 'anchor' && !!p.spec.durationMin) ||
       p.spec?.t === 'flex' ||
       p.spec?.t === 'float' ||
       p.spec?.t === 'budget'
