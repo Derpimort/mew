@@ -803,22 +803,10 @@ export interface TrimMove {
 }
 
 function trimHeld(b: Block, prefs: readonly PrefPayload[]): boolean {
-  if (isFixedTime(b, [...prefs])) return true
-  return prefs.some((p) => {
-    if (!matchesPref(b.title, p.match)) return false
-    if (p.spec?.t === 'anchor') return true
-    if (p.kind !== 'time-default') return false
-    /* a usual time is an anchor when its owner gave it weight: a priority,
-       a budget, or "stays put" (standing.ts's weightOf, kept cycle-free) */
-    return prefs.some(
-      (x) =>
-        normTitle(x.match) === normTitle(p.match) &&
-        (x.kind === 'priority' ||
-          x.spec?.t === 'priority' ||
-          x.spec?.t === 'budget' ||
-          (x.kind === 'flexibility' && /stays|never moves/i.test(x.value)))
-    )
-  })
+  return (
+    isFixedTime(b, [...prefs]) ||
+    prefs.some((p) => p.spec?.t === 'anchor' && matchesPref(b.title, p.match))
+  )
 }
 
 /** The one honest keyless trim for an over-line day: move ONE work block to
