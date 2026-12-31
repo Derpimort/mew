@@ -45,7 +45,13 @@ const forms: Record<keyof typeof backupLines | keyof typeof heldLines, () => str
   /* task 273: the line's reload with this window's copy refused, as said */
   refused: () => [heldLines.refused + heldLines.leave(null)],
   /* task 278: after a download, what the copy holds (the export, the screen) */
-  downloaded: () => [heldLines.downloaded(false), heldLines.downloaded(true)],
+  downloaded: () => [
+    heldLines.downloaded(false),
+    heldLines.downloaded(true),
+    /* task 282: the desktop window's form, with the name MEW asked for */
+    heldLines.downloaded(false, 'mew-backup-2026-12-30.json'),
+    heldLines.downloaded(true, 'mew-backup-2026-12-30.json'),
+  ],
   heldOffer: () => [
     backupLines.heldOffer(PATH, 'today 9:00'),
     backupLines.heldOffer(PATH, 'Wed Dec 30'),
@@ -89,6 +95,15 @@ describe('what MEW says about this device and its backups is positive', () => {
     for (const line of render()) {
       expect(line.length).toBeGreaterThan(0)
       expect(line.match(NEGATION) ?? []).toEqual([])
+    }
+  })
+
+  it('task 282: the desktop form names the file MEW asked for and where to look, and never says the copy was downloaded', () => {
+    for (const screen of [false, true]) {
+      const line = heldLines.downloaded(screen, 'mew-backup-2026-12-30.json')
+      expect(line).not.toMatch(/\bdownloaded\b/i)
+      expect(line).toContain('save as mew-backup-2026-12-30.json')
+      expect(line).toMatch(/Look for it in Downloads before you reload MEW\.$/)
     }
   })
 

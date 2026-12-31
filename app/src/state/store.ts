@@ -13608,10 +13608,13 @@ export const useMew = create<MewState>((set, get) => {
               }
             )
             .then(([json, screen]) => {
-              downloadJson(json, `mew-backup-${todayKey}.json`)
+              const file = `mew-backup-${todayKey}.json`
+              downloadJson(json, file)
               /* task 278: one line says what the copy holds; the browser
-                 names the file, so the line names none */
-              post([mewMsg(heldLines.downloaded(screen))])
+                 names the file, so the line names none. Task 282: the
+                 desktop window hears nothing back, so its line says what
+                 MEW handed over and where to look */
+              post([mewMsg(heldLines.downloaded(screen, isTauri() ? file : undefined))])
             })
           /* task 109: the reload line's copy comes first, and its "reload
              MEW" stays live for the step after it */
