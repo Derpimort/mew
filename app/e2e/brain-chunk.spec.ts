@@ -138,6 +138,8 @@ test.describe('PERF 2 — the brain stack loads on first brain use', () => {
       'https://github.com/Derpimort/mew/releases/latest'
     )
     await expect(brainRow(page).getByRole('switch')).toBeChecked()
+    await expect(page.getByText(/Shall your gbrain be where I keep my memory\?/)).toHaveCount(0)
+    await expect(page.locator('[data-records]')).toHaveCount(0)
     await page.waitForTimeout(250)
     expect(blocked).toEqual([])
     expect(await page.evaluate(() => (window as unknown as { __csp: string[] }).__csp)).toEqual([])
