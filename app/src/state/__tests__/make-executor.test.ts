@@ -155,7 +155,9 @@ describe('PLANNER slice 0 — makeExecutor, from outside a chat turn', () => {
     const exec = await makeExecutor()
 
     const ask = await runTool('uncomplete_task', { query: 'Paperwork' }, exec)
-    expect(ask).toMatch(/^CHOICES_POSTED:/)
+    expect(ask).toBe(
+      'The options are on screen as clickable chips: "today 14:00" · "Tuesday 14:00". END your turn here; the pick (or the user\'s own typed words) arrives as the next user message.'
+    )
     expect(paper().status).toBe('done')
     expect(paper('paper-yesterday').status).toBe('done')
 
