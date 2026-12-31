@@ -166,3 +166,91 @@ describe('task 237: "X after Y" says true words when Y ends at the end of the ow
         expect(line.match(NEGATION), line).toBeNull()
   })
 })
+
+/* Review round 1, m1: the line that gives the room on the order's side says
+   so only when that room, measured as MEW measures room, is shorter than X.
+   A calendar Y keeps the owner's meeting buffer on both sides (busySpan), so
+   the room starts at its buffer's end ("after") or ends at its buffer's start
+   ("before"), and the line names the buffer. When the room fits X, the line
+   names what kept the order's side: X's own deadline. */
+describe('task 237, m1: the room beside Y as MEW measures it', () => {
+  const ranked = (
+    blocks: Block[],
+    prefs: PrefPayload[],
+    q: typeof STRETCH & { due?: number } = STRETCH,
+    bufferMin = 0
+  ) => scoreSlots(blocks, q, TODAY, 9 * 60 + 40, prefs, undefined, undefined, undefined, bufferMin)
+  const order = (value: string): PrefPayload => ({
+    kind: 'ordering',
+    match: 'stretch',
+    value,
+    stated: `stretch ${value}`,
+    source: 'stated',
+  })
+  const calendar = (b: Block): Block => ({ ...b, external: { calId: 'work', eventId: b.title } })
+
+  it('"after": a calendar Y with a 15 min buffer leaves 25 min after it, and the line names the buffer', () => {
+    /* yoga 21:00–21:50 from the calendar; with the buffer MEW keeps room from 22:05 */
+    const yoga = [calendar(block(SUN, 'yoga', 'health', 21 * 60, 50))]
+    const pick = ranked(yoga, [order('after yoga')], STRETCH, 15).find((c) => c.dayKey === SUN)!
+    expect('after' in pick, '(precondition) the order gives way that day').toBe(false)
+    expect(pick.notes, 'the line gives the room as MEW measured it').toContainEqual({
+      kind: 'order',
+      text: 'before yoga, since yoga, with its 15 min meeting buffer, ends at 22:05, 25 min before your hours end',
+    })
+  })
+
+  it('"before": a calendar Y with a 15 min buffer leaves 20 min before it, and the line names the buffer', () => {
+    /* yoga 8:35–9:35 from the calendar; with the buffer the room before it ends at 8:20 */
+    const yoga = [calendar(block(SUN, 'yoga', 'health', 8 * 60 + 35, 60))]
+    const pick = ranked(yoga, [order('before yoga')], STRETCH, 15).find((c) => c.dayKey === SUN)!
+    expect('before' in pick, '(precondition) the order gives way that day').toBe(false)
+    expect(pick.notes, 'the line gives the room as MEW measured it').toContainEqual({
+      kind: 'order',
+      text: 'after yoga, since yoga, with its 15 min meeting buffer, is at 8:20, 20 min into your hours',
+    })
+  })
+
+  it('a deadline that ends before the room after Y does: the line names the deadline', () => {
+    /* today's run ends at 21:00 and the hours run to 22:30, but stretch is due by 21:15 */
+    const run = [block(TODAY, 'run', 'health', 20 * 60, 60)]
+    const pick = ranked(run, [order('after run')], { ...STRETCH, due: 21 * 60 + 15 }).find(
+      (c) => c.dayKey === TODAY
+    )!
+    expect(pick.endMin, '(precondition) X ends by its deadline').toBeLessThanOrEqual(21 * 60 + 15)
+    expect('after' in pick, '(precondition) the order gives way that day').toBe(false)
+    expect(pick.notes, 'the line names the deadline').toContainEqual({
+      kind: 'order',
+      text: 'before run, since stretch is due by 21:15',
+    })
+  })
+
+  it('(guard) MEW’s own Y keeps no buffer: with the same 15 min, the room after it fits X and the order holds', () => {
+    const yoga = [block(SUN, 'yoga', 'health', 21 * 60, 50)]
+    const pick = ranked(yoga, [order('after yoga')], STRETCH, 15).find((c) => c.dayKey === SUN)!
+    expect(pick).toMatchObject({ after: 'yoga' })
+    expect(pick.startMin).toBeGreaterThanOrEqual(21 * 60 + 50)
+  })
+
+  it('(guard) every new line is positive', () => {
+    const lines = [
+      ...ranked(
+        [calendar(block(SUN, 'yoga', 'health', 21 * 60, 50))],
+        [order('after yoga')],
+        STRETCH,
+        15
+      ),
+      ...ranked(
+        [calendar(block(SUN, 'yoga', 'health', 8 * 60 + 35, 60))],
+        [order('before yoga')],
+        STRETCH,
+        15
+      ),
+      ...ranked([block(TODAY, 'run', 'health', 20 * 60, 60)], [order('after run')], {
+        ...STRETCH,
+        due: 21 * 60 + 15,
+      }),
+    ].flatMap((c) => (c.notes ?? []).map((x) => x.text))
+    for (const line of lines) expect(line.match(NEGATION), line).toBeNull()
+  })
+})
