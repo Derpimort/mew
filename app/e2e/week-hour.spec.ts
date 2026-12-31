@@ -518,6 +518,21 @@ test.describe('task 89: the Week holds an hour at laptop size', () => {
     await lower.hover()
     const top = await edgeTarget(page, 'Budget notes', 'top')
     expect(bottom.grip && top.grip, `${bottom.what} / ${top.what}`).toBe(true)
+    const bands = await page.locator('.nxb-grip-out').evaluateAll((els) =>
+      els.map((el) => {
+        const r = el.getBoundingClientRect()
+        return {
+          grip: el.getAttribute('data-grip'),
+          top: r.top,
+          height: r.height,
+          at:
+            document
+              .elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+              ?.getAttribute('data-grip') ?? null,
+        }
+      })
+    )
+    console.log('shared-band boxes:', JSON.stringify(bands))
     expect(
       Math.abs(bottom.height - top.height),
       `both neighbours own the same room (${bottom.height} / ${top.height})`
