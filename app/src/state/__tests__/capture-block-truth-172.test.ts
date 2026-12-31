@@ -104,11 +104,14 @@ describe('a keyless block keeps its title as typed', () => {
     ['add Evening walk at 18:00 tomorrow', 'Evening walk', 'private', 1080, 1140],
     ['add Weekly plan review at 11:00 tomorrow', 'Weekly plan review', 'work', 660, 720],
     ['block "Morning run" at 7:00 tomorrow', 'Morning run', 'health', 420, 480],
+    ['block "Morning run" at 7 tomorrow', 'Morning run', 'health', 420, 480],
     ['add “Evening walk” at 18:00 tomorrow', 'Evening walk', 'private', 1080, 1140],
     ['block reading tomorrow morning', 'reading', 'private', 540, 720],
     ['block 1h for "Morning run" tomorrow at 7:00', 'Morning run', 'health', 420, 480],
+    ['block 1h for "Morning run" tomorrow at 7', 'Morning run', 'health', 420, 480],
     ['block 1h for “Evening walk” tomorrow at 18:00', 'Evening walk', 'private', 1080, 1140],
     ['block tomorrow "Morning run" at 7:00', 'Morning run', 'health', 420, 480],
+    ['block tomorrow "Morning run" at 7', 'Morning run', 'health', 420, 480],
     ['block tomorrow “Evening walk” at 18:00', 'Evening walk', 'private', 1080, 1140],
     ['block some time for taxes tomorrow at 9', 'taxes', 'work', 540, 600],
     ['block time for reading tomorrow at 9', 'reading', 'private', 540, 600],
@@ -162,7 +165,8 @@ describe('scheduling prefixes never become the title', () => {
 describe('word lengths leave only the title', () => {
   it.each([
     ['block two hours for "Deck review" tomorrow', 'Deck review', 120],
-    ['block a couple of hours for "Deck review" tomorrow', 'Deck review', null],
+    ['block a couple of hours for "Deck review" tomorrow', 'Deck review', 120],
+    ['block "Deck review" for a couple of hours tomorrow', 'Deck review', 120],
     ['block "Deck review" for two hours tomorrow', 'Deck review', 120],
     ['block Deck review for two hours tomorrow', 'Deck review', 120],
   ])('%s', (text, title, durationMin) => {
