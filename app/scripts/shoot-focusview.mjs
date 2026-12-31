@@ -2156,9 +2156,10 @@ for (const hour of [0, 3, 6, 9]) {
           a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
         const pane = box(document.querySelector('.focus-view'))
         return {
+          label,
           hits: [...document.querySelectorAll('.nx-stage svg .nx-num')]
             .filter((numeral) => overlaps(label, box(numeral)))
-            .map((numeral) => numeral.textContent.trim()),
+            .map((numeral) => ({ numeral: numeral.textContent.trim(), box: box(numeral) })),
           inside:
             label.left >= pane.left - 0.5 &&
             label.right <= pane.right + 0.5 &&
@@ -2170,7 +2171,7 @@ for (const hour of [0, 3, 6, 9]) {
   assert(read.inside, `${hour}:00 window: the dial label and its stroke stay inside the Focus pane`)
   assert(
     read.hits.length === 0,
-    `${hour}:00 window: the dial label clears the face's numerals (${read.hits.join(', ') || 'no overlap'})`
+    `${hour}:00 window: the dial label clears the face's numerals (${JSON.stringify(read)})`
   )
   await away()
 }

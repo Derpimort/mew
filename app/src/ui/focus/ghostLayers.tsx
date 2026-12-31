@@ -8,7 +8,7 @@ import { numeralBoxes } from './revealPlacement'
 
 const NUMERALS = numeralBoxes(1, 'all')
 type Box = (typeof NUMERALS)[number]
-const CLEAR = 2
+const CLEAR = 8
 const overlaps = (a: Box, b: Box) =>
   a.left < b.right + CLEAR &&
   a.right > b.left - CLEAR &&
