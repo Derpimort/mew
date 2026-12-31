@@ -55,6 +55,8 @@ test('a fresh profile: "later — an empty week" gives an empty week, and the ch
 
   /* the chat makes no claim about a history (every log the session shows) */
   const said = (await log.allTextContents()).join('\n')
+  /* the read holds the chat: the open week's line is in it */
+  expect(said, 'the open week’s line is read').toMatch(WEEK_OPEN)
   expect(said, 'no history claimed').not.toMatch(HISTORY)
   expect(said, 'no title of the demo week').not.toMatch(/Q3 deck|Reply to Sam|Inbox sweep/)
 

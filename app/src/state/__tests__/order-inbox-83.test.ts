@@ -368,3 +368,31 @@ describe('task 83: "X before Y" when MEW plans, keyless', () => {
     expect(done).not.toContain('are full')
   })
 })
+
+/* Task 237: the mirror of round 2's M1 for "X after Y". With Y ending as the
+   owner's hours end there are no hours after it, and both paths say so: the
+   inbox's "place it" offer and a typed ask. A day whose hours after Y are held
+   keeps the "full" words (the order-gives-way offer above). */
+describe('task 237: "X after Y" with Y at the end of the owner’s hours, keyless', () => {
+  it('the inbox offer is made, and its line says Y closes the owner’s hours', async () => {
+    /* today's partner time at 21:30, to the owner's 22:30 end */
+    await boot([block(TODAY, 'partner time', 'private', 21 * 60 + 30, 60)], [PAPERWORK_AFTER])
+    const offer = offerFor(capture('paperwork').id)!
+    expect(offer.dayKey, '(precondition) the offer is today').toBe(TODAY)
+    expect(offer.startMin + offer.durationMin).toBeLessThanOrEqual(21 * 60 + 30)
+    expect(offer.reason, 'the offer’s line says partner time closes the hours').toBe(
+      'before partner time, since partner time closes your hours'
+    )
+  })
+
+  it('a typed ask: X goes where it fits, and the line says Y closes the owner’s hours', async () => {
+    await boot([block(SUN, 'partner time', 'private', 21 * 60 + 30, 60)], [PAPERWORK_AFTER])
+    await say('plan paperwork on sunday')
+    expect(on(SUN, 'paperwork')!.endMin).toBeLessThanOrEqual(21 * 60 + 30)
+    const done = mewBodies().find((m) => m.startsWith('Done — Sunday'))
+    expect(done, 'the receipt says partner time closes the hours').toContain(
+      '— before partner time, since partner time closes your hours'
+    )
+    expect(done).not.toContain('are full')
+  })
+})
