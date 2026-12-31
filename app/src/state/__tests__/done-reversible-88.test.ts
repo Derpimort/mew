@@ -740,4 +740,93 @@ describe('(B) a typed reopen reaches a done block on a past day of this week', (
     expect(lastMew()).toBe('Spec review is open already, so everything stays as it is.')
     expect(of('spec').status).toBe('open')
   })
+
+  it.each(['please', 'pls', 'thanks'])(
+    'a trailing %s leaves a reopen description unchanged',
+    (word) => {
+      expect(parseCommand(`reopen the 9am one ${word}`, WED)).toEqual({
+        kind: 'uncomplete',
+        query: '@done',
+        at: '9:00',
+      })
+      expect(parseCommand(`reopen it ${word}`, WED)).toEqual({
+        kind: 'uncomplete',
+        query: '@referent',
+      })
+      expect(parseCommand(`reopen them ${word}`, WED)).toEqual({
+        kind: 'uncomplete',
+        query: '@them',
+      })
+    }
+  )
+
+  it('a trailing please on the title opens the same done block', async () => {
+    await boot()
+    st().toggleComplete('spec')
+    await tick()
+    await say('reopen spec review please')
+    expect(of('spec').status).toBe('open')
+    expect(lastMew()).toBe(
+      'Spec review (today 9:00) is open again: zero mews today; say "undo that" and it\'s done again.'
+    )
+  })
+
+  it.each([
+    ['reopen all of them', '@done-all'],
+    ['reopen both', '@done-both'],
+  ])('"%s" reads the whole completion just named', (line, query) => {
+    expect(parseCommand(line, WED)).toEqual({ kind: 'uncomplete', query })
+  })
+
+  it.each(['reopen all of them', 'reopen both'])(
+    '"%s" reopens exactly the completion just named, says each, and takes one undo to redo both',
+    async (line) => {
+      await boot(false, [
+        block({ id: 'older', title: 'Older note', startMin: 11 * 60, endMin: 12 * 60 }),
+      ])
+      st().toggleComplete('older')
+      vi.advanceTimersByTime(1_000)
+      st().toggleComplete('spec')
+      st().toggleComplete('notes')
+      await tick()
+
+      await say(line)
+      expect([of('spec').status, of('notes').status, of('older').status]).toEqual([
+        'open',
+        'open',
+        'done',
+      ])
+      expect(lastMew()).toBe(
+        'Spec review and Notes tidy are open again; say "undo that" and they\'re done again.'
+      )
+      expect(st().captures).toEqual([])
+
+      await say('undo that')
+      expect([of('spec').status, of('notes').status, of('older').status]).toEqual([
+        'done',
+        'done',
+        'done',
+      ])
+      expect(completions()).toHaveLength(3)
+    }
+  )
+
+  it.each(['reopen all of them', 'reopen both'])(
+    '"%s" with no completion just named asks with chips and opens nothing',
+    async (line) => {
+      await boot(false, [block({ id: 'seeded', title: 'Seeded done', status: 'done' })])
+      await say(line)
+      expect(chooser().choices!.length).toBeGreaterThan(0)
+      expect(of('seeded').status).toBe('done')
+      expect(st().captures).toEqual([])
+    }
+  )
+
+  it.each([
+    ['un-complete spec review', { kind: 'uncomplete', query: 'spec review' }],
+    ['mark spec review as not done', { kind: 'uncomplete', query: 'spec review' }],
+    ['undo done on spec review', { kind: 'uncomplete', query: 'spec review' }],
+  ])('the established reopen spelling "%s" is unchanged', (line, want) => {
+    expect(parseCommand(line, WED)).toEqual(want)
+  })
 })
