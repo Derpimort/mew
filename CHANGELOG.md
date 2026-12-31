@@ -337,6 +337,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- With your memory kept in the brain, a change you make just before a restore, a put-back or
+  "bring it back" is in the copy MEW keeps first: the import waits up to 3 seconds for its save.
+  If it is still being saved then, the import goes on, and its line says that the copy kept for
+  "put it back" or "bring it back" lacks the change, and so does your data here.
 - Remembering a rule MEW already holds keeps one row and says so, with casing or spacing alone
   making no second rule and no second brain page. A keyless note gets the same true receipt, with
   no undo promise when nothing changed; a forgotten or changed rule can still be remembered anew.
