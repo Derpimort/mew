@@ -55,6 +55,17 @@ const h = vi.hoisted(() => ({
   holdWrite: null as Promise<void> | null,
   /* how many held calls wait now */
   waiting: 0,
+  /* task 277: the next memory write to the ledger waits here, past its
+     copy check, then lands, once */
+  holdPut: null as Promise<void> | null,
+  /* task 277: the next plain memory write to the device (the store's
+     fallback, through the write keeper) waits here, then lands, once */
+  holdPlain: null as Promise<void> | null,
+  /* task 277: the next export (a restore's or a put-back's copy of the way
+     back, taken after its wait for saves on their way) waits here, once */
+  holdExport: null as Promise<void> | null,
+  /* task 277: the holds above that a call waits at now, by name */
+  at: [] as string[],
 }))
 
 /* the backup shape: the week, captures, chat and memory; an import replaces
@@ -66,16 +77,31 @@ vi.mock('../../adapters/storage', () => {
     ...real,
     createDexieStorage: () => {
       const base = real.createDexieStorage()
+      /* task 277: a call waits at `hold` once, named while it waits */
+      const wait = async (hold: 'holdExport' | 'holdPlain', name: string) => {
+        const gate = h[hold]
+        if (!gate) return
+        h[hold] = null
+        h.at.push(name)
+        await gate
+        h.at.splice(h.at.indexOf(name), 1)
+      }
       return {
         ...base,
-        exportJson: async () =>
-          JSON.stringify({
+        putMemory: async (rows: MemoryEvent[]) => {
+          await wait('holdPlain', 'plain')
+          return base.putMemory(rows)
+        },
+        exportJson: async () => {
+          await wait('holdExport', 'export')
+          return JSON.stringify({
             blocks: [...fakeDb.blocks.values()],
             captures: [...fakeDb.captures.values()],
             chat: fakeDb.chatAsc(),
             memory: [...fakeDb.memory.values()],
             settings: fakeDb.settings,
-          }),
+          })
+        },
         importJson: async (json: string, opts: { putBack?: string } = {}) => {
           const state = JSON.parse(json) as Record<(typeof tables)[number], { id: string }[]> & {
             settings?: Settings
@@ -130,6 +156,13 @@ vi.mock('../../adapters/brain/syncStore', async (importOriginal) => {
             await gate
             h.waiting--
             throw new Error('the ledger is closed')
+          }
+          const put = h.holdPut
+          if (put) {
+            h.holdPut = null
+            h.at.push('put')
+            await put
+            h.at.splice(h.at.indexOf('put'), 1)
           }
           return ledger.putMemory(...a)
         },
@@ -306,6 +339,11 @@ const gate = () => {
 const reachHold = async () => {
   for (let i = 0; i < 50 && h.waiting === 0; i++) await run(0)
 }
+/** task 277: a call waits at the hold named, reached through a few awaits */
+const reached = async (name: string) => {
+  for (let i = 0; i < 50 && !h.at.includes(name); i++) await run(0)
+  return h.at.includes(name)
+}
 /** the owner ticks a block done: one memory row, saved through the ledger */
 const tick = (blockId: string) => {
   useMew.getState().toggleComplete(blockId)
@@ -340,6 +378,10 @@ beforeEach(() => {
   h.holdRead = null
   h.holdWrite = null
   h.waiting = 0
+  h.holdPut = null
+  h.holdPlain = null
+  h.holdExport = null
+  h.at = []
   setBrainRecords(true)
   /* a brain MEW has moved into */
   const meta = renderRecord({ rec: 'meta', format: RECORD_V, brainId: 'brain-one', migratedAt: 0 })
@@ -472,5 +514,145 @@ describe('task 111: a save on its way when the copy is replaced lands nothing ov
     expect(dayPage(TODAY), "and on the brain's page of today").toContain(row.id)
     await relaunch()
     expect(shown(), 'and the next start shows it').toContain(row.id)
+  })
+})
+
+/* Task 277: a save that has passed its copy check and is at its write when a
+   replace begins. #458 drops a save whose copy moved before it asked; #482
+   makes an import wait up to 3 s for the brain outbox's saves on their way.
+   Left: a save that begins after that wait and asks before the import
+   starts, one that outlasts the 3 s, and the store's plain fallback, which
+   nothing waits for. Each row holds the save at its write, past its check,
+   lets the import start, then lets the save land, and reads where its row
+   went. IndexedDB would run a transaction opened first first; the
+   in-memory copy here lands each write as it goes, so the rows read what a
+   write that reaches the device after the import begins does. */
+describe('task 277: a save past its copy check when a replace begins never lands in the copy that came in', () => {
+  it('CONTROL: a save held at its write, past its check, lands once it goes on, with no restore', async () => {
+    await boot()
+    const put = gate()
+    h.holdPut = put.at
+    const row = tick('b1')
+    expect(await reached('put'), 'SPEC: the save waits at its write').toBe(true)
+    expect(onDisk(), 'SPEC: and its row is not on the device yet').not.toContain(row.id)
+
+    put.open()
+    await run(60_000)
+    expect(onDisk(), 'the row lands').toContain(row.id)
+    expect(dayPage(TODAY), "and on the brain's page of today").toContain(row.id)
+  })
+
+  it("CONTROL: the store's plain save, held at its write, lands once it goes on, with no restore", async () => {
+    await boot()
+    const refuse = gate()
+    h.holdWrite = refuse.at
+    const row = tick('b1')
+    await reachHold()
+    expect(h.waiting, "SPEC: the ledger's write waits, then refuses").toBe(1)
+    const plain = gate()
+    h.holdPlain = plain.at
+    refuse.open()
+    expect(await reached('plain'), 'SPEC: the plain save waits at its write').toBe(true)
+    expect(onDisk(), 'SPEC: and its row is not on the device yet').not.toContain(row.id)
+
+    plain.open()
+    await run(5_000)
+    expect(onDisk(), 'the row lands').toContain(row.id)
+  })
+
+  it('(1) a save begun after the import waited for saves, past its check when the import starts: the restored copy holds no row from before', async () => {
+    await boot()
+    const copy = gate()
+    h.holdExport = copy.at
+    const going = useMew.getState().importData(BACKUP)
+    expect(await reached('export'), 'SPEC: the restore waits at its copy of the way back').toBe(
+      true
+    )
+    expect(blocksOnDisk(), 'SPEC: its import has not started').toEqual(['b1'])
+
+    const put = gate()
+    h.holdPut = put.at
+    const row = tick('b1')
+    expect(
+      await reached('put'),
+      'SPEC: a save begun now passed its check, and waits at its write'
+    ).toBe(true)
+
+    copy.open()
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    await run(1_000)
+    put.open()
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    await going
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    await run(5_000)
+    expect(h.at, 'SPEC: nothing waits').toEqual([])
+    expect(onDisk(), "SPEC: the restore landed: the backup's rows").toContain('e-old')
+    expect(blocksOnDisk(), "SPEC: the week on the device is the backup's").toEqual(['b-old'])
+    expect(onDisk(), 'the restored copy holds no row from before it').not.toContain(row.id)
+    await relaunch()
+    expect(shown(), 'the next start shows no row from before').not.toContain(row.id)
+  })
+
+  it("(2) a save at its write past the import's 3 s wait: never in the restored copy, and the line that says it is not kept is true", async () => {
+    await boot()
+    const put = gate()
+    h.holdPut = put.at
+    const row = tick('b1')
+    expect(await reached('put'), 'SPEC: the save passed its check, and waits at its write').toBe(
+      true
+    )
+
+    const going = useMew.getState().importData(BACKUP)
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    await run(3_000)
+    await run(1_000)
+    put.open()
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    await going
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    await run(5_000)
+    expect(h.at, 'SPEC: nothing waits').toEqual([])
+    expect(lateSaid('put it back'), 'SPEC: task 137: it went on after 3 s, and says so').toBe(true)
+    expect(onDisk(), "SPEC: the restore landed: the backup's rows").toContain('e-old')
+    expect(blocksOnDisk(), "SPEC: the week on the device is the backup's").toEqual(['b-old'])
+    expect(
+      onDisk(),
+      'the restored copy holds no row from before it ("and so does your data here" is true)'
+    ).not.toContain(row.id)
+    await relaunch()
+    expect(shown(), 'the next start shows no row from before').not.toContain(row.id)
+  })
+
+  it("(3) the store's plain save, past its check when a restore starts: the restored copy holds no row from before", async () => {
+    await boot()
+    const refuse = gate()
+    h.holdWrite = refuse.at
+    const row = tick('b1')
+    await reachHold()
+    expect(h.waiting, "SPEC: the ledger's write waits, then refuses").toBe(1)
+    const plain = gate()
+    h.holdPlain = plain.at
+    refuse.open()
+    expect(
+      await reached('plain'),
+      'SPEC: the plain save passed its check, and waits at its write'
+    ).toBe(true)
+
+    const going = useMew.getState().importData(BACKUP)
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    await run(3_000)
+    await run(1_000)
+    plain.open()
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    await going
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    await run(5_000)
+    expect(h.at, 'SPEC: nothing waits').toEqual([])
+    expect(onDisk(), "SPEC: the restore landed: the backup's rows").toContain('e-old')
+    expect(blocksOnDisk(), "SPEC: the week on the device is the backup's").toEqual(['b-old'])
+    expect(onDisk(), 'the restored copy holds no row from before it').not.toContain(row.id)
+    await relaunch()
+    expect(shown(), 'the next start shows no row from before').not.toContain(row.id)
   })
 })
