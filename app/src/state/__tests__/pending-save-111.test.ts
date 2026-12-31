@@ -8,7 +8,10 @@
    store saves the row the plain way instead. Either write can land after a
    restore has replaced the copy, and then a row of the copy before sits in
    the restored one. The rows here hold a save at one of those awaits, let
-   the replace land, then let the save go on.
+   the replace land, then let the save go on, and read where its row went.
+   (The day pages on the brain carry the history of the copy before back
+   into a restored one by design, a restore retiring none of them, so the
+   rows read the held row alone, and the week to see the replace landed.)
 
    The seams are brain-putback's: storage is the shared in-memory fake (an
    import replaces the week, captures, chat and memory, as the real one
@@ -281,6 +284,7 @@ const tick = (blockId: string) => {
   return row
 }
 const onDisk = () => [...fakeDb.memory.keys()].sort()
+const blocksOnDisk = () => [...fakeDb.blocks.keys()].sort()
 const shown = () => useMew.getState().memory.map((e) => e.id)
 const device = () => h.kv.get('deviceId') as string
 /* the brain's page of a day's events, as MEW reads it */
@@ -343,7 +347,9 @@ describe('task 111: a save on its way when the copy is replaced lands nothing ov
 
     await restore()
     expect(onDisk(), "SPEC: the restore landed: the backup's rows").toContain('e-old')
-    expect(onDisk(), 'SPEC: and none of the copy before').not.toContain('e-mine')
+    /* history rows of the copy before come back from the brain's day pages
+       (a restore retires none); its week does not */
+    expect(blocksOnDisk(), "SPEC: the week on the device is the backup's").toEqual(['b-old'])
 
     read.open()
     /* long enough for the outbox to send what it marked */
@@ -366,7 +372,9 @@ describe('task 111: a save on its way when the copy is replaced lands nothing ov
 
     await restore()
     expect(onDisk(), "SPEC: the restore landed: the backup's rows").toContain('e-old')
-    expect(onDisk(), 'SPEC: and none of the copy before').not.toContain('e-mine')
+    /* history rows of the copy before come back from the brain's day pages
+       (a restore retires none); its week does not */
+    expect(blocksOnDisk(), "SPEC: the week on the device is the backup's").toEqual(['b-old'])
 
     /* the ledger refuses the write: the store saves the row the plain way */
     write.open()
@@ -392,7 +400,7 @@ describe('task 111: a save on its way when the copy is replaced lands nothing ov
     expect(onDisk(), 'SPEC: the put-back landed: the rows from before the restore').toContain(
       'e-mine'
     )
-    expect(onDisk(), 'SPEC: and none of the restored copy').not.toContain('e-old')
+    expect(blocksOnDisk(), 'SPEC: the week on the device is the one from before').toEqual(['b1'])
 
     read.open()
     /* long enough for the outbox to send what it marked */
