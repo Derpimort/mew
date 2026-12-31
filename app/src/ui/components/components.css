@@ -2559,7 +2559,8 @@
   padding: 48px 32px 64px;
   display: flex;
   flex-direction: column;
-  gap: 22px;
+  --inbox-gap: 22px;
+  gap: var(--inbox-gap);
 }
 .inbox-head {
   display: flex;
@@ -2579,6 +2580,11 @@
   max-width: 46ch;
   margin: 0;
   line-height: 1.5;
+}
+/* the capture line's live region stands empty until it speaks; empty, it
+   gives back the page's gap, so the page reads as before */
+.inbox-sub[role='status']:empty {
+  margin-top: calc(-1 * var(--inbox-gap));
 }
 .inbox-capture {
   display: flex;
