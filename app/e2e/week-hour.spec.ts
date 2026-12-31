@@ -425,8 +425,8 @@ test.describe('task 89: the Week holds an hour at laptop size', () => {
     }
     await longer.click()
     await expect
-      .poll(() => stored(page, 'e89-paper'), { message: "'longer' adds one step (5 min)" })
-      .toBe(span(THU, H(12, 5), H(13, 10)))
+      .poll(() => stored(page, 'e89-paper'), { message: "'longer' adds one step (15 min)" })
+      .toBe(span(THU, H(12, 5), H(13, 20)))
     await shorter.click()
     await expect
       .poll(() => stored(page, 'e89-paper'), { message: "'shorter' takes one step off" })
@@ -434,7 +434,11 @@ test.describe('task 89: the Week holds an hour at laptop size', () => {
     await longer.click()
     await expect
       .poll(() => stored(page, 'e89-paper'), { message: "'longer' again" })
-      .toBe(span(THU, H(12, 5), H(13, 10)))
+      .toBe(span(THU, H(12, 5), H(13, 20)))
+    await expect(
+      page.getByText(/Resized — Paperwork/),
+      'one run of taps keeps one receipt, at the latest state'
+    ).toHaveCount(1)
     const input = page.locator('.prompt-row textarea')
     await input.fill('undo that')
     await input.press('Enter')
@@ -472,7 +476,7 @@ test.describe('task 89: the Week holds an hour at laptop size', () => {
       .poll(() => stored(page, 'e89-up'), {
         message: 'Deck outline lands one step into Budget notes',
       })
-      .toBe(span(THU, H(15), H(16, 5)))
+      .toBe(span(THU, H(15), H(16, 15)))
     await expect(
       page.getByText(/Resized — Deck outline/).last(),
       'the receipt names the shared time'
@@ -502,16 +506,22 @@ test.describe('task 89: the Week holds an hour at laptop size', () => {
       .toBe(span(THU, H(12, 5), H(14, 5)))
   })
 
-  test('a shared edge keeps its grip reachable, and the dock keeps a 24 px alternative', async ({
+  test('neighbours split a shared grip band evenly, and the dock keeps a 24 px alternative', async ({
     page,
     context,
   }) => {
     await weekOf(page, context, { width: 1440, height: 900 })
     const upper = tile(page, 'Deck outline')
+    const lower = tile(page, 'Budget notes')
     await upper.hover()
     const bottom = await edgeTarget(page, 'Deck outline', 'bottom')
-    expect(bottom.grip, `the shared edge reaches ${bottom.what}`).toBe(true)
-    expect(bottom.height, 'the constrained grip still reaches the upper block').toBeGreaterThan(0)
+    await lower.hover()
+    const top = await edgeTarget(page, 'Budget notes', 'top')
+    expect(bottom.grip && top.grip, `${bottom.what} / ${top.what}`).toBe(true)
+    expect(
+      Math.abs(bottom.height - top.height),
+      `both neighbours own the same room (${bottom.height} / ${top.height})`
+    ).toBeLessThanOrEqual(1)
     await upper.click()
     const longer = dockCard(page).getByRole('button', { name: /^longer/i })
     expect((await longer.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(24)

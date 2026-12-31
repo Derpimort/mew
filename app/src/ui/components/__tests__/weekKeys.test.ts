@@ -429,16 +429,16 @@ describe('applyWeekKey — the executor-path pin (a recording fake, no second do
 describe("dockStep — the dock's 'longer' and 'shorter' step the end as a one-line drag does", () => {
   const H = (h: number, m = 0) => h * 60 + m
 
-  it("'longer' ends the block one 5-minute line later, 'shorter' one line sooner", () => {
+  it("'longer' and 'shorter' use the keys' 15-minute step", () => {
     const b = mk({ startMin: H(12, 5), endMin: H(13, 5) })
-    expect(dockStep(b, 1, [b])).toEqual({ kind: 'resize', toDurationMin: 65 })
-    expect(dockStep(b, -1, [b])).toEqual({ kind: 'resize', toDurationMin: 55 })
+    expect(dockStep(b, 1, [b])).toEqual({ kind: 'resize', toDurationMin: 75 })
+    expect(dockStep(b, -1, [b])).toEqual({ kind: 'resize', toDurationMin: 45 })
   })
 
-  it('an end off the grid steps to the next line in that direction, as a drag snaps it', () => {
+  it('an end off the old five-minute grid still moves by exactly 15 minutes', () => {
     const b = mk({ startMin: H(12), endMin: H(13, 7) })
-    expect(dockStep(b, 1, [b])).toEqual({ kind: 'resize', toDurationMin: 70 })
-    expect(dockStep(b, -1, [b])).toEqual({ kind: 'resize', toDurationMin: 65 })
+    expect(dockStep(b, 1, [b])).toEqual({ kind: 'resize', toDurationMin: 82 })
+    expect(dockStep(b, -1, [b])).toEqual({ kind: 'resize', toDurationMin: 52 })
   })
 
   it("'shorter' keeps the 15-minute floor, and at the floor it holds and says why", () => {
@@ -468,9 +468,9 @@ describe("dockStep — the dock's 'longer' and 'shorter' step the end as a one-l
   it("'longer' lands against the block right after, exactly as the drag and Alt+Down do", () => {
     const b = mk({ title: 'Deck outline', startMin: H(15), endMin: H(16) })
     const next = mk({ title: 'Budget notes', startMin: H(16), endMin: H(17) })
-    expect(dockStep(b, 1, [b, next])).toEqual({ kind: 'resize', toDurationMin: 65 })
+    expect(dockStep(b, 1, [b, next])).toEqual({ kind: 'resize', toDurationMin: 75 })
     const across = mk({ startMin: H(15, 30), endMin: H(16, 30) })
-    expect(dockStep(b, 1, [b, across])).toEqual({ kind: 'resize', toDurationMin: 65 })
+    expect(dockStep(b, 1, [b, across])).toEqual({ kind: 'resize', toDurationMin: 75 })
     /* 'shorter' never meets a neighbour */
     expect(dockStep(b, -1, [b, next])).toEqual({ kind: 'resize', toDurationMin: 55 })
   })
@@ -483,7 +483,7 @@ describe("dockStep — the dock's 'longer' and 'shorter' step the end as a one-l
     const rolled = mk({ startMin: H(16), endMin: H(17), status: 'rolled' })
     expect(dockStep(b, 1, [b, gap, otherDay, label, rolled])).toEqual({
       kind: 'resize',
-      toDurationMin: 65,
+      toDurationMin: 75,
     })
   })
 
