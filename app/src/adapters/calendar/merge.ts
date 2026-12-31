@@ -312,7 +312,7 @@ export function mergePull(
     const relinked =
       !sameList(linkSigns(b.external), linkSigns(external)) ||
       !sameList(b.calendarRefs, calendarRefs)
-    if (different && b.why?.by === 'owner') {
+    if (b.why?.by === 'owner') {
       /* a saved join whose UIDs disagree comes apart, but the followed block
          keeps the owner's title, time and done mark; the other is open */
       out.push({ ...b, external, calendarRefs })

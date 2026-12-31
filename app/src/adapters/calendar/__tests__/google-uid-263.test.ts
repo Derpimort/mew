@@ -160,7 +160,7 @@ describe('saved joins whose UIDs disagree', () => {
   it("comes apart once, keeping the owner's fields on the followed block", () => {
     const joined: Block = {
       ...old(),
-      title: 'Moved by owner',
+      title: 'Team sync — owner moved',
       dayKey: '2026-06-12',
       startMin: 12 * 60,
       endMin: 12 * 60 + 30,
@@ -184,14 +184,14 @@ describe('saved joins whose UIDs disagree', () => {
     expect(split.blocks).toHaveLength(2)
     const followed = split.blocks.find((b) => b.id === 'old-g')!
     expect(followed).toMatchObject({
-      title: 'Moved by owner',
+      title: 'Team sync — owner moved',
       dayKey: '2026-06-12',
       startMin: 12 * 60,
       endMin: 12 * 60 + 30,
       status: 'done',
     })
     const other = split.blocks.find((b) => b.id !== 'old-g')!
-    expect(other).toMatchObject({ title: 'Moved by owner', status: 'open' })
+    expect(other).toMatchObject({ title: 'Team sync — owner moved', status: 'open' })
     expect(other.external).toMatchObject({
       calId: WORK.id,
       eventId: 'other@home',

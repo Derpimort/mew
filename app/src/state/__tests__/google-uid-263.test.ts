@@ -366,7 +366,7 @@ describe('saved joins with different UIDs', () => {
   it("the next pull comes apart once and keeps the owner's move on the followed block", async () => {
     const joined: Block = {
       ...old,
-      title: 'Moved by owner',
+      title: 'Team sync — owner moved',
       dayKey: '2026-06-12',
       startMin: 12 * 60,
       endMin: 12 * 60 + 30,
@@ -392,14 +392,14 @@ describe('saved joins with different UIDs', () => {
     expect(syncs()).toHaveLength(2)
     const followed = syncs().find((b) => b.id === 'old-g')!
     expect(followed).toMatchObject({
-      title: 'Moved by owner',
+      title: 'Team sync — owner moved',
       dayKey: '2026-06-12',
       startMin: 12 * 60,
       endMin: 12 * 60 + 30,
       status: 'done',
     })
     const other = syncs().find((b) => b.id !== 'old-g')!
-    expect(other).toMatchObject({ title: 'Moved by owner', status: 'open' })
+    expect(other).toMatchObject({ title: 'Team sync — owner moved', status: 'open' })
     expect(other.external).toMatchObject({
       calId: 'ics:Work',
       eventId: 'other@home',
