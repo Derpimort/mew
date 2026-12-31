@@ -135,12 +135,13 @@ export function candidateSlots(
 
 /** spacing factor [0,1]: 1 = breathing room; lower when the slot sits
     back-to-back with adjacent work, worse when it extends a continuous run past
-    the rest cap (#79). Rest blocks don't count as work to space around. */
-function restScore(
-  blocks: Block[],
+    the rest cap (#79). Rest blocks don't count as work to space around.
+    `day` is the candidate's day, as blocksForDay reads it. */
+export function restScore(
+  day: readonly Block[],
   cand: { dayKey: string; startMin: number; endMin: number }
 ): number {
-  const work = blocksForDay(blocks, cand.dayKey).filter(
+  const work = day.filter(
     (b) => b.status === 'open' && !isBackground(b) && b.tag !== 'rest' && !isAllDay(b)
   )
   const before = work
@@ -263,6 +264,14 @@ export function scoreSlots(
       budgetByDay.set(dayKey, budgetTerm(terms.budget, blocks, dayKey, q.durationMin))
     return budgetByDay.get(dayKey)!
   }
+  /* PERF 10: each day's blocks are read once per call. Read per candidate,
+     every slot of a week filtered the whole history again */
+  const days = new Map<string, Block[]>()
+  const dayOf = (dayKey: string) => {
+    let day = days.get(dayKey)
+    if (!day) days.set(dayKey, (day = blocksForDay(blocks, dayKey)))
+    return day
+  }
   const scored = candidateSlots(
     blocks,
     q,
@@ -284,7 +293,7 @@ export function scoreSlots(
       : flex?.inside
         ? 1
         : timeOfDayScore(q, c.startMin)
-    const rest = restScore(blocks, c)
+    const rest = restScore(dayOf(c.dayKey), c)
     const notes: PlacementNote[] = []
     /* an anchor generalises the time-default rule: full inside its
          tolerance, fading over two hours past it */
@@ -294,7 +303,7 @@ export function scoreSlots(
     let score = weights.timeOfDay * tod + weights.rest * rest + weights.preference * pref
     const reasons: string[] = []
     if (meal && mealWins) {
-      const adj = mealAdjacencyPenalty(meal, c.startMin, blocksForDay(blocks, c.dayKey))
+      const adj = mealAdjacencyPenalty(meal, c.startMin, dayOf(c.dayKey))
       if (!inWin) score *= OFF_WINDOW
       score *= adj
       reasons.push(inWin ? `${meal} window fit` : `outside the usual ${meal} window`)
