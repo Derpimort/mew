@@ -181,6 +181,7 @@ import {
   listShort,
   livedMemory,
   ownHistory,
+  ownWeek,
   loadDayPlanner,
   log,
   mewMsg,
@@ -3866,7 +3867,8 @@ export function createExecutors(ctx: ExecCtx) {
 
     if (slug && name && !range.future) {
       const days = rangeDayKeys(range)
-      const r = week.rollup(s.blocks, days, (b) => slugify(b.title).includes(slug))
+      /* task 87 (review M1): the hours said as the owner's are theirs */
+      const r = week.rollup(ownWeek(s), days, (b) => slugify(b.title).includes(slug))
       if (r.plannedMin > 0 || r.rolled > 0) {
         const h = (min: number) =>
           min % 60 === 0 ? `${min / 60}h` : `${Math.round((min / 60) * 10) / 10}h`
@@ -4326,6 +4328,8 @@ export function createExecutors(ctx: ExecCtx) {
     const s = get()
     const inp = {
       blocks: s.blocks,
+      /* task 87 (review M1): the budget math counts the owner's week */
+      ownBlocks: ownWeek(s),
       prefs: activePrefsFrom(s.memory, brainIsOn(s.settings) ? s.brainPrefs : null),
       todayKey: dayKey(new Date(s.nowMs)),
       hours: plannableOf(s.settings),

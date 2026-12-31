@@ -792,3 +792,67 @@ describe('task 87: carrying from the sample, and asking for it twice', () => {
     ).toEqual(blocks)
   })
 })
+
+/* Review M1 (round 8): once the owner acts, the sample's blocks stay on the
+   week, marked, until "clear the sample". The budget math and the time
+   answer count the owner's blocks alone; free time and the day's load keep
+   reading the week on screen. The sample's Monday and Tuesday each hold a
+   finished 3h "Feature work — deep work", and its days ahead hold more, so
+   read raw, a 5h deep-work floor is covered by the sample alone. */
+describe('task 87 (review M1): once the owner acts, the budgets and the time answer count their blocks alone', () => {
+  const lastMew = () => st().chat.findLast((m) => m.role === 'mew')?.body ?? ''
+  /* the sample shown, then the owner's first act: a 5h floor on what the
+     sample holds finished. A work floor counts by tag, as the sample's work
+     blocks carry it; "deep work" sits after the dash in the sample's titles,
+     so a floor of that name counts by title and holds none of them. */
+  async function sampleThenFloor(said: string, match: string, holds: (b: Block) => boolean) {
+    await seeded()
+    st().dismissOnboarding()
+    await flush()
+    await tap('show a sample week')
+    expect(
+      st().blocks.filter((b) => isSampleBlock(b) && b.status === 'done' && holds(b)).length,
+      `(premise) the sample holds finished ${match}`
+    ).toBeGreaterThan(0)
+    await say(said)
+    expect(
+      st().memory.some(
+        (e) => e.kind === 'preference' && e.pref?.kind === 'budget' && e.pref.match === match
+      ),
+      '(premise) the floor is kept'
+    ).toBe(true)
+    await vi.dynamicImportSettled()
+    await flush()
+  }
+
+  it('(a) with nothing of the owner’s planned, the budgets reply and the week’s fit say the floor is still to plan', async () => {
+    await sampleThenFloor('at least 5h of work a week', 'work', (b) => b.tag === 'work')
+    await say('how are my budgets?')
+    const budgets = lastMew()
+    expect(budgets, 'CLAIM: the floor is the owner’s to plan').toContain(
+      'work: ready to plan this week — 5h more reaches your 5h floor'
+    )
+    expect(budgets, 'CLAIM: no hour of the sample’s covers it').not.toMatch(
+      /floor is covered|h done/
+    )
+
+    await say('does my week fit?')
+    const week = lastMew()
+    expect(week, 'CLAIM: the week’s fit names the floor still short').toContain(
+      'Still short of their floor this week:\n• work: ready to plan this week'
+    )
+    expect(week, 'CLAIM: no floor is planned by the sample').not.toContain(
+      'Every budget has its floor planned this week.'
+    )
+  })
+
+  it('(b) the time answer counts the owner’s blocks alone: the sample’s deep work is none of theirs', async () => {
+    await sampleThenFloor('at least 5h of deep work a week', 'deep work', (b) =>
+      /deep work/i.test(b.title)
+    )
+    const answer = await st().queryBrain('how much time on deep work this week?')
+    expect(answer, 'CLAIM: no hour of the sample’s is counted as theirs').toBe(
+      "Deep work: I looked through this week's blocks, and they hold other things so far."
+    )
+  })
+})
