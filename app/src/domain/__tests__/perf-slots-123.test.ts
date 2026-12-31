@@ -243,5 +243,8 @@ describe('PERF 10: the slot search reads each day once, whatever lies behind it'
       `PERF10 slots (${ALL.length} blocks behind and ahead, the week ${WEEK.length}): the five searches ${median(search.year)} ms with the year behind, ${median(search.week)} ms with the week alone; "plan my week" ${median(plan.year)} ms and ${median(plan.week)} ms (median of 15, in turn, this CI runner)\nPERF10 spacing of ${cands.length} candidates: as it was ${median(spacing.was)} ms, as it is ${median(spacing.is)} ms (median of 15, in turn, this CI runner)`
     )
     expect(search.year).toHaveLength(15)
-  })
+    /* under v8 coverage (the desktop workflow's coverage job) this row took 1,442 ms in
+       run 53035824599 and 2,994 ms in run 53039154253. The run varies about 2.2x between
+       runners, so 30 s is about 10x the slower one */
+  }, 30_000)
 })
