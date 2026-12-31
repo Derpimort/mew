@@ -1993,10 +1993,17 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     })
   }
 
+  /* Task 111: whether the copy the rows were read from is still this
+     device's, asked after the write's awaits and right before it: a
+     restore, a put-back, a wipe or a start that landed meanwhile took that
+     copy, and the rows go with it */
+  const sameCopy = async (copy: number | undefined) =>
+    copy === undefined || !deps.sameCopy || (await deps.sameCopy(copy))
+
   return {
     origin: () => (device ? { by: device } : {}),
     /* an event logged before the device id was known is stored with it */
-    async save(events) {
+    async save(events, copy) {
       if (!events.length) return
       const now = deps.now()
       const device = await by()
@@ -2014,11 +2021,12 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
           event,
         })
       }
+      if (!(await sameCopy(copy))) return
       await st().putMemory(stampedEvents, marksFor(deps.brainKey(), device, now), restored)
       await schedule()
       await report().catch(() => {})
     },
-    async remove(ids) {
+    async remove(ids, copy) {
       if (!ids.length) return
       const now = deps.now()
       const device = await by()
@@ -2033,11 +2041,12 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
           revision: nextRevision(known, event.id),
           state: 'removed',
         }))
+      if (!(await sameCopy(copy))) return
       await st().deleteMemory(ids, marksFor(deps.brainKey(), device, now), removed)
       await schedule()
       await report().catch(() => {})
     },
-    async fold(events, ids) {
+    async fold(events, ids, copy) {
       const now = deps.now()
       const device = await by()
       const known = await st().eventMarks()
@@ -2052,6 +2061,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
           revision: nextRevision(known, event.id),
           state: 'removed',
         }))
+      if (!(await sameCopy(copy))) return
       await st().foldMemory(events, ids, marksFor(deps.brainKey(), device, now), removed)
       await schedule()
     },
