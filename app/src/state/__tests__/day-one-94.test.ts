@@ -86,7 +86,7 @@ describe('task 94 B1: the next block and the free time around it', () => {
   })
 
   it('"what now?" names the block in progress and when it ends', async () => {
-    await boot([block()])
+    await boot([block({})])
     await say('what now?')
     expect(lastMew()).toBe("Paperwork is on now, 9:00–10:00. You're free at 10:00.")
     expect(inbox()).toEqual([])
