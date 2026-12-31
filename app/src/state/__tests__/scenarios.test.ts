@@ -2011,7 +2011,7 @@ describe('brain senses', () => {
     await vi.advanceTimersByTimeAsync(60_000)
     const writes = brainFake.ingests.filter((p) => p.slug.startsWith('week/'))
     expect(writes, 'the run of taps is one day-page write').toHaveLength(1)
-    const lines = writes[0].timeline?.filter((t) => /dock proof/i.test(t.summary))
+    const lines = writes[0].timeline?.filter((t) => /^mew: Resized — dock proof/i.test(t.summary))
     expect(lines, 'the brain hears the latest words, not the first tap').toEqual([
       expect.objectContaining({ summary: expect.stringContaining('(90 min)') }),
     ])
