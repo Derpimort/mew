@@ -376,6 +376,32 @@ describe('task 258 (review): a typed button answers only a card that acts, and s
     expect(status('standup'), 'CLAIM: its block stays open').toBe('open')
     expect(ownLines(), 'the question is the owner’s line').toEqual(['done?'])
   })
+
+  it('(n2) a chip whose reply is an open card’s button, tapped: the card stays open, and the reply is one turn', async () => {
+    await boot()
+    st().capture('Water the plants')
+    st().offerNextInboxPlacement()
+    const offer = st().chat.findLast((m) => m.nudgeType === 'inbox-offer')
+    expect(offer, '(premise) the inbox offer is open').toBeDefined()
+    show({
+      id: 'c-later',
+      role: 'mew',
+      body: 'Leave the rest for later?',
+      ts: WED.getTime() + 1,
+      choices: [{ id: 'chip-not-now', label: 'not now', reply: 'not now' }],
+    })
+    await st().pickChoice('c-later', 'chip-not-now')
+    await flush()
+    expect(msg(offer!.id)?.resolved, 'CLAIM: the inbox offer stays open').toBeUndefined()
+    expect(mewSaid(), 'CLAIM: no line names the card as answered').not.toContain(
+      '"not now" answers the card for Water the plants.'
+    )
+    expect(
+      ownLines().filter((l) => l === 'not now'),
+      'CLAIM: the chip’s reply is one turn of the owner’s'
+    ).toHaveLength(1)
+    expect(msg('c-later')?.choices?.[0].picked, 'the chip is picked').toBe(true)
+  })
 })
 
 describe("task 258: a scenario's name, typed while the cards are shown, is its pick", () => {

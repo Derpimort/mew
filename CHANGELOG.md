@@ -284,9 +284,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - A card's button typed while the card is open does what the button does ("not now", "yes,
   always", "Done", "bring it back"), and MEW says which card the words answered; with two open
   cards that share a button, the newest answers and the others stay open. A plan's shape typed
-  by name ("front-loaded") picks it. A button that can no longer act (a Done whose block is
-  already done) leaves your words to read as they do with no card, and a question ("done?") stays
-  a question.
+  by name ("front-loaded") picks it. A Done or +15 whose block can no longer take it (a Done whose
+  block is already done, a +15 whose block has begun) leaves your words to read as they do with no
+  card, and a question ("done?") stays a question.
 - Day-one questions get real answers before you add a model key. "What's next?" and "am I free at
   3pm?" name the block and the free time around it; "help" offers four working asks, one tap each,
   plus "undo that" when a change can be taken back. "That's wrong" and "wrong day" keep your words
