@@ -14,7 +14,8 @@ import { ReauthRequiredError, type RemoteCalendar } from '../adapters/calendar/t
 import type { StoragePort } from '../adapters/storage'
 import { NEW_CALENDAR_DEFAULTS } from '../domain/project'
 import { sampleIds } from '../domain/sampleWeek'
-import { fromDayKey } from '../domain/time'
+import { shortName } from '../domain/calendarLinks'
+import { fmtDowLong, fmtShortDate, fmtTime, fromDayKey } from '../domain/time'
 import type { Block, Settings, VisibleTag } from '../domain/types'
 import type { MewState } from './store'
 
@@ -129,10 +130,33 @@ export function importIcs(d: CalendarDeps, fileName: string, text: string): void
   const inWeek = merged.blocks.filter(
     (b) => b.calendarRefs?.includes(calId) && b.dayKey >= win.startKey && b.dayKey < win.endKey
   ).length
+  /* task 99: an event of this file that another calendar's block already
+     holds joins that block, and the line says so */
+  const { added, joined, removed } = merged
+  const updated = merged.updated - joined
+  const joins = `joined ${joined === 1 ? 'a meeting' : 'meetings'} already in the week`
   const landed =
-    merged.added || merged.updated || merged.removed || !inWeek
-      ? `${merged.added} event${merged.added === 1 ? '' : 's'} in this window landed in the week${merged.updated ? `, ${merged.updated} updated` : ''}${merged.removed ? `, ${merged.removed} gone since last import` : ''}`
-      : `its ${inWeek} event${inWeek === 1 ? ' in this window is' : 's in this window are'} already in the week, up to date`
+    added || updated || removed || !inWeek
+      ? `${added} event${added === 1 ? '' : 's'} in this window landed in the week${joined ? `, ${joined} ${joins}` : ''}${updated ? `, ${updated} updated` : ''}${removed ? `, ${removed} gone since last import` : ''}`
+      : joined
+        ? `its ${joined} event${joined === 1 ? '' : 's'} in this window ${joins}${inWeek > joined ? `, the rest up to date` : ''}`
+        : `its ${inWeek} event${inWeek === 1 ? ' in this window is' : 's in this window are'} already in the week, up to date`
+  /* task 99 (round 2): a moved copy leaves the meeting's other copies at
+     their time, and the line says where each stays until it moves too, with
+     its day when the moved copy went to another one */
+  const cals = d.get().settings.calendars
+  const where = merged.stayed.map(({ block: b, movedTo }) => {
+    const on = cals.filter((c) => b.calendarRefs.includes(c.id)).map(shortName)
+    const day = b.dayKey === movedTo ? '' : `on ${fmtDowLong(b.dayKey)}, ${fmtShortDate(b.dayKey)}`
+    const time = b.allDay ? day || 'where it was' : `at ${fmtTime(b.startMin)}${day && ` ${day}`}`
+    return `its copy on ${on.join(' and ')} stays ${time}`
+  })
+  const staysAt =
+    where.length === 1
+      ? `; ${where[0]}`
+      : where.length
+        ? `; ${where.length} of them keep a copy at the old time on your other calendars`
+        : ''
   /* and the ones the owner took off the week stay off (round 3) */
   const off = d.dismissedSet()
   const keptOff = new Set(
@@ -142,7 +166,7 @@ export function importIcs(d: CalendarDeps, fileName: string, text: string): void
     ? `; ${keptOff} stay${keptOff === 1 ? 's' : ''} off the week as you chose`
     : ''
   d.say(
-    `Imported ${sourceName} — ${landed}${stays}${optionalCount ? `, ${optionalCount} tentative/free (thin tint — they don't hold time)` : ''}${allDayCount ? `, ${allDayCount} all-day (a label on the day — no time held)` : ''}${skipped}. They're calendar facts: I plan around them, never over them.`
+    `Imported ${sourceName} — ${landed}${staysAt}${stays}${optionalCount ? `, ${optionalCount} tentative/free (thin tint — they don't hold time)` : ''}${allDayCount ? `, ${allDayCount} all-day (a label on the day — no time held)` : ''}${skipped}. They're calendar facts: I plan around them, never over them.`
   )
 }
 
