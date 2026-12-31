@@ -46,12 +46,22 @@ export function trackWrites<S extends object>(storage: S): S {
   })
 }
 
+/** Task 117: whether a tracked call is still on its way. */
+export const writesInFlight = (): boolean => inflight.size > 0
+
+/** Resolves once every tracked call on its way has settled, including any a
+    settling call started, and runs no beforeLeave work: the way out's own
+    flush is that work, and waits on this first (task 117). */
+export async function writesLanded(): Promise<void> {
+  while (inflight.size) await Promise.allSettled([...inflight])
+}
+
 /** Resolves once every tracked call has settled, including any a settling
     call started. Writes begun in the current turn register first. Then the
     work added by beforeLeave runs, and its own calls settle too. */
 export async function writesSettled(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 0))
-  while (inflight.size) await Promise.allSettled([...inflight])
+  await writesLanded()
   if (!flushers.length) return
   await Promise.allSettled(flushers.map((flush) => flush()))
   while (inflight.size) await Promise.allSettled([...inflight])
