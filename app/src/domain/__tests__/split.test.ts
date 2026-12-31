@@ -131,4 +131,22 @@ describe('parseCommand: the typed split ask', () => {
     })
     expect(parseCommand('split the deck', TUE).kind).not.toBe('split')
   })
+
+  it('reads a split in two, in half, and into two equal minute blocks', () => {
+    expect(parseCommand('split the walk in two', TUE)).toEqual({
+      kind: 'split',
+      query: 'walk',
+      split: { into: 'halves' },
+    })
+    expect(parseCommand('split stretch in half', TUE)).toEqual({
+      kind: 'split',
+      query: 'stretch',
+      split: { into: 'halves' },
+    })
+    expect(parseCommand('split walk into two 30 min blocks', TUE)).toEqual({
+      kind: 'split',
+      query: 'walk',
+      split: { into: { headMin: 30 } },
+    })
+  })
 })

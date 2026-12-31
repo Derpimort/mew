@@ -20,6 +20,8 @@ vi.mock('../../../state/store', () => ({
       moveToNextFree: () => {},
       toggleProtected: () => {},
       removeBlock: () => {},
+      makeOwnCopy: () => {},
+      splitInTwo: () => {},
       /* the calendars a shared meeting names (#80) */
       settings: {
         calendars: [
@@ -168,5 +170,28 @@ describe("BlockCard — the Week dock's 'longer' and 'shorter' (task 89)", () =>
       mk({ status: 'open', allDay: true, startMin: 0, endMin: 24 * 60 }),
     ])
       expect(dock(block)).not.toContain('>longer<')
+  })
+})
+
+describe('BlockCard — the Week dock takes a calendar copy and splits a block', () => {
+  const dock = (block: Block) =>
+    renderToStaticMarkup(
+      <BlockCard block={block} isNow={false} variant="dock" onClose={() => {}} />
+    )
+
+  it("an imported calendar block offers to become the owner's own copy", () => {
+    const html = dock(mk({ external: { calId: 'g', eventId: 'e' } }))
+    expect(html).toContain('>make it my own copy<')
+    expect(html).toContain('>split in two<')
+  })
+
+  it('an open timed block offers split in two on the Week dock alone', () => {
+    expect(dock(mk({}))).toContain('>split in two<')
+    expect(render(mk({}))).not.toContain('>split in two<')
+  })
+
+  it('a done block and an all-day label do not offer a timed split', () => {
+    expect(dock(mk({ status: 'done' }))).not.toContain('>split in two<')
+    expect(dock(mk({ allDay: true, startMin: 0, endMin: 24 * 60 }))).not.toContain('>split in two<')
   })
 })
