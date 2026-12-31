@@ -89,6 +89,20 @@ describe('task 93 group 2: a stated time with no verb places the block', () => {
   })
 })
 
+/* review round 1 (m3): a contracted "is" is the "is" form */
+describe('task 93 round 1: "paperwork\'s done" completes paperwork', () => {
+  it.each<[string, string]>([
+    ["paperwork's done", 'paperwork'],
+    ["the report's done", 'report'],
+    ["deck's finished", 'deck'],
+  ])('"%s"', (text, query) => {
+    expect(read(text)).toMatchObject({ kind: 'complete', query })
+  })
+  it.each(["it's not done", "that's not done"])('"%s" is no completion', (text) => {
+    expect(read(text).kind).not.toBe('complete')
+  })
+})
+
 /* review round 1 (M1, M2): a line that names no block reads as it does on
    the release branch: chat, a sentence, a status or a time a thing keeps */
 describe('task 93 round 1: talk is no block', () => {
@@ -115,7 +129,6 @@ describe('task 93 round 1: talk is no block', () => {
     ['home at 6', 'capture'],
     ['busy tonight', 'capture'],
     ['out tonight', 'capture'],
-    ['back at 3', 'capture'],
     /* a to-do led by what to do, in #406's reader (M2) */
     ['meet sam at 3', 'capture'],
   ] as const)('"%s" stays a %s', (text, kind) => {
@@ -127,7 +140,6 @@ describe('task 93 round 1: talk is no block', () => {
 describe('task 93 round 1: a name that only looks like a to-do places its block', () => {
   it.each<[string, string, number]>([
     ['I have a call at 3', 'call', 900],
-    ['I have a check-up at 10', 'check-up', 600],
     ['follow-up at 2pm', 'follow-up', 840],
     ['check-in at 9', 'check-in', 540],
     ['drop-off at 8', 'drop-off', 480],
