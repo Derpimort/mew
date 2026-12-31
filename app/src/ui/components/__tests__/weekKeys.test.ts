@@ -13,6 +13,7 @@ import {
   blockAriaLabel,
   commitAnnouncement,
   dockAnnouncement,
+  dockStep,
   edgeAnnouncement,
   MIN_BLOCK_MIN,
   stepWeekFocus,
@@ -567,6 +568,79 @@ describe('applyWeekKey — the executor-path pin (a recording fake, no second do
     applyWeekKey([b, other], WEEK, b, { kind: 'focus-move', dir: 'down' }, deps)
     expect(calls).toEqual([])
     expect(focused).toEqual(['later'])
+  })
+})
+
+/* ── task 89: the dock card's 'longer' and 'shorter' ── */
+
+describe("dockStep — the dock's 'longer' and 'shorter' step the end as a one-line drag does", () => {
+  const H = (h: number, m = 0) => h * 60 + m
+
+  it("'longer' and 'shorter' use the keys' 15-minute step", () => {
+    const b = mk({ startMin: H(12, 5), endMin: H(13, 5) })
+    expect(dockStep(b, 1, [b])).toEqual({ kind: 'resize', toDurationMin: 75 })
+    expect(dockStep(b, -1, [b])).toEqual({ kind: 'resize', toDurationMin: 45 })
+  })
+
+  it('an end off the old five-minute grid still moves by exactly 15 minutes', () => {
+    const b = mk({ startMin: H(12), endMin: H(13, 7) })
+    expect(dockStep(b, 1, [b])).toEqual({ kind: 'resize', toDurationMin: 82 })
+    expect(dockStep(b, -1, [b])).toEqual({ kind: 'resize', toDurationMin: 52 })
+  })
+
+  it("'shorter' keeps the 15-minute floor, and at the floor it holds and says why", () => {
+    const off = mk({ startMin: H(9, 2), endMin: H(9, 20) })
+    expect(dockStep(off, -1, [off])).toEqual({ kind: 'resize', toDurationMin: MIN_BLOCK_MIN })
+    const b = mk({ title: 'Plant care', startMin: H(19), endMin: H(19, 15) })
+    const step = dockStep(b, -1, [b])
+    expect(step).toEqual({
+      kind: 'hold',
+      why: `already at its smallest, ${MIN_BLOCK_MIN} min`,
+      line: edgeAnnouncement(b, 'min-length'),
+    })
+  })
+
+  it("'longer' stops at midnight, and a block that ends there holds and says why", () => {
+    const near = mk({ startMin: H(23), endMin: H(23, 57) })
+    expect(dockStep(near, 1, [near])).toEqual({ kind: 'resize', toDurationMin: 60 })
+    const b = mk({ title: 'Late read', startMin: H(23), endMin: H(24) })
+    const step = dockStep(b, 1, [b])
+    expect(step.kind).toBe('hold')
+    if (step.kind === 'hold') {
+      expect(step.why).toMatch(/end of the day/)
+      expect(step.line).toBe(edgeAnnouncement(b, 'max-length'))
+    }
+  })
+
+  it("'longer' lands against the block right after, exactly as the drag and Alt+Down do", () => {
+    const b = mk({ title: 'Deck outline', startMin: H(15), endMin: H(16) })
+    const next = mk({ title: 'Budget notes', startMin: H(16), endMin: H(17) })
+    expect(dockStep(b, 1, [b, next])).toEqual({ kind: 'resize', toDurationMin: 75 })
+    const across = mk({ startMin: H(15, 30), endMin: H(16, 30) })
+    expect(dockStep(b, 1, [b, across])).toEqual({ kind: 'resize', toDurationMin: 75 })
+    /* 'shorter' never meets a neighbour */
+    expect(dockStep(b, -1, [b, next])).toEqual({ kind: 'resize', toDurationMin: 45 })
+  })
+
+  it('only what holds the next minutes on that day stops it: a gap of one step, another day, an all-day label and a rolled block do not', () => {
+    const b = mk({ startMin: H(15), endMin: H(16) })
+    const gap = mk({ startMin: H(16, 5), endMin: H(17) })
+    const otherDay = mk({ dayKey: WEEK[2], startMin: H(16), endMin: H(17) })
+    const label = mk({ startMin: 0, endMin: H(24), allDay: true })
+    const rolled = mk({ startMin: H(16), endMin: H(17), status: 'rolled' })
+    expect(dockStep(b, 1, [b, gap, otherDay, label, rolled])).toEqual({
+      kind: 'resize',
+      toDurationMin: 75,
+    })
+  })
+
+  it('an all-day entry holds no clock: both say it stays', () => {
+    const b = mk({ startMin: 0, endMin: H(24), allDay: true })
+    for (const dir of [1, -1] as const)
+      expect(dockStep(b, dir, [b])).toMatchObject({
+        kind: 'hold',
+        line: edgeAnnouncement(b, 'all-day'),
+      })
   })
 })
 

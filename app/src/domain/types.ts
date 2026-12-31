@@ -97,6 +97,11 @@ export interface Block {
   /** Optional hard deadline (minutes from midnight), independent of endMin.
       With duration it yields latest-start math for the start-by nudge. */
   due?: number
+  /** Task 107: why the block stands where it is, kept when MEW places or
+      moves it and when the owner moves it, so "why is X there?" answers
+      after the receipt has scrolled away. A block found away from the place
+      its reason explains has moved since, by a step that keeps none. */
+  why?: BlockWhy
   /** Links every block expanded from one user-created recurring rule (#159), so
       the whole series can be removed together while a single occurrence still
       deletes alone. Absent ⇒ a one-off block. */
@@ -105,6 +110,42 @@ export interface Block {
       save/load cycle preserves the series and a UI can show "repeats weekly".
       DAILY/WEEKLY only; recurrence is MEW's, never pushed to a calendar. */
   rrule?: Rrule
+}
+
+/** Task 107: a block's reason, in the owner's words where it has them. */
+export interface BlockWhy {
+  /** who set the place: MEW, or the owner (a drag, a typed move). Absent
+      when the step that placed it keeps no reason yet */
+  by?: 'mew' | 'owner'
+  act: 'placed' | 'moved'
+  /** the day of the act (YYYY-MM-DD) */
+  on: string
+  /** the place the reason explains */
+  day: string
+  start: number
+  /** a move: where the block stood before it */
+  from?: { day: string; start: number }
+  /** the standing rule it follows, by its match ("paperwork") */
+  rule?: string
+  /** the owner's words that asked for it */
+  ask?: string
+  /** the bends its receipt named, in owner words */
+  notes?: string[]
+  /** a move MEW made to make room: what it cleared the way for */
+  cleared?: string
+  /** a day's shape laid it ("plan my day", a day proposal) */
+  shape?: true
+}
+
+/** Task 107: "why is X there?" as the keyless floor reads it: the block as
+    the owner named it, the place they named, and whether they asked about a
+    move. `weekday` is 0 (Sunday) to 6. */
+export interface WhyAsk {
+  query: string
+  moved?: boolean
+  dayOffset?: number
+  weekday?: number
+  startMin?: number
 }
 
 export interface Capture {
@@ -251,6 +292,33 @@ export interface StoredScenario extends Scenario {
   /** the scenario's places as ghosts (domain/preview.ts scenarioPreview) —
       every scenario MEW posts carries one */
   preview?: OptionPreview
+  /** task 102: the week ask this option answers. A stale pick works it out
+      again from the week as it stands, rather than re-quoting the places */
+  week?: WeekAsk
+}
+
+/** One thing a week ask names (task 102): "paperwork 4h", "gaming 3
+    sessions", "partner time long block", or a bare "fitness". */
+export interface WeekItem {
+  /** as the owner said it, without the amount or the scope words */
+  title: string
+  /** the minutes asked for the week */
+  minutes?: number
+  /** the sessions asked for the week */
+  sessions?: number
+  /** "long block": one longer block on the weekend */
+  long?: boolean
+  /** a session's or a single block's length, when no rule gives one (the
+      executor resolves it as a plan's length is resolved) */
+  lengthMin?: number
+}
+
+/** "plan my week: …" (`only` unset: the day rules and the budgets too) or
+    "plan X this week" (`only`: just the items). No items: what the budgets
+    still ask. */
+export interface WeekAsk {
+  items: WeekItem[]
+  only?: boolean
 }
 
 /** A tool card's lifecycle (#282). `running` is only ever live — hydration maps
@@ -786,7 +854,9 @@ export type ClearScope = (typeof CLEAR_SCOPES)[number]
 
 export interface ScheduleIntent {
   /** insights: read-only — surface what local memory computed (#287); no fields.
-      list: read-only — itemize the day/week's blocks (#333); carries `list`. */
+      list: read-only — itemize the day/week's blocks (#333); carries `list`.
+      rules: read-only — the standing rules, grouped (task 107); no fields.
+      why: read-only — what placed a block (task 107); carries `why`. */
   kind:
     | 'plan'
     | 'complete'
@@ -815,6 +885,8 @@ export interface ScheduleIntent {
     | 'insights'
     | 'list'
     | 'giveRoom'
+    | 'rules'
+    | 'why'
   /** clear: which open MEW-placed blocks to remove (mews + calendar events never) */
   scope?: ClearScope
   /** edit: changes to apply to the matched block */
@@ -975,6 +1047,8 @@ export interface ScheduleIntent {
   /** budgets (PLANNER slice 3): how the week stands against one budget (by
       its match) or all of them — read-only */
   budgets?: { about?: string }
+  /** why (task 107): the block a "why is X there?" asks about — read-only */
+  why?: WhyAsk
   /** proposeDay (PLANNER slice 6): shape one day (0–6 days out); `apply`
       sets it at once ("plan my day"), otherwise it is offered as chips
       ("propose today") */

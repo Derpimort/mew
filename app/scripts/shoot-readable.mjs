@@ -303,6 +303,9 @@ const glyphRoom = async (label, on) => {
     const tile = tiles.nth(i)
     const title = tile.locator('.t')
     if (!(await title.count()) || !(await tile.isVisible())) continue
+    /* a line that shows its start time (.t.timed) holds the title in .tt: its ink is the
+       title's, and a time that wrapped onto the hidden line is not (task 89) */
+    const words = (await title.locator('.tt').count()) ? title.locator('.tt') : title
     const box = await tile.boundingBox()
     if (!box || box.y < 60 || box.y + box.height > vp.height - 4) continue
     const clip = {
@@ -311,7 +314,7 @@ const glyphRoom = async (label, on) => {
       width: Math.ceil(box.width) + 4,
       height: Math.ceil(box.height) + 16,
     }
-    const drawn = rowsOf(await inkOf(on, title, clip, { deep: true }))
+    const drawn = rowsOf(await inkOf(on, words, clip, { deep: true }))
     /* the same title with nothing clipping it up or down (it still ends in its
        ellipsis across) */
     await tile.evaluate((t) => {
@@ -323,7 +326,7 @@ const glyphRoom = async (label, on) => {
         for (const [k, v] of Object.entries(props)) m.style.setProperty(k, v, 'important')
       }
     })
-    const free = rowsOf(await inkOf(on, title, clip, { deep: true }))
+    const free = rowsOf(await inkOf(on, words, clip, { deep: true }))
     await tile.evaluate((t) => {
       for (const m of [t, t.querySelector('.t')]) {
         if (m.dataset.roomWas) m.setAttribute('style', m.dataset.roomWas)
@@ -333,7 +336,7 @@ const glyphRoom = async (label, on) => {
     })
     if (!drawn || !free) continue
     n++
-    const text = ((await title.textContent()) ?? '').trim()
+    const text = ((await words.textContent()) ?? '').trim()
     worstCut = Math.max(worstCut, free.h - drawn.h)
     const top = (box.y - clip.y) * SCALE
     const bottom = (box.y + box.height - clip.y) * SCALE
