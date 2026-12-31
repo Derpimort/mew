@@ -301,10 +301,8 @@ describe('task 94 B7: two blocks trade times with one undo', () => {
       }),
     ])
     await say('swap fitness and paperwork')
-    expect(blocks().find((b) => b.id === 'fit')).toMatchObject({
-      dayKey: '2026-06-12',
-      setBy: undefined,
-    })
+    expect(blocks().find((b) => b.id === 'fit')?.dayKey).toBe('2026-06-12')
+    expect(blocks().find((b) => b.id === 'fit')).not.toHaveProperty('setBy')
   })
 
   it('a shape piece swapped inside its day keeps the shape mark', async () => {
