@@ -4237,14 +4237,16 @@ export const useMew = create<MewState>((set, get) => {
      write went out after its export began (review M2), three times at most;
      rows that land meanwhile end the copy (review M1). A refused copy keeps
      the page, with a line that says so and offers the download (false).
-     Task 278: the line's own reload, and an update's restart */
+     Task 278: the line's own reload, and an update's restart. Rows on
+     their way count as held (task 276's reading): a round that goes out
+     while the copy is written has landed nothing yet */
   async function heldGoes(keep: boolean): Promise<unknown> {
     await writesSettled()
-    for (let round = 0; keep && storage.keeper.held() && round < 3; round++) {
+    for (let round = 0; keep && onItsWay() && round < 3; round++) {
       const sent = heldSends
       void keepHeldWindow()
       const name = await heldLanded()
-      if (!storage.keeper.held()) break
+      if (!onItsWay()) break
       if (!name) {
         const line = leaveNudge(null, heldLines.refused + heldLines.leave(null))
         leaveOpen = { id: line.id, held: null }
