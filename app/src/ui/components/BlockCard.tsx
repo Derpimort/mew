@@ -1,6 +1,6 @@
 /* The block detail card — shared by both views (DESIGN_LANGUAGE §3).
    Actions resolve through the store; external (calendar) events get no
-   move/hold — not ours to move. An all-day entry (#27) is a label on the day:
+   move/hold until their owner takes a copy. An all-day entry (#27) is a label on the day:
    no clock line, no Done (a holiday isn't a mew), nothing that starts, moves
    or holds it — only Remove, when the label is MEW's own. */
 
@@ -54,6 +54,8 @@ export function BlockCard({
   const moveToNextFree = useMew((s) => s.moveToNextFree)
   const toggleProtected = useMew((s) => s.toggleProtected)
   const removeBlock = useMew((s) => s.removeBlock)
+  const makeOwnCopy = useMew((s) => s.makeOwnCopy)
+  const splitInTwo = useMew((s) => s.splitInTwo)
   /* a meeting on more than one calendar names them (#80); read only then */
   const carried = useMew((s) =>
     block.external?.alsoOn?.length ? carriedBy(block, s.settings.calendars) : null
@@ -90,6 +92,18 @@ export function BlockCard({
     const why = onStep?.(dir) ?? null
     setHeld(why ? { id: block.id, startMin: block.startMin, endMin: block.endMin, why } : null)
   }
+  const copyControl =
+    variant === 'dock' && block.external && !done && !allDay ? (
+      <button type="button" className="ca sec" onClick={act(() => makeOwnCopy(block.id), 'copy')}>
+        make it my own copy
+      </button>
+    ) : null
+  const splitControl =
+    variant === 'dock' && !done && !allDay ? (
+      <button type="button" className="ca sec" onClick={act(() => splitInTwo(block.id), 'split')}>
+        split in two
+      </button>
+    ) : null
 
   /* the confirm takes the place of "Remove", so it takes its focus too, and
      cancel hands focus back (task 91): never to the page's body */
@@ -209,10 +223,13 @@ export function BlockCard({
           </button>
         </div>
       )}
-      {/* an all-day label holds no clock: its only action is Remove, when it's MEW's own */}
+      {/* an all-day label holds no clock: Remove for MEW's own, take a copy for a calendar's */}
       {allDay && !done && !block.external && <div className="cacts">{removeControl}</div>}
+      {allDay && !done && block.external && <div className="cacts">{copyControl}</div>}
       {!done && !allDay && (
         <div className="cacts">
+          {copyControl}
+          {splitControl}
           {offDay === 'past' ? (
             <button
               type="button"

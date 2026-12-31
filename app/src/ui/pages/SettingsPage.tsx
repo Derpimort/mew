@@ -1148,8 +1148,10 @@ const MEAL_DURATION_PRESETS: Record<ScaffoldMealId, number[]> = MEAL_LENGTHS
 
 /** One meal's scaffold row: window cycles its preset pairs, duration its
     minutes. Unlisted stored values (a future migration, a hand-edited
-    backup) cycle back into the list at the first click — index -1 + 1 = 0. */
-function MealCycle({ meal }: { meal: ScaffoldMealId }) {
+    backup) cycle back into the list at the first click — index -1 + 1 = 0.
+    `lengthOnly` (task 255): a taught time holds the start, so the row keeps
+    only its own length. */
+function MealCycle({ meal, lengthOnly = false }: { meal: ScaffoldMealId; lengthOnly?: boolean }) {
   const settings = useMew((s) => s.settings)
   const updateSettings = useMew((s) => s.updateSettings)
   const plan = settings.sustenanceMeals[meal]
@@ -1163,19 +1165,21 @@ function MealCycle({ meal }: { meal: ScaffoldMealId }) {
     })
   return (
     <>
-      <span className="segc">
-        <button
-          type="button"
-          className="on"
-          title="cycles the window"
-          onClick={() => {
-            const next = wins[(wIdx + 1) % wins.length]
-            patch({ startMin: next.startMin, endMin: next.endMin })
-          }}
-        >
-          {fmtPreset(plan.startMin)} – {fmtPreset(plan.endMin)}
-        </button>
-      </span>
+      {!lengthOnly && (
+        <span className="segc">
+          <button
+            type="button"
+            className="on"
+            title="cycles the window"
+            onClick={() => {
+              const next = wins[(wIdx + 1) % wins.length]
+              patch({ startMin: next.startMin, endMin: next.endMin })
+            }}
+          >
+            {fmtPreset(plan.startMin)} – {fmtPreset(plan.endMin)}
+          </button>
+        </span>
+      )}
       <span className="segc">
         <button
           type="button"
@@ -1221,7 +1225,11 @@ function MealRow({ meal, t, s }: { meal: ScaffoldMealId; t: string; s: string })
   return (
     <SetRow
       t={t}
-      s="When it starts and how long it holds, as you told me. A tap here changes that rule."
+      s={
+        words.length
+          ? 'When it starts and how long it holds, as you told me. A tap here changes that rule.'
+          : 'When it starts, as you told me, and how long it holds. A tap on the time changes that rule.'
+      }
       /* review M2: the count of the blocks outside the changed rule, here */
       under={
         <FitInPlace
@@ -1240,16 +1248,21 @@ function MealRow({ meal, t, s }: { meal: ScaffoldMealId; t: string; s: string })
           {words.starts}
         </button>
       </span>
-      <span className="segc">
-        <button
-          type="button"
-          className="on"
-          title="click to cycle the length"
-          onClick={() => tap('length')}
-        >
-          {words.length}
-        </button>
-      </span>
+      {words.length ? (
+        <span className="segc">
+          <button
+            type="button"
+            className="on"
+            title="click to cycle the length"
+            onClick={() => tap('length')}
+          >
+            {words.length}
+          </button>
+        </span>
+      ) : (
+        /* task 255: a said time holds no length; the row's own holds it */
+        <MealCycle meal={meal} lengthOnly />
+      )}
     </SetRow>
   )
 }

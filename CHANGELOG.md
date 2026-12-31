@@ -38,6 +38,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - A one-hour Week block keeps a readable title at laptop size. Resize grips are 24 px where there
   is room and share a tight band evenly, and a resize starts where it was pressed. The dock's
   "longer" and "shorter" chips step 15 minutes, with one receipt for consecutive taps.
+- The Week dock now takes a calendar block over in place as your own copy, and splits any open timed
+  block in two. "Split the walk in two", "split walk into two 30 min blocks" and "split stretch in
+  half" work without a model key too. Each change posts a receipt, and put-back or one undo restores
+  the block and its calendar link.
 - Point at an option and see the day it would make. Hover or focus a chip in the chat or a plan
   card, and the Focus view draws what it adds and moves on the dial and in the day list, the Week
   grid shows it on its day, and a line at the foot of the panel says it in words ("tomorrow: Lunch
@@ -145,6 +149,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Changed
 
+- On a laptop-sized window the conversation keeps its room, and the companion's stage gives way
+  first: a smaller picture, framed as at every other size with the whole face in view, clear of its
+  tag, the live row and its name. On the Focus dial, the label an option draws while you point at
+  it reads at 11 px at every dial size, inside the Focus pane and clear of the hour numerals, and
+  the name a block shows when you point at it stays inside the dial's edge.
 - "later — an empty week" at the end of the first-run steps now gives an empty week of your own:
   the demo week, its three weeks of sample history and what MEW said about it make way, and MEW
   says the week is yours and open. A profile that already holds something of yours (a block you
@@ -314,6 +323,27 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   when the desktop's own policy reaches that address, with its download one tap away. Any other
   blocked address is named as outside this build's connection policy, and the page asks only an
   address its own policy allows.
+- Passing remarks such as "back at 3" and "I have a check-up at 10" keep their ordinary capture
+  or plan reading; only an actual move ask changes a block's time.
+- A meal you taught MEW is placed by that rule everywhere MEW places a meal, whichever way you
+  taught it: a time ("lunch is always at 11am"), a window ("lunch between 11:00 and 11:45 for 45
+  min"), or a time with a length that the model kept for you. "Add lunch", the morning's day
+  proposal, a week's options and a lunch moved to make room for new work all keep to it, and the
+  newest rule holds. A block placed near a taught lunch time says "it sits near your usual 11:00 for
+  lunch, and lunch still fits at 11:15–12:00". In Settings, the Lunch and Dinner rows show a taught
+  time and keep their own length. An untaught meal keeps its usual window.
+- With a brain connected and your memory kept on this device, two notes you teach MEW that start
+  alike for their first 64 characters each keep a page of their own in the brain. The second one
+  used to take the first one's page, and letting either go let the other go there too. A note's
+  page from an earlier version stays its page, and the move into the brain takes each note.
+- With your memory kept in the brain, a change still being saved as a restore or a put-back starts
+  (a block ticked done a moment before, say) no longer lands in the copy that comes in.
+- A shape's piece put back by its chip is a set piece on its own day again, after a drag or a
+  named-time ask over held time. A piece that never had that mark gets none.
+- Editing a standing rule in Settings now changes what MEW plans from it: the new words set the rule's
+  shape, or if they give no planner reading the row keeps them as a note and says so ("I read no
+  weekly budget in these words, so I keep them as a note."). "Undo that" takes back the change on
+  the Week and keeps both the edited words and the new rule's shape.
 - Disconnecting a calendar whose sign-in or event deletes fail keeps MEW's record of the events it
   sent there and offers a one-tap "try again" that signs in and retries only the cleanup. A true
   sign-out says how many events stay on the calendar; with no events to remove, disconnect skips the

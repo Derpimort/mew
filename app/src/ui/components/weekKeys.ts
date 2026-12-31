@@ -348,7 +348,16 @@ export function commitAnnouncement(
 
 /** An action the dock's card takes on its block (task 92). */
 export type DockAct =
-  'done' | 'reopen' | 'interrupt' | 'start' | 'move' | 'hold' | 'release' | 'remove'
+  | 'done'
+  | 'reopen'
+  | 'interrupt'
+  | 'start'
+  | 'move'
+  | 'hold'
+  | 'release'
+  | 'remove'
+  | 'copy'
+  | 'split'
 
 /** What the Week's status says after a dock action (task 92): read from the
     block before the tap and the store's block after it, so the line never
@@ -383,6 +392,10 @@ export function dockAnnouncement(before: Block, after: Block | undefined, act: D
       return after.protected ? `${t} stays held` : `${t}, hold released`
     case 'remove':
       return `${t} stays`
+    case 'copy':
+      return after.external ? `${t} stays on your calendar` : `${t}, your own copy`
+    case 'split':
+      return changed ? `${t}, split in two` : `${t} stays whole`
   }
 }
 

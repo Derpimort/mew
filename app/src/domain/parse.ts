@@ -1431,7 +1431,7 @@ function parseBatch(text: string, now: Date): ScheduleIntent | null {
 
   /* a shift: minutes later or earlier, the same day */
   const shiftM = lower.match(BATCH_SHIFT)
-  const deltaMin = shiftM ? parseTimeShift(shiftM[8]) : null
+  const deltaMin = shiftM ? (parseTimeShift(shiftM[8])?.minutes ?? null) : null
   if (shiftM && deltaMin != null) {
     const [, who, tag, quoted, blocks, after, before, dayBefore, tail] = shiftM
     if (
@@ -1570,22 +1570,40 @@ const UNDO_ASK = new RegExp(
 /** A relative TIME shift for move — signed minutes, needing both an amount
     ("30 min", "an hour", "half an hour") and a direction (earlier/later, push
     back, move up). Returns null when either is missing, so a plain duration
-    ("90m") or a directionless mention ("in an hour") never reads as a shift. */
-function parseTimeShift(text: string): number | null {
-  const t = text.toLowerCase()
-  const earlier = /\b(earlier|sooner)\b/.test(t) || /\bup\b/.test(t)
-  const later = /\b(later|back|backwards?|forward|out|delayed?)\b/.test(t)
+    ("90m") or a directionless mention ("in an hour") never reads as a shift.
+    A bare at/to number is a clock whatever leads; elsewhere a number with no
+    move lead needs a unit. With no move lead, "in <amount>" is a time from now.
+    The result carries the amount's own text and index for the caller to strip. */
+function parseTimeShift(text: string): { minutes: number; text: string; index: number } | null {
+  const t = text
+  const lower = t.toLowerCase()
+  const earlier = /\b(earlier|sooner)\b/.test(lower) || /\bup\b/.test(lower)
+  const later = /\b(later|back|backwards?|forward|out|delayed?)\b/.test(lower)
   if (!earlier && !later) return null
+  const moveLead = /^(?:move|push|shift|bring|pull|nudge)\b/.test(lower)
+  if (
+    !moveLead &&
+    /\bin\s+(?:\d+(?:\.\d+)?\s*(?:h(?:ours?|r)?|m(?:in(?:utes?)?)?)?|half an hour|an hour)\b/.test(
+      lower
+    )
+  )
+    return null
+  const num =
+    t.match(/(?<![\w:])(\d+(?:\.\d+)?)\s*(h(?:ours?|r)?|m(?:in(?:utes?)?)?)\b/i) ??
+    (moveLead ? t.match(/(?<![\w:])(\d+(?:\.\d+)?)(?=\s|$)/) : null)
+  if (num && !num[2] && num.index != null && /\b(?:at|to)\s+$/i.test(t.slice(0, num.index)))
+    return null
+  const words = num ? null : t.match(/\b(?:half an hour|an hour)\b/i)
   let amount: number | null = null
-  const num = t.match(/(\d+(?:\.\d+)?)\s*(h(?:ours?|r)?|m(?:in(?:utes?)?)?)?\b/)
   if (num) {
-    const unit = num[2] ?? 'm'
+    const unit = (num[2] ?? 'm').toLowerCase()
     amount = /^h/.test(unit) ? Math.round(parseFloat(num[1]) * 60) : Math.round(parseFloat(num[1]))
-  } else if (/\bhalf an hour\b/.test(t)) amount = 30
-  else if (/\ban hour\b/.test(t)) amount = 60
-  if (amount == null || amount <= 0) return null
+  } else if (words?.[0].toLowerCase() === 'half an hour') amount = 30
+  else if (words) amount = 60
+  const read = num ?? words
+  if (amount == null || amount <= 0 || !read) return null
   const sign = earlier && !later ? -1 : 1
-  return sign * amount
+  return { minutes: sign * amount, text: read[0], index: read.index ?? 0 }
 }
 
 /** A relative or absolute DURATION edit aimed at a referent/positional target
@@ -1728,7 +1746,12 @@ function parseRelmove(text: string, now: Date): ScheduleIntent | null {
   if (!/^(?:move|push|shift|bring|pull|nudge|bump)\b/.test(lower)) return null
   // an absolute destination (a clock time or a day word) means this is an
   // ordinary move, not a relative nudge — leave it to the move grammar
-  if (parseDestTime(lower) != null || parseDayOffset(lower, now) != null) return null
+  if (
+    parseDestTime(lower) != null ||
+    /\bto\s+\d{1,2}(?::\d{2})?\s*$/.test(lower) ||
+    parseDayOffset(lower, now) != null
+  )
+    return null
   const nextFree =
     /\bnext\s+(?:free\s+|open\s+|available\s+)?(?:slot|opening|time|window)\b/.test(lower) ||
     /\ba\s+new\s+slot\b/.test(lower)
@@ -1810,41 +1833,34 @@ export function extractSeriesScope(text: string): {
 /** The typed split ask (#73). The target's own time ("the 12:00 deck", "deck
     at 12:00") pins which of several same-named blocks; the around side is a
     clock range or another block, whose time pins which ("the 1pm call"). A
-    trailing day phrase (today, tomorrow, on <weekday>) pins the day. The
-    rescue chip's exact ask ("…, keep 45m after") rides ahead of this grammar
+    trailing day phrase (today, tomorrow, on <weekday>) pins the day. "In two",
+    "in half" and "into two 30 min blocks" request contiguous pieces instead.
+    The rescue chip's exact ask ("…, keep 45m after") rides ahead of this grammar
     in the rules floor (rescue.ts parseSplitAsk) and never reaches here. */
 const SPLIT_DAY =
   /\s+(?:on\s+)?(today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)$/i
 
 function parseSplit(text: string, now: Date): ScheduleIntent | null {
-  /* task 94, B5: halves and two stated pieces, ahead of "around" */
-  const even = text.match(
-    /^split\s+(.+?)\s+(?:in half|in two|into two(?:\s+(\d+)\s*(?:minute|minutes|min|mins)\s+blocks?)?)\.?$/i
-  )
-  if (even) {
-    const target = extractTargetAt(even[1])
-    const query = cleanTitle(stripTimeWords(target.rest))
-    if (!query) return null
-    return {
-      kind: 'split',
-      query,
-      ...(target.at ? { at: target.at } : {}),
-      split: { pieces: 2, ...(even[2] ? { eachMin: Number(even[2]) } : {}) },
-      orCapture: text,
-    }
-  }
-  const m = text.match(/^split\s+(.+?)\s+around\s+(.+?)\.?$/i)
-  if (!m) return null
-  let around = m[2].trim()
+  const restApproved = /\s*,\s*then the rest(?=\s|$)/i.test(text)
+  if (restApproved) text = text.replace(/\s*,\s*then the rest(?=\s|$)/i, '')
   let dayOffset: number | undefined
-  const dayM = around.match(SPLIT_DAY)
+  const dayM = text.match(SPLIT_DAY)
   if (dayM && dayM.index != null) {
     const d = parseDayOffset(dayM[1], now)
     if (d) {
       dayOffset = d.offset
-      around = around.slice(0, dayM.index).trim()
+      text = text.slice(0, dayM.index).trim()
     }
   }
+  const m = text.match(/^split\s+(.+?)\s+around\s+(.+?)\.?$/i)
+  const timed = m
+    ? null
+    : text.match(/^split\s+(.+?)\s+into\s+two\s+(\d+)\s*(?:m|min(?:ute)?s?)\s+blocks?\.?$/i)
+  const halves =
+    m || timed ? null : text.match(/^split\s+(.+?)\s+(?:in\s+(?:two|half)|into\s+two)\.?$/i)
+  const targetWords = m?.[1] ?? timed?.[1] ?? halves?.[1]
+  if (!targetWords) return null
+  let around = m?.[2].trim() ?? ''
   /* a split chip re-asking a rescue split carries its length: ", keep 45m after" */
   let tailMin: number | undefined
   const keepM = around.match(/\s*,\s*keep\s+(\d+)\s*m(?:in(?:ute)?s?)?\s+after$/i)
@@ -1852,10 +1868,10 @@ function parseSplit(text: string, now: Date): ScheduleIntent | null {
     tailMin = Number(keepM[1])
     around = around.slice(0, keepM.index).trim()
   }
-  const refQ = referentQuery(m[1])
-  const target = extractTargetAt(m[1])
+  const refQ = referentQuery(targetWords)
+  const target = extractTargetAt(targetWords)
   const query = refQ ?? cleanTitle(stripTimeWords(target.rest))
-  if (!query || !around) return null
+  if (!query) return null
   const base = {
     kind: 'split' as const,
     query,
@@ -1865,6 +1881,18 @@ function parseSplit(text: string, now: Date): ScheduleIntent | null {
     ...(dayOffset != null ? { dayOffset } : {}),
     ...(tailMin != null && tailMin > 0 ? { tailMin } : {}),
   }
+  if (timed)
+    return {
+      ...base,
+      split: {
+        into: { headMin: Number(timed[2]) },
+        ...(restApproved ? { restApproved: true } : {}),
+        ...day,
+      },
+      orCapture: text,
+    }
+  if (halves) return { ...base, split: { into: 'halves', ...day }, orCapture: text }
+  if (!around) return null
   const range = parseClockRange(around)
   if (range) {
     return { ...base, split: { gapStartMin: range.startMin, gapEndMin: range.endMin, ...day } }
@@ -2254,12 +2282,13 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
      "the deck 30 min later". A direction word + amount is the signal; gate off
      placement verbs so "block gym an hour later" stays a plan, not a move. */
   if (!/^(?:block|schedule|add|hold|plan|keep|free)\b/.test(lower)) {
-    const shift = parseTimeShift(lower)
+    const shift = parseTimeShift(trimmed)
     if (shift != null) {
-      const target = trimmed
+      const target = (
+        trimmed.slice(0, shift.index) + ` ${trimmed.slice(shift.index + shift.text.length)}`
+      )
         .replace(/^(?:move|push|shift|bring|pull|nudge)\s+/i, '')
         .replace(/\bby\s+/gi, ' ')
-        .replace(/\d+(?:\.\d+)?\s*(?:h(?:ours?|r)?|m(?:in(?:utes?)?)?)\b/gi, ' ')
         .replace(
           /\b(half an hour|an hour|earlier|sooner|later|backwards?|back|forward|out|delayed?|up|minutes?|mins?|hours?)\b/gi,
           ' '
@@ -2267,7 +2296,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
         .replace(/\s+/g, ' ')
         .trim()
       const q = referentQuery(target) ?? (target ? cleanTitle(target) : REFERENT)
-      return { kind: 'move', query: q, relStartMin: shift }
+      return { kind: 'move', query: q, relStartMin: shift.minutes }
     }
     /* #335: a relative nudge WITHOUT an amount ("push it later", "to the next
        free slot", "to the next day") — the amount-carrying cases returned above. */
@@ -2533,7 +2562,9 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
   if (moveM) {
     const day = parseDayOffset(moveM[2], now)
     const time = parseDestTime(moveM[2]) ?? parsePart(moveM[2])?.start ?? undefined
-    const refQ = referentQuery(moveM[1])
+    const refQ =
+      referentQuery(moveM[1]) ??
+      referentQuery(moveM[1].replace(/\b(?:back|up|forward)\s*$/i, '').trim())
     /* #160: the TARGET half reads its day with the SAME reader remove has used
        since #72 — removeDayPin to pin it, stripRemoveDayPhrases to lift it out
        of the title — rather than a second reader that could drift from it. So
