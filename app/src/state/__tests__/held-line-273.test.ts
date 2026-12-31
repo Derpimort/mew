@@ -27,12 +27,14 @@ import { memStorage } from './memStorage'
    full disk does. A page gone (a later start made its own port) writes
    nothing more. The export holds every table, as a backup does (settings
    without the brain's token). Task 276: while `io.gate` is set, those writes
-   wait at the port, ahead of their transaction (`io.waiting` counts them). */
+   wait at the port, ahead of their transaction (`io.waiting` counts them).
+   Task 282: while `io.noExport` is set, the export reads nothing. */
 const io = vi.hoisted(() => ({
   refuse: false,
   page: 0,
   gate: null as Promise<void> | null,
   waiting: 0,
+  noExport: false,
 }))
 vi.mock('../../adapters/storage', () => {
   const real = storageMock()
@@ -43,6 +45,7 @@ vi.mock('../../adapters/storage', () => {
       const port = real.createDexieStorage() as unknown as Record<string, unknown>
       const TABLES = ['blocks', 'captures', 'chat', 'memory'] as const
       port.exportJson = async () => {
+        if (io.noExport) throw new DOMException('the copy reads nothing', 'UnknownError')
         const { brainToken: _token, ...settings } = fakeDb.settings ?? DEFAULT_SETTINGS
         const tables = Object.fromEntries(TABLES.map((t) => [t, [...fakeDb[t].values()]]))
         return JSON.stringify({ ...tables, settings })
@@ -223,6 +226,13 @@ const SAVED = 'Saved: everything from this window is on this device now.'
 /** task 278: the line after "download a copy" (the browser names the file) */
 const DOWNLOADED =
   'The copy you just downloaded holds this window as it is now, your latest changes included.'
+/** task 282: the desktop window's line after "download a copy": what MEW
+    handed over, what it holds, and where to look */
+const HANDED = (holds: string) =>
+  `I handed the system a copy to save as mew-backup-${TODAY}.json, holding ${holds}. Look for it in Downloads before you reload MEW.`
+const WINDOW_HOLDS = 'this window as it is now, your latest changes included'
+const SCREEN_HOLDS =
+  'what this window shows: the week, captures, the chat on screen, memory and settings'
 /** a plain browser's window: no shell */
 const web = () => {
   const { __TAURI__: _t, __TAURI_INTERNALS__: _i, ...win } = sh.win
@@ -433,6 +443,7 @@ beforeEach(() => {
   io.refuse = false
   io.gate = null
   io.waiting = 0
+  io.noExport = false
   files.got = () => {}
   reloads = 0
   onReload = () => {}
@@ -1026,5 +1037,50 @@ describe("task 276: rows still on their way keep the held copy, past the exit's 
       a.getState().chat.find((m) => m.id === line.id)?.resolved,
       'the trouble line, whose rows are on their way'
     ).not.toBe('saved on this device')
+  })
+})
+
+describe('task 282: in the desktop window, the line after "download a copy" says what MEW did', () => {
+  /** the refused line on the desktop: the named line's reload, its copy refused */
+  async function refusedLine(a: Store): Promise<ChatMessage> {
+    const line = await leaveLine(a)
+    sh.refuse.add(HELD_TEMP)
+    const said = await after(a, (s) => s.getState().nudgeAction(line.id, idOf(line, 'reload MEW')))
+    expect(said, 'SPEC: the page stays').not.toBe('reload')
+    expect((said as ChatMessage).body, 'SPEC: the refused line').toBe(REFUSED_LINE)
+    return said as ChatMessage
+  }
+  /** that line's "download a copy": the lines after it */
+  async function downloadOn(a: Store, line: ChatMessage): Promise<string[]> {
+    const before = a.getState().chat.length
+    const copy = new Promise<string>((r) => (files.got = r))
+    await a.getState().nudgeAction(line.id, idOf(line, 'download a copy'))
+    await copy
+    await settle()
+    return a
+      .getState()
+      .chat.slice(before)
+      .map((m) => m.body)
+  }
+
+  it("the window's copy: one line says MEW handed it to the system to save, what it holds and where to look, and never that it was downloaded; the refused line's reload still goes", async () => {
+    const a = await held()
+    const refused = await refusedLine(a)
+    const said = await downloadOn(a, refused)
+    expect(said.join(' '), 'never "downloaded" as a fact').not.toMatch(/\bdownloaded\b/i)
+    expect(said).toEqual([HANDED(WINDOW_HOLDS)])
+    const reloaded = new Promise<void>((r) => (onReload = r))
+    void a.getState().nudgeAction(refused.id, idOf(refused, 'reload MEW'))
+    await reloaded
+    expect(reloads).toBe(1)
+  })
+
+  it("the screen's copy, when this device reads nothing: the same line, saying it holds what the window shows", async () => {
+    const a = await held()
+    const refused = await refusedLine(a)
+    io.noExport = true
+    const said = await downloadOn(a, refused)
+    expect(said.join(' '), 'never "downloaded" as a fact').not.toMatch(/\bdownloaded\b/i)
+    expect(said).toEqual([HANDED(SCREEN_HOLDS)])
   })
 })
