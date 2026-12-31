@@ -319,6 +319,13 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- A meal you taught MEW is placed by that rule everywhere MEW places a meal, whichever way you
+  taught it: a time ("lunch is always at 11am"), a window ("lunch between 11:00 and 11:45 for 45
+  min"), or a time with a length that the model kept for you. "Add lunch", the morning's day
+  proposal, a week's options and a lunch moved to make room for new work all keep to it, and the
+  newest rule holds. A block placed near a taught lunch time says "it sits near your usual 11:00 for
+  lunch, and lunch still fits at 11:15–12:00". In Settings, the Lunch and Dinner rows show a taught
+  time and keep their own length. An untaught meal keeps its usual window.
 - With a brain connected and your memory kept on this device, two notes you teach MEW that start
   alike for their first 64 characters each keep a page of their own in the brain. The second one
   used to take the first one's page, and letting either go let the other go there too. A note's
