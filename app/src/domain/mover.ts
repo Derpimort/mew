@@ -83,9 +83,9 @@ export interface CollisionDrift {
   /** #122: protected rest the placement runs over — never moved here (the
       protect-rest flow owns sacred rest), but named in the reply */
   rests: Block[]
-  /** task 105: own blocks an anchor rule holds at their usual time — never
-      moved to clear anything; the caller names the overlap. Present only when
-      one does */
+  /** task 105: own blocks an anchor rule holds, wherever they sit — never
+      moved to clear anything; the caller names the overlap (heldNote says
+      where each sits). Present only when one does */
   held?: Block[]
 }
 
@@ -339,14 +339,32 @@ export function driftCollisions(
 
 const baseOf = (b: Pick<Block, 'title'>) => b.title.split('—')[0].trim()
 
-/** driftReply's part for blocks an anchor holds: " — Lunch keeps its usual
-    time, so it shares that time" (a block with a usual time is never moved
-    to clear anything). */
-export function heldNote(held: readonly Block[], _prefs: readonly PrefPayload[] = []): string {
-  const heldNames = held.map(baseOf)
-  return heldNames.length
-    ? ` — ${heldNames.join(' and ')} ${heldNames.length === 1 ? 'keeps its' : 'keep their'} usual time, so ${heldNames.length === 1 ? 'it shares' : 'they share'} that time`
-    : ''
+/** driftReply's part for blocks an anchor holds (a block with a usual time
+    is never moved to clear anything), each said as it sits (task 262): at its
+    rule's time " — Lunch keeps its usual time, so it shares that time";
+    anywhere else " — gym stays at 10:00 (off its usual 9:00), so it shares
+    that time", as a move's receipt names the usual time it leaves. The
+    usual time is the anchor that held it, read as ownStarts reads it. */
+export function heldNote(held: readonly Block[], prefs: readonly PrefPayload[]): string {
+  if (!held.length) return ''
+  const planner = asPlannerPrefs(prefs)
+  const atUsual: string[] = []
+  const elsewhere: string[] = []
+  for (const b of held) {
+    const usual = plannerTermsFor({ title: b.title, tag: b.tag }, planner)?.anchor?.spec.atMin
+    if (usual === b.startMin) atUsual.push(baseOf(b))
+    else
+      elsewhere.push(
+        `${baseOf(b)} stays at ${fmtTime(b.startMin)}${usual != null ? ` (off its usual ${fmtTime(usual)})` : ''}`
+      )
+  }
+  const parts = [
+    ...(atUsual.length
+      ? [`${atUsual.join(' and ')} ${atUsual.length === 1 ? 'keeps its' : 'keep their'} usual time`]
+      : []),
+    ...elsewhere,
+  ]
+  return ` — ${everyOf(parts)}, so ${held.length === 1 ? 'it shares' : 'they share'} that time`
 }
 
 /** What moving block `id` to `to` would move out of its way, from the

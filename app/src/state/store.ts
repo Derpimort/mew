@@ -3326,7 +3326,7 @@ export function driftReply(
     ? ` — ${stuckNames.join(' and ')} still ${stuckNames.length === 1 ? 'shares' : 'share'} that time`
     : ''
   /* task 105: a block with a usual time is never moved to clear anything */
-  const heldPart = mover && res.held ? mover.heldNote(res.held) : ''
+  const heldPart = mover && res.held ? mover.heldNote(res.held, prefs) : ''
   /* #122: work over a protected rest stays where it was asked and the rest
      stays too, so the reply names the time it runs over; a rest the owner kept
      after protect-rest's one ask would otherwise go unmentioned */
