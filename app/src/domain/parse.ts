@@ -2720,7 +2720,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
     const verb = verbM?.[1].toLowerCase()
     /* round 3: "repeat" is the series chip's verb, so a line that names no
        series ("repeat that") reads as it did before the verb */
-    const blockM = verb === 'repeat' && !everyRepeat(verbM[2] ?? '', now)?.rrule ? null : verbM
+    const blockM = verb === 'repeat' && !everyRepeat(verbM?.[2] ?? '', now)?.rrule ? null : verbM
     /* a stated range, or a time with its length ("1h at 2pm paperwork"), is
        a block too, said without the verb */
     const cueM =
