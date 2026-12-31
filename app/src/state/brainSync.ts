@@ -247,14 +247,20 @@ export interface BrainSync {
   origin(): { by?: string }
   /** Write memory rows and mark their pages, in one transaction. `copy`:
       the copy the rows belong to (task 111, deps.sameCopy); a copy
-      replaced since drops the write. */
-  save(events: MemoryEvent[], copy?: number): Promise<void>
+      replaced since drops the write. `landed`: called once the rows are on
+      this device, before the outbox's own work after it (task 137). */
+  save(events: MemoryEvent[], copy?: number, landed?: () => void): Promise<void>
   /** Delete memory rows and mark their pages, in one transaction (`copy`
-      as for save). */
-  remove(ids: string[], copy?: number): Promise<void>
+      and `landed` as for save). */
+  remove(ids: string[], copy?: number, landed?: () => void): Promise<void>
   /** Fold summaries and remove raw/absorbed rows in one local transaction
-      (`copy` as for save). */
-  fold(events: MemoryEvent[], removeIds: string[], copy?: number): Promise<void>
+      (`copy` and `landed` as for save). */
+  fold(
+    events: MemoryEvent[],
+    removeIds: string[],
+    copy?: number,
+    landed?: () => void
+  ): Promise<void>
   /** Whether this install writes the row's day/week page (own or adopted). */
   canFold(event: MemoryEvent): boolean
   /** Send what is due now; `all` (a reconnect, the window closing) sends
@@ -367,14 +373,21 @@ export function createBrainSync(deps: BrainSyncDeps): BrainSync {
       }
     ))
   /* task 137: a memory write an import waits for, with the chunk load it
-     waits for (pendingWrites.outboxWritesSettled) */
-  const write = <T>(change: boolean, run: (o: BrainSync) => Promise<T>) =>
-    trackOutboxWrite(load().then(run), change)
+     waits for (pendingWrites.outboxWritesSettled), until its rows are on
+     this device: the outbox's work after that (the drain's timer, the
+     Settings count) is no part of it (review m2) */
+  const write = (change: boolean, run: (o: BrainSync, landed: () => void) => Promise<void>) => {
+    let landed!: () => void
+    const onDevice = new Promise<void>((resolve) => (landed = resolve))
+    const call = load().then((o) => run(o, landed))
+    void trackOutboxWrite(Promise.race([onDevice, call]), change)
+    return call
+  }
   return {
     origin: () => (recordsOn && outbox ? outbox.origin() : {}),
-    save: (events, copy) => write(true, (o) => o.save(events, copy)),
-    remove: (ids, copy) => write(true, (o) => o.remove(ids, copy)),
-    fold: (events, ids, copy) => write(false, (o) => o.fold(events, ids, copy)),
+    save: (events, copy) => write(true, (o, landed) => o.save(events, copy, landed)),
+    remove: (ids, copy) => write(true, (o, landed) => o.remove(ids, copy, landed)),
+    fold: (events, ids, copy) => write(false, (o, landed) => o.fold(events, ids, copy, landed)),
     canFold: (event) => outbox?.canFold(event) ?? false,
     drain: async (all) => (await load()).drain(all),
     restored: async () => (await load()).restored(),

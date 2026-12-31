@@ -68,10 +68,11 @@ export async function writesSettled(): Promise<void> {
 }
 
 /* Task 137: the brain outbox's memory writes on their way (its save, remove
-   and fold, each with the chunk load it waits for). They write past the
-   store's storage, so only an import waits for them, for at most
-   IMPORT_WAIT_MS: the copy it keeps first then holds them. `true`: the
-   owner's change (a save or a remove); a fold only tidies */
+   and fold, each from the chunk load it waits for until its rows are on
+   this device; review m2: the outbox's work after that is no part of it).
+   They write past the store's storage, so only an import waits for them,
+   for at most IMPORT_WAIT_MS: the copy it keeps first then holds them.
+   `true`: the owner's change (a save or a remove); a fold only tidies */
 const outboxWrites = new Map<Promise<unknown>, boolean>()
 
 /** Tracks one of the brain outbox's memory writes until it settles. */
@@ -99,8 +100,9 @@ export async function outboxWritesSettled(): Promise<void> {
   }
 }
 
-/** Task 137 (review m1): an owner's change (a save or a remove) is on its
-    way still. Read as an import takes its copy: that copy lacks it. */
+/** Task 137 (review m1, m2): an owner's change (a save or a remove) is on
+    its way to this device still. Read as an import takes its copy: that
+    copy lacks it. */
 export const outboxChangeOnItsWay = (): boolean => [...outboxWrites.values()].some(Boolean)
 
 /** Task 137: an import or a wipe replaced the copy. Every outbox write on
