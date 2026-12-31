@@ -19,6 +19,7 @@ import {
   type ConnectedCalendar,
   type Settings,
 } from '../../domain/types'
+import { sampleWeek } from '../../domain/sampleWeek'
 import { addDaysKey, dayKey } from '../../domain/time'
 import { aiAdapterMock, brainMock, desktopMock, notifyMock } from './storeHarness'
 
@@ -130,6 +131,7 @@ const hook = vi.hoisted(() => ({
 /** A start: the app's modules, fresh, over the same database, with the
     import's hook in its storage. */
 async function launch() {
+  const mine = testNo
   vi.resetModules()
   vi.doMock('../../adapters/storage', async (real) => {
     const mod = await real<typeof import('../../adapters/storage')>()
@@ -139,6 +141,10 @@ async function launch() {
         const port = mod.createDexieStorage()
         return {
           ...port,
+          /* the database each test deletes is the harness's, never a copy
+             cleared under a running app (M6): a start left from an earlier
+             test puts nothing back into this one's */
+          onLost: (handler: () => void) => port.onLost?.(() => mine === testNo && handler()),
           exportJson: async () => {
             const out = await port.exportJson()
             /* the way back's copy is read (a restore's, or a put-back's of
@@ -181,7 +187,11 @@ async function stored(): Promise<{ settings: Settings; blocks: Block[] }> {
 }
 const ids = (blocks: Block[]) => blocks.map((b) => b.id).sort()
 
+/** the test under way: a start answers its copy's loss only in its own */
+let testNo = 0
+
 beforeEach(async () => {
+  testNo++
   disk.wrote = null
   hook.at = null
   hook.run = null
@@ -705,8 +715,12 @@ describe('task 199: an empty profile, restored or put back, lands as it is', () 
   it('a first start on a profile that has brought nothing in: the sample week comes, on screen and on disk', async () => {
     const app = await launch()
     await app.writesSettled()
-    const week = shown(app).blocks
-    expect(week.length, 'the sample week').toBeGreaterThan(0)
-    expect((await held()).blocks).toEqual(week)
+    /* today's sample week exactly (27 blocks on a Thursday), so no other
+       test's rows can pass for it */
+    const titles = (blocks: { title: string }[]) => blocks.map((b) => b.title).sort()
+    expect(titles(app.useMew.getState().blocks), 'the sample week').toEqual(
+      titles(sampleWeek(TODAY, 0).map((s) => s.plan))
+    )
+    expect((await held()).blocks, 'on disk').toEqual(shown(app).blocks)
   })
 })
