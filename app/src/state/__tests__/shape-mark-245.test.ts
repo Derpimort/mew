@@ -169,7 +169,7 @@ describe("task 245: a shape's mark stays on the day the shape laid it", () => {
       .getState()
       .chat.findLast((m) => m.choices?.some((c) => c.label === 'put it back'))
     expect(putBack?.body).toBe(
-      'Paperwork sits Friday 14:00–15:00, as you asked: it shares 14:00–15:00 with Team sync, a fixed time. It stood today 14:00–15:00 before.'
+      'Moved — Paperwork now lives Friday at 14:00 — it shares 14:00–15:00 with Team sync, a fixed time. Putting it back today at 14:00 is one tap away on screen.'
     )
     await pick('put it back')
     expect(at('p')).toEqual([TODAY, 14 * 60, 'shape'])
