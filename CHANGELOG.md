@@ -151,6 +151,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Changed
 
+- With a year of history, "plan my week" and the Inbox's offers read each day of the week once
+  as they look for a slot, so they stay quick however long your history grows. A start reads MEW's
+  tables in one round: whether older chat waits comes from the same read as the newest chat.
 - On a laptop-sized window the conversation keeps its room, and the companion's stage gives way
   first: a smaller picture, framed as at every other size with the whole face in view, clear of its
   tag, the live row and its name. On the Focus dial, the label an option draws while you point at

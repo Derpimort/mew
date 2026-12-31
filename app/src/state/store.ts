@@ -4120,7 +4120,11 @@ export const useMew = create<MewState>((set, get) => {
       log.warn('writer/follower-read', { note: '"use MEW here" reads it again' }, err)
       return void set({ seatReadFailed: true, ...(get().hydrated ? {} : { openFailed: true }) })
     }
-    const chatTotal = await storage.countChat().catch(() => loaded.chat.length)
+    /* PERF 10: the load says whether older chat waits, as a start reads it;
+       one that does not say is counted */
+    const chatHasEarlier =
+      loaded.chatHasEarlier ??
+      (await storage.countChat().catch(() => loaded.chat.length)) > loaded.chat.length
     /* this tab took the profile while it read: what the writer loaded
        stands, and a write from this read would put back what it missed */
     if (!following || turn !== seatTurn) return
@@ -4129,7 +4133,7 @@ export const useMew = create<MewState>((set, get) => {
       blocks: loaded.blocks,
       captures: loaded.captures,
       chat: loaded.chat,
-      chatHasEarlier: chatTotal > loaded.chat.length,
+      chatHasEarlier,
       memory: loaded.memory,
       settings,
       engine: { lastFired: { ...(settings.nudgeLastFired ?? {}) }, lastDriftBlockId: null },
@@ -10655,9 +10659,13 @@ export const useMew = create<MewState>((set, get) => {
             log.warn('backup/offer', { note: 'the backup stays on disk as it is' }, err)
           )
       } else {
-        /* loaded.chat is the newest window (#250 phase 2); counting after the
-           load keeps the flag exact even if load's recovery cleared the table */
-        const chatTotal = await storage.countChat().catch(() => loaded.chat.length)
+        /* loaded.chat is the newest window (#250 phase 2). The load says
+           whether older rows wait (PERF 10: in its own read, one row past the
+           window, which no recovery keeps aside); one that does not say (the
+           desktop's core store) is counted after it */
+        const olderChat =
+          loaded.chatHasEarlier ??
+          (await storage.countChat().catch(() => loaded.chat.length)) > loaded.chat.length
         // merge so settings keys added in newer versions (pet, themeMode, …) backfill
         let settings = { ...DEFAULT_SETTINGS, ...(loaded.settings ?? {}) }
         if (showsImport) settings = (held = holdLaid(settings)).settings
@@ -10717,7 +10725,7 @@ export const useMew = create<MewState>((set, get) => {
           blocks: stampNew(loaded.blocks, filled.blocks, bootDay),
           captures: loaded.captures,
           chat: cards.msgs,
-          chatHasEarlier: chatTotal > loaded.chat.length,
+          chatHasEarlier: olderChat,
           memory: loaded.memory,
           settings,
           engine: { lastFired, lastDriftBlockId: null },
