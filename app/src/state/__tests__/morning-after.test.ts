@@ -401,6 +401,99 @@ describe('the morning after: what MEW queued overnight is true at 08:30', () => 
     expect(nudges('close-loop')).toEqual([])
   })
 
+  /* A closed app keeps the stored week and chat, but not its in-memory queue. */
+  async function closedAndOpened(d: Date) {
+    vi.setSystemTime(d)
+    useMew.setState(
+      {
+        ...pristine,
+        nowMs: d.getTime(),
+        lastActivityMs: d.getTime(),
+        lastTickDay: dayKey(d),
+        queuedNudges: [],
+      },
+      true
+    )
+    await st().hydrate()
+    tickAt(d)
+    await vi.dynamicImportSettled()
+  }
+
+  it('a closed night offers yesterday’s open block at the next start, once across a reload', async () => {
+    await wednesdayNight()
+    await closedAndOpened(at(THU, 8, 31))
+    let offers = nudges('close-loop')
+    expect(offers.map((m) => [m.body, m.payload])).toEqual([
+      [
+        "Letters isn't done — shall it live today at 12:00?",
+        { blockId: 'letters', toDayKey: THU, toStartMin: 12 * 60 },
+      ],
+    ])
+    await closedAndOpened(at(THU, 8, 32))
+    offers = nudges('close-loop')
+    expect(offers).toHaveLength(1)
+  })
+
+  it('a closed night offers every block left open yesterday', async () => {
+    vi.setSystemTime(at(WED, 23, 56))
+    await freshStore(useMew, {
+      at: at(WED, 23, 56),
+      pristine,
+      memory: history,
+      settings: { sustenance: 'off' },
+      blocks: [
+        block({ id: 'letters', title: 'Letters', dayKey: WED, startMin: 21 * 60, endMin: 22 * 60 }),
+        block({ id: 'notes', title: 'Notes', dayKey: WED, startMin: 20 * 60, endMin: 21 * 60 }),
+      ],
+    })
+    await closedAndOpened(at(THU, 8, 31))
+    expect(
+      nudges('close-loop')
+        .map((m) => m.payload?.blockId)
+        .sort()
+    ).toEqual(['letters', 'notes'])
+  })
+
+  it('a start inside quiet hours holds the carry-over until they end', async () => {
+    await wednesdayNight()
+    await closedAndOpened(at(THU, 7))
+    expect(nudges('close-loop')).toEqual([])
+    tickAt(at(THU, 8, 29))
+    expect(nudges('close-loop')).toEqual([])
+    tickAt(at(THU, 8, 30))
+    expect(nudges('close-loop')).toHaveLength(1)
+  })
+
+  it('a closed weekend offers Friday’s open block on Monday once', async () => {
+    vi.setSystemTime(at(FRI, 23, 56))
+    await freshStore(useMew, {
+      at: at(FRI, 23, 56),
+      pristine,
+      memory: history,
+      settings: { sustenance: 'off' },
+      blocks: [
+        block({ id: 'letters', title: 'Letters', dayKey: FRI, startMin: 21 * 60, endMin: 22 * 60 }),
+      ],
+    })
+    await closedAndOpened(at(MON, 8, 31))
+    const offers = nudges('close-loop')
+    expect(offers).toHaveLength(1)
+    expect(offers[0].payload?.blockId).toBe('letters')
+    expect(offers[0].payload?.toDayKey).toBe(MON)
+  })
+
+  it.each(['done', 'moved', 'removed'] as const)(
+    'a block %s while MEW was closed gets no carry-over',
+    async (change) => {
+      await wednesdayNight()
+      if (change === 'done') st().toggleComplete('letters')
+      if (change === 'moved') st().dragMove('letters', THU, 16 * 60)
+      if (change === 'removed') st().removeBlock('letters')
+      await closedAndOpened(at(THU, 8, 31))
+      expect(nudges('close-loop').filter((m) => m.payload?.blockId === 'letters')).toEqual([])
+    }
+  )
+
   it("Sunday's week-shaping line and Monday's fresh start: Monday morning hears the fresh start alone", async () => {
     vi.setSystemTime(at(SUN, 23, 50))
     await freshStore(useMew, {
