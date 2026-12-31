@@ -81,12 +81,13 @@ const saidStop = (p: PrefPayload) => p.kind === 'time-default' && !p.spec && isW
 
 /** The owner's work-stop minute: the anchor named by the convention, or the
     plain time a keyless rule holds ("work stop: starts 16:45"), the way
-    asPlannerPrefs reads it (task 252). */
+    asPlannerPrefs reads it (task 252). Taught in both forms, the newer one
+    holds, as the newest record of a meal does: the rulebook is newest first
+    (prefMerge.ts), so the receipt for the last one said is true. */
 export function workStopMin(prefs: readonly PrefPayload[]): number | null {
-  const p = prefs.find((x) => x.spec?.t === 'anchor' && isWorkStop(x.match))
-  if (p?.spec?.t === 'anchor') return p.spec.atMin
-  const t = prefs.find(saidStop)
-  return t ? parseTimeValue(t.value) : null
+  const p = prefs.find((x) => (x.spec?.t === 'anchor' && isWorkStop(x.match)) || saidStop(x))
+  if (!p) return null
+  return p.spec?.t === 'anchor' ? p.spec.atMin : parseTimeValue(p.value)
 }
 
 /** The terms for an item, or null when no planner rule speaks for it. */
