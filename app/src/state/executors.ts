@@ -1765,7 +1765,7 @@ export function createExecutors(ctx: ExecCtx) {
       and each chip's line pins its day and time */
   function askWhichReopen(query: string, cands: Block[], todayKey: string): string {
     const base = baseOf(query)
-    set({ lastDoneIds: cands.map((b) => b.id) })
+    set({ lastDoneIds: cands.map((b) => b.id), lastDoneSource: 'chooser' })
     const oneDay = cands.every((b) => b.dayKey === cands[0].dayKey)
     const shown = oneDay ? [...cands].sort((a, b) => a.startMin - b.startMin) : cands
     const dayOf = (b: Block) =>
@@ -2009,8 +2009,11 @@ export function createExecutors(ctx: ExecCtx) {
     } finally {
       ctx.chatCompletion = false
     }
-    const recent = get().lastDoneIds.filter((id) => id !== target.id)
-    set({ lastDoneIds: [target.id, ...recent].slice(0, 2) })
+    const recent =
+      get().lastDoneSource === 'completion'
+        ? get().lastDoneIds.filter((id) => id !== target.id)
+        : []
+    set({ lastDoneIds: [target.id, ...recent], lastDoneSource: 'completion' })
     const after = get()
     const live = liveNow(after.blocks, todayKey, minOfDay(new Date(after.nowMs)))
     const tail =
@@ -2046,7 +2049,7 @@ export function createExecutors(ctx: ExecCtx) {
       .filter((b) => b.status === 'done' && fits(b))
       .sort((a, b) => b.dayKey.localeCompare(a.dayKey) || a.startMin - b.startMin)
     if (done.length === 1 && !alwaysAsk) return { block: done[0] }
-    if (done.length >= 2) set({ lastDoneIds: done.map((b) => b.id) })
+    if (done.length >= 2) set({ lastDoneIds: done.map((b) => b.id), lastDoneSource: 'chooser' })
     const dayName = (k: string) => (k === todayKey ? 'today' : fmtDowLong(k))
     const where =
       (onDay == null ? '' : onDay === todayKey ? ' today' : ` on ${fmtDowLong(onDay)}`) +
@@ -2059,17 +2062,19 @@ export function createExecutors(ctx: ExecCtx) {
           ...(onDay == null ? [dayName(b.dayKey)] : []),
           ...(atMin == null ? [fmtTime(b.startMin)] : []),
         ].join(' ')
-      const names = done.map(name)
+      const names = done.slice(0, 5).map(name)
       const tail =
-        names.length === 1
-          ? names[0]
-          : names.length === 2
-            ? `${names[0]} or ${names[1]}`
-            : `${names.slice(0, -1).join(', ')}, or ${names[names.length - 1]}`
+        done.length > 5
+          ? `${names.join(', ')}, and ${spell(done.length - 5)} more`
+          : names.length === 1
+            ? names[0]
+            : names.length === 2
+              ? `${names[0]} or ${names[1]}`
+              : `${names.slice(0, -1).join(', ')}, or ${names[names.length - 1]}`
       const pin = (b: Block) => (b.dayKey === todayKey ? ' today' : ` on ${fmtDowLong(b.dayKey)}`)
       return {
         reply: postChoices(
-          `${spell(done.length)} done blocks${where} — ${tail}? Which one?`,
+          `${spell(done.length)} done ${done.length === 1 ? 'block' : 'blocks'}${where} — ${tail}? Which ones?`,
           done.slice(0, 5).map((b) => ({
             label: name(b),
             reply: `reopen ${baseOf(b.title)}${pin(b)} at ${fmtTime(b.startMin)}`,
@@ -2112,7 +2117,7 @@ export function createExecutors(ctx: ExecCtx) {
           noteReferentId(b.id)
           reopenDone(b)
         }
-        set({ lastDoneIds: [] })
+        set({ lastDoneIds: [], lastDoneSource: null })
         const named = batch.map(
           (b) =>
             `${baseOf(b.title)} (${b.dayKey === todayKey ? 'today' : fmtDowLong(b.dayKey)} ${fmtTime(b.startMin)})`
@@ -2136,7 +2141,7 @@ export function createExecutors(ctx: ExecCtx) {
       if ('reply' in pick) return pick.reply
       noteReferentId(pick.block.id)
       reopenDone(pick.block)
-      set({ lastDoneIds: [] })
+      set({ lastDoneIds: [], lastDoneSource: null })
       return reopenedLine(pick.block)
     }
     const res = resolveTarget(query, 'complete')
@@ -2190,7 +2195,7 @@ export function createExecutors(ctx: ExecCtx) {
     if (target.status !== 'done')
       return `${baseOf(target.title)} is open already, so everything stays as it is.`
     reopenDone(target)
-    set({ lastDoneIds: [] })
+    set({ lastDoneIds: [], lastDoneSource: null })
     return reopenedLine(target)
   }
 
