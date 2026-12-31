@@ -337,6 +337,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- After MEW says this device is refusing your changes, "Saved: everything from this window is on
+  this device now" waits until every change on its way has landed, one you made meanwhile
+  included. If this device refuses that one too, nothing says it was saved, and the copy MEW kept
+  for you stays offered.
 - With your memory kept in the brain, a change you make just before a restore, a put-back or
   "bring it back" is in the copy MEW keeps first: the import waits up to 3 seconds for its save.
   If it is still being saved then, the import goes on, and its line says that the copy kept for
