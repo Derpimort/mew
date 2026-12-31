@@ -123,12 +123,24 @@ describe('task 256 (8c): a priority with no number reads its words: first words 
   })
 
   /* review G2: a negation before the first words puts it first no more */
-  it.each(['is not my top priority', 'no longer matters most', "isn't the most important"])(
-    '"gym %s", after the numbered ones, takes the next rank',
-    (value) => {
-      expect(rankFor(GYM, beside(words('priority', 'gym', value)))).toBe(3)
-    }
-  )
+  it.each([
+    'is not my top priority',
+    'no longer matters most',
+    "isn't the most important",
+    'never comes first',
+  ])('"gym %s", after the numbered ones, takes the next rank', (value) => {
+    expect(rankFor(GYM, beside(words('priority', 'gym', value)))).toBe(3)
+  })
+
+  /* ruling: words that say first with a word of "no" in them are first */
+  it('"nothing matters more" (than gym), after the numbered ones, is rank 1', () => {
+    expect(rankFor(GYM, beside(words('priority', 'gym', 'nothing matters more')))).toBe(1)
+  })
+
+  it('(guard) "it is not true that nothing matters more" takes the next rank', () => {
+    const value = 'it is not true that nothing matters more'
+    expect(rankFor(GYM, beside(words('priority', 'gym', value)))).toBe(3)
+  })
 
   it('(guard) a negation in an earlier part of the words leaves the first words first', () => {
     expect(rankFor(GYM, beside(words('priority', 'gym', 'is not optional, it comes first')))).toBe(
