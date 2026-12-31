@@ -12,7 +12,8 @@
    4. The Inbox's list is made once for what it reads: the page reads it in
       its render (InboxPage.tsx), so a keystroke runs no slot search.
    Guards: the passes look again, and the day folds and checks again, once
-   the history, the chat, the week or the day changes; the scaffold looks
+   the history, the chat, the week or the day changes, and the day alone (a
+   week on, its turn made, so nothing is logged); the scaffold looks
    again once the owner's hours move, and the learn pass and the drift check
    once a brain's rule arrives, each with every other read of its key as it
    was. The list is made again, and equals a list made fresh, when anything
@@ -376,6 +377,37 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
       handed.some((t) => t.drifts?.some((d) => d.pref.match === 'walk')),
       'the tick hands the engine the brain’s rule as the last two weeks contradict it'
     ).toBe(true)
+    /* the day alone: a week on, its turn made already (lastTickDay), so the
+       tick logs nothing and lays no series. A day's turn can log (the rest
+       it kept, the night's consolidation), so the next-day step above moves
+       the history too; here every other read of the passes' keys stays */
+    const weekOn = addDaysKey(TODAY, 7)
+    const quiet = { memory: st().memory, lived: store.livedMemory(st()) }
+    const dayAlone = await looks(
+      () => {
+        vi.setSystemTime(new Date(`${weekOn}T10:00:00`))
+        useMew.setState({ lastTickDay: weekOn })
+      },
+      () => {
+        const s = st()
+        return {
+          memory: s.memory,
+          'the chat': s.chat,
+          'the week': s.blocks,
+          'the history read through the rules': store.livedMemory(s),
+          'the owner’s hours': plannableOf(s.settings),
+          'the brain’s rules': store.brainOn() ? store.brainPrefs : null,
+          'the records switch': brainRecordsOn(),
+        }
+      }
+    )
+    expect(
+      st().memory === quiet.memory && store.livedMemory(st()) === quiet.lived,
+      'the premise: the tick logged nothing'
+    ).toBe(true)
+    expect(dayAlone.habits).toBeGreaterThan(0)
+    expect(dayAlone.drifts).toBeGreaterThan(0)
+    expect(dayAlone.shapes).toBeGreaterThan(0)
   }, 60_000)
 
   it('with every waiting item offered today, a tick runs no slot search', async () => {
@@ -703,7 +735,7 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
     }
   }, 60_000)
 
-  it('what the tick hands the engine is what the engine would read itself, before and after the history changes, and on the next day', async () => {
+  it('what the tick hands the engine is what the engine would read itself, as it is, after the history changes, and a week on', async () => {
     await boot(YEARS.folded)
     expect(await steady()).toBe(true)
     const done: MemoryEvent = {
@@ -717,22 +749,63 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
       startMin: 9 * 60,
       endMin: 9 * 60 + 45,
     }
-    for (const change of [
-      () => {},
-      () => useMew.setState({ memory: [...st().memory, done] }),
-      () => vi.setSystemTime(new Date(`${addDaysKey(TODAY, 1)}T10:00:00`)),
-    ]) {
+    /* yesterday's rest, logged late as skipped: the day's aggregates read
+       it (the rest kept in the last seven days), where they leave today */
+    const restLate: MemoryEvent = {
+      id: 'ev-rest-late',
+      ts: st().nowMs,
+      kind: 'rest_skipped',
+      dayKey: addDaysKey(TODAY, -1),
+    }
+    /* a week on, its turn made already (lastTickDay): the tick logs
+       nothing, so the day is the one read of the fold that moves */
+    const weekOn = addDaysKey(TODAY, 7)
+    const rounds: [string, () => void, 'history' | 'day' | null][] = [
+      ['as it is', () => {}, null],
+      [
+        'a completion today, and yesterday’s rest logged late',
+        () => useMew.setState({ memory: [...st().memory, done, restLate] }),
+        'history',
+      ],
+      [
+        'a week on, the history as it was',
+        () => {
+          vi.setSystemTime(new Date(`${weekOn}T10:00:00`))
+          useMew.setState({ lastTickDay: weekOn })
+        },
+        'day',
+      ],
+    ]
+    for (const [what, change, moves] of rounds) {
+      const was = { lived: store.livedMemory(st()), now: new Date(st().nowMs) }
+      const read = (lived: MemoryEvent[], now: Date) => JSON.stringify(aggregates(lived, now))
       change()
       engineSide.seen.length = 0
       await tickOnce()
       const handed = engineSide.seen as TickInputs[]
-      expect(handed.length, 'the tick ran its engine').toBeGreaterThan(0)
+      expect(handed.length, `${what}: the tick ran its engine`).toBeGreaterThan(0)
+      /* the premise: what moved, the fold reads otherwise */
+      if (moves === 'history')
+        expect(
+          read(store.livedMemory(st()), was.now) === read(was.lived, was.now),
+          `${what}: the premise, the day's aggregates move`
+        ).toBe(false)
+      if (moves === 'day') {
+        expect(
+          handed.every((t) => t.events === was.lived),
+          `${what}: the premise, the history as it was`
+        ).toBe(true)
+        expect(
+          read(was.lived, new Date(handed[0].nowMs)) === read(was.lived, was.now),
+          `${what}: the premise, the aggregates move with the day`
+        ).toBe(false)
+      }
       for (const t of handed) {
         const now = new Date(t.nowMs)
         const events = t.events ?? []
-        expect(t.agg).toEqual(aggregates(events, now))
-        expect(t.insights).toEqual(computeInsights(events, aggregates(events, now), now))
-        expect(t.drifts).toEqual(prefContradictions(t.prefs ?? [], events, now))
+        expect(t.agg, what).toEqual(aggregates(events, now))
+        expect(t.insights, what).toEqual(computeInsights(events, aggregates(events, now), now))
+        expect(t.drifts, what).toEqual(prefContradictions(t.prefs ?? [], events, now))
       }
     }
   }, 60_000)
