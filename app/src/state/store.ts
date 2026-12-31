@@ -10631,7 +10631,18 @@ export const useMew = create<MewState>((set, get) => {
       const spent = spentChipLabel(get().chat, trimmed)
       if (spent) {
         const { choice } = spent
-        if (choice.picked) return post([answeredSpent(choice.label)])
+        const answered = choice.label === 'roll to tomorrow' || SPENT_SERIES.has(spentText)
+        if (
+          choice.picked &&
+          (answered ||
+            choice.label === 'make it a to-do' ||
+            SPENT_ACT_IDS.has(choice.id) ||
+            choice.id.startsWith(CLOSE_ASIDE) ||
+            choice.id.startsWith(SERIES_CLASH) ||
+            choice.id.startsWith(RULE_FIT) ||
+            choice.id.startsWith(DAY_ROOM))
+        )
+          return post([answeredSpent(choice.label)])
         if (
           SPENT_ACT_IDS.has(choice.id) ||
           choice.id.startsWith(CLOSE_ASIDE) ||
@@ -10641,9 +10652,8 @@ export const useMew = create<MewState>((set, get) => {
         )
           return get().pickChoice(spent.msgId, choice.id, { spent: true })
         if (choice.label === 'make it a to-do') return get().speak(choice.reply)
-        return post([answeredSpent(choice.label)])
+        if (answered) return post([answeredSpent(choice.label)])
       }
-      if (SPENT_SERIES.has(spentText)) return post([answeredSpent(trimmed)])
       /* PLANNER slice 8: "forget that" as the very next message after MEW kept
          a rule it learned from what you do lets exactly that rule go, as one
          undo step, keyless or not. Anywhere else "forget that" stays the

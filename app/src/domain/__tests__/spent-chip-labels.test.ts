@@ -1,7 +1,10 @@
-/* A spent chip's exact words are not an inbox thought or a standing note. A
-   longer sentence that merely contains those words keeps its ordinary read. */
+/* The typed-line router recognizes a spent chip by its exact label and its
+   message, never by a label inside other words. The ordinary grammar keeps its
+   own meaning for the same words when no such chip exists. */
 import { describe, expect, it } from 'vitest'
+import { spentChipLabel } from '../choices'
 import { parseCommand } from '../parse'
+import type { ChatMessage } from '../types'
 
 const NOW = new Date(2026, 5, 9, 9, 40)
 const LABELS = [
@@ -31,14 +34,27 @@ const LABELS = [
   'roll to tomorrow',
 ]
 
-describe('spent chip labels stay out of the Inbox and the rulebook', () => {
+const ask = (label: string): ChatMessage => ({
+  id: 'offer',
+  role: 'mew',
+  ts: 1,
+  choices: [{ id: 'act', label, reply: label }],
+})
+
+describe('spent chip labels resolve by their exact words and message', () => {
   it.each(LABELS)('%s', (label) => {
-    const parsed = parseCommand(label, NOW)
-    expect(parsed.kind, 'not a capture').not.toBe('capture')
-    expect(parsed.kind, 'not a standing note').not.toBe('remember')
+    expect(spentChipLabel([ask(label)], label)).toEqual({
+      msgId: 'offer',
+      choice: { id: 'act', label, reply: label },
+    })
   })
 
-  it('a label inside other words keeps its ordinary read', () => {
+  it('a label inside other words is not a spent pick', () => {
+    expect(spentChipLabel([ask('do it')], 'do it after the gym instead')).toBeNull()
     expect(parseCommand('do it after the gym instead', NOW).kind).toBe('chat')
+  })
+
+  it('the same series words still make a rule when no series chip is spent', () => {
+    expect(parseCommand('every Wednesday', NOW).kind).toBe('remember')
   })
 })
