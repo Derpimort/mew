@@ -6189,7 +6189,16 @@ export const useMew = create<MewState>((set, get) => {
       const slot = dayLoadFiredKey(k)
       if (lastFired[slot]?.key === todayKey) continue // once per day per day-key
       const trim =
-        dayPlanner?.trimMove(s.blocks, k, todayKey, minOfDay(now), throughput, prefs) ?? null
+        dayPlanner?.trimMove(
+          s.blocks,
+          k,
+          todayKey,
+          minOfDay(now),
+          throughput,
+          prefs,
+          plannableOf(s.settings),
+          s.settings.meetingBufferMin ?? 0
+        ) ?? null
       /* no honest keyless trim → no chip faked. The line belongs only to a
          day whose every candidate is held, and it burns the same once-a-day key */
       if (!trim) {
@@ -6201,19 +6210,22 @@ export const useMew = create<MewState>((set, get) => {
             blocks: s.blocks,
           }) === 'held'
         const openWork = (b: Block) =>
+          b.dayKey === k &&
           b.tag === 'work' &&
           b.status === 'open' &&
           !b.optional &&
           !week.isBackground(b) &&
           !week.isAllDay(b) &&
           (k !== todayKey || b.startMin >= minOfDay(now))
-        const names = s.blocks
-          .filter((b) => openWork(b) && held(b))
-          .map((b) => b.title.split('—')[0].trim())
+        const names = [
+          ...new Set(
+            s.blocks.filter((b) => openWork(b) && held(b)).map((b) => b.title.split('—')[0].trim())
+          ),
+        ]
         if (names.length && !s.blocks.some((b) => openWork(b) && !held(b))) {
           msgs.push(
             mewMsg(
-              `${a.line.replace(' — want me to keep it kind?', '')}; ${andList(names)} stays as it is.`
+              `${a.line.replace(' — want me to keep it kind?', '')}; ${andList(names)} ${names.length === 1 ? 'stays as it is' : 'stay as they are'}.`
             )
           )
           lastFired[slot] = { ts: s.nowMs, key: todayKey }
@@ -6228,7 +6240,7 @@ export const useMew = create<MewState>((set, get) => {
           { id: 'keep', label: 'keep it as planned', reply: 'ok, keep it as planned' },
           {
             id: 'trim',
-            label: `move ${trim.title.toLowerCase()} to ${dayWord(trim.toDayKey, todayKey)} ${fmtTime(trim.toStartMin)}`,
+            label: `move ${trim.title} to ${dayWord(trim.toDayKey, todayKey)} ${fmtTime(trim.toStartMin)}`,
             reply: trim.reply,
             preview: previewOf(todayKey, [
               ghostOf('move', block, {

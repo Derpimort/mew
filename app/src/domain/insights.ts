@@ -692,7 +692,7 @@ function halfHours(min: number): string {
     (they eat the day too). Optional blocks hold no time, background holds
     the clock, not the user, and an all-day label holds neither: all stay out,
     same as the load math. */
-function plannedWorkMin(blocks: Block[], forDayKey: string): number {
+export function plannedWorkMin(blocks: Block[], forDayKey: string): number {
   return blocksForDay(blocks, forDayKey)
     .filter((b) => b.tag === 'work' && !b.optional && !isBackground(b) && !isAllDay(b))
     .reduce((s, b) => s + duration(b), 0)

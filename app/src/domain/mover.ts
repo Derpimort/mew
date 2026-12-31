@@ -24,6 +24,7 @@ import {
 } from './week'
 import { DEFAULT_WEIGHTS, scoreSlots, type SlotQuery } from './scheduler'
 import { asPlannerPrefs } from './standing'
+import { DAY_LOAD_GIVE, plannedWorkMin } from './insights'
 import {
   ghostOf,
   previewOf,
@@ -34,12 +35,6 @@ import {
 } from './preview'
 import { andList, dayLabel, notesText } from './placement'
 import { fmtDowLong } from './time'
-
-const TRIM_LOAD_GIVE = 1.15
-const trimWorkMin = (blocks: Block[], dayKey: string) =>
-  blocksForDay(blocks, dayKey)
-    .filter((b) => b.tag === 'work' && !b.optional && !isBackground(b) && !isAllDay(b))
-    .reduce((total, b) => total + duration(b), 0)
 
 /* ── own-vs-own collision drift (#324) ─────────────────────────────────
    When the user lands new explicit-time work over their OWN FLEXIBLE blocks
@@ -763,18 +758,20 @@ export interface TrimMove {
     (the move grammar's own separator), can't be targeted unambiguously and
     is skipped. Targets keep the kinder-plan rules: weekdays only (weekend
     moves are louder, not kinder), lightest first, never pushed over their
-    own line, with real clear air from 9:00. Null = nothing honest to offer
-    — the tint still tells the density; no fake taps. */
+    own line, with clear air inside the owner's hours and meeting buffer. Null =
+    nothing honest to offer — the tint still tells the density; no fake taps. */
 export function trimMove(
   blocks: Block[],
   overDayKey: string,
   todayKey: string,
   nowMin: number,
   throughputMin: number,
-  prefs: readonly PrefPayload[] = []
+  prefs: readonly PrefPayload[] = [],
+  hours: PlannableHours = DEFAULT_PLANNABLE_HOURS,
+  bufferMin = 0
 ): TrimMove | null {
   const base = (b: Block) => b.title.split('—')[0].trim()
-  const excess = trimWorkMin(blocks, overDayKey) - throughputMin
+  const excess = plannedWorkMin(blocks, overDayKey) - throughputMin
 
   const movable = blocksForDay(blocks, overDayKey).filter(
     (b) =>
@@ -804,17 +801,19 @@ export function trimMove(
   const isWeekday = (k: string) => (fromDayKey(k).getDay() + 6) % 7 < 5
   const targets = Array.from({ length: 6 }, (_, i) => addDaysKey(todayKey, i + 1))
     .filter((k) => k !== overDayKey && isWeekday(k))
-    .map((k) => ({ k, load: trimWorkMin(blocks, k) }))
+    .map((k) => ({ k, load: plannedWorkMin(blocks, k) }))
     .sort((a, z) => a.load - z.load)
 
   for (const cand of [...covering, ...partial]) {
     for (const t of targets) {
-      if (t.load + duration(cand) > throughputMin * TRIM_LOAD_GIVE) continue
+      if (t.load + duration(cand) > throughputMin * DAY_LOAD_GIVE) continue
       const slot = findFreeSlot(
         blocks.filter((b) => b.id !== cand.id),
         t.k,
         duration(cand),
-        9 * 60
+        hours.startMin,
+        hours.endMin,
+        bufferMin
       )
       if (!slot) continue
       const word = dayWord(t.k, todayKey)
