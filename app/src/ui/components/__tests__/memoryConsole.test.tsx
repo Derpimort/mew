@@ -142,6 +142,61 @@ describe('MemoryConsole — PLANNER 8 round 3: a heading true for every rule, re
   })
 })
 
+describe('MemoryConsole — a planner rule whose words give no spec', () => {
+  it('keeps the words as a note and says so in the row’s one live region', () => {
+    const pref: PrefPayload = {
+      kind: 'budget',
+      match: 'fitness',
+      value: 'about three sessions a week',
+      stated: 'fitness about three sessions a week',
+    }
+    const html = renderToStaticMarkup(
+      <MemoryConsole
+        data={{
+          ...DATA,
+          standingRules: [{ match: pref.match, value: pref.value, stated: pref.stated, pref }],
+        }}
+        onConfirm={noop}
+        onForget={noop}
+        onReEnable={noop}
+        onSavePref={noop}
+        onForgetPref={noop}
+      />
+    )
+    expect(html).toContain('I read no weekly budget in these words, so I keep them as a note.')
+    expect(html.match(/role="status"/g)).toHaveLength(1)
+  })
+
+  it.each([
+    { kind: 'ordering', match: 'paperwork', value: 'after partner time' },
+    { kind: 'ordering', match: 'admin', value: 'batch my admin' },
+    { kind: 'ordering', match: 'paperwork', value: 'before partner time' },
+    { kind: 'priority', match: 'work', value: 'priority 1' },
+  ] as const)('the planner reads $kind by its words, so no note shows: $value', (pref) => {
+    const html = renderToStaticMarkup(
+      <MemoryConsole
+        data={{
+          ...DATA,
+          standingRules: [
+            {
+              match: pref.match,
+              value: pref.value,
+              stated: `${pref.match} ${pref.value}`,
+              pref: { ...pref, stated: `${pref.match} ${pref.value}` },
+            },
+          ],
+        }}
+        onConfirm={noop}
+        onForget={noop}
+        onReEnable={noop}
+        onSavePref={noop}
+        onForgetPref={noop}
+      />
+    )
+    expect(html).not.toContain('so I keep them as a note.')
+  })
+})
+
 describe('MemoryConsole — empty (#330)', () => {
   const html = renderToStaticMarkup(
     <MemoryConsole

@@ -211,6 +211,17 @@ const DINNER_RULE: Rule = {
     source: 'stated',
   },
 }
+const NOTE_RULE: Rule = {
+  ...WIDE,
+  id: 'pref-fitness-note',
+  pref: {
+    kind: 'budget',
+    match: 'fitness',
+    value: 'about three sessions a week',
+    stated: 'fitness about three sessions a week',
+    source: 'stated',
+  },
+}
 const MEALS = ['lunch', 'dinner']
 
 const NARROW = 'remember that lunch between 12:00 and 13:00 for 30 min'
@@ -588,12 +599,14 @@ async function restoreWeek(page: Page, sustenance: 'on' | 'off', seed = LUNCH_WE
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(file)),
   })
+  /* the rules read: a meal's, or one the seed brings (the note cases' fitness rule) */
+  const ruled = [...MEALS, ...seed.memory.map((m) => m.pref.match)]
   await expect
     .poll(
       async () => [
         (await table<Stored>(page, 'blocks')).map((b) => b.id).sort(),
         (await table<{ id: string; kind?: string; pref?: { match?: string } }>(page, 'memory'))
-          .filter((m) => m.kind === 'preference' && MEALS.includes(m.pref?.match ?? ''))
+          .filter((m) => m.kind === 'preference' && ruled.includes(m.pref?.match ?? ''))
           .map((m) => m.id)
           .sort(),
         (await chat(page)).some((m) => /^Restored/.test(m.body ?? '')),
@@ -601,7 +614,7 @@ async function restoreWeek(page: Page, sustenance: 'on' | 'off', seed = LUNCH_WE
       ],
       {
         message:
-          'SPEC: the fixture is the week: its blocks, its one meal rule, the Restored line, the switch',
+          'SPEC: the fixture is the week: its blocks, its one rule, the Restored line, the switch',
       }
     )
     .toEqual([
@@ -1050,4 +1063,24 @@ test.describe('PLANNER (task 106): a changed rule names the blocks outside it, k
     )
     await noLineSince(page, seen, `"${FIT}" in place`)
   })
+
+  for (const themeMode of ['carbon', 'white'] as const) {
+    test(`a budget row whose words give no spec says it stays a note (${themeMode})`, async ({
+      page,
+    }, testInfo) => {
+      await restoreWeek(page, 'on', LUNCH_WEEK(NOTE_RULE))
+      await openSettings(page)
+      await page.evaluate((themeMode) => window.__mewConfigure?.({ themeMode }), themeMode)
+      if (themeMode === 'white') await expect(page.locator('.nx.sys.sys--light')).toHaveCount(1)
+      const row = consoleRule(page, 'fitness')
+      const status = row.locator('[role="status"]')
+      await expect(status).toHaveCount(1)
+      await expect(status).toHaveText(
+        'I read no weekly budget in these words, so I keep them as a note.'
+      )
+      const shot = testInfo.outputPath(`rule-note-${themeMode}.png`)
+      await page.screenshot({ path: shot })
+      await testInfo.attach(shot, { contentType: 'image/png' })
+    })
+  }
 })

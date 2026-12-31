@@ -97,6 +97,9 @@ const br = vi.hoisted(() => ({
   /** hold this tab's next brain call (or its next that starts with `call`)
       until `until` settles */
   hold: null as { tab: number; call?: string; until: Promise<void> } | null,
+  /** hold the next read of a ledger's marks (a memory save's last step
+      before its write) until `until` settles (task 111) */
+  marksHold: null as { until: Promise<void>; reached: boolean } | null,
   /** the brain's clock: never twice the same instant */
   now(): number {
     return (this.stamp = Math.max(Date.now(), this.stamp + 1))
@@ -283,6 +286,15 @@ function ownStorage() {
             count.writes++
             return write.apply(ledger, a)
           }
+        }
+        const marks = ledger.eventMarks
+        out.eventMarks = async () => {
+          const hold = br.marksHold
+          if (hold && !hold.reached) {
+            hold.reached = true
+            await hold.until
+          }
+          return marks.apply(ledger)
         }
         /* a tab left from an earlier test, closed in all but name, reaches
            this test's database no more: Dexie opens a connection the delete
@@ -689,6 +701,7 @@ beforeEach(async () => {
   br.test++
   br.healthy = false
   br.hold = null
+  br.marksHold = null
   br.stamp = 0
   slow.next = slow.tab = null
   slow.importing = null
@@ -1745,6 +1758,37 @@ describe('two-tabs: with brain records on, one tab keeps the brain', () => {
     expect(
       b.getState().chat.filter((m) => m.role === 'mew' && /^From your brain/.test(m.body))
     ).toHaveLength(1)
+  })
+
+  /* task 111: a start counts the copy as new, so a save read before it lands
+     nothing after it; a tab that starts to follow replaces no copy (the
+     seat refuses its writes), so its owner's save on its way still meets
+     the seat, and the line says the change is not in the week */
+  it("an owner's memory save on its way when the tab starts to follow meets the seat, and the tab says so (task 111)", async () => {
+    vi.stubGlobal('window', new EventTarget())
+    const { a } = await writerWithRule()
+    /* the owner ticks a block done in A: its save waits at its read of the
+       ledger's marks, its last step before its write */
+    let answer = () => {}
+    br.marksHold = { until: new Promise<void>((r) => (answer = r)), reached: false }
+    a.getState().toggleComplete('review')
+    const row = a.getState().memory.findLast((e) => e.kind === 'completed')!
+    await until(() => br.marksHold?.reached === true, "A's save waits at its read")
+
+    const b = await openTab()
+    await b.getState().takeOverHere()
+    await until(() => a.getState().writerSeat === 'follower', 'A follows')
+    await landed()
+    expect(a.getState().seatLostWrite, 'SPEC: A has said nothing yet').toBe(false)
+
+    answer()
+    await landed()
+    const kept = await stored()
+    expect(
+      kept.memory.map((e) => e.id),
+      'SPEC: the row is not in the week'
+    ).not.toContain(row.id)
+    expect(a.getState().seatLostWrite, "the owner's tick did not land: A says so").toBe(true)
   })
 })
 
