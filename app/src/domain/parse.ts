@@ -2891,6 +2891,16 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
           rest = outsideQuote
         }
       }
+      const stripTitleOutsideQuotes = (text: string, keepOpeningPart = false) => {
+        const quotes: string[] = []
+        const marked = text.replace(new RegExp(QUOTED.source, 'g'), (quote) => {
+          quotes.push(quote)
+          return `\uE000${quotes.length - 1}\uE001`
+        })
+        return stripTails(
+          stripTimeWords(stripAttentionWords(unEvening(marked)), keepOpeningPart)
+        ).replace(/\uE000(\d+)\uE001/g, (_mark, index) => quotes[+index])
+      }
       let title: string
       const forM = rest.match(/^(.*?)\s+for\s+(.+)$/)
       const eveningM = schedulingClause.match(EVENING_CUE)
@@ -2899,12 +2909,12 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
       } else if (forM && blockM && schedulingOnly(forM[1])) {
         /* only a scheduling-only prefix makes "for" lead the title: "1h for X";
            "Training plan for new hires" keeps its own "for" */
-        title = stripTails(stripTimeWords(stripAttentionWords(unEvening(forM[2]))))
+        title = stripTitleOutsideQuotes(forM[2])
         rest = forM[1]
       } else {
         /* "schedule the deck thursday morning" — title is what's left after day/part/time words;
            an opening part with more title after it is the title's ("Morning run") */
-        title = stripTails(stripTimeWords(stripAttentionWords(unEvening(rest)), true))
+        title = stripTitleOutsideQuotes(rest, true)
       }
       const dayP = schedulingSt.offset == null ? parseDayOffset(schedulingClause, now) : null
       const dayOffset = schedulingSt.offset ?? every?.dayOffset ?? dayP?.offset
