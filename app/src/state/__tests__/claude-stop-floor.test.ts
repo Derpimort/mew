@@ -75,7 +75,6 @@ vi.mock('../../adapters/desktop', () => {
     onMcpRequest: () => () => {},
     mcpRespond: async () => {},
     setMcpServerEnabled: async () => {},
-    setCaptureHotkey: async () => {},
   }
 })
 
