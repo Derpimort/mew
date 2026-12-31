@@ -811,7 +811,7 @@ function trimHeld(
 ): boolean {
   return (
     isFixedTime(b, prefs) ||
-    !!plannerTermsFor({ title: b.title, tag: b.tag }, asPlannerPrefs(prefs, day))?.anchor
+    !!plannerTermsFor({ title: b.title, tag: b.tag }, asPlannerPrefs([...prefs], day))?.anchor
   )
 }
 
