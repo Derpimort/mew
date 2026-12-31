@@ -496,10 +496,10 @@ describe("a bare move hour outside the owner's hours", () => {
     await settle()
     const offer = lastMew()
     expect(offer.body).toBe(
-      'Gym at 15:00 is outside your hours (8:00–14:00). If you meant 3pm, tap 15:00 to move it there.'
+      'gym at 15:00 is outside your hours (8:00–14:00). If you meant 3pm, tap 15:00 to move it there.'
     )
     expect(offer.choices?.map((c) => [c.label, c.reply])).toEqual([
-      ['15:00', 'move Gym at 9:00 to next Tuesday 15:00'],
+      ['15:00', 'move gym to next Tuesday 15:00'],
     ])
     await useMew.getState().pickChoice(offer.id, offer.choices![0].id)
     await settle()
@@ -515,11 +515,11 @@ describe("a bare move hour outside the owner's hours", () => {
     await settle()
     const offer = lastMew()
     expect(offer.body).toBe(
-      'Run at 19:00 is outside your hours (6:00–17:00). If you meant 7pm, tap 19:00 to move it there.'
+      'run at 19:00 is outside your hours (6:00–17:00). If you meant 7pm, tap 19:00 to move it there.'
     )
     expect(offer.choices?.map((c) => [c.label, c.reply])).toEqual([
-      ['19:00', 'move Run at 9:00 to 19:00'],
-      ['7:00', 'move Run at 9:00 to 7:00'],
+      ['19:00', 'move run to 19:00'],
+      ['7:00', 'move run to 7:00'],
     ])
     const morning = offer.choices!.find((c) => c.label === '7:00')!
     await useMew.getState().pickChoice(offer.id, morning.id)
