@@ -23,7 +23,7 @@ import * as week from './week'
 
 /** "plan my week" / "plan the week" — the weekly ritual's ask (#304). The rules
     floor routes it ahead of the grammar; one home so the two can't drift. */
-export const RITUAL_ASK = /^\s*plan\s+(?:my|the)\s+week\b/i
+export const RITUAL_ASK = /^\s*plan\s+(?:my|the|this)\s+week\b/i
 
 /** A reply's effect: its kind plus every detail that decides what it touches —
     target block(s), absolute day(s), times, scope. Compared as a whole. */

@@ -1262,9 +1262,9 @@ describe('review of #292, round 2: the same time written another way, a lead-in 
     ['add paperwork at 2.30 a.m.', [[null, 150, null, 'paperwork', false]]],
     ['block paperwork at 2.30 a.m.', [[null, 150, null, 'paperwork', false]]],
     ['block gym at 7 p.m.', [[null, 1140, null, 'gym', false]]],
-    /* verbless, as on #287's head: an inbox capture, at no evening time */
-    ['run tomorrow at 6:45 a.m.', 'capture'],
-    ['paperwork at 2.30 a.m.', 'capture'],
+    /* verbless: placed at the morning time said (task 93), at no evening time */
+    ['run tomorrow at 6:45 a.m.', [[1, 405, null, 'run', false]]],
+    ['paperwork at 2.30 a.m.', [[null, 150, null, 'paperwork', false]]],
   ] as const)('a.m. and p.m. with dots read as am and pm: "%s"', (text, want) => {
     expect(read(text)).toEqual(want)
   })

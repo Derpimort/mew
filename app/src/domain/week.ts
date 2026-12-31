@@ -38,6 +38,17 @@ export function allDayOn(blocks: Block[], dayKey: string): Block[] {
    it. Placement reads the plannable hours instead (#22) — the evening exists. */
 export const DAY_START = 8 * 60
 export const DAY_END = 18 * 60 + 30
+/** task 93: the span a place said with a part of the day lands inside ("add
+    paperwork this afternoon"): the morning until 12:00, the afternoon 13:00
+    to 17:00, as "block this afternoon" holds it. The evening starts where
+    the owner's day says (#117). The parser's parts of the day (parse.ts
+    PARTS) read the afternoon and the morning's end from here; its morning
+    starts at 9:00, where a block said for "the morning" is laid, and this
+    one at 0:00, since a placement inside the morning may start earlier. */
+export const PART_SPAN = {
+  morning: { from: 0, until: 12 * 60 },
+  afternoon: { from: 13 * 60, until: 17 * 60 },
+}
 export const LOAD_SCALE_MIN = 10 * 60 // week-rail bars are % of a 10h day
 
 export function blocksForDay(blocks: Block[], dayKey: string): Block[] {
@@ -165,8 +176,9 @@ export function conflictsWith(
     meetings inflate by bufferMin on both sides so MEW's own placements keep a
     prep/decompress margin around them; everything else (fixed non-external,
     tasks) stays exact. bufferMin 0 ⇒ the exact span, byte-identical. One home
-    for the inflation rule, shared by findFreeSlot and freeWindows. */
-function busySpan(b: Block, bufferMin: number): { startMin: number; endMin: number } {
+    for the inflation rule, shared by findFreeSlot, freeWindows and the line
+    where an order gives way (plannerTerms' orderGivesWayNote). */
+export function busySpan(b: Block, bufferMin: number): { startMin: number; endMin: number } {
   return bufferMin > 0 && b.external
     ? { startMin: b.startMin - bufferMin, endMin: b.endMin + bufferMin }
     : { startMin: b.startMin, endMin: b.endMin }
@@ -289,7 +301,7 @@ export function overlappingFocus(blocks: Block[], target: Block): Block[] {
 /** Whether a block holds its time when MEW looks for room (freeWindows):
     an open block, unless it is optional and not fixed in time, a background
     block or an all-day one. A line that says the hours are full reads the
-    same (task 83, plannerTerms' beforeGivesWay). */
+    same (tasks 83 and 237, plannerTerms' orderGivesWayNote). */
 export function holdsTime(b: Block): boolean {
   return b.status === 'open' && (!b.optional || isFixedTime(b)) && !isBackground(b) && !isAllDay(b)
 }
