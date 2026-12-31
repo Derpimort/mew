@@ -1602,8 +1602,10 @@ const UNDO_ASK = new RegExp(
     back, move up). Returns null when either is missing, so a plain duration
     ("90m") or a directionless mention ("in an hour") never reads as a shift.
     A bare at/to number is a clock whatever leads; elsewhere a number with no
-    move lead needs a unit. With no move lead, "in <amount>" is a time from now.
-    The result carries the amount's own text and index for the caller to strip. */
+    move lead needs a unit. A bare amount after a move lead touches its direction
+    or "by"; a number right after "the" names the target. With no move lead,
+    "in <amount>" is a time from now. The result carries the amount's own text
+    and index for the caller to strip. */
 function parseTimeShift(text: string): { minutes: number; text: string; index: number } | null {
   const t = text
   const lower = t.toLowerCase()
@@ -1618,9 +1620,26 @@ function parseTimeShift(text: string): { minutes: number; text: string; index: n
     )
   )
     return null
+  const unit = t.match(/(?<![\w:])(\d+(?:\.\d+)?)\s*(h(?:ours?|rs?)?|m(?:in(?:utes?)?)?)\b/i)
+  const bare =
+    moveLead && !unit
+      ? [...t.matchAll(/(?<![\w:])(\d+(?:\.\d+)?)(?=\s|$)/g)].filter(
+          (m) => !/\bthe\s+$/i.test(t.slice(0, m.index))
+        )
+      : []
   const num =
-    t.match(/(?<![\w:])(\d+(?:\.\d+)?)\s*(h(?:ours?|r)?|m(?:in(?:utes?)?)?)\b/i) ??
-    (moveLead ? t.match(/(?<![\w:])(\d+(?:\.\d+)?)(?=\s|$)/) : null)
+    unit ??
+    bare.find((m) =>
+      /\b(?:earlier|sooner|later|back|backwards?|forward|out|delayed?|up|by)\s+$/i.test(
+        t.slice(0, m.index)
+      )
+    ) ??
+    bare.find((m) =>
+      /^\s+(?:earlier|sooner|later|back|backwards?|forward|out|delayed?|up)\b/i.test(
+        t.slice(m.index + m[0].length)
+      )
+    ) ??
+    null
   if (num && !num[2] && num.index != null && /\b(?:at|to)\s+$/i.test(t.slice(0, num.index)))
     return null
   const words = num ? null : t.match(/\b(?:half an hour|an hour)\b/i)
@@ -2587,11 +2606,20 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
 
   /* move: "move the deck to thursday [at 9]" · "move the one after lunch to 4pm" ·
      "move the release at 19:45 to friday" — the target time pins which (#334),
-     distinct from the destination time after "to" */
+     distinct from the destination time after "to". A bare 1–7 reads afternoon,
+     as the file's due-time and positional-target rules already read it. */
   const moveM = asMove(lower).match(/^move\s+(.+?)\s+to\s+(.+)$/)
   if (moveM) {
     const day = parseDayOffset(moveM[2], now)
-    const time = parseDestTime(moveM[2]) ?? parsePart(moveM[2])?.start ?? undefined
+    const withoutDay = day
+      ? moveM[2]
+          .replace(new RegExp(`\\b(?:(?:on|next|this)\\s+)?${day.matched}\\b`, 'i'), ' ')
+          .trim()
+      : moveM[2]
+    const bareHour = withoutDay.match(/^(?:at\s+)?([1-9]|1\d|2[0-3])$/)
+    const hour = bareHour ? Number(bareHour[1]) : 0
+    const bareHourMin = bareHour ? hour * 60 + (hour <= 7 ? 12 * 60 : 0) : undefined
+    const time = bareHourMin ?? parseDestTime(moveM[2]) ?? parsePart(moveM[2])?.start ?? undefined
     const refQ =
       referentQuery(moveM[1]) ??
       referentQuery(moveM[1].replace(/\b(?:back|up|forward)\s*$/i, '').trim())
@@ -2610,6 +2638,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
       query: refQ ?? cleanTitle(rest),
       toDayKey: day ? String(day.offset) : undefined, // offset; store resolves to key
       toStartMin: time,
+      ...(bareHour ? { bareHour: true, ...(hour <= 7 ? { morningStartMin: hour * 60 } : {}) } : {}),
       ...(fromDay != null ? { fromDayOffset: fromDay } : {}),
       ...(!refQ && at ? { at } : {}),
     }

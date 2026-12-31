@@ -3,6 +3,7 @@
    is the only thing allowed to touch the week. Tool results flow back to the
    model so replies are grounded in what actually happened, never guessed. */
 
+import type { MemoryConsoleData } from '../../domain/console'
 import type { Insights } from '../../domain/insights'
 import type { ChatChoice, PrefPayload, Tag, TimeWindow, WeekItem, WhyAsk } from '../../domain/types'
 import { quoted } from '../../domain/quoted'
@@ -49,6 +50,10 @@ export interface WeekContext {
       the reply and the card can never drift. Optional: hand-built contexts stay
       valid; absent reads as the kind "still getting to know you" line. */
   knownLines?: string[]
+  /** The same memory console, unrendered (task 256): the keyless reply adds
+      the series the owner made (seriesNamed) and renders it with the same
+      presenter. Optional: absent reads as knownLines alone. */
+  knownConsole?: MemoryConsoleData
   /** Standing preferences — always on, every turn, newest first. */
   prefLines: string[]
   /** The ranked priorities as one line ("1 fitness · 2 paperwork · 3 work",
@@ -210,6 +215,12 @@ export interface MoveArgs {
   toDayOffset?: number
   /** its new start, minutes from midnight */
   toStartMin?: number
+  /** keyless only: the destination was a bare hour, so an outside-hours start
+      asks before moving. Model tool calls leave this absent. */
+  bareHour?: boolean
+  /** keyless only: the morning reading of a bare 1–7, offered when it sits
+      inside the owner's hours. */
+  morningStartMin?: number
   /** #320: a relative shift for a referent follow-up ("30 min earlier" = −30).
       The executor computes the absolute start from the resolved block's CURRENT
       start, because only the live block knows it and a today-move needs an

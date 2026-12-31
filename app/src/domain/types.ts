@@ -201,6 +201,7 @@ export type NudgeId =
   | 'restore' // system offer (desktop backup found on first boot), not an engine nudge
   | 'reload' // system offer (a part that loads on first use did not arrive; state/reloadMew.ts), not an engine nudge
   | 'storage' // system line (this device did not take MEW's writes), not an engine nudge
+  | 'held-copy' // system offer (task 109: a copy a reload's line kept on the desktop), not an engine nudge
   | 'start-by'
   | 'pref-drift'
   | 'delegate'
@@ -997,6 +998,12 @@ export interface ScheduleIntent {
   orCapture?: string
   toDayKey?: string
   toStartMin?: number
+  /** keyless move: the destination was a bare hour, so a start outside the
+      owner's hours asks before anything moves. */
+  bareHour?: boolean
+  /** keyless move: for a bare 1–7, its morning reading, offered when that time
+      sits inside the owner's hours. */
+  morningStartMin?: number
   /** move: a relative start shift in minutes (#320): "30 min earlier" (−30),
       "push it back an hour" (+60). The executor computes the absolute start
       from the referent's CURRENT start after resolution, on the same day —

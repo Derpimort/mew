@@ -37,6 +37,7 @@ import type {
   ValidationError,
 } from './storage-port'
 import { SCHEMA_VERSION } from './storage-port'
+import { askToKeep } from './persistAnswer'
 export type { AuditEntry, PersistedState, StoragePort, ValidationError } from './storage-port'
 export { CHAT_BOOT_PAGE } from './storage-port'
 
@@ -380,10 +381,8 @@ const unlessSeatMoved = (err: unknown) => {
 export function createDexieStorage(): StoragePort & BrainSyncStore {
   const db = new MewDb()
 
-  /* Ask the browser not to evict the user's week under storage pressure. */
-  if (typeof navigator !== 'undefined' && navigator.storage?.persist) {
-    navigator.storage.persist().catch(() => {})
-  }
+  /* Ask the browser to keep the owner's week under storage pressure. */
+  askToKeep()
 
   /* DATA-SAFETY M6: the database closed under a running app. That is a
      delete (devtools, a site-data clear), an eviction, or a newer MEW in
