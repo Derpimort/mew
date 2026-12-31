@@ -1635,7 +1635,12 @@ function parseRelmove(text: string, now: Date): ScheduleIntent | null {
   if (!/^(?:move|push|shift|bring|pull|nudge|bump)\b/.test(lower)) return null
   // an absolute destination (a clock time or a day word) means this is an
   // ordinary move, not a relative nudge — leave it to the move grammar
-  if (parseDestTime(lower) != null || parseDayOffset(lower, now) != null) return null
+  if (
+    parseDestTime(lower) != null ||
+    /\bto\s+\d{1,2}(?::\d{2})?\s*$/.test(lower) ||
+    parseDayOffset(lower, now) != null
+  )
+    return null
   const nextFree =
     /\bnext\s+(?:free\s+|open\s+|available\s+)?(?:slot|opening|time|window)\b/.test(lower) ||
     /\ba\s+new\s+slot\b/.test(lower)
