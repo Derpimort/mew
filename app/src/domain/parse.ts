@@ -550,7 +550,10 @@ function readStated(text: string, now: Date): Stated {
     }
   }
   const f = out.rest.match(
-    /\bfor\s+(\d+(?:\.\d+)?\s*(?:h|hrs?|hours?|m|mins?|minutes?)|half\s+an\s+hour|(?:an|one)\s+hour)\b/i
+    new RegExp(
+      `\\bfor\\s+(\\d+(?:\\.\\d+)?\\s*(?:h|hrs?|hours?|m|mins?|minutes?)|half\\s+an\\s+hour|${WORD_DURATION.source})\\b`,
+      'i'
+    )
   )
   if (f) {
     out.dur ??= parseDuration(f[1]) ?? undefined
@@ -613,6 +616,11 @@ function stripTimeWords(s: string, keepOpeningPart = false): string {
     .replace(/\bat\s+\d{1,2}(?::\d{2})?(?!\d)(?:\s*[ap]\.?m\b\.?)?/gi, ' ')
     .replace(/\b\d+(?:\.\d+)?\s*h(?:ours?|rs?)?\b(?:\s+of\b)?/gi, ' ')
     .replace(/\b\d+\s*m(?:ins?|inutes?)?\b(?:\s+of\b)?/gi, ' ')
+    .replace(
+      new RegExp(`\\b(?:for\\s+)?${WORD_DURATION.source}(?:\\s+of\\b)?`, 'gi'),
+      (match, word, _unit, offset, whole) =>
+        word.toLowerCase() === 'one' && /\bthe\s+$/i.test(whole.slice(0, offset)) ? match : ' '
+    )
     .replace(/\b(?:for\s+)?(?:half\s+an|an|(?<!\bthe\s+)one)\s+hour\b(?:\s+of\b)?/gi, ' ')
     .replace(/\bon\s*$/i, ' ')
 }
@@ -2855,18 +2863,29 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
         : rest
       const every = everyRepeat(maskQuoted(rest), now)
       if (every) {
+        const cutRepeat = (text: string, word: RegExp) => {
+          const match = maskQuoted(text).match(word)
+          if (match?.index == null) return text
+          return `${text.slice(0, match.index)} ${text.slice(match.index + match[0].length)}`
+        }
         for (const w of every.words) {
-          rest = rest.replace(w, ' ')
-          outsideQuote = outsideQuote.replace(w, ' ')
+          rest = cutRepeat(rest, w)
+          outsideQuote = cutRepeat(outsideQuote, w)
         }
       }
       if (quotedM) {
-        const outsideTitle = cleanTitle(
-          stripTails(stripTimeWords(stripAttentionWords(unEvening(outsideQuote)), true)).replace(
-            /^\s*for(?:\s+|$)/i,
-            ''
+        const cleanOutside = (text: string) =>
+          cleanTitle(
+            stripTails(stripTimeWords(stripAttentionWords(unEvening(text)), true)).replace(
+              /^\s*for(?:\s+|$)/i,
+              ''
+            )
           )
-        )
+        const outsideFor = outsideQuote.match(/^(.*?)\s+for(?:\s+|$)([\s\S]*)$/)
+        const outsideTitle =
+          outsideFor && schedulingOnly(outsideFor[1])
+            ? cleanOutside(outsideFor[2])
+            : cleanOutside(outsideQuote)
         if (!outsideTitle) {
           quotedTitle = quotedM[1] ?? quotedM[2] ?? ''
           rest = outsideQuote
@@ -2893,7 +2912,13 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
          guess, so the other half of the day is the one tap (ruling 3988) */
       /* … and a stated morning ("at 7 tomorrow morning", "at 7 a.m.") is the
          morning; "at 4:30" is a guess as "at 4" is (review of #292) */
-      const morning = /\bmorning\b/i.test(schedulingClause)
+      const quotedMorning =
+        quotedM != null &&
+        /\bmorning\b/i.test(quotedM[0]) &&
+        schedulingSt.halfDay === true &&
+        schedulingSt.start != null &&
+        schedulingSt.start >= 300
+      const morning = /\bmorning\b/i.test(schedulingClause) || quotedMorning
       const bareAt =
         schedulingSt.start == null && !morning
           ? schedulingClause.match(/\bat\s+([1-7])\b(?![:.]\d|\s*[ap]\.?m\b)/i)
