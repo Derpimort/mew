@@ -1,7 +1,9 @@
 /* Task 93: three first-day sentences, keyless, on a fresh profile: "fitness at 6pm" places fitness
    today at 18:00, a bare "done" names it and leaves it open (it has not started), and "make it
    4pm" moves that block to 16:00. The store's rows are day-one-93.test.ts's and
-   day-one-93b.test.ts's; this drives the same lines through the built app.
+   day-one-93b.test.ts's; this drives the same lines through the built app. Those rows start
+   from an empty week; a fresh profile here starts on the sample week, which holds 16:00 (the
+   Walk) and 18:00, so both times land over held time and the receipts may carry its notes.
 
    The clock: Monday 2026-09-14 at 09:40, on a shifted Date set by an init script, running from
    there (no `?d=`: a `?d=` URL rolls the day at the first tick). Every host but this one is
@@ -154,10 +156,16 @@ test('task 93: "fitness at 6pm", then "done", then "make it 4pm", keyless on a f
       message: '"make it 4pm" moves fitness to 16:00',
     })
     .toBe(16 * 60)
-  expect(
-    (await after(page, 'make it 4pm')).some((x) => /16:00/.test(x)),
-    'the receipt names 16:00'
-  ).toBe(true)
+  /* the move's own receipt, not any later line that names 16:00 (the Walk is there) */
+  await expect
+    .poll(
+      async () =>
+        (await after(page, 'make it 4pm')).some((x) =>
+          /^Moved — fitness now lives today at 16:00/i.test(x)
+        ),
+      { message: 'the receipt says fitness now lives today at 16:00' }
+    )
+    .toBe(true)
 
   /* nothing went to the inbox, and no line asked where one should live */
   for (const text of ['fitness at 6pm', 'done', 'make it 4pm'])
