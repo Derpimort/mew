@@ -206,7 +206,7 @@ describe('placing past the throughput line (#301)', () => {
     const chips = offers[0].choices!
     expect(chips.map((c) => ({ id: c.id, label: c.label }))).toEqual([
       { id: 'keep', label: 'keep it as planned' },
-      { id: 'trim', label: 'trim to my usual' },
+      { id: 'trim', label: 'move budget model to thursday 9:00' },
     ])
     /* the trim reply is a plain ask the rules floor executes (parse.ts move) */
     expect(chips[1].reply).toBe('move the budget model to thursday at 9:00')
@@ -265,6 +265,22 @@ describe('placing past the throughput line (#301)', () => {
     ])
   })
 
+  it('a refused trim leaves no put-back offer', async () => {
+    await fresh([block({ id: 'spec' })], livedMemory())
+    await useMew.getState().speak('block 3h for the budget model tomorrow at 14')
+    await settle()
+    const offer = meterMsgs()[0]
+    const speak = useMew.getState().speak
+    try {
+      useMew.setState({ speak: async () => {} })
+      await useMew.getState().pickChoice(offer.id, 'trim')
+      await settle()
+      expect(chipMsgs().some((m) => m.choices?.some((c) => c.label === 'put it back'))).toBe(false)
+    } finally {
+      useMew.setState({ speak })
+    }
+  })
+
   it('a stays-put block is never the trim and the line names its overlap', async () => {
     await fresh(
       [
@@ -302,12 +318,21 @@ describe('placing past the throughput line (#301)', () => {
     expect(offers[0].choices?.some((c) => c.id === 'trim') ?? false).toBe(false)
     expect(offers[0].body).toContain('fitness')
     expect(blocks().find((b) => b.id === 'workshop')?.dayKey).toBe(TOMORROW)
+    await useMew.getState().speak('block 30m for follow-ups tomorrow at 18')
+    await settle()
+    expect(meterMsgs()).toHaveLength(1)
   })
 
   it('an anchored block is never the trim and the line names its overlap', async () => {
     await fresh(
       [
-        block({ id: 'budget-review', title: 'budget review', startMin: 9 * 60, endMin: 13 * 60 }),
+        block({
+          id: 'budget-review',
+          title: 'budget review',
+          startMin: 9 * 60,
+          endMin: 13 * 60,
+          protected: false,
+        }),
         block({
           id: 'workshop',
           title: 'Workshop',
@@ -341,6 +366,79 @@ describe('placing past the throughput line (#301)', () => {
     expect(offers).toHaveLength(1)
     expect(offers[0].choices?.some((c) => c.id === 'trim') ?? false).toBe(false)
     expect(offers[0].body).toContain('budget review')
+  })
+
+  it('a standing-time anchor is never the trim and the line names it', async () => {
+    await fresh(
+      [
+        block({
+          id: 'deep-work',
+          title: 'deep work',
+          startMin: 9 * 60,
+          endMin: 13 * 60,
+          protected: false,
+        }),
+      ],
+      [
+        ...livedMemory(),
+        {
+          id: 'standing-time',
+          ts: new Date('2026-06-08T18:00:00').getTime(),
+          kind: 'preference',
+          dayKey: TODAY,
+          pref: {
+            kind: 'time-default',
+            match: 'deep work',
+            value: 'starts 09:00',
+            stated: 'deep work starts 09:00',
+          },
+        },
+        {
+          id: 'standing-length',
+          ts: new Date('2026-06-08T18:00:01').getTime(),
+          kind: 'preference',
+          dayKey: TODAY,
+          pref: {
+            kind: 'duration-default',
+            match: 'deep work',
+            value: '3h',
+            stated: 'deep work takes 3h',
+          },
+        },
+        {
+          id: 'standing-priority',
+          ts: new Date('2026-06-08T18:00:02').getTime(),
+          kind: 'preference',
+          dayKey: TODAY,
+          pref: {
+            kind: 'priority',
+            match: 'deep work',
+            value: 'priority 1',
+            stated: 'deep work is my priority',
+            spec: { t: 'priority', rank: 1 },
+          },
+        },
+      ]
+    )
+    await useMew.getState().speak('block 30m for Design sync tomorrow at 18')
+    await settle()
+    const offers = meterMsgs()
+    expect(offers).toHaveLength(1)
+    expect(offers[0].choices?.some((c) => c.id === 'trim') ?? false).toBe(false)
+    expect(offers[0].body).toContain('deep work')
+  })
+
+  it('a duplicate title leaves no protected-overlap line', async () => {
+    await fresh(
+      [
+        block({ id: 'twin-a', title: 'Repeated work', startMin: 9 * 60, endMin: 13 * 60 }),
+        block({ id: 'twin-b', title: 'Repeated work', startMin: 14 * 60, endMin: 18 * 60 }),
+      ],
+      livedMemory()
+    )
+    await useMew.getState().speak('block 30m for Design sync tomorrow at 18')
+    await settle()
+    expect(meterMsgs()).toHaveLength(0)
   })
 
   it('a calendar event is never the trim and the line names its overlap', async () => {
