@@ -116,7 +116,7 @@ async function settings(page: Page): Promise<{ dismissedEvents?: string[] }> {
   )
 }
 
-async function weekOf(page: Page, context: BrowserContext) {
+async function weekOf(page: Page, context: BrowserContext, seeded = SEEDED) {
   await page.setViewportSize({ width: 1440, height: 900 })
   await localOnly(context)
   await wednesday(context)
@@ -154,7 +154,7 @@ async function weekOf(page: Page, context: BrowserContext) {
           }
         }
       }),
-    { seeded: SEEDED, day: DAY }
+    { seeded, day: DAY }
   )
   await page.goto('/')
   await expect(page.locator('.nx-count')).toBeVisible({ timeout: 15_000 })
@@ -241,7 +241,11 @@ test('the dock takes over an imported block in place, with the drag receipt and 
   })
   await expect.poll(async () => (await settings(page)).dismissedEvents).toContain(sourceKey)
   await expect(
-    page.getByText(/It is your own copy now; your calendar keeps the original/).last()
+    page
+      .getByText(
+        'Imported review is your own copy now, still today at 10:00; your calendar keeps the original. Handing it back to your calendar is one tap away.'
+      )
+      .last()
   ).toBeVisible()
 
   await page
@@ -285,5 +289,34 @@ for (const [words, title, id, startMin] of [
     await say(page, 'undo that')
     await expect.poll(async () => (await byId(page, id))?.endMin).toBe(startMin + 60)
     await expect.poll(async () => byTitle(page, `${title} (part 2)`)).toBeUndefined()
+  })
+}
+
+for (const length of [45, 120] as const) {
+  test(`keyless: two 30 min blocks on a ${length} min block asks first, then the confirmed first piece and rest lands`, async ({
+    page,
+    context,
+  }) => {
+    const seeded = SEEDED.map((b) =>
+      b.id === 'dock-walk' ? { ...b, endMin: b.startMin + length } : b
+    )
+    await weekOf(page, context, seeded)
+    await say(page, 'split walk into two 30 min blocks')
+
+    expect(await byId(page, 'dock-walk')).toMatchObject({ startMin: H(12), endMin: H(12) + length })
+    expect(await byTitle(page, 'Walk (part 2)')).toBeUndefined()
+    const words =
+      length === 45
+        ? 'Walk runs 45 min; two 30 min blocks would leave 15 min. Split it 30 min, then the rest?'
+        : 'Walk runs 2h; two 30 min blocks would leave 1h. Split it 30 min, then the rest?'
+    await expect(page.getByText(words).last()).toBeVisible()
+    await expect(page.getByRole('button', { name: 'leave it whole', exact: true })).toBeVisible()
+    await page.getByRole('button', { name: 'split 30 min, then the rest', exact: true }).click()
+
+    expect(await byId(page, 'dock-walk')).toMatchObject({ startMin: H(12), endMin: H(12, 30) })
+    expect(await byTitle(page, 'Walk (part 2)')).toMatchObject({
+      startMin: H(12, 30),
+      endMin: H(12) + length,
+    })
   })
 }

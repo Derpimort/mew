@@ -3068,6 +3068,7 @@ describe('calendar agency — chat takes over imported events', () => {
     expect(b!.external).toBeUndefined() // taken over — no longer the calendar's
     expect(b!.dayKey).not.toBe(dayKey(TUE(10, 0)))
     expect(useMew.getState().settings.dismissedEvents).toContain('work@acme:ev-standup')
+    expect(chat().filter((m) => m.choices?.some((c) => c.label === 'put it back'))).toEqual([])
   })
 
   it('deleting an imported event removes it and tombstones it', async () => {

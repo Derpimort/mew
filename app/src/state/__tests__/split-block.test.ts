@@ -337,6 +337,32 @@ describe('#73 — split the deck around the 1pm call', () => {
     expect(undo.startsWith('Undone')).toBe(true)
   })
 
+  it.each([45, 120])(
+    'two 30 min blocks on a %i min block asks before changing it, then the confirmed first piece and rest lands',
+    async (length) => {
+      const target = block({ id: 'walk', title: 'Walk', startMin: 720, endMin: 720 + length })
+      await fresh([target])
+      const before = snapshot()
+      await say('split walk into two 30 min blocks')
+      await settle()
+      expect(snapshot()).toBe(before)
+      const offer = chipMsgs().at(-1)!
+      expect(offer.body).toBe(
+        length === 45
+          ? 'Walk runs 45 min; two 30 min blocks would leave 15 min. Split it 30 min, then the rest?'
+          : 'Walk runs 2h; two 30 min blocks would leave 1h. Split it 30 min, then the rest?'
+      )
+      expect(offer.choices!.map((c) => c.label)).toEqual([
+        'split 30 min, then the rest',
+        'leave it whole',
+      ])
+      await useMew.getState().pickChoice(offer.id, offer.choices![0].id)
+      await settle()
+      expect(byId('walk')).toMatchObject({ startMin: 720, endMin: 750 })
+      expect(part2('Walk (part 2)')).toMatchObject({ startMin: 750, endMin: 720 + length })
+    }
+  )
+
   it('the dock splits its resolved block in two, with one receipt and undo', async () => {
     await fresh([DECK()])
     await useMew.getState().splitInTwo('deck')
@@ -354,6 +380,18 @@ describe('#73 — split the deck around the 1pm call', () => {
 })
 
 describe('#73 — the laws hold', () => {
+  it('the dock splits only the tapped series occurrence and says just this one', async () => {
+    await fresh([occurrence('su-tue', TODAY), occurrence('su-wed', WED)])
+    await useMew.getState().splitInTwo('su-tue')
+    await settle()
+    expect(byId('su-tue')).toMatchObject({ startMin: 540, endMin: 570 })
+    expect(part2('Standup (part 2)')).toMatchObject({ startMin: 570, endMin: 600 })
+    expect(byId('su-wed')).toMatchObject({ startMin: 540, endMin: 600 })
+    expect(lastReply()).toBe(
+      'Split — Standup now runs 09:00–09:30, and Standup (part 2) picks up 09:30–10:00, just this one.'
+    )
+  })
+
   it("PLANNER 1c: a calendar block splits as MEW's own copy, and the calendar keeps the original", async () => {
     await fresh([DECK(), CALL()])
     await say('split the client call around 13:15-13:30')

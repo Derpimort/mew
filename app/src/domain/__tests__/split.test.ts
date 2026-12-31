@@ -77,6 +77,14 @@ describe('halvesGeometry', () => {
     })
   })
 
+  it('rounds an odd-length first half down to the 5-minute grid', () => {
+    expect(halvesGeometry({ startMin: 720, endMin: 765 })).toEqual({
+      ok: true,
+      head: { startMin: 720, endMin: 740 },
+      tail: { startMin: 740, endMin: 765 },
+    })
+  })
+
   it('honours a stated first-piece length and keeps the rest', () => {
     expect(halvesGeometry({ startMin: 720, endMin: 840 }, { headMin: 30 })).toEqual({
       ok: true,
