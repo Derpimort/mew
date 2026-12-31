@@ -1424,7 +1424,9 @@ describe('self-update bridge', () => {
    write or rename to it. Each row holds the first keep inside that gap (its
    listing, answered as the folder was when it listed, or its rename) while
    the second keep runs, then lets it go: the two copies end as two files,
-   each with its own contents, and each answer names its own file. */
+   each with its own contents, and each answer names its own file. Past the
+   held premise every claim is soft, so a row that fails shows each claim it
+   breaks: the names, the files, and which copy's contents are gone. */
 describe('task 274: two copies kept at the same moment', () => {
   const KEPT = `mew-backup-kept-${day()}.json`
   const KEPT_2 = `mew-backup-kept-${day()}-2.json`
@@ -1477,11 +1479,13 @@ describe('task 274: two copies kept at the same moment', () => {
     const second = keepBackup('{"week":"second"}')
     await settle()
     hold.release()
-    expect(await first).toBe(`Documents/MEW/${KEPT}`)
-    expect(await second, 'the second keep names a file of its own').toBe(`Documents/MEW/${KEPT_2}`)
-    expect(keptFiles(shell)).toEqual([`MEW/${KEPT}`, `MEW/${KEPT_2}`].sort())
-    expect(shell.files.get(`MEW/${KEPT}`)).toBe('{"week":"first"}')
-    expect(shell.files.get(`MEW/${KEPT_2}`)).toBe('{"week":"second"}')
+    expect.soft(await first).toBe(`Documents/MEW/${KEPT}`)
+    expect
+      .soft(await second, 'the second keep names a file of its own')
+      .toBe(`Documents/MEW/${KEPT_2}`)
+    expect.soft(keptFiles(shell)).toEqual([`MEW/${KEPT}`, `MEW/${KEPT_2}`].sort())
+    expect.soft(shell.files.get(`MEW/${KEPT}`)).toBe('{"week":"first"}')
+    expect.soft(shell.files.get(`MEW/${KEPT_2}`)).toBe('{"week":"second"}')
   })
 
   it('a held copy answered while a declined offer keeps its backup: two files', async () => {
@@ -1495,14 +1499,14 @@ describe('task 274: two copies kept at the same moment', () => {
     const kept = keepBackup('{"week":"declined"}')
     await settle()
     hold.release()
-    expect(await ended).toBe(KEPT)
-    expect(await kept, 'the declined backup names a file of its own').toBe(
-      `Documents/MEW/${KEPT_2}`
-    )
-    expect(keptFiles(shell)).toEqual([`MEW/${KEPT}`, `MEW/${KEPT_2}`].sort())
-    expect(shell.files.get(`MEW/${KEPT}`)).toBe('{"week":"held"}')
-    expect(shell.files.get(`MEW/${KEPT_2}`)).toBe('{"week":"declined"}')
-    expect(shell.files.has(`MEW/${HELD}`)).toBe(false)
+    expect.soft(await ended).toBe(KEPT)
+    expect
+      .soft(await kept, 'the declined backup names a file of its own')
+      .toBe(`Documents/MEW/${KEPT_2}`)
+    expect.soft(keptFiles(shell)).toEqual([`MEW/${KEPT}`, `MEW/${KEPT_2}`].sort())
+    expect.soft(shell.files.get(`MEW/${KEPT}`)).toBe('{"week":"held"}')
+    expect.soft(shell.files.get(`MEW/${KEPT_2}`)).toBe('{"week":"declined"}')
+    expect.soft(shell.files.has(`MEW/${HELD}`)).toBe(false)
   })
 
   it('a declined offer keeping its backup while a held copy is answered: two files', async () => {
@@ -1516,12 +1520,12 @@ describe('task 274: two copies kept at the same moment', () => {
     const ended = desktop.endHeldCopy(HELD)
     await settle()
     hold.release()
-    expect(await kept).toBe(`Documents/MEW/${KEPT}`)
-    expect(await ended, 'the held copy names a file of its own').toBe(KEPT_2)
-    expect(keptFiles(shell)).toEqual([`MEW/${KEPT}`, `MEW/${KEPT_2}`].sort())
-    expect(shell.files.get(`MEW/${KEPT}`)).toBe('{"week":"declined"}')
-    expect(shell.files.get(`MEW/${KEPT_2}`)).toBe('{"week":"held"}')
-    expect(shell.files.has(`MEW/${HELD}`)).toBe(false)
+    expect.soft(await kept).toBe(`Documents/MEW/${KEPT}`)
+    expect.soft(await ended, 'the held copy names a file of its own').toBe(KEPT_2)
+    expect.soft(keptFiles(shell)).toEqual([`MEW/${KEPT}`, `MEW/${KEPT_2}`].sort())
+    expect.soft(shell.files.get(`MEW/${KEPT}`)).toBe('{"week":"declined"}')
+    expect.soft(shell.files.get(`MEW/${KEPT_2}`)).toBe('{"week":"held"}')
+    expect.soft(shell.files.has(`MEW/${HELD}`)).toBe(false)
   })
 
   it('two held copies from today answered at once: two kept files', async () => {
@@ -1536,11 +1540,11 @@ describe('task 274: two copies kept at the same moment', () => {
     const two = desktop.endHeldCopy(HELD_2)
     await settle()
     hold.release()
-    expect(await one).toBe(KEPT)
-    expect(await two, 'the second held copy names a file of its own').toBe(KEPT_2)
-    expect(keptFiles(shell)).toEqual([`MEW/${KEPT}`, `MEW/${KEPT_2}`].sort())
-    expect(shell.files.get(`MEW/${KEPT}`)).toBe('{"week":"one"}')
-    expect(shell.files.get(`MEW/${KEPT_2}`)).toBe('{"week":"two"}')
+    expect.soft(await one).toBe(KEPT)
+    expect.soft(await two, 'the second held copy names a file of its own').toBe(KEPT_2)
+    expect.soft(keptFiles(shell)).toEqual([`MEW/${KEPT}`, `MEW/${KEPT_2}`].sort())
+    expect.soft(shell.files.get(`MEW/${KEPT}`)).toBe('{"week":"one"}')
+    expect.soft(shell.files.get(`MEW/${KEPT_2}`)).toBe('{"week":"two"}')
   })
 
   it('the lines: "start fresh" and "keep it in the folder" at once name two files', async () => {
@@ -1574,12 +1578,14 @@ describe('task 274: two copies kept at the same moment', () => {
     await settle()
     hold.release()
     await Promise.all([fresh, keep])
-    expect(said.sort()).toEqual([
-      `Kept in the folder as Documents/MEW/${KEPT_2}.`,
-      `Starting fresh. Your earlier backup is kept as Documents/MEW/${KEPT}.`,
-    ])
-    expect(shell.files.get(`MEW/${KEPT}`)).toBe('{"week":"declined"}')
-    expect(shell.files.get(`MEW/${KEPT_2}`)).toBe('{"week":"held"}')
+    expect
+      .soft(said.sort())
+      .toEqual([
+        `Kept in the folder as Documents/MEW/${KEPT_2}.`,
+        `Starting fresh. Your earlier backup is kept as Documents/MEW/${KEPT}.`,
+      ])
+    expect.soft(shell.files.get(`MEW/${KEPT}`)).toBe('{"week":"declined"}')
+    expect.soft(shell.files.get(`MEW/${KEPT_2}`)).toBe('{"week":"held"}')
   })
 
   it('the lines: two held copies kept in the folder at once name two files', async () => {
@@ -1601,12 +1607,14 @@ describe('task 274: two copies kept at the same moment', () => {
     await settle()
     hold.release()
     await Promise.all([one, two])
-    expect(said).toEqual([
-      `Kept in the folder as Documents/MEW/${KEPT}.`,
-      `Kept in the folder as Documents/MEW/${KEPT_2}.`,
-    ])
-    expect(shell.files.get(`MEW/${KEPT}`)).toBe('{"week":"one"}')
-    expect(shell.files.get(`MEW/${KEPT_2}`)).toBe('{"week":"two"}')
+    expect
+      .soft(said)
+      .toEqual([
+        `Kept in the folder as Documents/MEW/${KEPT}.`,
+        `Kept in the folder as Documents/MEW/${KEPT_2}.`,
+      ])
+    expect.soft(shell.files.get(`MEW/${KEPT}`)).toBe('{"week":"one"}')
+    expect.soft(shell.files.get(`MEW/${KEPT_2}`)).toBe('{"week":"two"}')
   })
 
   it('a keep that fails leaves the next one free to run: it takes the first name', async () => {
