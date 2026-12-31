@@ -18,6 +18,9 @@
      copy starts, and the forget after it lands on the old page (review M1);
    - an earlier version's shared page keeps the note written last, and the
      launch sends the other to its own page (review m1);
+   - at the launch's resend, a long note whose old page does not answer
+     waits alone: the let-go after it still lands, and once reads answer, a
+     later resend sends the note to its old page (review round 2);
    - the move reads a long note's let-go page at that note's own slug.
    GUARD: a brain MEW has moved into keeps the two as two records, as before.
 
@@ -239,6 +242,11 @@ const C =
 const D =
   'I always plan the next week on sunday evenings after dinner with the whole family and the small desk calendar'
 const OLD_CD = 'pref/fact-i-always-plan-the-next-week-on-sunday-evenings-after-dinner-with'
+/* the resend row's own notes: a long one, and two short ones */
+const G =
+  'I always water the plants on the balcony early on saturday mornings before the market opens'
+const K = 'I keep a spare umbrella in the car'
+const E = 'I like the window seat on long trips'
 /** a note as MEW keeps it: in the owner's words */
 const noteOf = (said: string): PrefPayload => ({
   kind: 'fact',
@@ -255,6 +263,14 @@ const taught = (said: string, id: string): MemoryEvent => ({
   pref: noteOf(said),
 })
 const OLDER_TAGS = ['mew', 'preference', 'fact']
+/** a note an earlier session let go, after it was taught */
+const letGo = (said: string, id: string): MemoryEvent => ({
+  id,
+  ts: WED.getTime() - 43_200_000,
+  kind: 'forgotten_pref',
+  dayKey: '2026-06-09',
+  pref: { kind: 'fact', match: said, value: '', stated: '' },
+})
 
 const run = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 const boot = async (memory: MemoryEvent[] = [], records = true) => {
@@ -457,6 +473,38 @@ describe('task 242: a brain MEW has not moved into, switch off (the older pages)
     expect(notes(), 'SPEC: the first is let go here').toEqual([D])
     expect.soft(lettingGo(C), 'its let-go lands on its own page').toEqual([recordSlug(C)])
     expect(holding(D), 'the shared page still holds the second').toEqual([OLD_CD])
+  })
+
+  it('at the resend, a long note whose old page does not answer waits alone: the let-go after it lands (review round 2)', async () => {
+    const own = prefPage(noteOf(G)).slug
+    const oldG = own.replace(/--[0-9a-f]{6}$/, '')
+    expect(oldG, "SPEC: the long note's slug is cut").not.toBe(own)
+    /* an earlier version let the long note go at its cut slug; the brain
+       still lists the short note E live */
+    brainSide.put(oldG, forgottenPrefPage(noteOf(G)).body!, ['mew', 'forgotten-preference', 'fact'])
+    const eAt = prefPage(noteOf(E)).slug
+    brainSide.put(eAt, prefPage(noteOf(E)).body!, OLDER_TAGS)
+    /* this device taught the long note again while the brain was away, and
+       let E go; reads of the long note's old page go wrong */
+    h.readsFail.add(oldG)
+    await bootOff([
+      taught(E, 'note-e'),
+      letGo(E, 'gone-e'),
+      taught(K, 'note-k'),
+      taught(G, 'note-g'),
+    ])
+    await run(2_000)
+    expect(notes(), 'SPEC: two notes are kept here, and E is let go').toEqual([G, K].sort())
+    expect.soft(holding(G), 'nothing goes for the long note').toEqual([])
+    expect(lettingGo(E), "E's let-go lands on its page at the launch").toEqual([eAt])
+
+    /* reads answer again; a forget here reads the brain's list again, and
+       its resend sends the long note to its old page */
+    h.readsFail.clear()
+    await forget(K)
+    await run(2_000)
+    expect(notes(), 'SPEC: the long note is kept here').toEqual([G])
+    expect(holding(G), 'the long note went to its old page').toEqual([oldG])
   })
 
   it("the move reads a long note's let-go page at its own slug: that note goes, the other stays", async () => {
