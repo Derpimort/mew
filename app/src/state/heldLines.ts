@@ -26,6 +26,15 @@ export const heldLines = {
   /** task 273: the line's reload, with this window's copy refused on the
       desktop: the page stays, and the line goes on as the web's (leave) */
   refused: "This device refused this window's copy just now, so this page stays open. ",
+  /** task 278: after "download a copy", what that copy holds. The browser
+      names the file, so the line names none. `screen`: this device read
+      nothing, so the copy is the screen's */
+  downloaded: (screen: boolean) =>
+    `The copy you just downloaded holds ${
+      screen
+        ? 'what this window shows: the week, captures, the chat on screen, memory and settings.'
+        : 'this window as it is now, your latest changes included.'
+    }`,
   /** M5: the copy is out of reach at the start; nothing is written to it */
   openFailed:
     'Your week on this device is out of reach just now, so I keep it exactly as it is and write to it once it opens.',
