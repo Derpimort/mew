@@ -1,0 +1,46 @@
+/* PERF 26: the boot curtain (preloader.tsx) moves in CSS, so nothing on the
+   first screen waits for Motion. The frames are the ones Motion drew, on the
+   same curve: each letter enters over 0.6 s, 0.1 s after the one before
+   (--i is its index), and the curtain wipes right over 0.8 s, or fades over
+   0.3 s with reduced motion. The letters' fade-out starts from wherever
+   their entrance is, so preloader.tsx runs it from their computed values.
+
+   The declarations are !important, under two classes, so the reduced-motion
+   rule in tokens.css (.stl * { animation: none !important }) does not stop
+   them: the curtain behaves with reduced motion as it did under Motion. Its
+   letters still fade in (nothing moves), and it fades instead of wiping.
+
+   The letters enter from 0.01, not 0. A browser leaves content at opacity 0
+   out of its paint timing, and a CSS fade runs off the main thread, so a
+   letter painted at 0 may never count: the first contentful paint then waits
+   for the app to show as the curtain leaves. At 0.01 the first frame counts,
+   as Motion's first frame did, and on the black curtain it looks the same. */
+@keyframes mew-curtain-in {
+  from {
+    opacity: 0.01;
+    filter: blur(10px);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0px);
+  }
+}
+@keyframes mew-curtain-wipe {
+  to {
+    transform: translateX(100%);
+  }
+}
+@keyframes mew-curtain-fade {
+  to {
+    opacity: 0;
+  }
+}
+.mew-curtain .mew-curtain-letter {
+  animation: mew-curtain-in 0.6s cubic-bezier(0.65, 0, 0.35, 1) calc(var(--i) * 0.1s) both !important;
+}
+.mew-curtain .mew-curtain-panel.is-leaving {
+  animation: mew-curtain-wipe 0.8s cubic-bezier(0.65, 0, 0.35, 1) both !important;
+}
+.mew-curtain .mew-curtain-panel.is-fading {
+  animation: mew-curtain-fade 0.3s cubic-bezier(0.65, 0, 0.35, 1) both !important;
+}

@@ -27,7 +27,7 @@ import {
 import type { LearnedRule } from './prefs'
 import type { MemoryEvent, PrefPayload } from './types'
 import { ENERGY_BANDS, type EnergyProfile, type FocusClass } from './energy'
-import { prefValueText, prioritiesFrom } from './planPrefs'
+import { prefValueText, prioritiesFrom, saysOnce } from './planPrefs'
 
 export const MEMORY_CONSOLE_TITLE = "what i've picked up about you"
 
@@ -310,7 +310,8 @@ export function consoleSummary(data: MemoryConsoleData): string[] {
   const lines: string[] = [data.title]
   for (const r of data.taskRules) lines.push(`• ${r.title}: ${r.label} (${r.claim})`)
   for (const r of data.rhythm) lines.push(`• ${r.label}: ${r.value}`)
-  for (const r of data.standingRules) lines.push(`• ${ruleSource(r)}: ${r.match} → ${r.value}`)
+  for (const r of data.standingRules)
+    lines.push(`• ${ruleSource(r)}: ${saysOnce(r.pref) ? r.match : `${r.match} → ${r.value}`}`)
   if (data.pending.length)
     lines.push(`about to ask about: ${data.pending.map((p) => p.match).join(', ')}`)
   if (data.dismissed.length) lines.push(`not learning (your call): ${data.dismissed.join(', ')}`)

@@ -85,7 +85,7 @@ describe("task 184: a restore keeps this device's own switches", { timeout: 20_0
       .chat.filter((m) => m.body.startsWith('Restored'))
       .at(-1)!
     expect(line.body).toContain(
-      'This device keeps its own model access, web research setting, tool server and keys.'
+      'This device keeps its own model access, web research setting and tool server.'
     )
   })
 
@@ -126,8 +126,10 @@ describe("task 184: a restore keeps this device's own switches", { timeout: 20_0
     }
     /* the backup was taken six weeks ago, its series filled 52 weeks ahead
        of then, by a MEW whose backup holds no mark; this device has filled
-       on to today's 52 weeks */
-    const then = fillSeries([first], undefined, from)
+       on to today's 52 weeks. The fill is made from a mark on its first day:
+       with none, the one block would read as an older MEW's series already
+       filled from that day, and nothing would be made (task 186) */
+    const then = fillSeries([first], { [S]: { from, through: from } }, from)
     const here = fillSeries(then.blocks, then.fill, today)
     await device({ ...HERE, seriesFill: here.fill }, here.blocks)
     const { useMew, writesSettled } = await start()

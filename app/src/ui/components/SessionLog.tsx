@@ -20,7 +20,8 @@ import {
   useRef,
   useState,
 } from 'react'
-import { motion, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from 'motion/react'
+import { useMotionCold } from '../motion/lazyFeatures'
 import { useMew, useLive, clockNow, takesSeat, wayBackHere, wayBackWords } from '../../state/store'
 import { isTauri } from '../../adapters/desktop'
 import { Button } from '../primitives/Button'
@@ -31,8 +32,10 @@ import {
   clearOptionPreview,
   optionKey,
   optionPreviewHandlers,
+  subscribeOptionPreview,
   useClearSpentPreviews,
 } from '../focus/optionPreview'
+import { createLogFollow, followStore, STICK_THRESHOLD, type LogFollow } from './logFollow'
 import { dayKey, fmtDowLong, fmtTime, minOfDay } from '../../domain/time'
 import { TOOL_ERROR_NOTE, TOOL_INTERRUPTED_NOTE } from '../../domain/toolCard'
 import { blocksForDay } from '../../domain/week'
@@ -49,10 +52,6 @@ import {
   windowStart,
 } from './sessionWindow'
 import { collapseToolRuns } from './toolSteps'
-
-/** How close to the bottom (px) still counts as "stuck to the bottom" — within
-    this band new output auto-scrolls; scroll up past it and MEW stops yanking. */
-const STICK_THRESHOLD = 80
 
 /** id the prompt's aria-describedby points at, so a screen reader reads the
     ⌘K / shift+↵ hint line after the textarea's own label. */
@@ -92,6 +91,10 @@ export function SessionLog() {
   const releaseHold = useCallback(() => {
     holdRef.current = false
   }, [])
+  /* task 220: pinned to the end, the log follows its growth, except under an
+     option's preview while MEW posts by itself (logFollow.ts) */
+  const followRef = useRef<LogFollow | null>(null)
+  followRef.current ??= createLogFollow(() => scrollRef.current, followStore())
 
   const isNearBottom = (el: HTMLDivElement) =>
     el.scrollHeight - el.scrollTop - el.clientHeight <= STICK_THRESHOLD
@@ -108,7 +111,7 @@ export function SessionLog() {
   const onScroll = useCallback(() => {
     const el = scrollRef.current
     if (!el) return
-    const near = isNearBottom(el)
+    const near = followRef.current?.scrolled(atBottomRef.current) ?? isNearBottom(el)
     atBottomRef.current = near
     setAtBottom(near)
   }, [])
@@ -134,11 +137,21 @@ export function SessionLog() {
         const near = isNearBottom(el)
         atBottomRef.current = near
         setAtBottom(near)
-      } else if (atBottomRef.current) el.scrollTop = el.scrollHeight
+      } else if (atBottomRef.current) followRef.current?.grew()
     })
     ro.observe(logEl)
     return () => ro.disconnect()
   }, [])
+
+  /* the preview the log held for went: the view takes the log's end then, if
+     it still follows (task 220) */
+  useEffect(
+    () =>
+      subscribeOptionPreview(() =>
+        followRef.current?.previewChanged(atBottomRef.current && !holdRef.current)
+      ),
+    []
+  )
 
   /* ⌘K / Ctrl+K focuses the prompt */
   useEffect(() => {
@@ -533,24 +546,27 @@ const SessionRow = memo(function SessionRow({
   thinking?: boolean
 }) {
   const live = useMew((s) => liveTail(s.chat, msg.id))
-  const m = live ?? msg
-  if (!animate) {
+  const row = live ?? msg
+  /* PERF 5: a row that lands before Motion's animation features do renders
+     plain, in its final state, rather than wait invisible for them */
+  const cold = useMotionCold()
+  if (!animate || cold) {
     /* history and paged-in rows: plain div — no motion instance for rows whose
        entrance moment is long past */
     return (
       <div>
-        <LogLine msg={m} superseded={superseded} thinking={thinking} />
+        <LogLine msg={row} superseded={superseded} thinking={thinking} />
       </div>
     )
   }
   return (
-    <motion.div
+    <m.div
       initial={{ opacity: 0, y: 6, filter: 'blur(3px)' }}
       animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
       transition={{ duration: 0.25, ease: 'easeOut' }}
     >
-      <LogLine msg={m} superseded={superseded} thinking={thinking} />
-    </motion.div>
+      <LogLine msg={row} superseded={superseded} thinking={thinking} />
+    </m.div>
   )
 })
 

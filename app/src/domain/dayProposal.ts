@@ -573,6 +573,64 @@ export function proposeDay(
   }
 }
 
+/** Task 84: a day already set holds the pieces a shape laid (`setBy`):
+    open blocks on that day, still ahead, each named as a piece of a shape.
+    The planner reads them as its own (movable): it names the pieces from a
+    draw without them, then draws the shapes with only those pieces out, so
+    every other block on the day stands in the draw. It gives the shapes
+    other than the one those pieces make, with the pieces, which each shape
+    takes back first. What the owner placed stays put, also a block of
+    theirs that MEW rolled onto the day, and a piece carried or moved here
+    from another day (it leaves the mark behind, week.onDay). Null when the
+    day holds none of them, or no other shape. */
+export function otherShapes(
+  blocks: readonly Block[],
+  dayKey: string,
+  stored: readonly PrefPayload[],
+  ctx: DayCtx
+): { set: Block[]; shapes: DayOption[] } | null {
+  const ahead = dayKey > ctx.todayKey ? 0 : ctx.nowMin
+  const mine = blocks.filter(
+    (b) =>
+      b.dayKey === dayKey &&
+      b.status === 'open' &&
+      b.setBy === 'shape' &&
+      !b.external &&
+      b.startMin >= ahead
+  )
+  if (!mine.length) return null
+  const without = (out: readonly Block[]) => {
+    const ids = new Set(out.map((b) => b.id))
+    return proposeDay(
+      blocks.filter((b) => !ids.has(b.id)),
+      dayKey,
+      stored,
+      ctx
+    )
+  }
+  const first = without(mine)
+  if (!first) return null
+  const named = new Set(
+    [first.recommended, ...first.alternates].flatMap((o) =>
+      o.pieces.map((x) => x.title.toLowerCase())
+    )
+  )
+  const set = mine.filter((b) => named.has(b.title.toLowerCase()))
+  /* a laid block no shape names now (the owner renamed it) stays in the
+     day's draw, so no shape lays a piece across it */
+  const pr = set.length === mine.length ? first : without(set)
+  if (!pr) return null
+  const all = [pr.recommended, ...pr.alternates]
+  const shape = (xs: readonly { title: string; startMin: number; endMin: number }[]) =>
+    xs
+      .map((x) => `${x.title.toLowerCase()} ${x.startMin} ${x.endMin}`)
+      .sort()
+      .join('|')
+  const now = shape(set)
+  const shapes = all.filter((o) => shape(o.pieces) !== now)
+  return set.length && shapes.length ? { set, shapes } : null
+}
+
 /* the pieces' one line lives in plannerTerms, which the store reads without
    loading this module (it loads lazily: the morning pass and propose_day) */
 export { piecesLine } from './plannerTerms'
@@ -582,9 +640,12 @@ export * from './mover'
 export { habitFree, statedTimeTurns, usualStart } from './timeAsk'
 /* the store reads these through the loaded planner, so they stay off main */
 export { asPlannerPrefs, standingTimes, standingChange } from './standing'
-/* task 132: a series' receipts and where it lands on another standing thing */
+/* task 132: a series' receipts and where it lands on another standing thing;
+   task 186: the first fill's line and what its tap says */
 export {
   breatherNotes,
+  endFillLine,
+  fillLine,
   followingLine,
   namedStill,
   oneOffLine,
@@ -596,4 +657,8 @@ export {
 } from './seriesWords'
 /* task 101: where an over-full day's ask lands, and whether an offer is real */
 export { bendsFor, isReal, orderAsk, realOffers, yieldBackOffer } from './askOrder'
+/* task 90: a block placed in a taught meal window says why the meal still fits */
+export { mealRoomNotes } from './mealRoom'
 export { weekFitReply } from './weekFit'
+/* task 106: the blocks a changed rule leaves outside it, and the tap that fits them */
+export { ruleFitMove, ruleFitOffer } from './ruleFit'

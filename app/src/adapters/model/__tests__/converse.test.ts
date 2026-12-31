@@ -78,6 +78,14 @@ function mockExec(): ToolExecutor & { calls: string[] } {
       calls.push('remember')
       return `Remembered — ${pref.match} ${pref.value}.`
     }),
+    ruleToTodo: vi.fn((args: { title: string }) => {
+      calls.push('ruleToTodo')
+      return `Captured "${args.title}".`
+    }),
+    rememberAll: vi.fn((args: { prefs: readonly { match: string; value: string }[] }) => {
+      calls.push('rememberAll')
+      return `Remembered — ${args.prefs.map((p) => `${p.match} ${p.value}`).join(', ')}.`
+    }),
     forget: vi.fn((args: { match: string }) => {
       calls.push('forget')
       return `Let go — ${args.match}.`
@@ -445,7 +453,11 @@ describe('tool dispatch — runTool (every provider rides this)', () => {
       'Slot 45m day 0 [-,1020].'
     )
     expect(await runTool('clear_blocks', { scope: 'week' }, exec)).toBe('Cleared week.')
-    expect(await runTool('clear_blocks', { scope: 'junk' }, exec)).toBe('Cleared upcoming.')
+    /* task 78 (m7): a scope it cannot read clears nothing and asks which */
+    expect(await runTool('clear_blocks', { scope: 'junk' }, exec)).toBe(
+      'Say which to clear: today, tomorrow, the rest of this week or everything upcoming.'
+    )
+    expect(exec.clear).toHaveBeenCalledTimes(1)
     expect(await runTool('nope', {}, exec)).toMatch(/unknown tool/)
     expect(
       await runTool('query_brain', { question: 'how much has spicanova eaten' }, exec)

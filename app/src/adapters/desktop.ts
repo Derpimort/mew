@@ -17,6 +17,7 @@ export type {
   ChatGptSignOutResult,
   ClaudeExit,
   ClaudeLine,
+  ClaudePlanRoute,
   ClaudeSession,
   LinkClick,
   McpEndpoint,

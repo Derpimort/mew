@@ -65,7 +65,6 @@ vi.mock('../../adapters/desktop', async () => {
   return {
     ...desktopMock(),
     isTauri: () => true,
-    setCaptureHotkey: async () => true,
     hasBackup: async () => true,
     readBackup: async () => (disk.shellOut ? null : disk.held),
     keepBackup: async (json: string) => {
@@ -157,7 +156,18 @@ beforeEach(async () => {
   disk.gate = null
   ;({ useMew } = await import('../store'))
 })
-afterEach(() => {
+/* task 227: each row's store outlives the row and writes to the same disk
+   mock as the rows after it. A store that still owes a backup (one DS-1's
+   hold kept back) keeps that backup's due time, so any later ask arms it
+   again, on whatever clock is installed then. A module load still under
+   way when the row ends would make that ask in a later row, whose clock
+   then writes the backup there: a kept copy from the seeded-offer row
+   before it was the one stray line CI saw at the next row's `disk.kept`.
+   So the row's own loads land here, on the row's clock, and the timers
+   they arm go with the row. */
+afterEach(async () => {
+  await vi.dynamicImportSettled()
+  vi.clearAllTimers()
   vi.useRealTimers()
 })
 
