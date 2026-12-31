@@ -2127,7 +2127,15 @@ describe('a put-back cut off partway keeps the copy its first tap wrote', () => 
     expect([...fakeDb.captures.values()].map((c) => (c as { title: string }).title)).toContain(
       'Water the plants'
     )
-    await tap(line[0], line[0].choices!.find((c) => c.id.startsWith('bring-back-'))!.id)
+    /* task 97 (N6): that capture came after the put-back's line, so the
+       tap names it and asks once more; the ask's chip brings it back */
+    const bring = line[0].choices!.find((c) => c.id.startsWith('bring-back-'))!
+    await tap(line[0], bring.id)
+    const again = chat().at(-1)!
+    expect(again.body).toMatch(
+      /^Bringing it back sets aside what changed here since the put-back: 1 capture\. /
+    )
+    await tap(again, bring.id)
     expect(useMew.getState().captures.map((c) => c.title)).toEqual(['Call the dentist'])
   })
 
@@ -3050,6 +3058,13 @@ describe('task 141 — a way back that does not open stays, and the minute retry
     h.unreadable = []
     await relaunch()
     await tap(bringMsg()!, bring.id)
+    /* task 97 (N6): after a reload the tap asks, naming nothing, and the
+       ask's chip brings it back */
+    const again = chat().at(-1)!
+    expect(again.body).toMatch(
+      /^Bringing it back sets aside what changed here since the put-back\. /
+    )
+    await tap(again, bring.id)
     expect(useMew.getState().captures.map((c) => c.title)).toEqual(['Call the dentist'])
   })
 
