@@ -112,10 +112,19 @@ describe('a keyless block keeps its title as typed', () => {
     ['block tomorrow “Evening walk” at 18:00', 'Evening walk', 'private', 1080, 1140],
     ['block some time for taxes tomorrow at 9', 'taxes', 'work', 540, 600],
     ['block time for reading tomorrow at 9', 'reading', 'private', 540, 600],
-    ['block two hours for reading tomorrow', 'reading', 'private', 480, 540],
+    ['block two hours for reading tomorrow', 'reading', 'private', 480, 600],
     ['block my morning for writing tomorrow', 'writing', 'work', 540, 720, true],
     ['block "The Deck" tomorrow at 9', 'The Deck', 'work', 540, 600],
     ['block "For Mom" tomorrow at 9', 'For Mom', 'work', 540, 600],
+    [
+      'block Read "Atomic Habits" ch 3 tomorrow at 9',
+      'Read "Atomic Habits" ch 3',
+      'private',
+      540,
+      600,
+    ],
+    ['block 1h for review of "Q3 plan" tomorrow', 'review of "Q3 plan"', 'work', 480, 540],
+    ['block "Morning run" for 1h tomorrow', 'Morning run', 'health', 480, 540],
   ])('%s', async (text, title, tag, startMin, endMin, breather) => {
     await boot()
     await say(text)
@@ -137,6 +146,37 @@ describe('a keyless block keeps its title as typed', () => {
       .chat.filter((m) => m.role === 'mew')
       .find((m) => m.body.startsWith('Done —'))
     expect(receipt?.body).toContain(`held for ${title}`)
+  })
+})
+
+describe('scheduling prefixes never become the title', () => {
+  it.each([
+    ['block a couple of hours for reading tomorrow', 'reading'],
+    ['block a few hours for taxes tomorrow', 'taxes'],
+    ['block the whole morning for writing tomorrow', 'writing'],
+    ['block the rest of the afternoon for email', 'email'],
+  ])('%s', (text, title) => {
+    expect(parseCommand(text, NOW).places?.map((p) => p.title)).toEqual([title])
+  })
+})
+
+describe('quoted title words do not schedule the block', () => {
+  it.each<[string, string, Tag, string, number, number]>([
+    ['block "Friday review" at 10', 'Friday review', 'work', TODAY, 600, 660],
+    ['block "Morning pages" at 3 tomorrow', 'Morning pages', 'private', TOMORROW, 900, 960],
+    ['block "Afternoon tea" tomorrow', 'Afternoon tea', 'private', TOMORROW, 480, 540],
+  ])('%s', async (text, title, tag, day, startMin, endMin) => {
+    await boot()
+    await say(text)
+    expect(
+      useMew.getState().blocks.map((b) => ({
+        title: b.title,
+        tag: b.tag,
+        dayKey: b.dayKey,
+        startMin: b.startMin,
+        endMin: b.endMin,
+      }))
+    ).toEqual([{ title, tag, dayKey: day, startMin, endMin }])
   })
 })
 
@@ -177,6 +217,15 @@ describe('a part of the day without a title places no block', () => {
     await say('block morning tomorrow')
     expect(useMew.getState().blocks).toEqual([])
     expect(useMew.getState().captures.map((c) => c.title)).toEqual(['block morning tomorrow'])
+  })
+
+  it('a trailing please does not make morning a title', async () => {
+    await boot()
+    await say('block morning tomorrow please')
+    expect(useMew.getState().blocks).toEqual([])
+    expect(useMew.getState().captures.map((c) => c.title)).toEqual([
+      'block morning tomorrow please',
+    ])
   })
 
   it('the second clause is left, not made into a block called morning', () => {
