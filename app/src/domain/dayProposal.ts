@@ -429,16 +429,37 @@ function resolve(
           isAfter ? w.e - Math.max(w.s, y.endMin) : Math.min(w.e, y.startMin) - w.s
         )
       )
+      /* why that side holds no room, as the meals' bend says it: the hours'
+         edge only when the order's block meets it, else what holds the side
+         (each by its own span), else the day's past */
+      const [from, to] = isAfter
+        ? [Math.max(y.endMin, lo), ctx.hours.endMin]
+        : [lo, Math.min(y.startMin, ctx.hours.endMin)]
+      const holders = working
+        .filter(
+          (b) =>
+            b.dayKey === dayKey &&
+            b.status !== 'rolled' &&
+            !isAllDay(b) &&
+            b.startMin < to &&
+            b.endMin > from
+        )
+        .sort((a, b) => a.startMin - b.startMin)
+        .map((b) => `${named(b)} holds ${fmtTime(b.startMin)}–${fmtTime(b.endMin)}`)
+      const why =
+        longest > 0
+          ? `the longest stretch ${side} ${word} is ${spanText(longest)}`
+          : isAfter && y.endMin >= ctx.hours.endMin
+            ? `${word} runs to the end of your hours`
+            : !isAfter && y.startMin <= ctx.hours.startMin
+              ? `${word} starts as your hours begin`
+              : holders.length
+                ? holders.join(' and ')
+                : `the time ${side} ${word} is already past`
       if (s != null)
         notes.push({
           kind: 'window',
-          text: `${sh.match} holds ${fmtTime(s)}–${fmtTime(s + owed)}, as near ${side} ${word} as the day allows; ${
-            longest > 0
-              ? `the longest stretch ${side} ${word} is ${spanText(longest)}`
-              : isAfter
-                ? `${word} runs to the end of your hours`
-                : `${word} starts as your hours begin`
-          }`,
+          text: `${sh.match} holds ${fmtTime(s)}–${fmtTime(s + owed)}, as near ${side} ${word} as the day allows; ${why}`,
         })
     } else if (s == null) s = ws[0]?.s ?? null
     if (s == null) {
