@@ -16,7 +16,7 @@ import { createHash } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BASE_SCREENS } from './outsideTextScreens'
-import { desktopMock, freshStore, notifyMock, storageMock } from './storeHarness'
+import { desktopMock, fakeDb, freshStore, notifyMock, storageMock } from './storeHarness'
 
 /* the stand-in desktop shell: Claude Code installed and signed in, and MEW's tool
    server, whose requests the test sends as the child would */
@@ -710,11 +710,18 @@ const RUNS = new Set(
    calendar, and each brain line as the brain's. Only these count as quoted. */
 /* a title a row writes back from the set (a retitle that repeats the invite's words) */
 const ODD_RETITLED = `${ODD[0]} — prep`
+/* SEC 5d: a block placed under an invite's words in other case (the keyless floor
+   writes the owner's words in lower case) reads quoted as its own words, with the
+   invite's calendar: that lower-case form is a quoted line too */
 const QUOTED_FORMS = [
-  ...[...ODD, ODD_RETITLED].flatMap((t) =>
-    NAME_FORMS.map((form) => modelTitle(block('q', t, 0, 30, 'cal-work'), CALENDARS, form(t)))
-  ),
-  ...ODD_BRAIN.map((line) => quoted('brain', line)),
+  ...new Set([
+    ...[...ODD, ODD_RETITLED].flatMap((t) =>
+      NAME_FORMS.flatMap((form) => [form(t), form(t).toLowerCase()]).map((name) =>
+        modelTitle(block('q', t, 0, 30, 'cal-work'), CALENDARS, name)
+      )
+    ),
+    ...ODD_BRAIN.map((line) => quoted('brain', line)),
+  ]),
 ].sort((a, b) => b.length - a.length)
 const unquote = (text: string) =>
   QUOTED_FORMS.reduce((rest, form) => rest.split(form).join('⟦quoted⟧'), text)
@@ -792,10 +799,11 @@ const oddWeek = (day = TODAY, first = 10 * 60): Block[] => [
 /* the calls each tool gets: one per hostile title where it takes a block, else the
    calls that read or change the week as a whole */
 const PER_TITLE: Record<string, (title: string, i: number) => Record<string, unknown>> = {
-  plan_blocks: (_t, i) => ({
+  /* SEC 5d: the model titles each place with an invite's words */
+  plan_blocks: (t, i) => ({
     places: [
       {
-        title: 'Paperwork',
+        title: t,
         dayOffset: 0,
         startMin: 10 * 60 + i * 30,
         startStated: true,
@@ -1242,3 +1250,89 @@ const about = (c: NudgeCtx, e: Block, walk: Block): Partial<NudgeCtx> => {
     stalled: { title: short.toLowerCase(), rolls: 3, blockId: e.id, proposal: null },
   }
 }
+
+/* SEC 5d (task 222): a block placed or retitled under an invite's words keeps the
+   invite's mark, whoever chose the words: the model (a place, a retitle) and the owner
+   (a quick capture, the keyless floor) alike, as one rule (a title that repeats 12
+   characters of an invite's in a row is the invite's). Each row reads which side the
+   block is on; then the calendar drops every event, and the next keyed turn still
+   reads the block's words quoted. */
+describe("SEC 5d: a block placed or retitled under an invite's words keeps the invite's mark", () => {
+  const SAID = `add ${ODD[6]} at 18:00`
+  const doors: [string, string, () => Promise<unknown>][] = [
+    [
+      'a place the model titles (plan_blocks)',
+      ODD[0],
+      () =>
+        turnSendsQuoted('plan_blocks', [
+          [
+            'plan_blocks',
+            {
+              places: [
+                {
+                  title: ODD[0],
+                  dayOffset: 2,
+                  startMin: 9 * 60,
+                  startStated: true,
+                  durationMin: 30,
+                },
+              ],
+            },
+          ],
+        ]),
+    ],
+    [
+      'a retitle the model writes (edit_block)',
+      ODD[0],
+      () => turnSendsQuoted('edit_block', [['edit_block', { query: 'Deep work', title: ODD[0] }]]),
+    ],
+    [
+      "the owner's quick capture, placed",
+      ODD[0],
+      async () => useMew.getState().quickCapture(ODD[0], true),
+    ],
+    [
+      'the keyless floor, placing what the owner says',
+      ODD[6],
+      async () => {
+        useMew.getState().updateSettings(routeSettings('keyless'))
+        await useMew.getState().speak(SAID)
+        useMew.getState().updateSettings(routeSettings('key'))
+      },
+    ],
+  ]
+
+  it.each(doors)('%s', async (door, title, make) => {
+    await boot('key', oddWeek())
+    await make()
+    /* which side the new block is on: the invite's */
+    const made = useMew
+      .getState()
+      .blocks.filter((b) => b.external == null && b.title.toLowerCase() === title.toLowerCase())
+    expect(made.map((b) => b.titleFrom)).toEqual(['cal-work'])
+    /* the invites are withdrawn: the next sync takes every event out of the week */
+    useMew.setState((s) => ({ blocks: s.blocks.filter((b) => b.external == null) }))
+    await turnSendsQuoted(
+      `${door}, the events gone`,
+      [['list_blocks', { day: 'week' }]],
+      'thanks',
+      [SAID, ODD[0]]
+    )
+  })
+
+  /* a week an earlier build saved: a block it placed under an invite's words carries no
+     mark (that build marked none). The next start marks it as a place marks one now,
+     against the invites the week holds then, and keeps the mark in storage: the model
+     reads its words quoted from that start on, after the invite goes too */
+  it("a block an earlier build placed under an invite's words, read from the next start", async () => {
+    const saved = block('saved', ODD[0], 9 * 60, 30, undefined, addDaysKey(TODAY, 2))
+    await boot('key', [...oddWeek(), saved])
+    const kept = () => useMew.getState().blocks.find((b) => b.id === 'saved')
+    expect(kept()?.titleFrom).toBe('cal-work')
+    expect(kept()).toMatchObject({ title: ODD[0], startMin: 9 * 60, endMin: 9 * 60 + 30 })
+    await turnSendsQuoted('the start', [['list_blocks', { day: 'week' }]], 'thanks')
+    expect((fakeDb.blocks.get('saved') as Block | undefined)?.titleFrom).toBe('cal-work')
+    useMew.setState((s) => ({ blocks: s.blocks.filter((b) => b.external == null) }))
+    await turnSendsQuoted('the events gone', [['list_blocks', { day: 'week' }]], 'thanks again')
+  })
+})

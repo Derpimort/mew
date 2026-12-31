@@ -76,6 +76,13 @@ export interface Block {
       calendar let go; outsideText.ts's ownCopy). Someone else wrote that title, so
       the model reads it quoted, as it read the event. A title written anew drops it. */
   takenFrom?: string
+  /** SEC 5d (task 222): the calendar whose event a block's TITLE repeats, when the
+      block itself is MEW's own piece: one placed or retitled under an invite's words
+      (12 characters of them in a row, or a short title that is not plain words,
+      whole), by the model or the owner alike (modelCopy.ts's markOf). The model reads
+      the title quoted, as it reads the event's. Unlike takenFrom, it says nothing of
+      the block's time: the piece plans and yields as any other. */
+  titleFrom?: string
   /** Optional events don't hard-block time: invisible to free-slot search,
       load math, the now-headline and close-the-loop; rendered as a thin tint. */
   optional?: boolean
