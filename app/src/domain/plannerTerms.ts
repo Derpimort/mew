@@ -21,7 +21,8 @@ import {
   type BudgetSpec,
 } from './ledger'
 import { matchesPref, parseTimeValue } from './prefs'
-import { rankOf } from './planPrefs'
+import { budgetSpecOf, rankIn } from './planPrefs'
+import { olderMealRule } from './sustenance'
 import { fmtTime, fromDayKey, weekKeys } from './time'
 import type { Block, Dow, PrefPayload, PrefSpec, Tag } from './types'
 import type { PlacementNote } from './preview'
@@ -67,7 +68,10 @@ const specOf = <T extends PrefSpec['t']>(
   t: T,
   title: string
 ): { match: string; spec: Extract<PrefSpec, { t: T }> } | undefined => {
-  const p = prefs.find((x) => x.spec?.t === t && matchesPref(title, x.match))
+  /* task 255 (review F1): a meal's rule older than its taught rule speaks for nothing */
+  const p = prefs.find(
+    (x) => x.spec?.t === t && matchesPref(title, x.match) && !olderMealRule(x, prefs)
+  )
   return p ? { match: p.match, spec: p.spec as Extract<PrefSpec, { t: T }> } : undefined
 }
 
@@ -95,15 +99,19 @@ export function plannerTermsFor(
   q: { title: string; tag: Tag },
   prefs: readonly PrefPayload[]
 ): PlannerTerms | null {
-  if (!prefs.some((p) => p.spec || p.kind === 'ordering' || saidStop(p))) return null
+  /* a budget kept with words only is read from its words (task 256) */
+  if (!prefs.some((p) => p.spec || p.kind === 'ordering' || p.kind === 'budget' || saidStop(p)))
+    return null
   const anchor = specOf(prefs, 'anchor', q.title)
   const flex = specOf(prefs, 'flex', q.title)
   /* task 158: a budget speaks for an item it would count. The one that names
      the item's title speaks first, in any order; a budget named for a tag
      speaks for the other items that carry the tag, the order rankFor keeps */
-  const budgets = prefs.filter((p) => p.spec?.t === 'budget' && countsFor(p.match)(q))
-  const counted = budgets.find((p) => !budgetTag(p.match)) ?? budgets[0]
-  const budget = counted && { match: counted.match, spec: counted.spec as BudgetSpec }
+  const budgets = prefs.flatMap((p) => {
+    const spec = budgetSpecOf(p)
+    return spec && countsFor(p.match)(q) ? [{ match: p.match, spec }] : []
+  })
+  const budget = budgets.find((b) => !budgetTag(b.match)) ?? budgets[0]
   const stop = q.tag === 'work' ? workStopMin(prefs) : null
   const order = orderFor(q.title, prefs)
   const terms: PlannerTerms = {
@@ -229,7 +237,10 @@ export interface OrderTerm {
   before?: string
 }
 
-const ORDER_WORDS = /^(after|before)\s+(?:the\s+|my\s+)?(.+?)\s*$/i
+/* task 256: the words may lead with a verb, as the remember tool can keep
+   them ("comes after walk", "should go before lunch", "has to be after work") */
+const ORDER_WORDS =
+  /^(?:(?:it|this|always|only|usually|should|must|can|has|have|needs?|to|comes?|go(?:es)?|happens?|is|are|be|right|just|straight)\s+)*(after|before)\s+(?:the\s+|my\s+)?(.+?)\s*$/i
 
 /** Y, whichever side of it X keeps. */
 const yOf = (order: OrderTerm): string => order.after ?? order.before ?? ''
@@ -474,7 +485,10 @@ export function orderGivesWay(
 /* ── priority rank ────────────────────────────────────────────────────── */
 
 /** A block's priority rank: the rule whose match names its title, else the
-    rule whose area is its tag; 1 matters most; null when no rule ranks it. */
+    rule whose area is its tag; 1 matters most; a rule whose words hold no
+    number is rank 1 when they put it first, else the next rank (task 256,
+    rankIn), and with no numbered one, words that deny the lead rank nothing
+    (review G3); null when no rule ranks it. */
 export function rankFor(
   b: { title: string; tag: Tag },
   prefs: readonly PrefPayload[]
@@ -486,7 +500,7 @@ export function rankFor(
       matchesPref(b.title, p.match) ||
       (p.spec?.t === 'priority' && p.spec.tag != null && p.spec.tag === b.tag) ||
       p.match.toLowerCase() === b.tag
-    const r = named ? rankOf(p) : null
+    const r = named ? rankIn(p, prefs) : null
     if (r != null && (best == null || r < best)) best = r
   }
   return best

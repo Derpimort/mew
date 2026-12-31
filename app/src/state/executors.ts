@@ -1514,7 +1514,9 @@ export function createExecutors(ctx: ExecCtx) {
               placed,
               blocks,
               prefs,
-              landKey === todayKey ? minOfDay(now) : 0
+              landKey === todayKey ? minOfDay(now) : 0,
+              /* a said time's meal at the morning pass's length (review M1) */
+              { meals: s.settings.sustenanceMeals, learned }
             ) ?? [])
       if (mealRoom.length) landNotes = [...landNotes, ...mealRoom]
       /* a stated time's turns and their one tap: gone by today, "next friday"
@@ -2137,6 +2139,8 @@ export function createExecutors(ctx: ExecCtx) {
       query,
       toDayOffset,
       toStartMin,
+      bareHour,
+      morningStartMin,
       relStartMin,
       at,
       allowOverlap = false,
@@ -2156,7 +2160,36 @@ export function createExecutors(ctx: ExecCtx) {
     if ('reply' in res) return res.reply
     let target: Block | undefined
     if ('block' in res) target = res.block
-    else {
+    if (bareHour && toStartMin != null) {
+      const hours = plannableOf(s.settings)
+      if (toStartMin < hours.startMin || toStartMin >= hours.endMin) {
+        const time = fmtTime(toStartMin)
+        const hour = Math.floor(toStartMin / 60)
+        const minute = toStartMin % 60
+        const explicit = `${hour % 12 || 12}${minute ? `:${String(minute).padStart(2, '0')}` : ''}${hour >= 12 ? 'pm' : 'am'}`
+        const day =
+          toDayOffset == null
+            ? ''
+            : toDayOffset === 1
+              ? ' tomorrow'
+              : ` ${toDayOffset >= 7 ? 'next ' : ''}${fmtDowLong(addDaysKey(todayKey, toDayOffset))}`
+        const name = target ? baseOf(target.title) : baseOf(query)
+        const pin = target ? ` at ${fmtTime(target.startMin)}` : ''
+        const reissue = (startMin: number) => `move ${name}${pin} to${day} ${fmtTime(startMin)}`
+        const options = [{ label: time, reply: reissue(toStartMin) }]
+        if (
+          morningStartMin != null &&
+          morningStartMin >= hours.startMin &&
+          morningStartMin < hours.endMin
+        )
+          options.push({ label: fmtTime(morningStartMin), reply: reissue(morningStartMin) })
+        return postChoices(
+          `${name} at ${time} is outside your hours (${plannableLabel(hours)}). If you meant ${explicit}, tap ${time} to move it there.`,
+          options
+        )
+      }
+    }
+    if (!target) {
       const dest =
         toStartMin != null
           ? `to ${fmtTime(toStartMin)}`

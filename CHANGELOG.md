@@ -149,6 +149,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Changed
 
+- On a laptop-sized window the conversation keeps its room, and the companion's stage gives way
+  first: a smaller picture, framed as at every other size with the whole face in view, clear of its
+  tag, the live row and its name. On the Focus dial, the label an option draws while you point at
+  it reads at 11 px at every dial size, inside the Focus pane and clear of the hour numerals, and
+  the name a block shows when you point at it stays inside the dial's edge.
 - "later — an empty week" at the end of the first-run steps now gives an empty week of your own:
   the demo week, its three weeks of sample history and what MEW said about it make way, and MEW
   says the week is yours and open. A profile that already holds something of yours (a block you
@@ -314,6 +319,50 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- Quitting MEW from the tray or the app menu, or installing an update on Windows, waits for a
+  change still on its way to the device's copy, so the backup it writes holds that change. On the
+  web, a browser that keeps MEW's copy only as space allows is named on Settings' Backup & restore
+  row, with a copy to download. When the OS keeps the OS-wide capture key as you turn it off or
+  change it, the key stays with MEW, and Settings names it, with the switch to release it again.
+- A rule MEW keeps in your own words now shapes your plans: a weekly budget in words ("fitness 3
+  sessions a week"), an ordering with a verb ("paperwork comes after the walk"), and a priority in
+  words. "Gym matters most" puts gym first, in your plans, in "what are my priorities" and in the
+  memory console; beside a priority you numbered 1 the two tie in your plans, and the newer is
+  listed first. "Gym is not my top priority" or "gym matters least" places gym after your numbered
+  priorities, and with none numbered it stays a note, unranked. "What are my rules" and "what do you
+  know about me?" name a weekly series made in plain talk ("team sync tuesdays 10:00") as a
+  repeating block, with "each weekday" or "every day" when it covers them.
+- A block that needs to move to tomorrow starts its search at the opening of your plannable day
+  (08:00 by default), in both the move itself and its shift option, so a free 08:00–09:00 hour is
+  used.
+- On the web, Brain says, "The desktop app reaches your gbrain; here MEW uses on-device memory"
+  when the desktop's own policy reaches that address, with its download one tap away. Any other
+  blocked address is named as outside this build's connection policy, and the page asks only an
+  address its own policy allows.
+- Passing remarks such as "back at 3" and "I have a check-up at 10" keep their ordinary capture
+  or plan reading; only an actual move ask changes a block's time.
+- A move with a number in its title reads the amount beside the direction word: "push Sprint 2
+  review back 30" moves Sprint 2 review by 30 minutes, and "push it back 2 hrs" reads two hours.
+  A number right after "the", as in "push the 3 later", stays the target.
+- A keyless "move lunch to 1" reads 13:00 and "move gym to 7" reads 19:00, while 9, 11, 13 and
+  an explicit am/pm read as written. A bare hour outside your hours asks before anything moves.
+- A meal you taught MEW is placed by that rule everywhere MEW places a meal, whichever way you
+  taught it: a time ("lunch is always at 11am"), a window ("lunch between 11:00 and 11:45 for 45
+  min"), or a time with a length that the model kept for you. "Add lunch", the morning's day
+  proposal, a week's options and a lunch moved to make room for new work all keep to it, and the
+  newest rule holds. A block placed near a taught lunch time says "it sits near your usual 11:00 for
+  lunch, and lunch still fits at 11:15–12:00". In Settings, the Lunch and Dinner rows show a taught
+  time and keep their own length. An untaught meal keeps its usual window.
+- With a brain connected and your memory kept on this device, two notes you teach MEW that start
+  alike for their first 64 characters each keep a page of their own in the brain. The second one
+  used to take the first one's page, and letting either go let the other go there too. A note's
+  page from an earlier version stays its page, and the move into the brain takes each note.
+- With this device refusing writes and its localStorage refusing too, "reload MEW" now waits: one
+  line says your latest changes live in this window and offers "download a copy", says how that copy
+  comes back after the reload, and has its own "reload MEW" for when you choose. On the desktop a
+  copy of its own is written first and named (`Documents/MEW/mew-backup-held-<day>.json`); every
+  backup leaves it as it is, and each start offers every such copy back, the newest first, each with
+  the time it was written, until you bring it back or keep it in the folder.
 - With your memory kept in the brain, a change still being saved as a restore or a put-back starts
   (a block ticked done a moment before, say) no longer lands in the copy that comes in.
 - A shape's piece put back by its chip is a set piece on its own day again, after a drag or a

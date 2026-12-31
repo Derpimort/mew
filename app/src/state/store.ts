@@ -211,7 +211,9 @@ import {
   readBackup,
   readRestoreSnapshot,
   hasBackup,
+  heldCopies,
   keepBackup,
+  keepHeldCopy,
   openBackupFolder,
   registerCloseFlush,
   restoreSnapshotPath,
@@ -223,6 +225,7 @@ import {
   writeSafetyBackup,
   type Snapshot,
 } from '../adapters/desktop'
+import { keptAnswer } from '../adapters/persistAnswer'
 import { trayShape, type TrayShape } from '../domain/tray'
 import {
   CHOICES_POSTED,
@@ -300,7 +303,14 @@ import { ReauthRequiredError } from '../adapters/calendar/types'
 import { BRAIN_LANDED, firstUse, NOT_LOADED, SEED_LANDED } from './firstUse'
 import type { CalendarDeps } from './calendarActions'
 import { lazyBrain, type BrainStack } from './lazyBrain'
-import { beforeLeave, trackWrites, writesSettled } from './pendingWrites'
+import {
+  beforeLeave,
+  checkBeforeLeave,
+  trackWrites,
+  writesInFlight,
+  writesLanded,
+  writesSettled,
+} from './pendingWrites'
 import { reloadMew, reloadOffer } from './reloadMew'
 import { claimSeat, seatEnv, type SeatEvents, type WriterSeat } from './writer'
 import { isSeedRow, onNoPage } from '../domain/seedRow'
@@ -321,7 +331,7 @@ import {
 } from './closeJournal'
 import { heldLines } from './heldLines'
 import { downloadJson } from '../adapters/download'
-import type { OfferDoor } from './backupCare'
+import type { HeldDoor, OfferDoor } from './backupCare'
 import { executorsChunk, loadAtIdle } from './executorsChunk'
 import type { ExecCtx, Executors } from './executors'
 
@@ -391,6 +401,7 @@ export const WEEK_OPEN_LINE =
 const deviceLine = (m: ChatMessage) =>
   m.nudgeType === 'update' ||
   m.nudgeType === 'restore' ||
+  m.nudgeType === 'held-copy' ||
   m.nudgeType === 'reload' ||
   m.nudgeType === 'storage'
 /** a standing rule of the owner's: a profile that holds one is theirs */
@@ -694,9 +705,24 @@ const leave = () => {
   leaving = true
   setTimeout(() => (leaving = false), 3_000)
 }
-const closeJournal = () => {
-  if (!following) writeJournal(storage.keeper.pending(), closeAsk, seatNo)
-}
+/* false when localStorage refused the journal (task 109) */
+const closeJournal = () => following || writeJournal(storage.keeper.pending(), closeAsk, seatNo)
+/* task 109: the open line a reload's tap said while the journal is refused,
+   and the name of the copy it kept on the desktop (review n1, M1) */
+let leaveOpen: { id: string; held: string | null } | null = null
+/** The copy with when it was written (review round 2, m1): the start's
+    offer names that time (backupCare.heldWhen reads it at the file's head,
+    so it goes first). A restore reads the tables alone. */
+const heldStamped = (json: string) =>
+  JSON.stringify({ heldAt: nowFn(), ...(JSON.parse(json) as Record<string, unknown>) })
+/** Task 109 (review M1): the window as it is now, with what the keeper
+    holds, in a copy of its own on the desktop (`own`: the name the open
+    line's copy has). Its name, or null when none was written. */
+const keepHeldWindow = (own?: string | null) =>
+  storage
+    .exportJson()
+    .then((json) => keepHeldCopy(heldStamped(json), own ?? undefined))
+    .catch(() => null)
 const heardJournal = (e: StorageEvent) => e.key === JOURNAL_KEY && journalWaits()
 const notifier = createNotifier() // native on the desktop shell, browser API on web (#168)
 export const log = logger.withContext('store')
@@ -893,6 +919,46 @@ function storageNudge(written: string | null): ChatMessage {
     actions: written
       ? [{ id: 'folder', label: 'open the folder', kind: 'secondary' }]
       : [{ id: 'download', label: 'download a copy', kind: 'primary' }],
+  }
+}
+
+/** Task 109 (review M1): the start's offer of a copy a reload's line kept
+    on the desktop (`file`, in Documents/MEW), with its two answers. */
+function heldNudge(body: string, file: string): ChatMessage {
+  return {
+    id: uid(),
+    role: 'nudge',
+    body,
+    ts: nowFn(),
+    nudgeType: 'held-copy',
+    nudgeLabel: 'changes kept',
+    payload: { file },
+    actions: [
+      { id: 'accept', label: 'bring them back', kind: 'primary' },
+      { id: 'keep', label: 'keep it in the folder', kind: 'secondary' },
+    ],
+  }
+}
+
+/** Task 109: "reload MEW" waits while rows are held and this device refuses
+    the close journal too: where the changes are, a copy first (on the
+    desktop a copy of its own, written just now), then this line's own
+    reload. */
+function leaveNudge(written: string | null): ChatMessage {
+  return {
+    id: uid(),
+    role: 'nudge',
+    body: heldLines.leave(written),
+    ts: nowFn(),
+    nudgeType: 'storage',
+    nudgeLabel: 'saving',
+    payload: { leave: 1 },
+    actions: [
+      written
+        ? { id: 'folder', label: 'open the folder', kind: 'secondary' }
+        : { id: 'download', label: 'download a copy', kind: 'primary' },
+      { id: 'reload', label: 'reload MEW', kind: 'secondary' },
+    ],
   }
 }
 
@@ -1140,12 +1206,14 @@ async function writeBackupNow(): Promise<string | null> {
    exists: what the miss left undone is offered again. The HTTP port is
    seated where it is built, so every call and every page the stack builds
    reaches the brain only from the tab that writes (H5, task 77). */
+const currentBrain = (s: Settings) =>
+  effectiveBrain(s, typeof location === 'undefined' || isTauri())
 let brainBack: () => void = () => {}
 export const brainChunk = lazyBrain(
   {
-    url: () => effectiveBrain(useMew.getState().settings).url,
-    token: () => effectiveBrain(useMew.getState().settings).token,
-    enabled: () => effectiveBrain(useMew.getState().settings).on,
+    url: () => currentBrain(useMew.getState().settings).url,
+    token: () => currentBrain(useMew.getState().settings).token,
+    enabled: () => currentBrain(useMew.getState().settings).on,
   },
   firstUse(() => import('../adapters/brain/brainStack'), 'createGbrainHttp'),
   { landed: () => brainBack(), hears: () => brainHears(), wrap: seatedBrain }
@@ -1176,7 +1244,7 @@ function brainHears(): boolean {
 }
 export const brain: BrainPort = brainChunk.port
 /** brain-on truth for the store's own gates — same ranking the port reads */
-export const brainOn = () => effectiveBrain(useMew.getState().settings).on
+export const brainOn = () => currentBrain(useMew.getState().settings).on
 /** A merged read of one slice of memory (a day, a week) applied to the
     store and to storage: the rows it now holds are written, the rows it
     dropped are deleted. False when it is as it was. */
@@ -1209,7 +1277,7 @@ export const records = createBrainSync({
   brainOn,
   link: () => {
     const s = useMew.getState()
-    const b = effectiveBrain(s.settings)
+    const b = currentBrain(s.settings)
     return `${b.url}|${b.token}|${s.brainSidecar}`
   },
   memory: () => useMew.getState().memory,
@@ -1544,7 +1612,7 @@ function movedInLine({ rules, days }: BrainMove): string {
     brain (sidecar included), never the bare toggle — a running or dead sidecar
     must not look "Off" (#249). Reactive through useMew: brainSidecar ticks on
     every sidecar transition, re-running any selector that calls this. */
-export const brainIsOn = (settings: Settings) => effectiveBrain(settings).on
+export const brainIsOn = (settings: Settings) => currentBrain(settings).on
 /** recall scope truth — the live toggle, so a 'Whole brain' choice reaches
     every recall site (heads-up, week-review, rollups), not just chat */
 export const brainScope = () => useMew.getState().settings.brainScope
@@ -1724,8 +1792,17 @@ function replayLocalPrefs(fromBrain: PrefPayload[]): void {
       for (const [i, t] of todo.entries()) {
         if (!listed.has(prefKey(t.p)) && (await pageHolds(stack, t.page().slug, t.p.value)))
           continue
-        await brainChunk.ingestWord(t.page())
+        const went = await brainChunk.ingestWord(t.page())
+        /* a brain that stopped answering takes nothing more: this page and
+           every one after it wait for the next connect */
         if (!(await brain.health())) return release(i)
+        /* a page that did not go while the brain answers (task 242: a read
+           of the old page it may belong on went wrong) waits alone for a
+           later resend, and the pages after it still go */
+        if (went === false) {
+          replayedPrefs.delete(t.id)
+          continue
+        }
         wrote = true
       }
     // re-read the brain's copy; no second replay, the ledger already holds these
@@ -2084,6 +2161,15 @@ export interface MewState {
       Non-persisted, re-derived on every registration attempt; the Settings
       row reads it for the kind collision note. */
   hotkeyCollision: boolean
+  /** Task 117: the OS refused to release the capture hotkey, alone or as a
+      rebind's first step, so the key is still MEW's and the setting keeps it
+      (review m1, m2). Non-persisted, re-derived on every registration
+      attempt; the Settings row names the key. */
+  hotkeyHeld: boolean
+  /** Task 117 (web): the browser's answer to "keep MEW's copy" — false, it
+      may clear IndexedDB when its disk runs short, and Settings' backup row
+      offers a copy. Null on the desktop, and before or without an answer. */
+  storageKept: boolean | null
   /** Rebind (accelerator string) or disable (null) the OS-global capture
       hotkey. The shell is the validator: only a binding the OS accepted
       persists — a refusal flips hotkeyCollision and keeps the old binding
@@ -3493,6 +3579,9 @@ function weekContext(
        shows, over LOCAL memory (brain-off by law), so reply and card are one
        summary. Computed here so runIntent stays a pure render of ctx. */
     knownLines: consoleSummary(known),
+    /* task 256: the same console unrendered, so the keyless reply can add the
+       series the owner made (seriesNamed, read off the main chunk) */
+    knownConsole: known,
     /* task 107: the rules MEW learned and the owner confirmed, as the
        console names them, for "what are my rules" */
     learnedRules: known.taskRules.map((r) => ({ title: r.title, label: r.label })),
@@ -3678,9 +3767,14 @@ export const useMew = create<MewState>((set, get) => {
      the start after it keeps and offers the backup). The shell's close and
      exit carry the same check (task 188, the second of the two to land). A
      write already under way still lands first (m4). */
-  const flushOnTheWayOut = () => (get().settings.backupHold ? backupsLanded() : flushBackup())
+  /* task 117: a write still on its way lands first, so the backup holds it;
+     the shell's exit waits 3 s at most */
+  const flushOnTheWayOut = async () => {
+    await writesLanded()
+    return get().settings.backupHold ? backupsLanded() : flushBackup()
+  }
   registerCloseFlush(
-    () => backupsUnderWay > 0 || (backupDirty && !get().settings.backupHold),
+    () => writesInFlight() || backupsUnderWay > 0 || (backupDirty && !get().settings.backupHold),
     flushOnTheWayOut
   )
   beforeLeave(flushOnTheWayOut)
@@ -3719,6 +3813,71 @@ export const useMew = create<MewState>((set, get) => {
     })()
   }
   writeHooks.recovered = () => post([mewMsg(heldLines.saved)])
+  /* task 109: a reload carries what the keeper holds in the close journal
+     (task 139). When this device refuses the journal too, the reload waits:
+     one line in the chat, on the week, with a copy first (on the desktop
+     the backup is written first, as the keeper's own line does) and its own
+     "reload MEW" after it. An open one is said once */
+  checkBeforeLeave(async () => {
+    if (!storage.keeper.held() || closeJournal()) return true
+    /* review n1: the open line, found by its id wherever it sits */
+    const open =
+      leaveOpen && get().chat.some((m) => m.id === leaveOpen!.id && !m.resolved) ? leaveOpen : null
+    /* review M1: on the desktop a copy of its own, which no backup writes
+       over and the next start offers back; the open line's copy is written
+       over with what the window holds now */
+    const held = isTauri() ? await keepHeldWindow(open?.held) : null
+    if (!open || open.held !== held) {
+      const line = leaveNudge(held && backupPath(held))
+      leaveOpen = { id: line.id, held }
+      post([line])
+    }
+    if (get().page !== 'week') set({ page: 'week' })
+    return false
+  })
+  /* Task 109 (review M1): a copy a reload's line kept on the desktop. Each
+     start offers every such copy back, one line each, the newest first,
+     until it is answered (review rounds 2 and 3):
+     "bring them back" restores it through the restore door, with its way
+     back, and "keep it in the folder" renames it to a kept name; either
+     ends the offer, and a restore that does not land leaves it for the next
+     start (backupCare.answerHeld) */
+  const offerHeldCopy = async () => {
+    try {
+      /* review round 2 (m1): every copy no answer has ended, the newest
+         first, each with when it was written: a newer copy starts from the
+         device's copy, so it holds none of an older one's changes. Review
+         round 3 (n1): the newest by when each was written, since a name an
+         answered copy freed is taken again; a copy that holds no time goes
+         after those that do, in the shell's order (by day, then number) */
+      const files = await heldCopies()
+      if (!files.length) return
+      const care = await backupCareOrSay()
+      if (!care) return
+      const copies: { file: string; at: number; when: string }[] = []
+      for (const file of files) {
+        const json = await readBackup(file).catch(() => null)
+        const at = care.heldAt(json) ?? -Infinity
+        copies.push({ file, at, when: care.heldWhen(json, file, nowFn()) })
+      }
+      /* newest first: by time, then later in the shell's order */
+      const newestFirst = copies
+        .map((c, i) => ({ ...c, i }))
+        .sort((a, b) => (a.at === b.at ? b.i - a.i : b.at - a.at))
+      for (const { file, when } of newestFirst)
+        post([heldNudge(care.backupLines.heldOffer(backupPath(file), when), file)])
+    } catch (err) {
+      log.warn('backup/held', { note: 'offered again at the next start' }, err)
+    }
+  }
+  const heldDoor: HeldDoor = {
+    say: (body) => post([mewMsg(body)]),
+    restore: (json) => restoreBackup(json),
+    waits: (outcome) => {
+      if (outcome === 'needs-reload') get().noteNotLoaded(NOT_LOADED.desktop)
+      post([mewMsg(RESTORE_WAITS)])
+    },
+  }
   /* DATA-SAFETY M6: this device's copy was cleared while MEW ran (deleted,
      evicted). Everything the screen holds goes back into it, and one line
      says so; the chat older than the screen's window lives on in the backups
@@ -4364,10 +4523,22 @@ export const useMew = create<MewState>((set, get) => {
      the validator; false lands as the collision flag the Settings row reads.
      The trigger needs no wiring of its own: the shell emits the tray's
      quick-capture route, which onTrayAction above already owns. */
+  /* task 117 review (m1): the key the shell last took, which the OS holds
+     until a release it takes */
+  let keyHeld: string | null = null
   async function syncCaptureHotkey(accel: string | null): Promise<boolean> {
-    const ok = await setCaptureHotkey(accel)
-    set({ hotkeyCollision: !ok })
-    return ok
+    const answer = await setCaptureHotkey(accel)
+    if (answer === true) keyHeld = accel
+    /* task 117: a release the OS refused, alone or a rebind's first step,
+       keeps the key with MEW (review m2); a refused bind is a key another
+       app holds */
+    set({ hotkeyCollision: answer === 'taken', hotkeyHeld: answer === 'held' })
+    /* review m1: a restore whose settings turn the key off asks for a
+       release; refused, the setting stays on the key the OS holds, so the
+       switch is on and its tap releases */
+    if (answer === 'held' && keyHeld !== null && get().settings.globalCaptureHotkey !== keyHeld)
+      get().updateSettings({ globalCaptureHotkey: keyHeld })
+    return answer === true
   }
 
   /* what searchAll matches against, folded once per blocks, captures and
@@ -5544,7 +5715,7 @@ export const useMew = create<MewState>((set, get) => {
 
   function maybeAskBrainRecords() {
     const s = get()
-    if (following || !s.hydrated || !s.settings.brainEnabled) return
+    if (following || !s.hydrated || !s.settings.brainEnabled || !brainOn()) return
     if (s.settings.brainRecords !== undefined || s.settings.brainRecordsAsked) return
     get().updateSettings({ brainRecordsAsked: true })
     post([
@@ -5574,7 +5745,7 @@ export const useMew = create<MewState>((set, get) => {
   function maybeBackfillBrain() {
     const s = get()
     /* task 108: a shut gate claims nothing; its opening runs this again */
-    if (!brainHears() || !effectiveBrain(s.settings).on) return
+    if (!brainHears() || !currentBrain(s.settings).on) return
     void sendDebriefs()
     void sendOwedEvents()
     const key = effectiveBrainKey(s.settings)
@@ -9959,6 +10130,8 @@ export const useMew = create<MewState>((set, get) => {
     commandPaletteMode: 'command',
     weeklyReviewOpen: false,
     hotkeyCollision: false,
+    hotkeyHeld: false,
+    storageKept: null,
 
     queryBrain(question: string) {
       /* PERF 25 (task 204): the answer is the executors' (state/executors.ts).
@@ -10277,7 +10450,13 @@ export const useMew = create<MewState>((set, get) => {
       /* the persisted binding registers on every desktop boot — and again
          after a restore re-hydrates (#284); null keeps the OS untouched
          beyond releasing whatever this session held */
+      /* task 117 (2, web): the browser's answer to "keep MEW's copy", for
+         Settings' backup row; the desktop keeps its copies in Documents/MEW */
       if (isTauri()) void syncCaptureHotkey(get().settings.globalCaptureHotkey)
+      else
+        void keptAnswer().then((kept) => {
+          if (kept !== get().storageKept) set({ storageKept: kept })
+        })
       /* the week is set: the chip reply reader loads in its own chunk now,
          and so does the backup chunk (#291 J7, PERF 16); a line said
          meanwhile (DS-1's word above, a put-back's) and a tap on the restore
@@ -10297,6 +10476,9 @@ export const useMew = create<MewState>((set, get) => {
          118): the start's may have been posted while this one read the chat
          back from disk, and then it is not on screen */
       const landing = importing
+      /* task 109: a copy a reload's line kept on this desktop is offered
+         back, at a start (an import's hydrate is no start) */
+      const heldSaid = isTauri() && !landing ? offerHeldCopy() : null
       const shellCalls = isTauri()
         ? desktopShellReady().then((ok) => {
             const open = get().chat.some(
@@ -10341,6 +10523,7 @@ export const useMew = create<MewState>((set, get) => {
         floor,
         care,
         backupSaid,
+        heldSaid,
         shellCalls,
         brainStack,
         executorsIn,
@@ -11791,7 +11974,8 @@ export const useMew = create<MewState>((set, get) => {
          the offer stays open as it is and the reload line says what brings
          it. "start fresh" keeps the file whatever the disk answers, and its
          line says so, so it goes ahead */
-      if (msg.nudgeType === 'restore' && actionId !== 'decline' && !desktopShellLoaded())
+      const fromDisk = msg.nudgeType === 'restore' || msg.nudgeType === 'held-copy'
+      if (fromDisk && actionId !== 'decline' && !desktopShellLoaded())
         return desktopShellReady().then((ok) =>
           ok ? get().nudgeAction(msgId, actionId) : get().noteNotLoaded(NOT_LOADED.desktop)
         )
@@ -11801,7 +11985,7 @@ export const useMew = create<MewState>((set, get) => {
          offer, and the rest find it answered. When it does not arrive,
          nothing is tried: the offer stays open as it is, and the reload line
          says what brings it */
-      if (msg.nudgeType === 'restore' && !backupCare.ready())
+      if (fromDisk && !backupCare.ready())
         return backupCare
           .load()
           .then((care) =>
@@ -12192,7 +12376,7 @@ export const useMew = create<MewState>((set, get) => {
           if (intruder) {
             const fromMin =
               intruder.dayKey === dayKey(new Date(s.nowMs)) ? minOfDay(new Date(s.nowMs)) : 0
-            const next = week.nextSlotAfter(s.blocks, intruder, fromMin)
+            const next = week.nextSlotAfter(s.blocks, intruder, fromMin, plannableOf(s.settings))
             if (next) {
               setBlocks(week.move(s.blocks, intruder.id, next.dayKey, next.startMin))
               const dayLabel = next.dayKey === intruder.dayKey ? '' : ' tomorrow'
@@ -12490,6 +12674,11 @@ export const useMew = create<MewState>((set, get) => {
         case 'restore:retry':
           answered = backupCare.ready()?.answerOffer(actionId, offerDoor)
           break
+        /* task 109 (review M1): the start's offer of a held copy */
+        case 'held-copy:accept':
+        case 'held-copy:keep':
+          answered = backupCare.ready()?.answerHeld(actionId, String(payload.file), heldDoor)
+          break
         /* start-by proposes the latest start; only an accept starts anything */
         case 'start-by:start': {
           get().startNow(String(payload.blockId))
@@ -12575,10 +12764,27 @@ export const useMew = create<MewState>((set, get) => {
               return screenCopy()
             })
             .then((json) => downloadJson(json, `mew-backup-${todayKey}.json`))
+          /* task 109: the reload line's copy comes first, and its "reload
+             MEW" stays live for the step after it */
+          if (payload.leave) return
           break
         case 'storage:folder':
           void openBackupFolder()
+          if (payload.leave) return
           break
+        /* task 109: the reload line's own "reload MEW": it goes while this
+           device refuses the journal too, the owner's call, with or without a
+           copy taken (review n2). On the desktop the line's copy is written
+           over first with what the window holds then (review M1) */
+        case 'storage:reload': {
+          const held = leaveOpen?.id === msgId ? leaveOpen.held : null
+          const settled = async () => {
+            await writesSettled()
+            if (held && isTauri()) await keepHeldWindow(held)
+          }
+          void reloadMew(settled, undefined, true)
+          break
+        }
         case 'storage:retry-disconnect': {
           const calId = String(payload.calId)
           if (calId)

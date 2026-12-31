@@ -4,6 +4,8 @@
    restore that round-trips through the real store, and the backup write path
    (the window's close request flushes a pending snapshot through the stub,
    instead of sitting out the 30s coalescer).
+   It also shoots (task 117) the Global quick-capture row after the OS refused to
+   release the key: desktop-4-hotkey-held.png.
    Owns canon: shots/desktop-1-restore-offer.png · shots/desktop-2-settings-row.png ·
                shots/desktop-3-restored.png, and the way back (MEMORY S6b): the ask,
                the put-back, and what "bring it back" says, each also in the white theme
@@ -97,6 +99,33 @@ check(
 await serverToggle.click()
 await row.scrollIntoViewIfNeeded().catch(() => {})
 await shot(page, `${out}/desktop-2-settings-row.png`)
+
+/* 2b · task 117: the OS refuses to release the capture key; the key stays MEW's,
+   the switch stays on, and the row names the key */
+const keyRow = page.locator('.set-row', { hasText: 'Global quick-capture' })
+check((await keyRow.count()) === 1, 'Settings shows the Global quick-capture row')
+const keySwitch = keyRow.locator('[role=switch]')
+await page.evaluate(() => {
+  window.__tauri.refuseRelease = true
+})
+await keySwitch.click()
+const heldLine = await until(
+  async () =>
+    ((await keyRow.textContent()) ?? '').includes(
+      'The OS kept CmdOrCtrl+Shift+C with MEW. Tap the switch to release it again.'
+    ),
+  4000
+)
+check(!!heldLine, 'a release the OS refused: the row names the key the OS kept with MEW')
+check(
+  (await keySwitch.getAttribute('aria-checked')) === 'true',
+  'the switch stays on while the OS holds the key'
+)
+await page.evaluate(() => {
+  window.__tauri.refuseRelease = false
+})
+await keyRow.scrollIntoViewIfNeeded().catch(() => {})
+await shot(page, `${out}/desktop-4-hotkey-held.png`)
 
 /* 3 · accepting restores the week through the real store */
 await page.click('text=back to your week')

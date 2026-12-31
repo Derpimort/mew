@@ -11,6 +11,7 @@
    carry it, so "at most 20h of work" reads every work block, and none the
    owner keeps apart from work (task 158). */
 
+import { budgetSpecOf } from './planPrefs'
 import { matchesPref } from './prefs'
 import { spell } from './time'
 import type { Block, Dow, PrefPayload, PrefSpec, Tag } from './types'
@@ -99,11 +100,11 @@ export function budgetLedger(
   weekDays: readonly string[],
   todayKey: string
 ): BudgetLine[] {
-  return prefs.flatMap((p) =>
-    p.kind === 'budget' && p.spec?.t === 'budget'
-      ? [ledgerLine(blocks, p.match, p.spec, weekDays, todayKey)]
-      : []
-  )
+  /* a budget kept with words only is counted by its words (task 256) */
+  return prefs.flatMap((p) => {
+    const spec = p.kind === 'budget' ? budgetSpecOf(p) : undefined
+    return spec ? [ledgerLine(blocks, p.match, spec, weekDays, todayKey)] : []
+  })
 }
 
 export function ledgerLine(
@@ -242,9 +243,11 @@ export function budgetFor(
   prefs: readonly PrefPayload[],
   about: string
 ): (PrefPayload & { spec: BudgetSpec }) | null {
-  const budgets = prefs.filter(
-    (p): p is PrefPayload & { spec: BudgetSpec } => p.kind === 'budget' && p.spec?.t === 'budget'
-  )
+  /* a budget kept with words only, with the spec its words hold (task 256) */
+  const budgets = prefs.flatMap((p) => {
+    const spec = p.kind === 'budget' ? budgetSpecOf(p) : undefined
+    return spec ? [{ ...p, spec }] : []
+  })
   return (
     budgets.find((p) => p.match.toLowerCase() === about.toLowerCase()) ??
     budgets.find((p) => matchesPref(p.match, about) || matchesPref(about, p.match)) ??

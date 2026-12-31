@@ -285,7 +285,7 @@ describe('PERF 6 — the desktop calls, cold, inside the shell', () => {
     for (const [name, { args, answer }] of Object.entries(SHELL_MISSING)) {
       const asked = (d[name as keyof Desktop] as (...a: unknown[]) => Promise<unknown>)(...args)
       if (answer === 'reload') await expect(asked, name).rejects.toThrow(NOT_LOADED.desktop)
-      else await expect(asked, name).resolves.toBe(answer)
+      else await expect(asked, name).resolves.toEqual(answer)
     }
     await expect(d.readRestoreSnapshot('put-back')).rejects.toThrow(NOT_LOADED.desktop)
     /* the table names every call and every hook the facade has */

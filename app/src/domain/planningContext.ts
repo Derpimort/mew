@@ -15,7 +15,7 @@ import {
   standingText,
   type BudgetSpec,
 } from './ledger'
-import { priorityLine } from './planPrefs'
+import { budgetSpecOf, priorityLine } from './planPrefs'
 import { plannableLabel } from './plannable'
 import { addDaysKey, dayWord, fmtDow, fmtShortDate, fmtTime, fromDayKey, weekKeys } from './time'
 import type { Block, PlannableHours, PrefPayload } from './types'
@@ -152,9 +152,10 @@ export function budgetsTap(
       ? { label, reply: `plan ${b.match} this week` }
       : { label, reply: 'plan my budgets this week' }
   }
-  return inp.prefs.some(
-    (p) => p.kind === 'budget' && p.spec?.t === 'budget' && asks(p.match, p.spec)
-  )
+  return inp.prefs.some((p) => {
+    const spec = p.kind === 'budget' ? budgetSpecOf(p) : undefined // task 256
+    return !!spec && asks(p.match, spec)
+  })
     ? { label, reply: 'plan my budgets this week' }
     : null
 }

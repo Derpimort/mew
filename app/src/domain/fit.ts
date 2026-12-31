@@ -33,7 +33,9 @@
    read as a plan, to the quarter hour (item 6). */
 
 import { dowOf, minutesOn } from './ledger'
+import { budgetSpecOf } from './planPrefs'
 import { matchesPref } from './prefs'
+import { olderMealRule } from './sustenance'
 import { fmtTime } from './time'
 import type { Block, Dow, PlannableHours, PrefKind, PrefPayload } from './types'
 import { isAllDay, isBackground } from './week'
@@ -172,7 +174,8 @@ export function fitCheck(
   const passed: { match: string; at: number }[] = []
   for (const p of prefs) {
     const s = p.spec
-    if (!s || onDay(p.match)) continue
+    /* task 255 (review F1): a meal's older rule asks for nothing */
+    if (!s || onDay(p.match) || olderMealRule(p, prefs)) continue
     const part: FitPart | null =
       s.t === 'anchor' && s.durationMin
         ? {
@@ -208,8 +211,8 @@ export function fitCheck(
   /* a minutes budget's daily floor, after what the day holds for it and what
      its own flex pieces (a flex whose match names the budget's) cover */
   for (const p of prefs) {
-    const s = p.spec
-    if (s?.t !== 'budget' || s.unit !== 'min' || !s.dailyFloorMin) continue
+    const s = budgetSpecOf(p) // its words when it has no spec (task 256)
+    if (!s || s.unit !== 'min' || !s.dailyFloorMin) continue
     if (!(s.days?.length ? s.days : WEEKDAYS).includes(dow)) continue
     const need = Math.max(0, s.dailyFloorMin - minutesOn(day, dayKey, p.match))
     const covering = parts.filter((x) => x.kind === 'flex' && matchesPref(x.match, p.match))

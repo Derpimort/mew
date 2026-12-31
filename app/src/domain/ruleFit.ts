@@ -15,7 +15,7 @@ import { WORK_STOP_MATCH } from './plannerTerms'
 import { specValueText } from './planPrefs'
 import { matchesPref } from './prefs'
 import { ghostOf, previewOf } from './preview'
-import { mealClassOf } from './sustenance'
+import { mealClassOf, olderMealRule } from './sustenance'
 import { fmtTime, fromDayKey, weekKeys } from './time'
 import type { Block, ChatChoice, PrefPayload, PrefSpec } from './types'
 import { freeWindows, isAllDay, isBackground, isFixedTime } from './week'
@@ -102,13 +102,16 @@ function fitStart(
     owner's meetings and calendar events, background holds and all-day labels
     stay out of it. */
 export function ruleMisfits(blocks: Block[], prefs: PrefPayload[], at: FitScope): RuleMisfit[] {
-  /* the rulebook comes newest first: the newest flex rule for a name holds */
+  /* the rulebook comes newest first: the newest flex rule for a name holds,
+     and a meal's rule older than the one it was last taught holds nothing
+     (task 255, review F1) */
   const rules = prefs.filter(
     (p): p is PrefPayload & { spec: FitSpec } =>
       (p.spec?.t === 'flex' ||
         (p.spec?.t === 'anchor' &&
           p.match.trim().toLowerCase().replace(/\s+/g, ' ') !== WORK_STOP_MATCH)) &&
-      (at.match == null || p.match === at.match)
+      (at.match == null || p.match === at.match) &&
+      !olderMealRule(p, prefs)
   )
   const days = new Set(
     at.dayKey != null

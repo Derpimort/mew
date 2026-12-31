@@ -72,6 +72,7 @@ import { searchRefusalsVersion, subscribeSearchRefusals } from '../../adapters/m
 import { ChatGptPlanAccess } from '../components/PlanAccess'
 import { ClaudePlanAccess } from '../components/ClaudePlanAccess'
 import { useLayer } from '../layers'
+import { desktopBrainAllowed } from './brainPolicy'
 
 const TAGS: VisibleTag[] = ['work', 'private', 'health']
 const VIS_CLASS = { details: 'det', busy: 'busy', hidden: 'hid' } as const
@@ -1147,8 +1148,10 @@ const MEAL_DURATION_PRESETS: Record<ScaffoldMealId, number[]> = MEAL_LENGTHS
 
 /** One meal's scaffold row: window cycles its preset pairs, duration its
     minutes. Unlisted stored values (a future migration, a hand-edited
-    backup) cycle back into the list at the first click — index -1 + 1 = 0. */
-function MealCycle({ meal }: { meal: ScaffoldMealId }) {
+    backup) cycle back into the list at the first click — index -1 + 1 = 0.
+    `lengthOnly` (task 255): a taught time holds the start, so the row keeps
+    only its own length. */
+function MealCycle({ meal, lengthOnly = false }: { meal: ScaffoldMealId; lengthOnly?: boolean }) {
   const settings = useMew((s) => s.settings)
   const updateSettings = useMew((s) => s.updateSettings)
   const plan = settings.sustenanceMeals[meal]
@@ -1162,19 +1165,21 @@ function MealCycle({ meal }: { meal: ScaffoldMealId }) {
     })
   return (
     <>
-      <span className="segc">
-        <button
-          type="button"
-          className="on"
-          title="cycles the window"
-          onClick={() => {
-            const next = wins[(wIdx + 1) % wins.length]
-            patch({ startMin: next.startMin, endMin: next.endMin })
-          }}
-        >
-          {fmtPreset(plan.startMin)} – {fmtPreset(plan.endMin)}
-        </button>
-      </span>
+      {!lengthOnly && (
+        <span className="segc">
+          <button
+            type="button"
+            className="on"
+            title="cycles the window"
+            onClick={() => {
+              const next = wins[(wIdx + 1) % wins.length]
+              patch({ startMin: next.startMin, endMin: next.endMin })
+            }}
+          >
+            {fmtPreset(plan.startMin)} – {fmtPreset(plan.endMin)}
+          </button>
+        </span>
+      )}
       <span className="segc">
         <button
           type="button"
@@ -1220,7 +1225,11 @@ function MealRow({ meal, t, s }: { meal: ScaffoldMealId; t: string; s: string })
   return (
     <SetRow
       t={t}
-      s="When it starts and how long it holds, as you told me. A tap here changes that rule."
+      s={
+        words.length
+          ? 'When it starts and how long it holds, as you told me. A tap here changes that rule.'
+          : 'When it starts, as you told me, and how long it holds. A tap on the time changes that rule.'
+      }
       /* review M2: the count of the blocks outside the changed rule, here */
       under={
         <FitInPlace
@@ -1239,16 +1248,21 @@ function MealRow({ meal, t, s }: { meal: ScaffoldMealId; t: string; s: string })
           {words.starts}
         </button>
       </span>
-      <span className="segc">
-        <button
-          type="button"
-          className="on"
-          title="click to cycle the length"
-          onClick={() => tap('length')}
-        >
-          {words.length}
-        </button>
-      </span>
+      {words.length ? (
+        <span className="segc">
+          <button
+            type="button"
+            className="on"
+            title="click to cycle the length"
+            onClick={() => tap('length')}
+          >
+            {words.length}
+          </button>
+        </span>
+      ) : (
+        /* task 255: a said time holds no length; the row's own holds it */
+        <MealCycle meal={meal} lengthOnly />
+      )}
     </SetRow>
   )
 }
@@ -1466,6 +1480,7 @@ function NudgesCard() {
 function HotkeyRow() {
   const accel = useMew((s) => s.settings.globalCaptureHotkey)
   const collision = useMew((s) => s.hotkeyCollision)
+  const held = useMew((s) => s.hotkeyHeld)
   const applyCaptureHotkey = useMew((s) => s.applyCaptureHotkey)
   if (!isTauri()) return null
   return (
@@ -1474,7 +1489,9 @@ function HotkeyRow() {
       s={
         collision
           ? "that key's taken elsewhere — pick another and it's yours"
-          : 'The same key, system-wide — even while MEW rests in the tray. In-app it always works.'
+          : held
+            ? `The OS kept ${accel ?? 'this key'} with MEW. Tap the switch to release it again.`
+            : 'The same key, system-wide — even while MEW rests in the tray. In-app it always works.'
       }
     >
       <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
@@ -1569,10 +1586,13 @@ export function PrivacyModelCard() {
   const [restoreNote, setRestoreNote] = useState<string | null>(null)
   /* PERF 6 G1: a restore that waits for its way back says so on its row */
   const restoreWait = useMew((s) => s.restoreWait)
+  const storageKept = useMew((s) => s.storageKept)
   const brainSidecar = useMew((s) => s.brainSidecar)
   /* the EFFECTIVE brain (Settings opt-in OR live sidecar) drives the health
      row — the bare toggle lies on desktop, where a sidecar runs with it off */
   const effectiveOn = useMew((s) => brainIsOn(s.settings))
+  const webBrainBlocked = settings.brainEnabled && !effectiveOn
+  const desktopBrain = webBrainBlocked && desktopBrainAllowed(settings.brainUrl)
   /* a provider that turns web search away mid-session changes the research
      line: re-render when the session's record changes */
   useSyncExternalStore(subscribeSearchRefusals, searchRefusalsVersion, searchRefusalsVersion)
@@ -1780,29 +1800,45 @@ export function PrivacyModelCard() {
       <SetRow
         t="Brain"
         s={
-          /* honest, always-positive: an ON brain that isn't answering reads as
-             on-device (still helpful), never broken; an OFF brain says the
-             on-device floor still learns and applies (#329) */
-          effectiveOn && brainUp === false
-            ? brainMissed
-              ? NOT_LOADED.brainRow
-              : 'Not answering right now — MEW is running on your on-device memory; nothing is lost.'
-            : settings.brainEnabled
-              ? `Enriching your on-device memory with cross-session recall — gbrain at ${settings.brainUrl}.`
-              : brainSidecar !== 'off'
-                ? 'A built-in brain runs on this machine (status below), enriching your on-device memory. Toggle on to point MEW at your own gbrain instead.'
-                : 'MEW learns and applies on this device. A gbrain adds cross-session recall on top — off means nothing leaves this tab.'
+          /* honest, always-positive: a web address outside connect-src names
+             the desktop route only when the desktop reaches it too; an ON
+             brain that isn't answering reads as on-device (still helpful),
+             never broken; an OFF brain says the on-device floor still learns
+             and applies (#329) */
+          webBrainBlocked
+            ? desktopBrain
+              ? 'The desktop app reaches your gbrain; here MEW uses on-device memory.'
+              : "Here MEW uses on-device memory. This gbrain address is outside this build's connection policy."
+            : effectiveOn && brainUp === false
+              ? brainMissed
+                ? NOT_LOADED.brainRow
+                : 'Not answering right now — MEW is running on your on-device memory; nothing is lost.'
+              : settings.brainEnabled
+                ? `Enriching your on-device memory with cross-session recall — gbrain at ${settings.brainUrl}.`
+                : brainSidecar !== 'off'
+                  ? 'A built-in brain runs on this machine (status below), enriching your on-device memory. Toggle on to point MEW at your own gbrain instead.'
+                  : 'MEW learns and applies on this device. A gbrain adds cross-session recall on top — off means nothing leaves this tab.'
         }
         under={
-          /* PERF 2: the brain's chunk did not arrive; a reload brings it
-             (lazy-load rule 7), once the pending writes are saved. It sits
-             under the line, so the line keeps its width (#293). */
-          effectiveOn &&
-          brainUp === false &&
-          brainMissed && (
-            <Button variant="primary" size="sm" onClick={() => void reloadMew(writesSettled)}>
-              reload MEW
-            </Button>
+          webBrainBlocked && desktopBrain ? (
+            <a
+              href="https://github.com/Derpimort/mew/releases/latest"
+              target="_blank"
+              rel="noreferrer"
+            >
+              Get the desktop app
+            </a>
+          ) : (
+            /* PERF 2: the brain's chunk did not arrive; a reload brings it
+               (lazy-load rule 7), once the pending writes are saved. It sits
+               under the line, so the line keeps its width (#293). */
+            effectiveOn &&
+            brainUp === false &&
+            brainMissed && (
+              <Button variant="primary" size="sm" onClick={() => void reloadMew(writesSettled)}>
+                reload MEW
+              </Button>
+            )
           )
         }
       >
@@ -2002,6 +2038,23 @@ export function PrivacyModelCard() {
           />
         </span>
       </SetRow>
+      {!isTauri() && storageKept === false && (
+        /* task 117 (2): this browser may clear MEW's copy when its disk runs
+           short */
+        <div className="set-row fit" data-storage-kept="false">
+          <div className="rx">
+            <div className="rs">
+              This browser keeps MEW's copy as space allows. A copy you download keeps your week,
+              memory, and chat safe either way.
+            </div>
+          </div>
+          <div className="rc">
+            <Button variant="ghost" size="sm" onClick={() => void downloadBackup()}>
+              download a copy
+            </Button>
+          </div>
+        </div>
+      )}
       {restoreNote && (
         <p className="restore-note" role="status">
           {restoreNote}
