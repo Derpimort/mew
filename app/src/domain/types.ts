@@ -982,6 +982,8 @@ export interface ScheduleIntent {
     aroundAt?: string
     /** two contiguous pieces, evenly or with the first piece's stated length */
     into?: 'halves' | { headMin: number }
+    /** the owner confirmed the stated first piece and the unequal remainder */
+    restApproved?: boolean
     dayOffset?: number
     /** the rescue chip's explicit length to keep after the gap ("keep 45m after"),
         carried when a split chip re-asks; absent ⇒ the rest of the block's length */

@@ -350,7 +350,7 @@ describe('#73 — split the deck around the 1pm call', () => {
       expect(offer.body).toBe(
         length === 45
           ? 'Walk runs 45 min; two 30 min blocks would leave 15 min. Split it 30 min, then the rest?'
-          : 'Walk runs 2h; two 30 min blocks would leave 1h. Split it 30 min, then the rest?'
+          : 'Walk runs 2h; two 30 min blocks would leave 1.5h. Split it 30 min, then the rest?'
       )
       expect(offer.choices!.map((c) => c.label)).toEqual([
         'split 30 min, then the rest',

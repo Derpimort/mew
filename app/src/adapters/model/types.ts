@@ -253,6 +253,8 @@ export interface SplitArgs {
   around?: { startMin: number; endMin: number } | { query: string; at?: string }
   /** two contiguous pieces, evenly or with the first piece's stated length */
   into?: 'halves' | { headMin: number }
+  /** the owner confirmed the stated first piece and the unequal remainder */
+  restApproved?: boolean
   /** the start time pinning which of several same-named blocks */
   at?: string
   /** how long the second piece runs — the rescue chip's "keep Nm after"; without

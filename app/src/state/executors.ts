@@ -2904,7 +2904,7 @@ export function createExecutors(ctx: ExecCtx) {
      positional bag; its fields are now siblings of query and around, and the
      body reads them through the same `opts` name so nothing below moved. */
   function execSplit(args: SplitArgs): string {
-    const { query, around, into } = args
+    const { query, around, into, restApproved } = args
     const opts: { at?: string; tailMin?: number; dayOffset?: number; scope?: RecurScope } = args
     const s = get()
     const now = new Date(s.nowMs)
@@ -3000,14 +3000,14 @@ export function createExecutors(ctx: ExecCtx) {
         return `${base} runs ${fmtTime(t.startMin)}–${fmtTime(t.endMin)}; a split in two needs at least ${SPLIT_MIN_PIECE} min on each side, so it stays whole.`
       return splitRefusal(geo.reason, base, t, gap!, gapName, opts.tailMin)
     }
-    if (into && into !== 'halves' && week.duration(t) !== into.headMin * 2) {
+    if (into && into !== 'halves' && !restApproved && week.duration(t) !== into.headMin * 2) {
       const rest = week.duration(t) - into.headMin
       return postChoices(
         `${base} runs ${lengthText(week.duration(t))}; two ${into.headMin} min blocks would leave ${lengthText(rest)}. Split it ${into.headMin} min, then the rest?`,
         [
           {
             label: `split ${into.headMin} min, then the rest`,
-            reply: again(t, opts.scope),
+            reply: `${again(t, opts.scope)}, then the rest`,
           },
           { label: 'leave it whole', reply: 'ok, keep it as it is' },
         ]

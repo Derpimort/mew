@@ -1717,6 +1717,8 @@ const SPLIT_DAY =
   /\s+(?:on\s+)?(today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)$/i
 
 function parseSplit(text: string, now: Date): ScheduleIntent | null {
+  const restApproved = /\s*,\s*then the rest(?=\s|$)/i.test(text)
+  if (restApproved) text = text.replace(/\s*,\s*then the rest(?=\s|$)/i, '')
   let dayOffset: number | undefined
   const dayM = text.match(SPLIT_DAY)
   if (dayM && dayM.index != null) {
@@ -1755,7 +1757,15 @@ function parseSplit(text: string, now: Date): ScheduleIntent | null {
     ...(dayOffset != null ? { dayOffset } : {}),
     ...(tailMin != null && tailMin > 0 ? { tailMin } : {}),
   }
-  if (timed) return { ...base, split: { into: { headMin: Number(timed[2]) }, ...day } }
+  if (timed)
+    return {
+      ...base,
+      split: {
+        into: { headMin: Number(timed[2]) },
+        ...(restApproved ? { restApproved: true } : {}),
+        ...day,
+      },
+    }
   if (halves) return { ...base, split: { into: 'halves', ...day } }
   if (!around) return null
   const range = parseClockRange(around)

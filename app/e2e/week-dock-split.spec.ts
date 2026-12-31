@@ -308,7 +308,7 @@ for (const length of [45, 120] as const) {
     const words =
       length === 45
         ? 'Walk runs 45 min; two 30 min blocks would leave 15 min. Split it 30 min, then the rest?'
-        : 'Walk runs 2h; two 30 min blocks would leave 1h. Split it 30 min, then the rest?'
+        : 'Walk runs 2h; two 30 min blocks would leave 1.5h. Split it 30 min, then the rest?'
     await expect(page.getByText(words).last()).toBeVisible()
     await expect(page.getByRole('button', { name: 'leave it whole', exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'split 30 min, then the rest', exact: true }).click()
