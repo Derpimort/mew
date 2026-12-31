@@ -146,7 +146,7 @@ const SPENT_ACT_IDS = new Set([
   'day-meals',
   'day-start',
 ])
-const SPENT_ACK_IDS = new Set(['keep', 'leave', 'day-keep', 'notnow', 'later'])
+const SPENT_ACK_IDS = new Set(['keep', 'leave', 'day-keep'])
 
 function spentAck(choice: ChatChoice): boolean {
   return (

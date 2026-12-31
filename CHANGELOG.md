@@ -323,7 +323,7 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 - Typing a chip's own words after its offer is answered does the act that still applies: keep memory
   in your brain, make a kept note a to-do, use the shown day, or keep what you had. Acknowledgments
-  get one line, and answered offers name the week or Inbox as where that answer sits. Series and
+  get one line, and answered offers name where that answer sits. Series and
   rescue offers quote the chip's own command to type next. The labels and one-weekday series shapes
   in MEW's no-chip backstop read as conversation, never as Inbox items or standing rules.
 - Quitting MEW from the tray or the app menu, or installing an update on Windows, waits for a
