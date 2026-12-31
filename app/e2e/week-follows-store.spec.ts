@@ -230,7 +230,7 @@ async function say(page: Page, line: string) {
   await box.press('Enter')
 }
 
-/* the row found by its title: hasText is case-blind, and other rows say "backups" (seq 7174) */
+/* the row found by its title: hasText is case-blind, and other rows say "backups" */
 const backupRow = (page: Page) =>
   page.locator('.set-row', { has: page.locator('.rt', { hasText: /^Backup & restore$/ }) })
 
@@ -330,9 +330,12 @@ test.describe('task 156: the Week follows the store', () => {
     await backToTheWeek(page)
     await restOn(page, WED, '(precondition) back on the Week')
 
-    /* the week moves on after the backup: the rest goes to Thursday */
+    /* the week moves on after the backup: the rest goes to Thursday. Read soft: on a grid that
+       does not follow the move, this reads red and the steps go on, so the restore's own reads
+       below still run on that build (the first test owns the move's hard read) */
     await restMovedToThursday(page)
-    await restOn(page, THU, 'after Shift+→')
+    await expect.soft(restIn(page, THU), 'after Shift+→ (soft): rest on Thursday').toHaveCount(1)
+    await expect.soft(allRest(page), 'after Shift+→ (soft): and nowhere else').toHaveCount(1)
 
     /* the restore, from Settings: the Week, back on screen, shows the backup's week */
     await toSettings(page)
