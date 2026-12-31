@@ -3967,10 +3967,9 @@ describe('task 272 — one restore at a time, and the way back from before the f
     ).toEqual(['Old review'])
   })
 
-  /* the manager's note on the task: an id check. A restore's copy with what
-     changes since is written only while that restore holds the way back,
-     so once a second restore's copy is on disk, no write of the first
-     one's lands over it */
+  /* the id check: a restore's copy with what changes since is written
+     only while that restore holds the way back, so once a second restore's
+     copy is on disk, no write of the first one's lands over it */
   it("a restore's last copy is written only while it holds the way back", async () => {
     await boot(false)
     const first = await restoreWithSecond(() => useMew.getState().importData(OTHER))
