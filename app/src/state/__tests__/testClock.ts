@@ -1,13 +1,11 @@
 /* Task 134: the suite clock, and the record of stores booted on the real date.
 
-   vitest.config.ts starts a fake clock with no date of its own at TEST_NOW
-   (test.fakeTimers.now: the same instant, written there as a number;
-   clock-guard.test.ts holds the two together). So a test that fakes timers
-   without setting a time, and a raw reset to the install time
-   (vi.clearAllTimers, task 128), land on this instant in every zone and at
-   every hour, where before they landed on the real now. A date the clock
-   already holds (set before the install, or a second install's own now)
-   stays: realDateGuard.setup.ts. It is a Wednesday that no store test sets, inside the morning
+   vitest.config.ts starts every fake clock at TEST_NOW (test.fakeTimers.now:
+   the same instant, written there as a number; clock-guard.test.ts holds the
+   two together). So a test that fakes timers without setting a time, and a
+   raw reset to the install time (vi.clearAllTimers, task 128), land on this
+   instant in every zone and at every hour, where before they landed on the
+   real now. It is a Wednesday that no store test sets, inside the morning
    brief's hours in UTC (CI) and in US Eastern, away from a DST change and from
    a month's edge: a reset there moves a test's day, which fails loudly.
 
