@@ -260,7 +260,7 @@ describe('task 263 — a Google block stored before this change', () => {
       external: { calId: GCAL, eventId: 'g-77', iCalUID: OTHER },
     })
     /* the stored copy has it too */
-    expect(fakeDb.blocks.get('old-g')?.external).toEqual({
+    expect((fakeDb.blocks.get('old-g') as Block | undefined)?.external).toEqual({
       calId: GCAL,
       eventId: 'g-77',
       iCalUID: OTHER,
