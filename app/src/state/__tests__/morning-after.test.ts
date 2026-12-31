@@ -77,6 +77,10 @@ const history: MemoryEvent[] = ['2026-06-03', '2026-06-04', '2026-06-05'].map((d
   deep: true,
 }))
 
+/** the minute a line was made in: a line shown after others in its
+    millisecond takes the next one (task 247), so a stamp is read to the minute */
+const minuteOf = (ts: number) => ts - (ts % 60_000)
+
 const nudges = (type?: string): ChatMessage[] =>
   st().chat.filter((m) => m.role === 'nudge' && (!type || m.nudgeType === type))
 const madeOn = (m: ChatMessage) => dayKey(new Date(m.ts))
@@ -162,7 +166,7 @@ describe('the morning after: what MEW queued overnight is true at 08:30', () => 
     tickAt(at(THU, 8, 31))
     expect(st().chat.filter((m) => madeOn(m) === WED)).toEqual([])
     /* Thursday's own proposal, made when quiet hours end */
-    expect(proposals().map((m) => m.ts)).toEqual([at(THU, 8, 30).getTime()])
+    expect(proposals().map((m) => minuteOf(m.ts))).toEqual([at(THU, 8, 30).getTime()])
     expect(st().engine.lastFired['day-proposal']?.key).toBe(THU)
   })
 
@@ -182,7 +186,7 @@ describe('the morning after: what MEW queued overnight is true at 08:30', () => 
     expect(st().engine.lastFired['day-proposal']).toBeUndefined()
 
     tickAt(at(THU, 8, 30))
-    expect(proposals().map((m) => m.ts)).toEqual([at(THU, 8, 30).getTime()])
+    expect(proposals().map((m) => minuteOf(m.ts))).toEqual([at(THU, 8, 30).getTime()])
     expect(st().engine.lastFired['day-proposal']?.key).toBe(THU)
   })
 

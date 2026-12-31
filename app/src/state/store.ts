@@ -278,7 +278,7 @@ import {
   placementsFor,
   type Placement,
 } from '../domain/placement'
-import { orderGivesWay, orderKeptText } from '../domain/plannerTerms'
+import { keptOrderText, orderGivesWay } from '../domain/plannerTerms'
 import { linkKeys, wholeEvents } from '../domain/calendarLinks'
 import type { ReplyPreviewCtx } from '../domain/replyPreview'
 import { createNotifier, type NotifyActionId } from '../adapters/notify'
@@ -308,6 +308,7 @@ import {
   asides,
   journalReplaced,
   journalSent,
+  journalUnlaid,
   journalWaits,
   writeJournal,
   type CloseAsk,
@@ -374,6 +375,29 @@ const SAMPLE_CHOICE: ChatChoice = {
   /* a way to send them, live whatever is said after it, until it is picked */
   lasting: true,
 }
+
+/* Task 87 (the owner's decision): "later — an empty week" gives one. On the
+   untouched seed the demo goes, and MEW says the week is the owner's */
+export const WEEK_OPEN_LINE =
+  "This week is all yours, and it's open. Tell me what's on your mind and I'll place it."
+/** MEW's cards about this device, not the week (an update, a restore
+    offer, a reload, storage): they stay when the demo goes */
+const deviceLine = (m: ChatMessage) =>
+  m.nudgeType === 'update' ||
+  m.nudgeType === 'restore' ||
+  m.nudgeType === 'reload' ||
+  m.nudgeType === 'storage'
+/** a standing rule of the owner's: a profile that holds one is theirs */
+const ownRule = (e: MemoryEvent) =>
+  !isSeedRow(e) &&
+  (e.kind === 'preference' ||
+    e.kind === 'learned_rule' ||
+    e.kind === 'dismissed_rule' ||
+    e.kind === 'forgotten_pref')
+/** Nothing of the owner's own yet: the untouched seed (#284's print) and
+    no rule of theirs */
+const nothingOwn = (s: Pick<MewState, 'settings' | 'blocks' | 'captures' | 'chat' | 'memory'>) =>
+  untouchedSeed(s.settings.seedPrint, s) && !s.memory.some(ownRule)
 
 /** The settings an owner moved off their defaults: a late seed fills only the
     rest, so a choice made on a start without the seed is kept. */
@@ -627,8 +651,8 @@ const writeHooks: WriteHooks = {
      import or a wipe that lands takes a waiting journal with the copy. Only
      a write this tab makes as the writer: a follower's goes nowhere, and
      the journal's own writes leave it whole until its lay ends (#289) */
-  sent: (table, ids) => {
-    if (seated() && !journalDoor) journalSent(table, ids)
+  sent: (table, ids, rows) => {
+    if (seated() && !journalDoor) journalSent(table, ids, rows)
   },
   replaced: journalReplaced,
 }
@@ -1285,8 +1309,8 @@ export interface WayBackHeld {
   putBack: string | null
 }
 const TAB_KEPT =
-  ' What changed since is kept while this tab stays open, and one tap brings it back.'
-const ASK_KEPT = ', for as long as this tab stays open, and one tap brings it back.'
+  ' What changed since is kept until this tab is reloaded or closed, and one tap brings it back.'
+const ASK_KEPT = ', until this tab is reloaded or closed, and one tap brings it back.'
 /** Task 77 (H8): a row with a way back, as this tab shows it. On the web a
     restore's copy, and what a put-back set aside, live in the memory of the
     tab that made them, so a chip shows only in the tab that holds its copy
@@ -1389,13 +1413,17 @@ function printRows(rows: readonly { id: string }[]): Record<string, string> {
     A nudge is left out: a restore and a put-back replace chat, so hydrate
     posts today's nudges again where their card is gone, with nothing anyone
     did. So is the line a tap on "put it back" asks with, and so are MEW's
-    own lines about the put-back (task 118). */
+    own lines about the put-back (task 118), and the seat's line a take-over
+    says (sayHere): a tab that takes the seat changes nothing of the owner's.
+    Task 247 stamps each line after the one before it, so a line said in the
+    restore line's millisecond is after it too, and counts like any other. */
 function chatAfter(chat: readonly ChatMessage[], since: SinceRestore): number {
   return chat.filter(
     (m) =>
       m.ts > since.at &&
       m.id !== since.msg &&
       m.role !== 'nudge' &&
+      m.body !== SEAT_HERE_LINE &&
       !m.id.startsWith(PUT_BACK_LINE) &&
       !m.choices?.some((c) => c.id.startsWith(SET_ASIDE))
   ).length
@@ -1832,6 +1860,26 @@ export const nowFn = () => Date.now() + CLOCK_OFFSET
 /** The app clock (honors the ?t= override) — for UI that ticks faster than the store. */
 export const clockNow = nowFn
 
+/** How far past the clock a line's stamp may run to keep the chat's order */
+const JOIN_AHEAD_MS = 1_000
+/** Task 247: the stamp a line joins the chat with, given its own stamp (the
+    moment it was made) and the stamp of the last line shown. Chat is read
+    back by stamp, then id (chatOrder), so a line stamps after the one before
+    it, and a reload reads the chat in the order it was shown. A line keeps
+    the moment it was made unless a later line is already in the chat, and
+    then it takes the next millisecond after that line: an offer parked until
+    its turn's reply, a card that waited out the quiet hours behind a line,
+    two lines of one millisecond. The moment made is the day a chip's words
+    were made on, which the later-day recheck reads (pickChoice, #94). A last
+    line a second or more ahead of the clock (a clock set back, a chat
+    brought back from a clock that ran ahead) leaves the line's own stamp, so
+    a line's time stays true to the clock. Rows already stored keep theirs: a
+    restore's, an import's, a page of older lines; this stamps a line only
+    as it joins. */
+function joinTs(ts: number, last: number | undefined): number {
+  return last == null || ts > last || last >= nowFn() + JOIN_AHEAD_MS ? ts : last + 1
+}
+
 /** A restore's answer: restored; no MEW backup in it (nothing changed); not
     here: another tab writes the profile now (task 77), or (task 197) the
     backup chunk that keeps an earlier restore's way back is out and its
@@ -2157,6 +2205,10 @@ export interface MewState {
       setting, so skipping forward always leaves clean defaults (the keyless
       floor, local-only calendar, an empty planned week). */
   advanceOnboarding(): void
+  /** Task 87: the plan step's "later — an empty week". Onboarding ends; on a
+      profile that still holds only the untouched seed, the demo week goes
+      and the week is the owner's, open. */
+  endOnboardingEmpty(): void
   setPromptDraft(text: string): void
   /** Set the live working label for the current turn (null clears it). The
       executors call this; the thinking row reads it. Non-persisted. */
@@ -2832,7 +2884,7 @@ function streamedReply() {
         id: msgId,
         role: 'mew',
         body: buffer,
-        ts: nowFn(),
+        ts: joinTs(nowFn(), useMew.getState().chat.at(-1)?.ts),
         ...extras(),
       }
       useMew.setState((s) => ({ thinking: false, chat: [...s.chat, msg] }))
@@ -2919,7 +2971,7 @@ function openToolCard(name: string, args?: Record<string, unknown>): string {
     id: uid(),
     role: 'tool',
     body: '',
-    ts: nowFn(),
+    ts: joinTs(nowFn(), useMew.getState().chat.at(-1)?.ts),
     tool: { name, verb, ...(target ? { target } : {}), state: 'running' },
   }
   useMew.setState((s) => ({ chat: [...s.chat, card] }))
@@ -4379,7 +4431,7 @@ export const useMew = create<MewState>((set, get) => {
   let resuming: Promise<void> | null = null
 
   /** `aside`: where the copy of what changed since is kept (a path on the
-      desktop, `memory` until MEW closes, `tab` while this tab stays open),
+      desktop, `memory` until MEW is reloaded or closed, `tab` until this tab is reloaded or closed),
       or false when nothing was set aside. */
   function putBackLine(kept: boolean, aside: false | 'tab' | 'memory' | string = false): string {
     const keptLine = !aside
@@ -4387,7 +4439,7 @@ export const useMew = create<MewState>((set, get) => {
       : aside === 'tab'
         ? TAB_KEPT
         : aside === 'memory'
-          ? ' What changed since is kept until MEW closes, and one tap brings it back.'
+          ? ' What changed since is kept until MEW is reloaded or closed, and one tap brings it back.'
           : ` What changed since is kept in ${aside}, and one tap brings it back.`
     if (!kept) return `Put back: your data is as it was before the restore.${keptLine}`
     const status = brainRecordsStatus()
@@ -5620,9 +5672,22 @@ export const useMew = create<MewState>((set, get) => {
           turnLinks.rows.push(m.id)
         }
     /* task 108: MEW's lines on the untouched sample week are marked, so no
-       later digest carries them to the brain */
-    if (!msgs.some((m) => m.role === 'user') && untouchedSeed(get().settings.seedPrint, get()))
+       later digest carries them to the brain. The mark is the week's: it
+       holds while the week is the untouched sample, also once the demo's
+       history has gone and its week stays (a brain join, the 56-day
+       horizon). Task 87: the empty week the demo left keeps an untouched
+       print of its own (openFirstWeek) and is no sample week, so what MEW
+       says there stays unmarked */
+    if (
+      !msgs.some((m) => m.role === 'user') &&
+      untouchedSeed(get().settings.seedPrint, get()) &&
+      get().settings.seedPrint !== printWeek([])
+    )
       for (const m of msgs) if (m.role === 'mew') m.sample = true
+    /* task 247: each line stamps after the one shown before it (joinTs), so
+       an offer parked during a turn reads back under its reply */
+    let shownTs = get().chat.at(-1)?.ts
+    for (const m of msgs) shownTs = m.ts = joinTs(m.ts, shownTs)
     set((s) => ({ chat: [...s.chat, ...msgs] }))
     /* whether the line is in the week: a write the seat refused is not
        (task 77); one that failed otherwise is said as before. SEC 5b: each line
@@ -5666,6 +5731,42 @@ export const useMew = create<MewState>((set, get) => {
       if (seatStore) void written.then(toast)
       else toast(seated())
     }
+  }
+
+  /* ── task 87: "later — an empty week" gives one ───────────────────────── */
+
+  /** When the plan step's "later" ends onboarding on a profile that still
+      holds only the untouched seed, the demo week goes in one step: every
+      block, every row of its history and every line said about it, the
+      cards built from it among them (MEW's cards about this device stay).
+      The empty week keeps a print of its own, so the backup's and the
+      brain's gates still read it as untouched, and sampleLetGo keeps a later
+      start from seeding the demo back. MEW says the week is the owner's and
+      open. Anything of the owner's own, and the profile keeps everything. */
+  function openFirstWeek() {
+    const s = get()
+    if (!nothingOwn(s)) return
+    const lines = s.chat.filter((m) => !deviceLine(m)).map((m) => m.id)
+    const goLines = new Set(lines)
+    const settings: Settings = { ...s.settings, seedPrint: printWeek([]), sampleLetGo: true }
+    /* one set, so no gate reads the empty week's print beside the seed's blocks */
+    set((st) => ({
+      settings,
+      blocks: [],
+      memory: [],
+      chat: st.chat.filter((m) => !goLines.has(m.id)),
+      nowMs: nowFn(),
+    }))
+    persistSettings(settings)
+    persistBlocks([])
+    if (s.lastReferent) clearReferent()
+    /* the seed's rows go as they came, straight from storage (no brain page
+       carries one); a row MEW wrote about the demo goes as any row does */
+    const seedRows = s.memory.filter(isSeedRow).map((e) => e.id)
+    if (seedRows.length) storage.deleteMemory(seedRows).catch(() => {})
+    persistDeleteMemory(s.memory.filter((e) => !isSeedRow(e)).map((e) => e.id))
+    if (lines.length) storage.deleteChat(lines).catch(() => {})
+    post([mewMsg(WEEK_OPEN_LINE)])
   }
 
   function logMemory(ev: Omit<MewState['memory'][number], 'id' | 'ts'> & { ts?: number }) {
@@ -6067,11 +6168,12 @@ export const useMew = create<MewState>((set, get) => {
         )
     )
   /* PLANNER 8 (the manager's ruling on #268): a block at a time the owner
-     named (in words, by a standing time rule, or by a drag), before the Y
-     their "X after Y" puts first that day. The time stands: this gives the
-     line that says so, and the first fitting slot after Y as the one-tap
-     alternative (null when the owner's hours after Y are full). Null when the
-     order holds or the day has no Y. */
+     named (in words, by a standing time rule, or by a drag), on the other
+     side of the Y their "X after Y" (or, task 83, "X before Y") names that
+     day. The time stands: this gives the line that says so, and the slot
+     beside Y on the order's side as the one-tap alternative (null when the
+     owner's hours there are full). Null when the order holds or the day has
+     no Y. */
   function orderAfterNamed(
     all: Block[],
     landed: Block,
@@ -6092,7 +6194,7 @@ export const useMew = create<MewState>((set, get) => {
       undefined,
       s.settings.meetingBufferMin ?? 0,
       plannableOf(s.settings)
-    ).find((c) => c.dayKey === landed.dayKey && c.after != null)
+    ).find((c) => c.dayKey === landed.dayKey && (c.after ?? c.before) != null)
     return {
       note: gives.note,
       alternative: kept ? { ...kept, tier: 'fits', notes: [] } : null,
@@ -7221,6 +7323,13 @@ export const useMew = create<MewState>((set, get) => {
     return fitOffers(open, s.blocks, livedMemory(s), new Date(s.nowMs), {
       energyFit: s.settings.energyFit !== 'off',
       hours: plannableOf(s.settings), // #22
+      /* task 83: the rulebook a typed ask reads, so "place it" keeps it,
+         read the way the typed ask reads it (task 251: a plain-talk work
+         stop is its anchor); with the planner chunk out, the typed ask reads
+         it as stored, and so does this */
+      prefs: activePrefsFrom(s.memory, brainOn() ? brainPrefs : null),
+      read: dayPlanner?.asPlannerPrefs,
+      bufferMin: s.settings.meetingBufferMin ?? 0,
     })
   }
 
@@ -7724,9 +7833,11 @@ export const useMew = create<MewState>((set, get) => {
     const waits = journalWaits()
     if (!waits && !asides().length) return { loaded, lines: [] }
     const chunk = await closeReplay.load()
-    return chunk
-      ? chunk.lay(journalPort, loaded, mewMsg, choicesMsg, seatNo)
-      : { loaded, lines: waits ? [reloadOffer(uid(), NOT_LOADED.closeEdits, nowFn())] : [] }
+    if (chunk) return chunk.lay(journalPort, loaded, mewMsg, choicesMsg, seatNo)
+    /* task 239: until the reload lays it, a write outdates only the fields
+       it changed of a row the journal holds */
+    if (waits) journalUnlaid(loaded, seatNo)
+    return { loaded, lines: waits ? [reloadOffer(uid(), NOT_LOADED.closeEdits, nowFn())] : [] }
   }
   /* whenTurnSettles' waiters: each re-checks the gate when a turn settles, so a
      message queued behind the turn (#280) keeps it waiting */
@@ -8288,7 +8399,7 @@ export const useMew = create<MewState>((set, get) => {
     const prefs = activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
     let start = toStartMin
     /* PLANNER 8: the block a slot MEW picked follows by the owner's order */
-    let moveAfter: string | undefined
+    let moveOrderWords: string | undefined // the kept order's words, either side (task 83)
     /* relative shift against the block's current start, clamped to the day so
        "an hour earlier" can't push it below midnight or past its end (#320) */
     if (start == null && relStartMin != null) {
@@ -8322,7 +8433,7 @@ export const useMew = create<MewState>((set, get) => {
       ).find((c) => c.dayKey === toKey)
       if (best) {
         start = best.startMin
-        moveAfter = best.after
+        moveOrderWords = keptOrderText(best)
       } else {
         const slot = week.findFreeSlot(
           blocks.filter((b) => b.id !== target.id),
@@ -8349,7 +8460,7 @@ export const useMew = create<MewState>((set, get) => {
           landKey = found.best.dayKey
           landNotes = found.best.notes
           landAlt = found.alternative
-          moveAfter = found.best.after
+          moveOrderWords = keptOrderText(found.best)
         }
       }
     }
@@ -8467,7 +8578,7 @@ export const useMew = create<MewState>((set, get) => {
         : []
     const ownWords = windowNote ? [...sharedWords, windowNote] : sharedWords
     /* one sentence: where it lives, then what it costs; the period closes it */
-    const notePart = `${moveAfter ? ` — ${orderKeptText(moveAfter)}` : ''}${landNotes.length ? ` — ${notesText(landNotes)}` : ''}${clashPart}${ownWords.length ? ` — it ${notesText(ownWords)}` : ''}`
+    const notePart = `${moveOrderWords ? ` — ${moveOrderWords}` : ''}${landNotes.length ? ` — ${notesText(landNotes)}` : ''}${clashPart}${ownWords.length ? ` — it ${notesText(ownWords)}` : ''}`
     /* task 161: a typed move of one day of a series says where the rest stays */
     const rest =
       target.recurringBlockId && !gesture
@@ -9571,7 +9682,8 @@ export const useMew = create<MewState>((set, get) => {
         !showsImport &&
         !loaded.broughtIn &&
         loaded.blocks.length === 0 &&
-        loaded.memory.length === 0
+        loaded.memory.length === 0 &&
+        !loaded.settings?.sampleLetGo // task 87: the demo went here, and stays gone
       /* DS-1's word at the start (the offer, or a held backup tried again):
          it waits on the backup chunk, and hydrate's one wait below
          takes it in (lazy-load rule 2) */
@@ -12018,6 +12130,10 @@ export const useMew = create<MewState>((set, get) => {
       set({ onboardingStep: 'tour' }) // non-persisted cursor back to the start
       if (get().settings.hasSeenOnboarding) return // idempotent — never re-persist
       get().updateSettings({ hasSeenOnboarding: true })
+    },
+    endOnboardingEmpty() {
+      if (!get().settings.hasSeenOnboarding) openFirstWeek()
+      get().dismissOnboarding()
     },
     advanceOnboarding() {
       const next = { tour: 'keys', keys: 'calendar', calendar: 'plan' } as const

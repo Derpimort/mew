@@ -44,10 +44,18 @@ export interface Block {
   /** Task 84: a day's shape laid this block (the store's setDay, on every
       piece it adds). "propose today again" reads the day's pieces from it:
       the ones a new shape may take back. A block the owner placed carries
-      none, also once MEW has rolled it to another day. */
+      none, also once MEW has rolled it to another day. The mark holds for
+      the day the shape laid the piece on: a piece that changes day (a roll,
+      a move, a batch move) leaves it behind and is the owner's on its new
+      day, and a move inside the day keeps it (week.onDay, task 245). */
   setBy?: 'shape'
   rolledToId?: string
   completedAt?: number
+  /** Task 233: a block of the sample week a first run seeds carries its own
+      print as seeded (domain/sampleWeek's samplePrint). While its print is
+      still that one it is the sample's, and no calendar is sent it; a change
+      of the owner's makes it theirs. Task 87 shares this mark. */
+  sample?: string
   /** Set by "Start now" — a started block completes or gets interrupted; it
       never silently re-starts. */
   startedAt?: number
@@ -581,6 +589,10 @@ export interface Settings {
       While the profile is still that untouched seed, a backup already on disk
       stays as it is. Absent ⇒ not seeded here, or the owner's now. */
   seedPrint?: string
+  /** Task 87: the demo week went here ("later — an empty week" ended
+      onboarding on it), so a later start that finds the week empty never
+      seeds it back. */
+  sampleLetGo?: true
   /** DS-1: a seeded boot's restore offer holds the disk. 'offer': the offer
       is open and the profile is still the untouched seed, so no backup is
       written and the brain waits; 'keep': mew-backup.json is kept under a

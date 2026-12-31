@@ -7,10 +7,21 @@
    Every step has a positive-voice "later", and no step's markup threatens the
    floor. Clicking through (probe round-trip, pick, apply) is the E2E's job. */
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { OnboardingKeysStep, OnboardingCalendarStep, OnboardingPlanStep } from '../OnboardingSteps'
 import { OAUTH_PORTS } from '../../../adapters/desktop'
+import { useMew } from '../../../state/store'
+
+/* The store's own hook (zustand) answers a server render with its INITIAL state,
+   which would hide a setState made before the render. Here the hook reads the live
+   state, as the browser's first paint does (the Settings page's rows do the same). */
+vi.mock('../../../state/store', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../../state/store')>()
+  const live = <T,>(selector: (state: ReturnType<typeof real.useMew.getState>) => T) =>
+    selector(real.useMew.getState())
+  return { ...real, useMew: Object.assign(live, real.useMew) }
+})
 
 const ids = { titleId: 'ob-t', bodyId: 'ob-b' }
 const keys = () => renderToStaticMarkup(<OnboardingKeysStep {...ids} />)
@@ -48,7 +59,8 @@ describe('OnboardingKeysStep (#306) — reuses the #161 probe, floor stays', () 
   it('offers a positive-voice "later" that keeps the keyless floor', () => {
     const html = keys()
     expect(html).toMatch(/later — stay keyless/i)
-    expect(html).toMatch(/keyless floor stays/i)
+    /* task 87: its hint shows the keyless way by an example */
+    expect(html).toMatch(/block 90m for the deck/)
     assertPositiveFloor(html)
   })
 })
@@ -95,5 +107,62 @@ describe('OnboardingPlanStep (#306) — an editable braindump → a real turn', 
     expect(html).toMatch(/plan my day/i)
     expect(html).toMatch(/later — an empty week/i)
     assertPositiveFloor(html)
+  })
+})
+
+/* Task 87: the key card says what is true, and says each thing once. MEW
+   plans keyless now; a model is optional. Each build names only what its
+   Settings offers: on the web, a key; in the desktop app, your Claude plan,
+   your ChatGPT plan, or a key (both plans run through the desktop app).
+   Nothing on it reads as if a key is needed. */
+describe('OnboardingKeysStep (task 87) — keyless now, a model optional', () => {
+  const web = () => renderToStaticMarkup(<OnboardingKeysStep {...ids} desktop={false} />)
+  const desktop = () => renderToStaticMarkup(<OnboardingKeysStep {...ids} desktop />)
+
+  it('says MEW plans keyless now, and that a model is optional, on both builds', () => {
+    for (const html of [web(), desktop()]) {
+      expect(html).toMatch(/plans keyless, right now/i)
+      expect(html).toMatch(/a model is optional/i)
+      expect(html).toMatch(/Settings connects one whenever you like/)
+      assertPositiveFloor(html)
+    }
+  })
+
+  it('on the web, Settings offers a key, and the card names no plan', () => {
+    const html = web()
+    expect(html).toMatch(/Settings connects one whenever you like with a key of your own\./)
+    expect(html).not.toMatch(/Claude plan|ChatGPT plan/)
+  })
+
+  it('in the desktop app, Settings offers your Claude plan, your ChatGPT plan, or a key', () => {
+    expect(desktop()).toMatch(
+      /Settings connects one whenever you like: your Claude plan, your ChatGPT plan, or a key of your own\./
+    )
+  })
+
+  it('names the key by its host with "an": an Anthropic key, an OpenAI key', () => {
+    expect(web()).toContain('Have an Anthropic key?')
+    const was = useMew.getState().settings
+    useMew.setState({ settings: { ...was, remoteProvider: 'openai' } })
+    try {
+      expect(web()).toContain('Have an OpenAI key?')
+    } finally {
+      useMew.setState({ settings: was })
+    }
+  })
+
+  it('says each thing once', () => {
+    for (const html of [web(), desktop()]) {
+      const times = (re: RegExp) => html.match(re)?.length ?? 0
+      expect(times(/optional|if you like/gi), 'that a model is optional').toBe(1)
+      expect(times(/plain phrases/gi), 'that plain phrases place the week').toBe(1)
+      expect(html, 'in the owner’s words, never the team’s').not.toMatch(/keyless floor/i)
+    }
+  })
+
+  it('never reads as if a key is needed to go on', () => {
+    const html = keys()
+    expect(html).not.toMatch(/test a key to continue/i)
+    expect(html).not.toMatch(/to continue/i)
   })
 })

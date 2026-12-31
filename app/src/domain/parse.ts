@@ -755,6 +755,116 @@ function dayWordOffset(word: string, now: Date): number | null {
   return /^[a-z]{3,}$/.test(w) ? weekdayOffset(w, now) : null
 }
 
+type Places = NonNullable<ScheduleIntent['places']>
+
+/** The tasks of a braindump list, one place each, with the length or time
+    each was given, so every task the owner named lands. Commas, new lines
+    and "then" split the list; " and " splits only when each side carries its
+    own time or length ("gym 1h and paperwork 30m"), so "call mom and dad"
+    and "lunch and learn 12:00" stay one task each. `serial` (task 90): in a
+    list with commas, the last part's one " and " is the list's own
+    ("paperwork, fitness and team sync"). `evening`: a task with no time of
+    its own goes in the evening window ("tonight: partner time"). */
+function listPlaces(list: string, opts: { serial?: boolean; evening?: boolean } = {}): Places {
+  const timed = (x: string) => parseDuration(x) != null || parseDestTime(x) != null
+  const parts = list.split(/\s*[,;\n]\s*|\s+then\s+/i)
+  const items = parts.flatMap((part, i) => {
+    const sides = part.split(/\s+and\s+/i)
+    const serial =
+      opts.serial === true && parts.length > 1 && i === parts.length - 1 && sides.length === 2
+    return serial || sides.every(timed) ? sides : [part]
+  })
+  return items.flatMap((item) => {
+    const title = cleanTitle(
+      stripTimeWords(item).replace(/\b\d{1,2}(?::\d\d)?\s*(?:am|pm)\b|\b\d{1,2}:\d\d\b/gi, ' ')
+    )
+    if (!title) return []
+    const time = parseDestTime(item)
+    const dur = parseDuration(item)
+    return [
+      {
+        title,
+        tag: inferTag(title),
+        ...(time != null ? { startMin: time } : opts.evening ? { window: 'evening' as const } : {}),
+        ...(dur != null ? { durationMin: dur } : {}),
+        protected: true,
+      },
+    ]
+  })
+}
+
+/** "I need to do …": the one opener that says the words after it are tasks.
+    Looser ones ("I've got to …", "I must …") open sign-offs as often as lists
+    ("I've got to run, thanks!"), so they read as before (review round 1) */
+const NEED_TO = /^i\s+need\s+to\s+do\s+([\s\S]+)$/i
+
+/** a part of a list that is chat, not a task: a question, a greeting, a
+    thanks or a sign-off ("tomorrow: sounds good, thanks!"). Narrower than the
+    line's own check (parseCommandInner), since a task may start "do …" */
+const CHAT_PART =
+  /\?|^(?:hi|hey|hello|yo|thanks?|thank\s+you|thx|ok(?:ay)?|cool|nice|great|good|bye|goodbye|cheers|sure|sorry|please|sounds\s+good|got\s+it|will\s+do|see\s+(?:you|ya)|later|lol|haha)\b/i
+/** a part that is a sentence, news or a reply ("tomorrow — I'm out all day",
+    "today: I think so"): it starts with who it is about */
+const SENTENCE_PART = /^(?:i|we|you|he|she|they|it['’]s|that['’]s|there['’]s)\b/i
+const chatPart = (p: Places[number]) => CHAT_PART.test(p.title) || SENTENCE_PART.test(p.title)
+
+/** the day a list ends with ("…, team sync tomorrow", "… on friday") */
+const DAY_TAIL =
+  /^([\s\S]+?)\s+(?:on\s+)?(today|tonight|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday)$/i
+
+/** the words of a standing rule ("lunch is 45 minutes, any time between
+    11:00 and 13:30", "fitness 40 min, three times a week", "paperwork comes
+    after partner time"): a list that says one is the rule's, never tasks.
+    "times", since "time" alone names a task ("tonight: partner time") */
+const RULE_WORDS =
+  /\b(?:is|are|every|always|each|between|before|after|times|weeks?|weekly|daily|per|priorit(?:y|ies))\b/i
+
+/** Task 90: a list said without "plan my day:" is that braindump, on the day
+    the line ends with, today when it names none: two or more tasks, the
+    route "plan my day: …" takes. `lengthEach`: each task gives its own
+    length (a bare list); otherwise the lead-in already said these are tasks
+    ("I need to do …"), and the last " and " is the list's own. Null for one
+    task; for a list whose tasks name a day of their own (the line then names
+    two days); for a list in a rule's words; and for a list with a part that
+    is chat. Each of those reads as the grammar read it before. */
+function listOnDay(text: string, now: Date, opts: { lengthEach: boolean }): ScheduleIntent | null {
+  const tail = text.match(DAY_TAIL)
+  const list = tail ? tail[1] : text
+  const dayOffset = tail ? dayWordOffset(tail[2], now) : 0
+  if (dayOffset == null || parseDayOffset(list, now) || EVENING_CUE.test(list)) return null
+  if (RULE_WORDS.test(list)) return null
+  const places = listPlaces(list, {
+    serial: !opts.lengthEach,
+    evening: /^tonight$/i.test(tail?.[2] ?? ''),
+  })
+  if (places.length < 2 || places.some(chatPart)) return null
+  if (opts.lengthEach && !places.every((p) => p.durationMin != null)) return null
+  return { kind: 'proposeDay', proposeDay: { dayOffset, apply: true }, places }
+}
+
+/** Task 90: the lists typed in chat, read in one place, after the grammar
+    and after the check that keeps a question or a greeting as chat (review
+    round 1). First a list led by its day ("tomorrow: paperwork 1h, fitness
+    40 min", "tonight: partner time"): the braindump "plan my day: …" takes,
+    on that day. A line whose list starts with its own verb ("tomorrow: block
+    gym 1h") reads as that verb says. Then "I need to do …", then a bare list
+    with a length on each task. Each leaves a list in a rule's words to the
+    rule's readers, and a list with a part that is chat as it was. */
+function listRead(text: string, now: Date): ScheduleIntent | null {
+  const t = text.replace(/[.!]+$/, '')
+  const led = t.match(/^(today|tonight|tomorrow|[a-z]+day)(?:\s*:|\s+[—–-])\s*([\s\S]+)$/i)
+  const ledOffset = led ? dayWordOffset(led[1], now) : null
+  if (led && ledOffset != null) {
+    if (ASK_VERB.test(led[2]) || RULE_WORDS.test(led[2])) return null
+    const places = listPlaces(led[2], { evening: /^tonight$/i.test(led[1]) })
+    return places.length && !places.some(chatPart)
+      ? { kind: 'proposeDay', proposeDay: { dayOffset: ledOffset, apply: true }, places }
+      : null
+  }
+  const needM = t.match(NEED_TO)
+  return listOnDay(needM ? needM[1] : t, now, { lengthEach: !needM })
+}
+
 /* "how is personal time this week?" names its subject; these name the week
    itself, and stay with the week's own readers */
 const NOT_A_BUDGET =
@@ -806,31 +916,7 @@ function parsePlannerAsk(text: string, now: Date): ScheduleIntent | null {
   )
   if (dumpM) {
     const dayOffset = dayWordOffset(/^day$/i.test(dumpM[1]) ? 'today' : dumpM[1], now)
-    /* commas, new lines and "then" split the list; " and " splits only when
-       each side carries its own time or length ("gym 1h and paperwork 30m"),
-       so "call mom and dad" and "lunch and learn 12:00" stay one task each */
-    const timed = (x: string) => parseDuration(x) != null || parseDestTime(x) != null
-    const items = dumpM[2].split(/\s*[,;\n]\s*|\s+then\s+/i).flatMap((part) => {
-      const sides = part.split(/\s+and\s+/i)
-      return sides.every(timed) ? sides : [part]
-    })
-    const places = items.flatMap((item) => {
-      const title = cleanTitle(
-        stripTimeWords(item).replace(/\b\d{1,2}(?::\d\d)?\s*(?:am|pm)\b|\b\d{1,2}:\d\d\b/gi, ' ')
-      )
-      if (!title) return []
-      const time = parseDestTime(item)
-      const dur = parseDuration(item)
-      return [
-        {
-          title,
-          tag: inferTag(title),
-          ...(time != null ? { startMin: time } : {}),
-          ...(dur != null ? { durationMin: dur } : {}),
-          protected: true,
-        },
-      ]
-    })
+    const places = listPlaces(dumpM[2], { evening: /^tonight$/i.test(dumpM[1]) })
     if (dayOffset != null && places.length)
       return { kind: 'proposeDay', proposeDay: { dayOffset, apply: true }, places }
   }
@@ -2350,6 +2436,15 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
       ? { kind: 'remember', pref: noteOf(trimmed), note: true }
       : { kind: 'remember', pref, plain: true }
   }
+
+  /* task 90: the lists typed in chat ("tomorrow: paperwork 1h, fitness 40
+     min", "I need to do …", a bare list with lengths) are the braindump "plan
+     my day: …" takes (listRead). They are read here, after the grammar above
+     and after a question or a greeting, so a line that places a block or
+     asks something ("can you add gym at 6pm, 2 hours if possible", "tomorrow:
+     what do I have?") reads as before */
+  const dump = listRead(trimmed, now)
+  if (dump) return dump
 
   /* bare intention → capture ("call the bank") */
   if (/^[a-z]/i.test(trimmed) && trimmed.split(' ').length <= 8) {
