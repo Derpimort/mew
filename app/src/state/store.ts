@@ -68,6 +68,7 @@ import {
   interruptionsLastHour,
   isDayEvent,
   isoWeekKey,
+  type MemoryAggregates,
 } from '../domain/memory'
 import {
   computeInsights,
@@ -77,6 +78,9 @@ import {
   normTitle,
   proposeKinderPlan,
   taskDurations,
+  prefContradictions,
+  type Insights,
+  type PrefContradiction,
   type TaskDuration,
 } from '../domain/insights'
 import { consoleSummary, memoryConsole } from '../domain/console'
@@ -2089,6 +2093,26 @@ export function livedMemory(
   return out
 }
 
+/* PERF 10: the aggregates and the insights of a history read only the day
+   of `now`, and the store never changes a history in place, so one fold per
+   history and day serves the tick, the Week, the dial and Settings */
+type Fold = { day: string; agg: MemoryAggregates; insights?: Insights }
+const folds = new WeakMap<MemoryEvent[], Fold>()
+function foldOf(lived: MemoryEvent[], now: Date): Fold {
+  const day = dayKey(now)
+  const was = folds.get(lived)
+  if (was?.day === day) return was
+  const fold: Fold = { day, agg: aggregates(lived, now) }
+  folds.set(lived, fold)
+  return fold
+}
+export const aggregatesOf = (lived: MemoryEvent[], now: Date): MemoryAggregates =>
+  foldOf(lived, now).agg
+export function insightsOf(lived: MemoryEvent[], now: Date): Insights {
+  const fold = foldOf(lived, now)
+  return (fold.insights ??= computeInsights(lived, fold.agg, now))
+}
+
 /** The rulebook a drag reads (PLANNER 1b): the drop's reply (dragMove) and
     the hover cue (useGridDrag) both take it from here, so the window and the
     held time the cue shows are the ones the reply names. */
@@ -3688,7 +3712,7 @@ function weekContext(
   const todayKey = dayKey(now)
   const live = liveNow(s.blocks, todayKey, minOfDay(now))
   const lived = livedMemory(s) // task 103: history read through the rules
-  const agg = aggregates(lived, now)
+  const agg = aggregatesOf(lived, now)
   const summary: string[] = []
   for (let i = 0; i < 7; i++) {
     const key = addDaysKey(todayKey, i)
@@ -3702,7 +3726,7 @@ function weekContext(
       .join(' · ')
     summary.push(`${i === 0 ? 'today' : fmtDowLong(key)} (${key}): ${items}`)
   }
-  const insights = computeInsights(lived, agg, now)
+  const insights = insightsOf(lived, now)
   /* the conversational referent (#320), named for the keyed model so it
      resolves "it/that/the one after lunch" the SAME way the keyless floor does
      — one slot drives both paths, no drift. Only a live block qualifies (a
@@ -6617,7 +6641,7 @@ export const useMew = create<MewState>((set, get) => {
     const s = get()
     const now = new Date(s.nowMs)
     const lived = livedMemory(s)
-    const throughput = dayThroughputMin(lived, aggregates(lived, now), todayKey)
+    const throughput = dayThroughputMin(lived, aggregatesOf(lived, now), todayKey)
     if (throughput == null) return spoke // data floor: no meter, no claims
     const prefs = activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
     const lastFired = { ...s.engine.lastFired }
@@ -8112,11 +8136,31 @@ export const useMew = create<MewState>((set, get) => {
     persistSettings(get().settings)
   }
 
+  /* PERF 10: each read below lists all that it reads, compared by identity.
+     A value it made is kept while they are the same (keptFor), and a pass
+     that looked and found nothing to offer looks again once one has changed;
+     each is pure over what it lists */
+  const sameReads = (was: unknown[] | undefined, now: unknown[]) =>
+    !!was && was.every((v, i) => v === now[i])
+  const looked: { learn?: unknown[]; scaffold?: unknown[] } = {}
+  function keptFor<T>() {
+    let kept: { reads: unknown[]; value: T } | undefined
+    return (reads: unknown[], make: () => T): T => {
+      if (!kept || !sameReads(kept.reads, reads)) kept = { reads, value: make() }
+      return kept.value
+    }
+  }
+  /* what the rulebook reads (activePrefsFrom): memory, the brain's rules and
+     the records switch */
+  const rulebookReads = (s: MewState) => [s.memory, brainOn() ? brainPrefs : null, brainRecordsOn()]
+
   function runLearnPass() {
     const s = get()
     if (!s.hydrated) return
     const todayKey = dayKey(new Date(s.nowMs))
     if (s.engine.lastFired['learn-offer']?.key === todayKey) return // one offer/day
+    const reads = [...rulebookReads(s), s.chat, todayKey]
+    if (sameReads(looked.learn, reads)) return
     const rulebook = activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
     const covered = taskRuleCovered(confirmedRulesFrom(s.memory), rulebook)
     const dismissed = dismissedMatchesFrom(s.memory)
@@ -8138,7 +8182,10 @@ export const useMew = create<MewState>((set, get) => {
     const plan = detectPlanPrefs(s.memory, todayKey, rulebook, dismissed).find(
       (c) => !offered(c.key)
     )
-    if (!plan) return
+    if (!plan) {
+      looked.learn = reads
+      return
+    }
     post([planOfferMsg(plan)])
     burnLearnKey(todayKey, s.nowMs)
   }
@@ -8161,6 +8208,29 @@ export const useMew = create<MewState>((set, get) => {
       read: dayPlanner?.asPlannerPrefs,
       bufferMin: s.settings.meetingBufferMin ?? 0,
     })
+  }
+
+  /* PERF 10: the Inbox's list, made once for what it reads (the day and the
+     minute of now, no finer): the page reads it in its render, so a
+     keystroke reads it again, and the tick's pass reads it too */
+  const offersKept = keptFor<InboxOffer[]>()
+  function inboxOffersNow(s: MewState): InboxOffer[] {
+    const now = new Date(s.nowMs)
+    return offersKept(
+      [
+        s.captures,
+        s.blocks,
+        ...rulebookReads(s),
+        livedMemory(s),
+        s.settings.energyFit,
+        plannableOf(s.settings),
+        s.settings.meetingBufferMin,
+        dayPlanner?.asPlannerPrefs,
+        dayKey(now),
+        minOfDay(now),
+      ],
+      () => computeInboxOffers(s)
+    )
   }
 
   /* task 254: the Inbox's offer for one capture when a rule the owner set
@@ -8198,14 +8268,20 @@ export const useMew = create<MewState>((set, get) => {
     const s = get()
     if (!s.hydrated) return
     const todayKey = dayKey(new Date(s.nowMs))
-    const offer = computeInboxOffers(s).find((o) => {
-      const item = s.captures.find((c) => c.id === o.itemId)
-      return (
-        item != null &&
-        item.lastOfferedDay !== todayKey &&
-        !s.chat.some((m) => m.nudgeType === 'inbox-offer' && m.payload?.captureId === o.itemId)
-      )
-    })
+    /* PERF 10: the items still to be offered today, first; with none, no
+       slot is searched. Each item's offer is its own, so the first of them
+       in the whole list is the one the pass offered before */
+    const waiting = new Set(
+      s.captures
+        .filter(
+          (c) =>
+            c.status === 'open' &&
+            c.lastOfferedDay !== todayKey &&
+            !s.chat.some((m) => m.nudgeType === 'inbox-offer' && m.payload?.captureId === c.id)
+        )
+        .map((c) => c.id)
+    )
+    const offer = waiting.size ? inboxOffersNow(s).find((o) => waiting.has(o.itemId)) : undefined
     if (!offer) return
     const item = s.captures.find((c) => c.id === offer.itemId)
     if (!item) return
@@ -8335,11 +8411,24 @@ export const useMew = create<MewState>((set, get) => {
     if (ownerPlanned) return
     /* no learned shape yet ⇒ an honest silence, and the key stays UNBURNED so a
        rhythm learned later this same week can still earn the one offer (the
-       learn-offer pattern: the key burns only when an offer actually posts). */
-    if (!weekScaffold(livedMemory(s), s.blocks, target, now, plannableOf(s.settings)).length) return
+       learn-offer pattern: the key burns only when an offer actually posts).
+       PERF 10: the draft reads the day of now, no finer (the target week is
+       the day's) */
+    const lived = livedMemory(s)
+    const hours = plannableOf(s.settings)
+    const reads = [lived, s.blocks, hours, dayKey(now)]
+    if (sameReads(looked.scaffold, reads)) return
+    if (!weekScaffold(lived, s.blocks, target, now, hours).length) {
+      looked.scaffold = reads
+      return
+    }
     post([scaffoldOfferMsg(target)])
     burnScaffoldKey(target, s.nowMs)
   }
+
+  /* PERF 10: which standing rules the last two weeks contradict, made again
+     once the rules, the history or the day change */
+  const driftsKept = keptFor<PrefContradiction[]>()
 
   /** The nudge engine's view of this moment: the week, the lived history
       and the rituals' times, as the tick reads them. */
@@ -8348,13 +8437,15 @@ export const useMew = create<MewState>((set, get) => {
     const now = new Date(s.nowMs)
     const todayKey = dayKey(now)
     const lived = livedMemory(s)
+    const prefs = activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
     return buildCtx(
       {
         nowMs: s.nowMs,
         nowMin: minOfDay(now),
         todayKey,
         blocks: s.blocks,
-        agg: aggregates(lived, now),
+        agg: aggregatesOf(lived, now),
+        insights: insightsOf(lived, now),
         events: lived,
         captures: s.captures,
         idleMin: (s.nowMs - s.lastActivityMs) / 60000,
@@ -8364,7 +8455,10 @@ export const useMew = create<MewState>((set, get) => {
         briefMin: s.settings.briefMin,
         wrapMin: s.settings.wrapMin,
         weeklyRitualMin: s.settings.weeklyRitualMin,
-        prefs: activePrefsFrom(s.memory, brainOn() ? brainPrefs : null),
+        prefs,
+        drifts: driftsKept([...rulebookReads(s), lived, dayKey(now)], () =>
+          prefContradictions(prefs, lived, now)
+        ),
         brainLinks: brainOn() ? brainLinks?.pairs : undefined,
         brainWeekLines: weekColor?.day === todayKey ? weekColor.lines : undefined,
         personRecall,
@@ -8439,7 +8533,8 @@ export const useMew = create<MewState>((set, get) => {
         nowMin: minOfDay(now),
         todayKey: dayKey(now),
         blocks: s.blocks,
-        agg: aggregates(livedMemory(s), now),
+        agg: aggregatesOf(livedMemory(s), now),
+        insights: insightsOf(livedMemory(s), now),
         events: livedMemory(s),
         captures: s.captures,
         idleMin: 0,
@@ -12793,7 +12888,7 @@ export const useMew = create<MewState>((set, get) => {
         }
         case 'kinder-plan:kinder': {
           accept()
-          const agg = aggregates(livedMemory(s), now)
+          const agg = aggregatesOf(livedMemory(s), now)
           const { moves, summary } = proposeKinderPlan(s.blocks, agg, todayKey, week.findFreeSlot)
           if (!moves.length) {
             post([
@@ -12860,7 +12955,7 @@ export const useMew = create<MewState>((set, get) => {
           break
         case 'fresh-start:shape': {
           accept()
-          const agg = aggregates(livedMemory(s), now)
+          const agg = aggregatesOf(livedMemory(s), now)
           post([
             mewMsg(
               `Good. Give me the one thing that matters most — "block tomorrow morning for the deck" works — and I'll place the rest around it${agg.realisticBestH != null ? `, keeping every day inside ~${agg.realisticBestH}h of deep work` : ''}.`
@@ -14437,7 +14532,7 @@ export const useMew = create<MewState>((set, get) => {
     },
 
     inboxOffers() {
-      return computeInboxOffers(get())
+      return inboxOffersNow(get())
     },
 
     offerNextInboxPlacement() {
@@ -14571,20 +14666,21 @@ export function useLive() {
 export function usePixie() {
   const blocks = useMew((s) => s.blocks)
   const memory = useMew(livedMemory) // task 103: the realistic best, through the rules
-  const nowMs = useMew((s) => s.nowMs)
+  /* PERF 10: the dial reads the day, not each tick's clock */
+  const todayKey = useMew((s) => dayKey(new Date(s.nowMs)))
   const nudgeWaiting = useMew((s) =>
     s.chat.some((m) => m.role === 'nudge' && !m.resolved && (m.actions?.length ?? 0) > 0)
   )
-  return useMemo(() => {
-    const now = new Date(nowMs)
-    const todayKey = dayKey(now)
-    return pixieInputs({
-      plannedDeepTodayH: week.plannedDeepMin(blocks, todayKey) / 60,
-      agg: aggregates(memory, now),
-      dayClear: week.dayClear(blocks, todayKey),
-      nudgeWaiting,
-    })
-  }, [blocks, memory, nowMs, nudgeWaiting])
+  return useMemo(
+    () =>
+      pixieInputs({
+        plannedDeepTodayH: week.plannedDeepMin(blocks, todayKey) / 60,
+        agg: aggregatesOf(memory, fromDayKey(todayKey)),
+        dayClear: week.dayClear(blocks, todayKey),
+        nudgeWaiting,
+      }),
+    [blocks, memory, todayKey, nudgeWaiting]
+  )
 }
 
 export function ordinal(n: number): string {
