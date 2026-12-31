@@ -313,7 +313,9 @@ export interface ExecCtx {
     todayKey: string,
     notes: PlacementNote[],
     link?: Block['external'],
-    bent?: string
+    bent?: string,
+    /* task 107 (review Y2): the reason the block had where it stood */
+    whyThere?: Block['why'] | null
   ) => boolean
   /** a set day's other shapes as chips, each taking the set pieces back (task 84) */
   otherShapesMsg: (
@@ -829,6 +831,8 @@ export function createExecutors(ctx: ExecCtx) {
       id: string
       from: { dayKey: string; startMin: number; endMin: number }
       notes: PlacementNote[]
+      /* task 107 (review Y2): the reason it had there, for its way back */
+      why: Block['why'] | null
     }[] = []
     let placedDeep: Block | null = null
     const touchedDays = new Set<string>() // days a rest-pacing pass should re-check (#103)
@@ -1276,6 +1280,7 @@ export function createExecutors(ctx: ExecCtx) {
                 endMin: existing.endMin,
               },
               notes: held,
+              why: existing.why ?? null,
             })
         }
         if (mealAlt) alternatives.push({ placedId: moved.id, ...mealAlt })
@@ -1640,7 +1645,8 @@ export function createExecutors(ctx: ExecCtx) {
       if (ctx.turnInFlight) ctx.pendingAltMsgs.push(rest)
       else post([rest])
     }
-    for (const b of putBacks) offerPutBack(b.id, b.from, todayKey, b.notes)
+    for (const b of putBacks)
+      offerPutBack(b.id, b.from, todayKey, b.notes, undefined, undefined, b.why)
     if (driftWas.size) offerDriftBack(driftWas, driftFor, todayKey)
     /* #12: any own flexible block left overlapping gets a real choice (chips) */
     const driftAsk = stuckDrifts.length ? offerDriftChoices(stuckDrifts, todayKey) : false

@@ -23,7 +23,7 @@
    file is the contract and the small builders every caller shares; it stays
    in the first-paint bundle. */
 
-import type { Block, Tag } from './types'
+import type { Block, BlockWhy, Tag } from './types'
 import type { Scenario } from './scenarios'
 import { addDaysKey } from './time'
 
@@ -116,6 +116,11 @@ export interface GhostBlock extends GhostSpan {
       there (the same rule a typed time follows), so applying a preview skips
       it */
   clears?: string
+  /** task 107 (review Y2): "put it back" on the owner's own move: the reason
+      the block had where this ghost puts it back, which comes back with the
+      place (null: it had none, placed before reasons were kept). Absent on
+      every other ghost, and on a chip posted before this was kept */
+  backWhy?: BlockWhy | null
 }
 
 /** A block the option changes in a way a ghost cannot draw: a rename, a retag,

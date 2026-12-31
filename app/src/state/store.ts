@@ -6529,7 +6529,10 @@ export const useMew = create<MewState>((set, get) => {
     link?: Block['external'],
     /* task 105 (rule 5): the block's own rule the drag took it away from,
        in owner words; the one message asks about it, the notes beside it */
-    bent?: string
+    bent?: string,
+    /* task 107 (review Y2): the reason the block had where it stood, which
+       the way back brings back with the place (null: it had none) */
+    whyThere?: Block['why'] | null
   ): boolean {
     const s = get()
     const b = s.blocks.find((x) => x.id === blockId)
@@ -6540,6 +6543,7 @@ export const useMew = create<MewState>((set, get) => {
     const back = {
       ...ghostOf(resized ? 'resize' : 'move', b, from),
       ...(link ? { relinks: { ...link } } : {}),
+      ...(whyThere !== undefined && !resized && !link ? { backWhy: whyThere } : {}),
     }
     /* task 105: what the way back would move out of its own way is named */
     const clearing =
@@ -7176,7 +7180,8 @@ export const useMew = create<MewState>((set, get) => {
           const lifts = new Set(fates.flatMap((f) => (f.lift ? [f.lift] : [])))
           const back = fates.filter((f) => f.back).map((f) => f.b)
           const plain = fates.filter((f) => f.back && !f.lift).map((f) => f.b)
-          setBlocks([...get().blocks.filter((b) => !lifts.has(b.id)), ...back])
+          /* task 107 (review Y1): each comes back as it stood, its reason with it */
+          setBlocks([...get().blocks.filter((b) => !lifts.has(b.id)), ...back], back)
           outOfInbox(back)
           const spans = plain.map(
             (b) =>
@@ -7237,7 +7242,18 @@ export const useMew = create<MewState>((set, get) => {
               return `Back as it was — ${b.title.split('—')[0].trim()} runs ${fmtTime(g.startMin)}–${fmtTime(g.endMin)} again.`
             }
             /* the way back is the owner's own earlier time: it offers no way back of its own */
-            return moveResolved(b, g.dayKey, g.startMin, undefined, false, 'none', bendsOf(p, lead))
+            const line = moveResolved(
+              b,
+              g.dayKey,
+              g.startMin,
+              undefined,
+              false,
+              'none',
+              bendsOf(p, lead)
+            )
+            /* task 107 (review Y2): and the block has the reason it had there */
+            if (g.backWhy !== undefined) whyBack(b.id, g)
+            return line
           })
           .filter(Boolean)
           .join(' ')
@@ -7248,6 +7264,18 @@ export const useMew = create<MewState>((set, get) => {
       log.error('pickChoice/applyPreview', {}, err)
     }
     return true
+  }
+
+  /** task 107 (review Y2): "put it back" on the owner's own move: the block,
+      back where the ghost puts it, has the reason it had there again (none,
+      when it had none). Landed anywhere else, the move's own reason stands. */
+  function whyBack(id: string, g: GhostBlock): void {
+    const blocks = get().blocks
+    const now = blocks.find((x) => x.id === id)
+    if (!now || now.dayKey !== g.dayKey || now.startMin !== g.startMin) return
+    const { why: _moved, ...rest } = now
+    const back: Block = g.backWhy ? { ...rest, why: g.backWhy } : rest
+    setBlocks(blocks.map((x) => (x.id === id ? back : x)))
   }
 
   /** "put it back" on a calendar event the owner moved: the block returns to
@@ -8785,7 +8813,8 @@ export const useMew = create<MewState>((set, get) => {
             todayKey,
             backNotes,
             target.external,
-            bent ?? undefined
+            bent ?? undefined,
+            target.why ?? null
           )
         : false
     /* task 105: what the move cleared out of its way, one tap back (a drag
