@@ -455,8 +455,8 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
       change()
       const after = st().inboxOffers()
       /* the premise: this change moves the list */
-      if (moves) expect(JSON.stringify(after) === JSON.stringify(before), what).toBe(false)
-      expect(after, what).toEqual(fresh())
+      if (moves) expect.soft(JSON.stringify(after) === JSON.stringify(before), what).toBe(false)
+      expect.soft(after, what).toEqual(fresh())
       before = after
     }
   }, 60_000)
@@ -547,11 +547,11 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
       for (const [what, read] of Object.entries(reads()))
         expect.soft(read === was[what as keyof typeof was], `${what} as it was`).toBe(true)
       const after = st().inboxOffers()
-      expect(JSON.stringify(after) === JSON.stringify(before), 'the reader moves the list').toBe(
-        false
-      )
+      expect
+        .soft(JSON.stringify(after) === JSON.stringify(before), 'the reader moves the list')
+        .toBe(false)
       useMew.setState({ captures: [...st().captures] })
-      expect(after).toEqual(st().inboxOffers())
+      expect.soft(after, 'the reader: equals a list made fresh').toEqual(st().inboxOffers())
     } finally {
       vi.doUnmock('../../domain/dayProposal')
     }

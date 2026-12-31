@@ -7725,7 +7725,8 @@ export const useMew = create<MewState>((set, get) => {
       dayKey(now),
       minOfDay(now),
     ]
-    if (!offersMade || !sameReads(offersMade.reads, reads))
+    /* SCRATCH MUTATION: the list keyed on the items alone */
+    if (!offersMade || !sameReads(offersMade.reads.slice(0, 1), reads.slice(0, 1)))
       offersMade = { reads, offers: computeInboxOffers(s) }
     return offersMade.offers
   }
