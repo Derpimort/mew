@@ -7642,21 +7642,32 @@ export const useMew = create<MewState>((set, get) => {
     persistSettings(get().settings)
   }
 
-  /* PERF 10: a pass that looked and found nothing to offer looks again
-     once what it reads has changed: each is pure over what it lists here */
-  const looked: { learn?: unknown[]; scaffold?: unknown[] } = {}
+  /* PERF 10: each read below lists all that it reads, compared by identity.
+     A value it made is kept while they are the same (keptFor), and a pass
+     that looked and found nothing to offer looks again once one has changed;
+     each is pure over what it lists */
   const sameReads = (was: unknown[] | undefined, now: unknown[]) =>
     !!was && was.every((v, i) => v === now[i])
+  const looked: { learn?: unknown[]; scaffold?: unknown[] } = {}
+  function keptFor<T>() {
+    let kept: { reads: unknown[]; value: T } | undefined
+    return (reads: unknown[], make: () => T): T => {
+      if (!kept || !sameReads(kept.reads, reads)) kept = { reads, value: make() }
+      return kept.value
+    }
+  }
+  /* what the rulebook reads (activePrefsFrom): memory, the brain's rules and
+     the records switch */
+  const rulebookReads = (s: MewState) => [s.memory, brainOn() ? brainPrefs : null, brainRecordsOn()]
 
   function runLearnPass() {
     const s = get()
     if (!s.hydrated) return
     const todayKey = dayKey(new Date(s.nowMs))
     if (s.engine.lastFired['learn-offer']?.key === todayKey) return // one offer/day
-    const fromBrain = brainOn() ? brainPrefs : null
-    const reads = [s.memory, fromBrain, brainRecordsOn(), s.chat, todayKey]
+    const reads = [...rulebookReads(s), s.chat, todayKey]
     if (sameReads(looked.learn, reads)) return
-    const rulebook = activePrefsFrom(s.memory, fromBrain)
+    const rulebook = activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
     const covered = taskRuleCovered(confirmedRulesFrom(s.memory), rulebook)
     const dismissed = dismissedMatchesFrom(s.memory)
     /* an offer already in the log is never made twice; one the owner opened
@@ -7708,26 +7719,24 @@ export const useMew = create<MewState>((set, get) => {
   /* PERF 10: the Inbox's list, made once for what it reads (the day and the
      minute of now, no finer): the page reads it in its render, so a
      keystroke reads it again, and the tick's pass reads it too */
-  let offersMade: { reads: unknown[]; offers: InboxOffer[] } | undefined
+  const offersKept = keptFor<InboxOffer[]>()
   function inboxOffersNow(s: MewState): InboxOffer[] {
     const now = new Date(s.nowMs)
-    const reads = [
-      s.captures,
-      s.blocks,
-      s.memory,
-      livedMemory(s),
-      s.settings.energyFit,
-      plannableOf(s.settings),
-      s.settings.meetingBufferMin,
-      brainOn() ? brainPrefs : null,
-      brainRecordsOn(),
-      dayPlanner?.asPlannerPrefs,
-      dayKey(now),
-      minOfDay(now),
-    ]
-    if (!offersMade || !sameReads(offersMade.reads, reads))
-      offersMade = { reads, offers: computeInboxOffers(s) }
-    return offersMade.offers
+    return offersKept(
+      [
+        s.captures,
+        s.blocks,
+        ...rulebookReads(s),
+        livedMemory(s),
+        s.settings.energyFit,
+        plannableOf(s.settings),
+        s.settings.meetingBufferMin,
+        dayPlanner?.asPlannerPrefs,
+        dayKey(now),
+        minOfDay(now),
+      ],
+      () => computeInboxOffers(s)
+    )
   }
 
   /* task 254: the Inbox's offer for one capture when a rule the owner set
@@ -7925,13 +7934,7 @@ export const useMew = create<MewState>((set, get) => {
 
   /* PERF 10: which standing rules the last two weeks contradict, made again
      once the rules, the history or the day change */
-  let driftsMade: { reads: unknown[]; drifts: PrefContradiction[] } | undefined
-  function driftsNow(s: MewState, prefs: PrefPayload[], lived: MemoryEvent[], now: Date) {
-    const reads = [s.memory, brainOn() ? brainPrefs : null, brainRecordsOn(), lived, dayKey(now)]
-    if (!driftsMade || !sameReads(driftsMade.reads, reads))
-      driftsMade = { reads, drifts: prefContradictions(prefs, lived, now) }
-    return driftsMade.drifts
-  }
+  const driftsKept = keptFor<PrefContradiction[]>()
 
   /** The nudge engine's view of this moment: the week, the lived history
       and the rituals' times, as the tick reads them. */
@@ -7959,7 +7962,9 @@ export const useMew = create<MewState>((set, get) => {
         wrapMin: s.settings.wrapMin,
         weeklyRitualMin: s.settings.weeklyRitualMin,
         prefs,
-        drifts: driftsNow(s, prefs, lived, now),
+        drifts: driftsKept([...rulebookReads(s), lived, dayKey(now)], () =>
+          prefContradictions(prefs, lived, now)
+        ),
         brainLinks: brainOn() ? brainLinks?.pairs : undefined,
         brainWeekLines: weekColor?.day === todayKey ? weekColor.lines : undefined,
         personRecall,
