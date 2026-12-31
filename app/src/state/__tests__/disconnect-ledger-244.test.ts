@@ -28,7 +28,7 @@ vi.mock('../../adapters/calendar/google', () => ({
   }),
 }))
 
-import { disconnectCalendar, type CalendarDeps } from '../calendarActions'
+import { disconnectCalendar, leaveCalendarDisconnect, type CalendarDeps } from '../calendarActions'
 
 const CAL_ID = 'stand-in-calendar'
 const EVENT_ID = 'stand-in-event'
@@ -178,6 +178,33 @@ describe('disconnect ledger safety (task 244)', () => {
         signedOut: true,
       },
     ])
+  })
+
+  it('leave them with the seat moved keeps the record and names the other tab', async () => {
+    account.failure = new ReauthRequiredError()
+    disconnectCalendar(deps, CAL_ID)
+    await settle()
+    expect(ledger).toHaveLength(1)
+    deps.seatHeld = async () => false
+    await leaveCalendarDisconnect(deps, CAL_ID)
+    expect(ledger).toHaveLength(1)
+    expect(forgot).toEqual([])
+    expect(said).toEqual(['The record is kept on this device because MEW is open in another tab.'])
+  })
+
+  it('a seat lost during the forget keeps the record and names the other tab', async () => {
+    account.failure = new ReauthRequiredError()
+    disconnectCalendar(deps, CAL_ID)
+    await settle()
+    expect(ledger).toHaveLength(1)
+    let held = true
+    deps.seatHeld = async () => held
+    deps.storage.deleteSyncForCalendar = async () => {
+      held = false
+    }
+    await leaveCalendarDisconnect(deps, CAL_ID)
+    expect(ledger).toHaveLength(1)
+    expect(said).toEqual(['The record is kept on this device because MEW is open in another tab.'])
   })
 
   it('a later successful disconnect removes the event and clears the kept ledger', async () => {

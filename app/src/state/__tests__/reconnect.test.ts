@@ -22,8 +22,6 @@ const fakeDb = {
   settings: null as Settings | null,
   sync: new Map<string, SyncEntry>(),
   forgetError: null as Error | null,
-  seatLost: false,
-  loseSeatOnForget: false,
   chatAsc(): ChatMessage[] {
     return ([...this.chat.values()] as ChatMessage[]).sort(chatOrder)
   },
@@ -35,8 +33,6 @@ const fakeDb = {
     this.sync.clear()
     this.settings = null
     this.forgetError = null
-    this.seatLost = false
-    this.loseSeatOnForget = false
   },
 }
 
@@ -68,13 +64,8 @@ vi.mock('../../adapters/storage', () => ({
       put.forEach((e) => fakeDb.sync.set(e.id, e))
       removeIds.forEach((id) => fakeDb.sync.delete(id))
     },
-    holds: async () => !fakeDb.seatLost,
     deleteSyncForCalendar: async (calId: string) => {
       if (fakeDb.forgetError) throw fakeDb.forgetError
-      if (fakeDb.loseSeatOnForget) {
-        fakeDb.seatLost = true
-        return
-      }
       for (const [id, row] of fakeDb.sync) if (row.calId === calId) fakeDb.sync.delete(id)
     },
     exportJson: async () => '{}',
@@ -325,38 +316,6 @@ describe('the reconnect pause (#25)', () => {
     await st().nudgeAction(next!.id, 'leave-disconnect')
     await settle()
     expect(fakeDb.sync).toHaveLength(0)
-  })
-
-  it('a failed leave keeps the record and says why without rejecting', async () => {
-    seedSent('first', 'stand-in-one')
-    useMew.setState((s) => ({
-      chat: [...s.chat, standInDisconnectOffer()],
-      settings: { ...s.settings, calendars: s.settings.calendars.filter((c) => c.id !== CAL) },
-    }))
-    fakeDb.seatLost = true
-    await expect(
-      st().nudgeAction('stand-in-disconnect-offer', 'leave-disconnect')
-    ).resolves.toBeUndefined()
-    expect(fakeDb.sync).toHaveLength(1)
-    expect(st().chat.map((m) => m.body)).toContain(
-      'The record is kept on this device because MEW is open in another tab.'
-    )
-  })
-
-  it('a seat lost during the forget keeps the record and names the other tab', async () => {
-    seedSent('first', 'stand-in-one')
-    useMew.setState((s) => ({
-      chat: [...s.chat, standInDisconnectOffer()],
-      settings: { ...s.settings, calendars: s.settings.calendars.filter((c) => c.id !== CAL) },
-    }))
-    fakeDb.loseSeatOnForget = true
-    await expect(
-      st().nudgeAction('stand-in-disconnect-offer', 'leave-disconnect')
-    ).resolves.toBeUndefined()
-    expect(fakeDb.sync).toHaveLength(1)
-    expect(st().chat.map((m) => m.body)).toContain(
-      'The record is kept on this device because MEW is open in another tab.'
-    )
   })
 
   it('a plain storage failure keeps the record and says so without rejecting', async () => {
