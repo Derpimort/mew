@@ -326,6 +326,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   takes back from the brain the rules the restore sent it, so a rule only the backup had stops
   shaping your week. If the brain is away then, the rule stays out here, and the brain lets it go
   once it answers.
+- A block that needs to move to tomorrow starts its search at the opening of your plannable day
+  (08:00 by default), in both the move itself and its shift option, so a free 08:00–09:00 hour is
+  used.
 - On the web, Brain says, "The desktop app reaches your gbrain; here MEW uses on-device memory"
   when the desktop's own policy reaches that address, with its download one tap away. Any other
   blocked address is named as outside this build's connection policy, and the page asks only an

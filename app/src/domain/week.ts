@@ -362,6 +362,10 @@ export function tightMeetingJunction(
   return null
 }
 
+/** The first start a next-day search may take: the owner's hours, shared by
+    the mover and the shift chip. */
+export const nextDayStartMin = (hours: PlannableHours) => hours.startMin
+
 /** Where a block moves when it has to give way: the next free slot at or
     after BOTH its original start and `fromMin` — never earlier in the day
     (an evening block must not teleport to 8:00 am), else tomorrow morning. */
@@ -381,7 +385,7 @@ export function nextSlotAfter(
   )
   if (today) return { dayKey: b.dayKey, startMin: today.startMin }
   const tomorrow = addDaysKey(b.dayKey, 1)
-  const slot = findFreeSlot(blocks, tomorrow, duration(b), 9 * 60, hours.endMin)
+  const slot = findFreeSlot(blocks, tomorrow, duration(b), nextDayStartMin(hours), hours.endMin)
   return slot ? { dayKey: tomorrow, startMin: slot.startMin } : null
 }
 

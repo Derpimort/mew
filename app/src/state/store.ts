@@ -1791,6 +1791,26 @@ function writeHeldRestore(id: string): void {
     )
 }
 
+/* Task 114 (review M1): the replays running now, and how many stops a
+   put-back has asked for. A replay checks before each page whether a stop
+   came since it started; one that stops lets go of the claims for the
+   pages it did not send, so the next replay sends them from the memory
+   then. */
+const replaysRunning = new Set<Promise<void>>()
+let replayStops = 0
+/** Task 114 (review M1): with the switch off, a put-back stops the replays
+    running now (a restore's sends the backup's rules) and waits for each:
+    a page already at the brain goes on and is noted, and then the copy's
+    notes are written. The switch-off twin of the drain's restart(true).
+    True when a replay was running. */
+async function stopReplays(): Promise<boolean> {
+  const some = replaysRunning.size > 0
+  replayStops++
+  await Promise.allSettled([...replaysRunning])
+  await keepingSends
+  return some
+}
+
 function replayLocalPrefs(fromBrain: PrefPayload[]): void {
   const s = useMew.getState()
   if (following || !s.hydrated || !brainOn()) return
@@ -1798,11 +1818,13 @@ function replayLocalPrefs(fromBrain: PrefPayload[]): void {
   if (!plan.remember.length && !plan.forget.length) return
   const brainKey = effectiveBrainKey(s.settings)
   const listed = new Set(fromBrain.map(prefKey))
-  void (async () => {
+  const stops = replayStops
+  const stopped = () => replayStops !== stops
+  const running = (async () => {
     /* the pages come with the brain stack (PERF 2): a stack that did not
        arrive claims nothing, and its landing replays (brainBack) */
     const stack = await brainChunk.load()
-    if (!stack || !(await brain.health())) return
+    if (!stack || !(await brain.health()) || stopped()) return
     const todo = [
       ...plan.remember.map((p) => ({
         p,
@@ -1828,6 +1850,7 @@ function replayLocalPrefs(fromBrain: PrefPayload[]): void {
     }
     /* task 114: what a held restore's replay sends is noted for its put-back */
     const byKey = new Map(todo.map((t) => [prefKey(t.p), t]))
+    const recordsWent = new Set<string>()
     let sent: number | null
     try {
       sent = await records.offWrite(
@@ -1835,19 +1858,28 @@ function replayLocalPrefs(fromBrain: PrefPayload[]): void {
         {
           ifChanged: true,
           sent: (ref) => {
+            recordsWent.add(ref.key)
             const t = byKey.get(ref.key)
             if (t) noteRestoreSend(t.p, t.gone, fromBrain)
           },
+          stop: stopped,
         }
       )
     } catch {
       return release(0)
+    }
+    /* review M1: a stop ends the records here; the rest wait for the next replay */
+    if (sent !== null && stopped()) {
+      for (const t of todo) if (!recordsWent.has(prefKey(t.p))) replayedPrefs.delete(t.id)
+      return
     }
     let wrote = !!sent
     /* a brain MEW has not moved into takes the older pages; ingest never
        throws, so the brain is asked whether it is still there after each */
     if (sent === null)
       for (const [i, t] of todo.entries()) {
+        /* review M1: a stop ends the older pages here, as a brain gone quiet does */
+        if (stopped()) return release(i)
         if (!listed.has(prefKey(t.p)) && (await pageHolds(stack, t.page().slug, t.p.value)))
           continue
         const went = await brainChunk.ingestWord(t.page())
@@ -1870,6 +1902,12 @@ function replayLocalPrefs(fromBrain: PrefPayload[]): void {
         setBrainPrefs(prefs)
       })
   })()
+  replaysRunning.add(running)
+  const done = () => void replaysRunning.delete(running)
+  void running.then(done, (err: unknown) => {
+    done()
+    log.warn('brain/replay', { note: 'the next connect replays it' }, err)
+  })
 }
 
 /** Whether the brain's page at `slug` holds a rule with this value (a port
@@ -4901,7 +4939,10 @@ export const useMew = create<MewState>((set, get) => {
           const copy = await keepPutBackCopy(id, snap, confirmed)
           if (!copy) return
           mine = copy.mine
+          /* with the switch off, the restore's replay still sending stops
+             first, and its notes are in the copy (task 114, review M1) */
           if (kept) await records.planPutBack(id, snap.memory, snap.times!)
+          else await stopReplays()
           planned = kept
           if (cutBySeat()) return set({ putBackSnapshot: wasAside })
           atImport = true
@@ -5583,7 +5624,18 @@ export const useMew = create<MewState>((set, get) => {
       await records.finishPutBack()
     }
     if (!seated()) return
-    if (!kept) takeBackRestoreSends(sent)
+    if (!kept) {
+      /* task 114 (review M1): a replay still sending stops (one started
+         since the tap, or the put-back's own), and what this tab noted
+         joins the copy's notes, whichever came first */
+      const stopped = await stopReplays()
+      if (!seated()) return
+      const here = restoreSends?.id === id ? restoreSends.sent : []
+      const all = [...sent, ...here.filter((x) => !sent.some((y) => prefKey(y) === prefKey(x)))]
+      takeBackRestoreSends(all)
+      /* a replay stopped with nothing to take back sends the rest now */
+      if (!all.length && stopped && !brainRecordsOn()) refreshBrainPrefs()
+    }
     if (restoreSends?.id === id) restoreSends = null
     get().tick()
     const said = putBackLineId('said', id)
@@ -12462,7 +12514,7 @@ export const useMew = create<MewState>((set, get) => {
           if (intruder) {
             const fromMin =
               intruder.dayKey === dayKey(new Date(s.nowMs)) ? minOfDay(new Date(s.nowMs)) : 0
-            const next = week.nextSlotAfter(s.blocks, intruder, fromMin)
+            const next = week.nextSlotAfter(s.blocks, intruder, fromMin, plannableOf(s.settings))
             if (next) {
               setBlocks(week.move(s.blocks, intruder.id, next.dayKey, next.startMin))
               const dayLabel = next.dayKey === intruder.dayKey ? '' : ' tomorrow'

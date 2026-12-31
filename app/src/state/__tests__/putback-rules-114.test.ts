@@ -66,6 +66,8 @@ const h = vi.hoisted(() => ({
   lists: 0,
   /* the brain is not answering: writes are lost, reads come back empty */
   down: false,
+  /* review M1: the brain holds the next write of this page until `until` */
+  hold: null as { slug: string; until: Promise<void>; reached: boolean } | null,
 }))
 
 /* the backup shape, as brain-putback.test.ts has it: an export and an
@@ -132,6 +134,13 @@ vi.mock('../../adapters/brain/gbrainHttp', async () => {
   const { prefFromBody } = await import('../../adapters/brain/records')
   /* the server's clock: never twice the same instant */
   const now = () => (h.stamp = Math.max(Date.now(), h.stamp + 1))
+  /* a write of the held page waits until the row lets it go */
+  const held = async (slug: string) => {
+    const hold = h.hold
+    if (!hold || hold.slug !== slug || hold.reached) return
+    hold.reached = true
+    await hold.until
+  }
   const iso = (ms: number) => new Date(ms).toISOString()
   const write = (slug: string, body: string, tags: string[]) => {
     const was = h.pages.get(slug)
@@ -148,12 +157,14 @@ vi.mock('../../adapters/brain/gbrainHttp', async () => {
       async ingest(page: BrainPage) {
         /* the port's own: a write that did not land answers false */
         if (!cfg.enabled() || !page.body || h.down) return false
+        await held(page.slug)
         h.writes.push(`ingest ${page.slug}`)
         write(page.slug, page.body, page.tags ?? [])
         return true
       },
       async putRecord(page: BrainRecordPage) {
         if (!cfg.enabled() || h.down) throw new Error('brain is not answering')
+        await held(page.slug)
         h.writes.push(`put ${page.slug}`)
         write(page.slug, page.body, page.tags)
       },
@@ -364,6 +375,39 @@ const brainHolds = (p: PrefPayload) => {
     deletedAt: null,
   })
 }
+/** review M1: the brain holds the next write of `slug` until `open()` */
+const holdAt = (slug: string) => {
+  let open = () => {}
+  const hold = { slug, until: new Promise<void>((done) => (open = done)), reached: false }
+  h.hold = hold
+  return { hold, open: () => open() }
+}
+/** a rule's record on a brain MEW moved into */
+const recordSlug = (match: string) =>
+  slugOfRef(
+    {
+      rec: 'preference',
+      key: stateKey({ kind: 'preference', pref: pref(match, '') } as MemoryEvent)!,
+    },
+    h.kv.get('deviceId') as string
+  )
+/** the restore's chip, tapped while the brain holds a page; a set-aside
+    ask it posts first is answered while the page is still held, and then
+    the page is let go */
+const putBackWhileHeld = async (open: () => void) => {
+  const c = chip()
+  if (!c) throw new Error('no put-back chip')
+  const first = useMew.getState().pickChoice(c.msg.id, c.choice.id)
+  await run(1_000)
+  const ask = chat().at(-1)
+  const aside = ask?.choices?.find((x) => x.id.startsWith('set-aside-'))
+  const confirmed = ask && aside ? useMew.getState().pickChoice(ask.id, aside.id) : first
+  await run(1_000)
+  open()
+  await Promise.all([first, confirmed])
+  await settle((ms) => vi.advanceTimersByTime(ms))
+  await run(5_000)
+}
 
 /* the outbox loads on first use; a module load is real time, which fake
    timers cannot advance, so it loads once here, as a running app has it */
@@ -382,6 +426,7 @@ beforeEach(() => {
   h.lists = 0
   h.stamp = 0
   h.down = false
+  h.hold = null
   setBrainRecords(false)
 })
 afterEach(() => {
@@ -479,5 +524,79 @@ describe('task 114: with the switch off, a put-back takes back from the brain wh
     expect(rulebook(), 'the week plans as before the restore: no piano').not.toContain(
       'piano starts 18:00'
     )
+  })
+})
+
+describe("task 114 (review M1): a put-back while the restore's replay is still sending", () => {
+  /* row 1's brain: never moved, holding swim at 6 and yoga at 7pm. The
+     restore's replay sends the backup's yoga first, then piano, then gym
+     (newest first; swim already matches) */
+  it.each([
+    ['its first page', 'yoga', 'http://brain-held-first.example.test:3131'],
+    ['a later page', 'gym', 'http://brain-held-later.example.test:3131'],
+  ])(
+    'a brain never moved, the replay held at %s (%s): after the put-back, what it sent is taken back too',
+    async (_at, match, url) => {
+      brainHolds(pref('swim', 'starts 06:00'))
+      brainHolds(pref('yoga', 'starts 19:00'))
+      await boot(url)
+      const { hold, open } = holdAt(prefSlug({ kind: 'time-default', match }))
+      await restore()
+      expect(hold.reached, "SPEC: the brain holds the replay's page").toBe(true)
+
+      await putBackWhileHeld(open)
+      expect(
+        mewSaid(/^Put back: your data is as it was before the restore\./),
+        'SPEC: the put-back is said'
+      ).toHaveLength(1)
+      expect(ownRules(), "SPEC: this device's own rules are as before").toEqual([
+        'gym starts 07:00',
+      ])
+      expect
+        .soft([null, 'let go'], "the backup's piano is on the brain in no form that applies")
+        .toContain(olderPage('piano'))
+      expect.soft(olderPage('yoga'), "yoga is the brain's own copy").toBe('starts 19:00')
+      expect.soft(olderPage('swim'), 'swim, which the brain held, stays').toBe('starts 06:00')
+      expect.soft(olderPage('gym'), "gym is this device's").toBe('starts 07:00')
+      expect(rulebook(), 'the week plans as before the restore').toEqual([
+        'gym starts 07:00',
+        'swim starts 06:00',
+        'yoga starts 19:00',
+      ])
+    }
+  )
+
+  /* offWrite's own loop: the records go yoga, swim, piano, gym */
+  it("a brain MEW moved into, the replay held at piano's record: after the put-back, piano is retired there", async () => {
+    const meta = renderRecord({
+      rec: 'meta',
+      format: RECORD_V,
+      brainId: 'brain-three',
+      migratedAt: 0,
+    })
+    h.pages.set(META_SLUG, { body: meta.body, tags: meta.tags, updatedAt: 1, deletedAt: null })
+    await boot('http://brain-moved-held.example.test:3131')
+    expect(recordOf('gym'), 'SPEC: the launch sent gym as its record').toEqual({
+      status: 'active',
+      value: 'starts 07:00',
+    })
+    const { hold, open } = holdAt(recordSlug('piano'))
+    await restore()
+    expect(hold.reached, "SPEC: the brain holds piano's record").toBe(true)
+
+    await putBackWhileHeld(open)
+    expect(
+      mewSaid(/^Put back: your data is as it was before the restore\./),
+      'SPEC: the put-back is said'
+    ).toHaveLength(1)
+    expect(ownRules(), "SPEC: this device's own rules are as before").toEqual(['gym starts 07:00'])
+    expect.soft(recordOf('gym'), "gym is this device's").toEqual({
+      status: 'active',
+      value: 'starts 07:00',
+    })
+    expect
+      .soft(rulebook(), 'the week plans as before the restore: no piano')
+      .not.toContain('piano starts 18:00')
+    expect(recordOf('piano')?.status, "the backup's piano is retired on the brain").toBe('retired')
   })
 })

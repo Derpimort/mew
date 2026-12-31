@@ -283,7 +283,8 @@ export interface BrainSync {
       read as it. `rows` are rules this device writes back for the brain
       (an undo's copy of what only the brain held), rendered as this device's.
       `sent` hears each ref whose page went (task 114: a restore's replay
-      notes what it sent, for its put-back).
+      notes what it sent, for its put-back), and `stop`, asked before each
+      page goes, ends the writes there (a put-back stops that replay).
       Resolves to how many pages went (0 when a newer MEW keeps the brain), or
       null for a brain MEW has not moved into: the caller writes the older
       pages there, as before. Rejects when the brain does not answer. */
@@ -293,6 +294,7 @@ export interface BrainSync {
       ifChanged?: boolean
       rows?: readonly MemoryEvent[]
       sent?: (ref: StateRef) => void
+      stop?: () => boolean
     }
   ): Promise<number | null>
   /** MEMORY S6b: the ledger's retire and change times now, kept with a
