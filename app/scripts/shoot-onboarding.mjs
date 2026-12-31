@@ -9,7 +9,9 @@
 
 import { chromium } from 'playwright-core'
 import { findChromium } from './lib/chromium.mjs'
-import { clockUrl } from './lib/shootClock.mjs'
+import { clockUrl, SHOOT_DATE } from './lib/shootClock.mjs'
+import { configure } from './lib/configure.mjs'
+import { shot } from './lib/harness.mjs'
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 
@@ -130,6 +132,116 @@ await page.waitForSelector('.nx-stage', { timeout: 15000 })
 await page.waitForTimeout(600)
 if (await page.$('.ob-scrim')) fail('Skip all did not stick across reload')
 else console.log('✓ Skip all sticks across reload')
+
+/* an older profile's unmarked series: the first start's fill line and its chip */
+const keyIn = (weeks) => {
+  const [year, month, day] = SHOOT_DATE.split('-').map(Number)
+  return new Date(Date.UTC(year, month - 1, day + weeks * 7)).toISOString().slice(0, 10)
+}
+const dayWords = (key) => {
+  const date = new Date(`${key}T12:00:00Z`)
+  const weekday = date.toLocaleString('en-US', { weekday: 'long', timeZone: 'UTC' })
+  const month = date.toLocaleString('en-US', { month: 'long', timeZone: 'UTC' })
+  return `${weekday} ${date.getUTCDate()} ${month} ${date.getUTCFullYear()}`
+}
+const MADE = Array.from({ length: 53 }, (_, n) => keyIn(n - 10))
+const SERIES = 'gym-older'
+const FILL_LINE = `A series from before this update now runs through ${dayWords(keyIn(52))}, with ten more blocks.`
+const END = 'end it where it was'
+await page.route('**/__blank', (route) =>
+  route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>blank</title>' })
+)
+await page.goto(new URL('/__blank', base).toString())
+const profileWritten = await page.evaluate(
+  ({ today, days, series, byday }) =>
+    new Promise((resolve, reject) => {
+      const base = {
+        protected: false,
+        status: 'open',
+        calendarRefs: [],
+        estimateSource: 'user',
+      }
+      const desk = {
+        ...base,
+        id: 'desk',
+        title: 'Desk tidy',
+        tag: 'work',
+        dayKey: today,
+        startMin: 16 * 60,
+        endMin: 16 * 60 + 30,
+      }
+      const gym = days.map((dayKey, n) => ({
+        ...base,
+        id: `${series}-made-${n}`,
+        title: 'Gym',
+        tag: 'private',
+        dayKey,
+        startMin: 18 * 60,
+        endMin: 19 * 60,
+        recurringBlockId: series,
+        rrule: { freq: 'WEEKLY', interval: 1, byday: [byday] },
+      }))
+      const req = indexedDB.open('mew')
+      req.onerror = () => reject(req.error)
+      req.onsuccess = () => {
+        const db = req.result
+        const tx = db.transaction(['blocks', 'kv'], 'readwrite')
+        const blocks = tx.objectStore('blocks')
+        blocks.clear()
+        for (const b of [desk, ...gym]) blocks.put(b)
+        const kv = tx.objectStore('kv')
+        let seen = false
+        const get = kv.get('settings')
+        get.onsuccess = () => {
+          const value = { ...(get.result?.value ?? {}) }
+          seen = value.hasSeenOnboarding === true
+          delete value.seriesFill
+          value.sustenance = 'off'
+          kv.put({ key: 'settings', value })
+        }
+        tx.oncomplete = () => {
+          db.close()
+          resolve(seen)
+        }
+        tx.onerror = () => {
+          db.close()
+          reject(tx.error)
+        }
+      }
+    }),
+  {
+    today: SHOOT_DATE,
+    days: MADE,
+    series: SERIES,
+    byday: ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'][
+      new Date(`${SHOOT_DATE}T12:00:00Z`).getUTCDay()
+    ],
+  }
+)
+if (!profileWritten) fail('the older profile could not be written without losing the seen tour')
+await page.goto(clockUrl(base, '9:40'))
+await page.waitForSelector('.nx-stage', { timeout: 15000 })
+await page.waitForSelector('.ob-scrim', { state: 'detached', timeout: 5000 }).catch(() => {})
+const fillRow = page
+  .locator('.session-scroll [data-msg]', {
+    has: page.locator('p', { hasText: FILL_LINE }),
+  })
+  .last()
+await fillRow.waitFor({ timeout: 20000 })
+const fillWords = (await fillRow.locator('p').first().textContent())?.trim()
+if (fillWords !== FILL_LINE) fail(`the fill line reads "${fillWords}", expected "${FILL_LINE}"`)
+const fillChip = fillRow.getByRole('button', { name: `choose ${END}`, exact: true })
+if ((await fillRow.locator('.chip-choices button').count()) !== 1)
+  fail('the fill line does not have exactly one chip')
+if (!(await fillChip.isEnabled())) fail('the fill line’s chip is not live')
+await fillRow.scrollIntoViewIfNeeded()
+for (const theme of ['carbon', 'white']) {
+  await configure(page, { themeMode: theme })
+  if (theme === 'white' && !(await page.$('.sys--light')))
+    fail('the white fill shot is not in white')
+  await shot(page, `${outDir}/9-series-fill-${theme}.png`)
+}
+console.log('✓ an unmarked older series: fill line and chip read on the page, shot in both themes')
 
 await browser.close()
 

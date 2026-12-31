@@ -20,6 +20,7 @@ import type {
   PrefPayload,
   ScheduleIntent,
   Tag,
+  TimeWindow,
 } from './types'
 import { DEFAULT_PLANNABLE_HOURS } from './types'
 import { batchActsNow, planBatch, type BatchOp, type BatchScope, type BatchSelector } from './batch'
@@ -205,6 +206,7 @@ function replyParts(
 
   switch (e.kind) {
     case 'ritual':
+    case 'week':
       /* "plan my week" posts the scenario picker; each card carries its quote */
       return STAYS
     case 'remove': {
@@ -481,8 +483,9 @@ type PlanPlace = {
   durationMin?: number
   attention?: 'focus' | 'background'
   rrule?: Rrule
-  /** #117: "tonight" places from the classic day's end */
-  window?: 'evening'
+  /** #117: "tonight" places from the classic day's end; task 93: "this
+      afternoon" inside the afternoon */
+  window?: TimeWindow
 }
 
 /** A plan reply's picture, as execPlan lands it: a place with a clock is an
@@ -547,13 +550,15 @@ function planParts(
       continue
     }
     if (p.dayKey < todayKey) continue // a day already lived has no slot to find
+    const span = p.window && p.window !== 'evening' ? week.PART_SPAN[p.window] : undefined
     const earliest = Math.max(
       oracleFloorMin(p.dayKey === todayKey, nowMin, hours.startMin),
-      p.window != null ? week.DAY_END : 0
+      p.window === 'evening' ? week.DAY_END : (span?.from ?? 0)
     )
+    const lastEnd = Math.min(hours.endMin, span?.until ?? hours.endMin)
     if (existing) {
       const dur = stated ?? week.duration(existing)
-      const latest = Math.max(earliest, hours.endMin - dur)
+      const latest = Math.max(earliest, lastEnd - dur)
       const at = Math.max(earliest, Math.min(latest, existing.startMin))
       ghosts.push({
         ...ghostOf('move', existing, { dayKey: p.dayKey, startMin: at, endMin: at + dur }),
@@ -561,8 +566,8 @@ function planParts(
       })
       continue
     }
-    const g = week.findFreeSlot(blocks, p.dayKey, len, earliest, hours.endMin, ctx.bufferMin ?? 0)
-      ? rangeAdd(p.title, p.tag, p.dayKey, earliest, hours.endMin, len)
+    const g = week.findFreeSlot(blocks, p.dayKey, len, earliest, lastEnd, ctx.bufferMin ?? 0)
+      ? rangeAdd(p.title, p.tag, p.dayKey, earliest, lastEnd, len)
       : null
     if (g) ghosts.push(g)
     else atPick = true

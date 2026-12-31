@@ -5,6 +5,15 @@
    01:30 shows 1h 30m left on a spring-forward night (30 min real) and on a
    fall-back night both times 01:30 comes (pinned in date-edges.test.ts). */
 
+import type { TimeWindow } from './types'
+
+/** One set of day-window edges for placement and scoped clears. */
+export function windowOf(startMin: number): TimeWindow {
+  if (startMin < 12 * 60) return 'morning'
+  if (startMin < 17 * 60) return 'afternoon'
+  return 'evening'
+}
+
 export function dayKey(d: Date): string {
   const y = d.getFullYear()
   const m = String(d.getMonth() + 1).padStart(2, '0')

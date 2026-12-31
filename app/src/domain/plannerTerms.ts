@@ -74,21 +74,20 @@ const specOf = <T extends PrefSpec['t']>(
 /** The convention the remember tool states: the time the owner stops work
     each day is an anchor whose match is "work stop". */
 export const WORK_STOP_MATCH = 'work stop'
-const isWorkStop = (match: string) =>
+export const isWorkStop = (match: string) =>
   match.trim().toLowerCase().replace(/\s+/g, ' ') === WORK_STOP_MATCH
+/* the stop said in plain words ("I stop work at 16:45"): the time the keyless floor writes */
+const saidStop = (p: PrefPayload) => p.kind === 'time-default' && !p.spec && isWorkStop(p.match)
 
-/** The owner's work-stop minute: the anchor named by the convention. */
+/** The owner's work-stop minute: the anchor named by the convention, or the
+    plain time a keyless rule holds ("work stop: starts 16:45"), the way
+    asPlannerPrefs reads it (task 252). Taught in both forms, the newer one
+    holds, as the newest record of a meal does: the rulebook is newest first
+    (prefMerge.ts), so the receipt for the last one said is true. */
 export function workStopMin(prefs: readonly PrefPayload[]): number | null {
-  const p = prefs.find((x) => x.spec?.t === 'anchor' && isWorkStop(x.match))
-  return p?.spec?.t === 'anchor' ? p.spec.atMin : null
-}
-
-/** The work stop with the planner chunk out (task 101, round 4): its anchor,
-    or the plain time a keyless rule holds ("work stop: starts 16:45"), the
-    way asPlannerPrefs reads it. */
-export function plainWorkStop(prefs: readonly PrefPayload[]): number | null {
-  const t = prefs.find((p) => p.kind === 'time-default' && !p.spec && isWorkStop(p.match))
-  return workStopMin(prefs) ?? (t ? parseTimeValue(t.value) : null)
+  const p = prefs.find((x) => (x.spec?.t === 'anchor' && isWorkStop(x.match)) || saidStop(x))
+  if (!p) return null
+  return p.spec?.t === 'anchor' ? p.spec.atMin : parseTimeValue(p.value)
 }
 
 /** The terms for an item, or null when no planner rule speaks for it. */
@@ -96,7 +95,7 @@ export function plannerTermsFor(
   q: { title: string; tag: Tag },
   prefs: readonly PrefPayload[]
 ): PlannerTerms | null {
-  if (!prefs.some((p) => p.spec || p.kind === 'ordering')) return null
+  if (!prefs.some((p) => p.spec || p.kind === 'ordering' || saidStop(p))) return null
   const anchor = specOf(prefs, 'anchor', q.title)
   const flex = specOf(prefs, 'flex', q.title)
   /* task 158: a budget speaks for an item it would count. The one that names

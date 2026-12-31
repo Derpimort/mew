@@ -19,11 +19,12 @@ import { parseCommand } from './parse'
 import { parseTimeValue } from './prefs'
 import { parseSplitAsk } from './rescue'
 import { addDaysKey, dayKey, weekdayOffset, weekKey } from './time'
+import { parseWeekAsk } from './weekAsk'
 import * as week from './week'
 
 /** "plan my week" / "plan the week" — the weekly ritual's ask (#304). The rules
     floor routes it ahead of the grammar; one home so the two can't drift. */
-export const RITUAL_ASK = /^\s*plan\s+(?:my|the)\s+week\b/i
+export const RITUAL_ASK = /^\s*plan\s+(?:my|the|this)\s+week\b/i
 
 /** A reply's effect: its kind plus every detail that decides what it touches —
     target block(s), absolute day(s), times, scope. Compared as a whole. */
@@ -79,6 +80,9 @@ export function chipReplyEffect(
     }
   }
   if (RITUAL_ASK.test(reply)) return { kind: 'ritual', week: weekKey(now) }
+  /* task 102: a week ask posts the week's offer, the rules floor's route
+     ahead of the grammar too ("plan my budgets this week") */
+  if (parseWeekAsk(reply)) return { kind: 'week', week: weekKey(now) }
 
   const ask = parseCommand(reply, now)
   if (INERT.includes(ask.kind)) return null

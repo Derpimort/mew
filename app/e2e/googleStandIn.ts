@@ -4,7 +4,8 @@
      adapters/calendar/google.ts uses when it is already there, so the sign-in script is
      never loaded): a sign-in hands back a made-up access token at once;
    - answers https://www.googleapis.com/calendar/v3 itself: the calendar list, each
-     calendar's event list (the events it holds), and every POST, PATCH and DELETE on
+     calendar's event list (the events it holds: those MEW posted, and any a case put
+     there with `seed`, an event made outside MEW), and every POST, PATCH and DELETE on
      /calendars/{id}/events, each recorded in order with its summary and its
      extendedProperties.private.mewBlockId;
    - aborts every request for https://accounts.google.com, and answers anything else on
@@ -32,6 +33,17 @@ export interface StandInCalendar {
   accessRole: 'owner' | 'writer' | 'reader'
 }
 
+/** an event made outside MEW, as Google lists it: it carries no mewBlockId. Its times
+    are the page's own wall time, with no offset (as a floating .ics time is), so the
+    page reads them as written whatever zone the run is in */
+export interface StandInEvent {
+  id: string
+  iCalUID: string
+  summary: string
+  start: { dateTime: string }
+  end: { dateTime: string }
+}
+
 /** one POST, PATCH or DELETE on /calendars/{id}/events */
 export interface CalendarWrite {
   method: 'POST' | 'PATCH' | 'DELETE'
@@ -51,6 +63,8 @@ export interface GoogleStandIn {
   calls: string[]
   /** the events each calendar holds now */
   events: Map<string, Map<string, Record<string, unknown>>>
+  /** puts an event made outside MEW on a calendar: its event list holds it from then */
+  seed(calId: string, event: StandInEvent): void
   /** the POSTs alone */
   creates(): CalendarWrite[]
   /** requests for either host that were not answered here (should be none) */
@@ -182,6 +196,11 @@ export async function googleStandIn(
     writes,
     calls,
     events,
+    seed(calId, event) {
+      const cal = events.get(calId)
+      if (!cal) throw new Error(`the stand-in holds no calendar ${calId}`)
+      cal.set(event.id, { ...event, status: 'confirmed' })
+    },
     creates: () => writes.filter((w) => w.method === 'POST'),
     unanswered: () => seen.filter((r) => !answered.has(r)).map((r) => `${r.method()} ${r.url()}`),
   }

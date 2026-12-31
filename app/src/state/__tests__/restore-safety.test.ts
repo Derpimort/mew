@@ -279,8 +279,10 @@ describe('SEC 2 — a restore leaves this device’s connections alone', () => {
       .chat.filter((m) => m.role === 'mew' && m.body.startsWith('Restored'))
       .at(-1)!
     expect(line.body).toContain(
-      "This device keeps its own brain connection and keys; the backup's brain address was 127.0.0.1:4444."
+      "This device keeps its own brain connection; the backup's brain address was 127.0.0.1:4444."
     )
+    /* task 97 (N4): the line says keys once */
+    expect(line.body.match(/\bkeys\b/gi)).toHaveLength(1)
   })
 
   it('a backup with this device’s own brain says nothing more', async () => {

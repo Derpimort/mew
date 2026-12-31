@@ -210,7 +210,9 @@ describe('#80 m12 — one meeting on two calendars, through the store', () => {
     expect(st().settings.dismissedEvents ?? []).not.toContain(`${FAMILY.id}:b1`)
     await st().syncNow()
     expect(reviews()).toHaveLength(1)
-    expect(reviews()[0].external?.alsoOn).toEqual([{ calId: FAMILY.id, eventId: 'b1' }])
+    expect(reviews()[0].external?.alsoOn).toEqual([
+      { calId: FAMILY.id, eventId: 'b1', iCalUID: 'meet-1' },
+    ])
   })
 
   it('disconnecting one calendar keeps the meeting on the other', () => {

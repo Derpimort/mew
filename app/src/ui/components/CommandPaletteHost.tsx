@@ -10,6 +10,7 @@ import { useEffect, useState } from 'react'
 import { useMew } from '../../state/store'
 import { firstUse, NOT_LOADED } from '../../state/firstUse'
 import { useFirstUse } from '../useFirstUse'
+import { dialogOpen } from '../layers'
 
 const palette = firstUse(() => import('./CommandPalette'), 'CommandPalette')
 
@@ -49,6 +50,10 @@ export function CommandPaletteHost() {
       if (!mod) return
       /* a following tab's pages take no command (task 77) */
       if (useMew.getState().writerSeat === 'follower') return
+      /* behind another dialog (the tour, the weekly review) the palette's keys
+         stay quiet: a key never opens something over a dialog it can't reach
+         (task 91) */
+      if (dialogOpen() && !useMew.getState().commandPaletteOpen) return
       const k = e.key.toLowerCase()
       if (k === 'k' && !e.shiftKey) {
         e.preventDefault()

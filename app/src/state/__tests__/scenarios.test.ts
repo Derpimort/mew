@@ -352,7 +352,7 @@ const closeFlushRef = vi.hoisted(() => ({
    once, at the store's module init) */
 const lostRef = vi.hoisted(() => ({ all: [] as (() => void)[] }))
 const brainFake = {
-  ingests: [] as { slug: string; links?: string[] }[],
+  ingests: [] as { slug: string; links?: string[]; timeline?: { summary: string }[] }[],
   /* replaces the default push when set — a backfill test scripts a hang
      (the app "quits" mid-replay) or a mid-replay brain switch with it */
   /* a stand-in's own answer to a page; no answer reads as landed */
@@ -389,7 +389,11 @@ vi.mock('../../adapters/brain/gbrainHttp', () => ({
   createGbrainHttp: (cfg: { url(): string; token(): string; enabled(): boolean }) => {
     brainCfg.current = cfg
     return {
-      ingest: async (page: { slug: string; links?: string[] }) => {
+      ingest: async (page: {
+        slug: string
+        links?: string[]
+        timeline?: { summary: string }[]
+      }) => {
         /* dropIngests models the port's swallowed write failure (#250); the
            enabled() gate is the off-brain no-op — either way nothing lands,
            and the port answers so (task 147). */
@@ -530,7 +534,13 @@ import { mealClassOf } from '../../domain/sustenance'
 import { TOOL_ERROR_NOTE } from '../../domain/toolCard'
 import { scenariosActive } from '../../domain/choices'
 import { validateScenario } from '../../domain/scenarios'
-import { activePrefsFrom, isAcknowledgmentOnly, runToolWithCard, useMew } from '../store'
+import {
+  activePrefsFrom,
+  isAcknowledgmentOnly,
+  loadDayPlanner,
+  runToolWithCard,
+  useMew,
+} from '../store'
 import { ownersWeek } from './storeHarness'
 import { confirmedRulesFrom, dismissedMatchesFrom } from '../../domain/learn'
 import type { LearnedRule } from '../../domain/prefs'
@@ -1035,6 +1045,53 @@ describe('a seeded Tuesday morning', () => {
         external: { calId: 'cal-a', eventId: 'evt-1' },
       })
       expect(useMew.getState().settings.dismissedEvents ?? []).not.toContain('cal-a:evt-1')
+    })
+
+    it('the dock takes over a calendar block in place, with the drag receipt and put-back', async () => {
+      await fresh(TUE(9, 40))
+      const tue = dayKey(TUE(0))
+      const ext = {
+        id: 'ext-own',
+        title: 'Synced review',
+        tag: 'work' as const,
+        dayKey: tue,
+        startMin: 20 * 60,
+        endMin: 20 * 60 + 30,
+        protected: true,
+        status: 'open' as const,
+        calendarRefs: [],
+        estimateSource: 'user' as const,
+        external: { calId: 'cal-a', eventId: 'evt-own' },
+      }
+      useMew.setState({ blocks: [...useMew.getState().blocks, ext] })
+      await loadDayPlanner()
+      useMew.getState().makeOwnCopy('ext-own')
+      expect(useMew.getState().blocks.find((b) => b.id === ext.id)).toMatchObject({
+        dayKey: tue,
+        startMin: 20 * 60,
+        endMin: 20 * 60 + 30,
+        external: undefined,
+      })
+      expect(useMew.getState().settings.dismissedEvents).toContain('cal-a:evt-own')
+      expect(
+        chat()
+          .filter((m) => m.role === 'mew')
+          .at(-1)!.body
+      ).toBe(
+        'Synced review is your own copy now, still today at 20:00; your calendar keeps the original. Handing it back to your calendar is one tap away.'
+      )
+      await settle()
+      const offer = chat()
+        .filter((m) => m.choices?.some((c) => c.id === 'back'))
+        .at(-1)!
+      expect(offer, `the take-over has a put-back row: ${JSON.stringify(chat())}`).toBeDefined()
+      const back = offer.choices!.find((c) => c.id === 'back')!
+      expect(back.label).toBe('put it back')
+      expect(back.preview!.ghosts[0].relinks).toEqual(ext.external)
+      await useMew.getState().pickChoice(offer.id, back.id)
+      await settle()
+      expect(useMew.getState().blocks.find((b) => b.id === ext.id)).toEqual(ext)
+      expect(useMew.getState().settings.dismissedEvents ?? []).not.toContain('cal-a:evt-own')
     })
 
     it('a drop back onto the same slot is a no-op (a click, not a move)', async () => {
@@ -1980,6 +2037,38 @@ describe('brain senses', () => {
     await vi.advanceTimersByTimeAsync(60_000)
     const weekWrites = brainFake.ingests.filter((p) => p.slug.startsWith('week/'))
     expect(weekWrites).toHaveLength(1) // user turn + mew reply coalesced
+  })
+
+  it('two coalesced dock steps persist and feed the brain their latest receipt', async () => {
+    await fresh(TUE(9, 40))
+    useMew.getState().updateSettings({ brainEnabled: true })
+    await useMew.getState().brainReady()
+    await say('block 60m for Dock proof today at 20')
+    const block = useMew.getState().blocks.find((b) => /^dock proof$/i.test(b.title))
+    expect(block, 'the owner-created block is present before the taps').toBeDefined()
+    if (!block) return
+    brainFake.reset()
+
+    expect(
+      useMew.getState().dragMove(block.id, block.dayKey, block.startMin, 75, `dock:${block.id}`)
+    ).toBe('resized')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(
+      useMew.getState().dragMove(block.id, block.dayKey, block.startMin, 90, `dock:${block.id}`)
+    ).toBe('resized')
+    await vi.advanceTimersByTimeAsync(0)
+
+    const receipts = fakeDb.chatAsc().filter((m) => /^Resized — dock proof/i.test(m.body))
+    expect(receipts, 'one stored receipt holds the second tap').toHaveLength(1)
+    expect(receipts[0].body).toContain('(90 min)')
+
+    await vi.advanceTimersByTimeAsync(60_000)
+    const writes = brainFake.ingests.filter((p) => p.slug.startsWith('week/'))
+    expect(writes, 'the run of taps is one day-page write').toHaveLength(1)
+    const lines = writes[0].timeline?.filter((t) => /^mew: Resized — dock proof/i.test(t.summary))
+    expect(lines, 'the brain hears the latest words, not the first tap').toEqual([
+      expect.objectContaining({ summary: expect.stringContaining('(90 min)') }),
+    ])
   })
 
   it('desktop sidecar: the shell handshake turns the brain on, Settings untouched', async () => {
@@ -3027,6 +3116,7 @@ describe('calendar agency — chat takes over imported events', () => {
     expect(b!.external).toBeUndefined() // taken over — no longer the calendar's
     expect(b!.dayKey).not.toBe(dayKey(TUE(10, 0)))
     expect(useMew.getState().settings.dismissedEvents).toContain('work@acme:ev-standup')
+    expect(chat().filter((m) => m.choices?.some((c) => c.label === 'put it back'))).toEqual([])
   })
 
   it('deleting an imported event removes it and tombstones it', async () => {
@@ -6258,7 +6348,7 @@ describe('tool-call activity cards (#282)', () => {
     await say('plan tomorrow morning')
 
     expect(toolCards().map((m) => m.tool!.name)).toEqual(['plan', 'undoLast'])
-    expect(toolCards()[1].tool).toMatchObject({ verb: 'putting it back', state: 'done' })
+    expect(toolCards()[1].tool).toMatchObject({ verb: 'taking that back', state: 'done' })
     expect(chat().some((m) => m.choices?.length === 2)).toBe(true) // the chips message itself
   })
 
@@ -6725,15 +6815,15 @@ describe('#293 — plan mode scenario picker', () => {
         .find((m) => m.id === msg.id)!
         .scenarios!.some((x) => x.picked)
     ).toBe(false)
-    /* the kind refusal + a fresh look (a new live picker or an honest line) */
-    const refusal = chat().find((m) =>
-      /the week moved under this plan — want a fresh look\?/.test(m.body)
-    )
-    expect(refusal).toBeDefined()
+    /* the kind refusal and the fresh look are one reply (task 102): the new
+       picker leads with why it is fresh, and nothing asks first */
+    expect(chat().filter((m) => /want a fresh look/.test(m.body))).toEqual([])
     const pickers = chat().filter((m) => (m.scenarios?.length ?? 0) > 0)
     expect(pickers.length).toBeGreaterThanOrEqual(2) // the stale one + the fresh offer
     const freshOffer = pickers[pickers.length - 1]
     expect(freshOffer.id).not.toBe(msg.id)
+    expect(chat().at(-1)!.id).toBe(freshOffer.id)
+    expect(freshOffer.body).toMatch(/^the week moved under this plan, so here is a fresh look\. /)
     for (const s2 of freshOffer.scenarios!) {
       expect(validateScenario(useMew.getState().blocks, s2)).toBe(true)
     }

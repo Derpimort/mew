@@ -213,6 +213,9 @@ export function buildCtx(
   event?: {
     justCompleted?: Block
     newCapture?: Capture
+    /** task 254: the Inbox's offer for the new capture, when a rule the owner
+        set speaks for it; the card offers it in place of the first free slot */
+    captureAt?: NonNullable<NudgeCtx['captureProposal']>
     justCleared?: { scope: string; count: number }
   }
 ): NudgeCtx {
@@ -280,7 +283,8 @@ export function buildCtx(
     : null
 
   const captureProposal = event?.newCapture
-    ? proposeCaptureSlot(t.blocks, t.todayKey, t.nowMin, event.newCapture.durationMin)
+    ? (event.captureAt ??
+      proposeCaptureSlot(t.blocks, t.todayKey, t.nowMin, event.newCapture.durationMin))
     : null
 
   /* a big fixed event that wrapped in the last 12 minutes, with the user not

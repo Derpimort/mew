@@ -3,7 +3,14 @@
    and the session log's inert rendering — one reason to fail each. */
 
 import { describe, expect, it } from 'vitest'
-import { choicePicked, choicesActive, choicesSuperseded, typedChipLabel } from '../choices'
+import {
+  choicePicked,
+  choicesActive,
+  choicesSuperseded,
+  nudgeAskedAgain,
+  nudgesAskedAgain,
+  typedChipLabel,
+} from '../choices'
 import type { ChatMessage } from '../types'
 
 const mew = (id: string, choices?: ChatMessage['choices']): ChatMessage => ({
@@ -155,11 +162,13 @@ describe('typedChipLabel (#139)', () => {
     expect(typedChipLabel([ask], 'keep it')).toBeNull()
   })
 
-  it('only the newest chips, and only while they are live', () => {
+  it('only while they are live: a pick or a newer user turn retires them', () => {
     const older = mew('m1', CHOICES)
     const newer = mew('m2', [{ id: 'd1', label: 'do it', reply: 'go ahead' }])
-    /* the older ask is superseded by the newer one, so its labels are spent */
-    expect(typedChipLabel([older, newer], 'the 7:00')).toBeNull()
+    /* task 257: no line of the owner's came after the older ask, so its chips
+       are live on screen, and their labels answer as a tap does (this row read
+       null here while only the newest chips message was read) */
+    expect(typedChipLabel([older, newer], 'the 7:00')).toEqual({ msgId: 'm1', choiceId: 'c1' })
     expect(typedChipLabel([older, newer], 'do it')).toEqual({ msgId: 'm2', choiceId: 'd1' })
     const picked = mew('m3', [{ id: 'e1', label: 'do it', reply: 'go ahead', picked: true }])
     expect(typedChipLabel([picked], 'do it')).toBeNull()
@@ -168,5 +177,150 @@ describe('typedChipLabel (#139)', () => {
        afterwards, the owner's own words would supersede the chips they name and
        no label could ever match */
     expect(typedChipLabel([newer, user('u1')], 'do it')).toBeNull()
+    expect(typedChipLabel([older, newer, user('u1')], 'the 7:00')).toBeNull()
+  })
+})
+
+/* Task 257: the chips on screen are every live chip, not only the newest
+   message's. A lasting way back stays tappable under newer chips (the sample's
+   "send them too", a series' "end it where it was", a close's "bring them
+   in"), so its words reach it too */
+describe('typedChipLabel: every live chip on screen, newest first (task 257)', () => {
+  const SEND = { id: 'sample-send', label: 'send them too', reply: 'send them too', lasting: true }
+  const DO_IT = [{ id: 'd1', label: 'do it', reply: 'go ahead' }]
+
+  it('a lasting chip under a newer chips message is reached by its words', () => {
+    const sample = mew('sample', [SEND])
+    const later = mew('m2', DO_IT)
+    expect(typedChipLabel([sample, later], 'send them too')).toEqual({
+      msgId: 'sample',
+      choiceId: 'sample-send',
+    })
+    /* it lasts through the owner's own lines, so their words reach it after one */
+    expect(typedChipLabel([sample, user('u1'), later], 'Send them too.')).toEqual({
+      msgId: 'sample',
+      choiceId: 'sample-send',
+    })
+    /* the newer message's words still answer for its own chip */
+    expect(typedChipLabel([sample, user('u1'), later], 'do it')).toEqual({
+      msgId: 'm2',
+      choiceId: 'd1',
+    })
+  })
+
+  it('two live chips that read the same resolve to the newest; a spent one is passed over', () => {
+    const back = (id: string, picked = false) =>
+      mew(id, [
+        { id: `${id}-back`, label: 'put it back', reply: 'put it back', lasting: true, picked },
+      ])
+    expect(typedChipLabel([back('m1'), back('m2')], 'put it back')).toEqual({
+      msgId: 'm2',
+      choiceId: 'm2-back',
+    })
+    expect(typedChipLabel([back('m1'), back('m2', true)], 'put it back')).toEqual({
+      msgId: 'm1',
+      choiceId: 'm1-back',
+    })
+  })
+
+  it('the exact label first, across the screen: a looser reading on a newer message never beats it (#139 slice 2)', () => {
+    const older = mew('m1', [{ id: 'exactly', label: '8:30', reply: 'x', lasting: true }])
+    const newer = mew('m2', [{ id: 'loose', label: 'the 8:30 (Wednesday)', reply: 'y' }])
+    expect(typedChipLabel([older, newer], '8:30')).toEqual({ msgId: 'm1', choiceId: 'exactly' })
+    /* with no exact label on screen, the looser reading answers, newest first */
+    expect(typedChipLabel([older, newer], 'the 8:30')).toEqual({ msgId: 'm2', choiceId: 'loose' })
+  })
+
+  it('GUARD: two chips of the newest message that read the same answer for neither, an older one aside', () => {
+    const older = mew('m1', [{ id: 'o1', label: 'tomorrow 9:00', reply: 'x', lasting: true }])
+    const twins = mew('m2', [
+      { id: 'c1', label: 'tomorrow 9:00', reply: 'move the deck to tomorrow at 9:00' },
+      { id: 'c2', label: 'tomorrow 9:00', reply: 'move the notes to tomorrow at 9:00' },
+    ])
+    expect(typedChipLabel([older, twins], 'tomorrow 9:00')).toBeNull()
+  })
+})
+
+/* Task 92: a tick can ask the same again while an older card still waits (the
+   right-size ask comes back after its cooldown). The newest card is the live
+   one; an older card with the same ask has its actions inert, in the log and
+   in the store's nudgeAction, so the same action is never offered twice.
+   "Newer" is a later ts: a start reads the chat back from storage, where two
+   cards of one millisecond can come back in either order. */
+describe('a nudge card asked again (task 92)', () => {
+  const RIGHT_SIZE = [
+    { id: 'rightsize', label: 'Right-size it', kind: 'primary' as const },
+    { id: 'keep', label: 'Keep as is', kind: 'secondary' as const },
+  ]
+  const card = (id: string, ts: number, over: Partial<ChatMessage> = {}): ChatMessage => ({
+    id,
+    role: 'nudge',
+    body: 'you have planned 7 hours of deep work thursday',
+    ts,
+    nudgeType: 'right-size',
+    actions: RIGHT_SIZE,
+    payload: { dayKey: '2026-06-11' },
+    ...over,
+  })
+
+  it('the same kind about the same thing: the older card is asked again, the newest is live', () => {
+    const chat = [card('n1', 10), user('u1'), mew('m1'), card('n2', 20)]
+    expect([...nudgesAskedAgain(chat)]).toEqual(['n1'])
+    expect(nudgeAskedAgain(chat, 'n1')).toBe(true)
+    expect(nudgeAskedAgain(chat, 'n2')).toBe(false)
+  })
+
+  it('three of one ask: all but the newest; the payload’s key order does not matter', () => {
+    const chat = [
+      card('n1', 10, { payload: { dayKey: '2026-06-11', extra: 1 } }),
+      card('n2', 20, { payload: { extra: 1, dayKey: '2026-06-11' } }),
+      card('n3', 30, { payload: { dayKey: '2026-06-11', extra: 1 } }),
+    ]
+    expect([...nudgesAskedAgain(chat)].sort()).toEqual(['n1', 'n2'])
+  })
+
+  it('newer is a later time, not a later place: read back out of order, the older is still the one', () => {
+    const chat = [card('n2', 20), card('n1', 10)]
+    expect([...nudgesAskedAgain(chat)]).toEqual(['n1'])
+    expect(nudgeAskedAgain(chat, 'n1')).toBe(true)
+    expect(nudgeAskedAgain(chat, 'n2')).toBe(false)
+  })
+
+  it('two cards of one millisecond: neither is asked again, in either order', () => {
+    for (const chat of [
+      [card('n1', 10), card('n2', 10)],
+      [card('n2', 10), card('n1', 10)],
+    ]) {
+      expect(nudgesAskedAgain(chat).size).toBe(0)
+      expect(nudgeAskedAgain(chat, 'n1')).toBe(false)
+      expect(nudgeAskedAgain(chat, 'n2')).toBe(false)
+    }
+  })
+
+  it('a newer card that was answered still asks it again', () => {
+    const chat = [card('n1', 10), card('n2', 20, { resolved: 'Keep as is' })]
+    expect(nudgeAskedAgain(chat, 'n1')).toBe(true)
+  })
+
+  it('another day, another kind or other actions is another ask: all stay live', () => {
+    const chat = [
+      card('n1', 10),
+      card('n2', 20, { payload: { dayKey: '2026-06-12' } }),
+      card('n3', 30, { nudgeType: 'drift' }),
+      card('n4', 40, { actions: [RIGHT_SIZE[1]] }),
+    ]
+    expect(nudgesAskedAgain(chat).size).toBe(0)
+  })
+
+  it('a card with no actions asks nothing; other rows and an unknown id are never asked again', () => {
+    const chat = [
+      card('n1', 10, { actions: [] }),
+      card('n2', 20, { actions: [] }),
+      mew('m1'),
+      user('u1'),
+    ]
+    expect(nudgesAskedAgain(chat).size).toBe(0)
+    expect(nudgeAskedAgain(chat, 'm1')).toBe(false)
+    expect(nudgeAskedAgain(chat, 'nope')).toBe(false)
   })
 })

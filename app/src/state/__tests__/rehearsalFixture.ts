@@ -219,8 +219,10 @@ export function rehearsalBackup(opts: { prefs?: number } = {}): RehearsalBackup 
     if (i % 2 === 0) memory.push(ev('rolled', day, 17, { title: mark('paperwork'), tag: 'work' }))
     if (i % 3 === 0) memory.push(ev('drift', day, 15, { title: mark('inbox'), tag: 'work' }))
     if (i % 3 === 1) memory.push(ev('interruption', day, 14, { title: mark('call') }))
-    if (i % 4 === 0)
+    if (i % 4 === 0) {
       memory.push(ev('nudge_outcome', day, 11, { nudgeType: 'drift', outcome: 'accepted' }))
+      memory.push(ev('nudge_mute', day, 12, { nudgeType: 'morning-brief' }))
+    }
     /* a rest verdict is written at the day's rollover, on the first tick of
        the next day (store.ts, tick); a rest row at 21:00 sharp on its own
        day is only ever 2026.9.0's sample history (task 185) */

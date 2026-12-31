@@ -24,7 +24,8 @@ vi.mock('../../adapters/notify', () => notifyMock())
 vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
-import { useMew } from '../store'
+import { makeExecutor, useMew } from '../store'
+import { runTool } from '../../adapters/model/tools'
 
 const pristine = useMew.getState()
 const TUE = (h: number, m = 0) => new Date(2026, 5, 9, h, m) // Tuesday, June 9
@@ -104,6 +105,106 @@ describe("task 245: a shape's mark stays on the day the shape laid it", () => {
     await say('move paperwork to friday')
     expect(byId('p')?.dayKey, 'moved to Friday').toBe(FRI)
     expect(byId('p')?.setBy).toBeUndefined()
+  })
+
+  it('a named-time ask over held time puts the piece back with its mark', async () => {
+    await boot([
+      piece('p', 'Paperwork', 14 * 60, 15 * 60),
+      { ...piece('meeting', 'Team sync', 14 * 60, 15 * 60), dayKey: FRI, protected: true },
+    ])
+    await say('move paperwork to friday at 2pm')
+    expect(at('p')).toEqual([FRI, 14 * 60, undefined])
+    const putBack = useMew
+      .getState()
+      .chat.findLast((m) => m.choices?.some((c) => c.label === 'put it back'))
+    expect(putBack?.body).toBe(
+      'Paperwork sits Friday 14:00–15:00, as you asked: it shares 14:00–15:00 with Team sync, a fixed time. It stood today 14:00–15:00 before.'
+    )
+    await pick('put it back')
+    expect(at('p')).toEqual([TODAY, 14 * 60, 'shape'])
+  })
+
+  it('a plan at a named time keeps a set piece marked through put-back', async () => {
+    await boot([
+      { ...piece('p', 'Paperwork', 14 * 60, 15 * 60), dayKey: FRI },
+      { ...piece('meeting', 'Team sync', 16 * 60, 17 * 60), dayKey: FRI, protected: true },
+    ])
+    await runTool(
+      'plan_blocks',
+      {
+        places: [
+          {
+            title: 'Paperwork',
+            tag: 'work',
+            dayOffset: 3,
+            startMin: 16 * 60,
+            durationMin: 60,
+            startStated: true,
+            durationStated: true,
+          },
+        ],
+      },
+      await makeExecutor()
+    )
+    await flush()
+    expect(at('p')).toEqual([FRI, 16 * 60, 'shape'])
+    const putBack = useMew
+      .getState()
+      .chat.findLast((m) => m.choices?.some((c) => c.label === 'put it back'))
+    expect(putBack).toBeDefined()
+    expect(putBack!.body).toContain('It stood Friday 14:00–15:00 before.')
+    await pick('put it back')
+    expect(at('p')).toEqual([FRI, 14 * 60, 'shape'])
+  })
+
+  it('a drag to another day puts the piece back with its mark', async () => {
+    await boot([
+      piece('p', 'Paperwork', 14 * 60, 15 * 60),
+      { ...piece('meeting', 'Team sync', 14 * 60, 15 * 60), dayKey: FRI, protected: true },
+    ])
+    await useMew.getState().dragMove('p', FRI, 14 * 60)
+    await flush()
+    expect(at('p')).toEqual([FRI, 14 * 60, undefined])
+    const putBack = useMew
+      .getState()
+      .chat.findLast((m) => m.choices?.some((c) => c.label === 'put it back'))
+    expect(putBack?.body).toBe(
+      'Moved — Paperwork now lives Friday at 14:00 — it shares 14:00–15:00 with Team sync, a fixed time. Putting it back today at 14:00 is one tap away on screen.'
+    )
+    await pick('put it back')
+    expect(at('p')).toEqual([TODAY, 14 * 60, 'shape'])
+  })
+
+  it('a resize over held time puts the piece back with its mark', async () => {
+    await boot([
+      piece('p', 'Paperwork', 14 * 60, 15 * 60),
+      { ...piece('meeting', 'Team sync', 14 * 60, 15 * 60), protected: true },
+    ])
+    expect(await useMew.getState().dragMove('p', TODAY, 14 * 60, 90)).toBe('resized')
+    await flush()
+    expect(byId('p')).toMatchObject({
+      dayKey: TODAY,
+      startMin: 14 * 60,
+      endMin: 15 * 60 + 30,
+      setBy: 'shape',
+    })
+    await pick('put it back')
+    expect(byId('p')).toMatchObject({
+      dayKey: TODAY,
+      startMin: 14 * 60,
+      endMin: 15 * 60,
+      setBy: 'shape',
+    })
+  })
+
+  it('the chip adds no mark to a piece that never had one', async () => {
+    await boot([
+      { ...piece('p', 'Paperwork', 14 * 60, 15 * 60), setBy: undefined },
+      { ...piece('meeting', 'Team sync', 14 * 60, 15 * 60), dayKey: FRI, protected: true },
+    ])
+    await say('move paperwork to friday at 2pm')
+    await pick('put it back')
+    expect(at('p')).toEqual([TODAY, 14 * 60, undefined])
   })
 
   it('"undo that" after a move to Friday puts the piece back with its mark', async () => {
