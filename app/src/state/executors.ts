@@ -66,7 +66,7 @@ import {
   type TaskDuration,
 } from '../domain/insights'
 import { dayShape } from '../domain/dayShape'
-import { listReadout } from '../domain/listing'
+import { listReadout, nextReadout } from '../domain/listing'
 import { modelTitle, ownCopy, wordsFrom } from '../domain/outsideText'
 import { titled } from '../domain/modelCopy'
 import { quoted } from '../domain/quoted'
@@ -4284,6 +4284,12 @@ export function createExecutors(ctx: ExecCtx) {
     const { day, tag, forModel } = args
     const s = get()
     const todayKey = dayKey(new Date(s.nowMs))
+    if (args.next || args.at != null)
+      return nextReadout(s.blocks, {
+        todayKey,
+        nowMin: minOfDay(new Date(s.nowMs)),
+        ...(args.at != null ? { atMin: args.at } : {}),
+      })
     const dayKeys =
       day === 'week'
         ? Array.from({ length: 7 }, (_, i) => addDaysKey(todayKey, i))

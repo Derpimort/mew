@@ -1873,6 +1873,20 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
      move and "undo the laundry" stays whatever it was. */
   if (UNDO_ASK.test(lower)) return { kind: 'undo' }
 
+  /* task 94, B1-B3: day-one asks that read or converse, with no capture.
+     These ride ahead of every rule or placement reader on purpose. */
+  if (/^(?:what(?:'s| is) next|what now)[?.!]*$/.test(lower))
+    return { kind: 'list', list: { day: 0, next: true } }
+  if (/^am i free\s+at\s+/.test(lower)) {
+    const at = parseTime(lower)
+    if (at != null) return { kind: 'list', list: { day: 0, at } }
+  }
+  if (/^(?:help|what can you do)[?.!]*$/.test(lower)) return { kind: 'chat', help: true }
+  if (/^(?:that's wrong|not that one)[?.!]*$/.test(lower))
+    return { kind: 'chat', correction: 'wrong' }
+  if (/^wrong day[?.!]*$/.test(lower)) return { kind: 'chat', correction: 'day' }
+  if (/^pick a day[?.!]*$/.test(lower)) return { kind: 'chat', pickDay: true }
+
   /* task 86: "make it a to-do: <words>", the one tap on a note or an order
      said bare: the words go to the inbox, and the record their line wrote
      goes. The words are read as that line was, by this same grammar, so the

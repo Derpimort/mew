@@ -439,6 +439,43 @@ export function runIntent(
         })
       )
     case 'chat': {
+      /* task 94: day-one help and corrections are working choices, not inbox
+         items. Each help chip is an ask that already works keyless */
+      if (intent.help)
+        return quietIfChoices(
+          exec.offerChoices({
+            prompt:
+              'I can plan your day, show today, read your rules, keep a rule, and take back your last change — all keyless.',
+            options: [
+              { label: 'plan my day', reply: 'plan my day' },
+              { label: "what's on today?", reply: "what's on today?" },
+              { label: 'what are my rules?', reply: 'what are my rules?' },
+              {
+                label: 'remember that fitness takes 40 min',
+                reply: 'remember that fitness takes 40 min',
+              },
+              { label: 'undo that', reply: 'undo that' },
+            ],
+          })
+        )
+      if (intent.correction) {
+        const options = [{ label: 'undo that', reply: 'undo that' }]
+        if (intent.correction === 'day')
+          options.push(
+            { label: 'move it to tomorrow', reply: 'move it to tomorrow' },
+            { label: 'pick a day', reply: 'pick a day' }
+          )
+        return quietIfChoices(
+          exec.offerChoices({
+            prompt:
+              intent.correction === 'day'
+                ? 'I can take back the last change, or move it to tomorrow.'
+                : 'I can take back the last change.',
+            options,
+          })
+        )
+      }
+      if (intent.pickDay) return "Which day should it be? Name it and I'll move it there."
       if (intent.reply) return intent.reply
       const hit = CHAT_REPLIES.find(([re]) => re.test(rawText))
       return hit
@@ -459,7 +496,12 @@ export function runIntent(
          returns — one executor path, so keyless and keyed can't drift. The
          executor's listBlocks never mutates and never snapshots; the readout
          string is the reply the floor yields verbatim. */
-      return exec.listBlocks({ day: intent.list?.day ?? 0, tag: intent.list?.tag })
+      return exec.listBlocks({
+        day: intent.list?.day ?? 0,
+        tag: intent.list?.tag,
+        ...(intent.list?.next ? { next: true } : {}),
+        ...(intent.list?.at != null ? { at: intent.list.at } : {}),
+      })
   }
 }
 

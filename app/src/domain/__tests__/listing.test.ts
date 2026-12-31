@@ -5,7 +5,7 @@
    mutates. */
 
 import { describe, expect, it } from 'vitest'
-import { listReadout } from '../listing'
+import { listReadout, nextReadout } from '../listing'
 import { addDaysKey } from '../time'
 import type { Block, BlockStatus, Tag } from '../types'
 
@@ -152,6 +152,48 @@ describe('listReadout — the tag filter', () => {
   it('an empty filtered day still answers kindly, naming the tag', () => {
     const out = listReadout(mixed, { dayKeys: [TODAY], todayKey: TODAY, tag: 'rest' as Tag })
     expect(out).toBe('today is clear of blocks tagged rest so far.')
+  })
+})
+
+describe('nextReadout — the next block and the free time', () => {
+  const read = (blocks: Block[], nowMin = 9 * 60 + 40, atMin?: number) =>
+    nextReadout(blocks, { todayKey: TODAY, nowMin, ...(atMin != null ? { atMin } : {}) })
+
+  it('names the next open block and the free time until it', () => {
+    expect(read([blk({ title: 'Paperwork', startMin: 11 * 60, endMin: 12 * 60 })])).toBe(
+      "Next is Paperwork at 11:00. You're free for 1h 20 min until then."
+    )
+  })
+
+  it('names the block in progress and when it ends', () => {
+    expect(read([blk({ title: 'Paperwork' })])).toBe(
+      "Paperwork is on now, 09:00–10:00. You're free at 10:00."
+    )
+  })
+
+  it('answers a free-at ask with the time before the next block', () => {
+    expect(
+      read(
+        [blk({ title: 'Paperwork', startMin: 15 * 60 + 30, endMin: 16 * 60 })],
+        9 * 60 + 40,
+        15 * 60
+      )
+    ).toBe("You're free at 15:00 for 50 min, until Paperwork at 15:30.")
+  })
+
+  it('answers a busy free-at ask with the block and when it ends', () => {
+    expect(
+      read(
+        [blk({ title: 'Paperwork', startMin: 14 * 60 + 30, endMin: 16 * 60 })],
+        9 * 60 + 40,
+        15 * 60
+      )
+    ).toBe("Paperwork is on at 15:00, 14:30–16:00. You're free at 16:00.")
+  })
+
+  it('keeps an open day and a free afternoon positive', () => {
+    expect(read([])).toBe('Today is open, with room for what you choose.')
+    expect(read([], 9 * 60 + 40, 15 * 60)).toBe("You're free at 15:00; the rest of today is open.")
   })
 })
 

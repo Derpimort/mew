@@ -283,6 +283,10 @@ export interface ListBlocksArgs {
   day: number | 'week'
   /** only blocks with this tag */
   tag?: import('../../domain/types').Tag
+  /** the block in progress or the next open one, with the free time (task 94) */
+  next?: boolean
+  /** whether this minute of today is free, and the next block after it */
+  at?: number
   /** the model's read (SEC 5): a calendar's event reads quoted, with its calendar */
   forModel?: boolean
 }
