@@ -279,7 +279,7 @@ describe('placing past the throughput line (#301)', () => {
         },
       ]
     )
-    await useMew.getState().speak('block 30m for call to action tomorrow at 18')
+    await useMew.getState().speak('block 30m for Design sync tomorrow at 18')
     await settle()
     const offers = meterMsgs()
     expect(offers).toHaveLength(1)
@@ -317,7 +317,7 @@ describe('placing past the throughput line (#301)', () => {
         },
       ]
     )
-    await useMew.getState().speak('block 30m for call to action tomorrow at 18')
+    await useMew.getState().speak('block 30m for Design sync tomorrow at 18')
     await settle()
     const offers = meterMsgs()
     expect(offers).toHaveLength(1)
@@ -338,7 +338,7 @@ describe('placing past the throughput line (#301)', () => {
       ],
       livedMemory()
     )
-    await useMew.getState().speak('block 30m for call to action tomorrow at 18')
+    await useMew.getState().speak('block 30m for Design sync tomorrow at 18')
     await settle()
     const offers = meterMsgs()
     expect(offers).toHaveLength(1)
