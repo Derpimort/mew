@@ -211,6 +211,17 @@ const DINNER_RULE: Rule = {
     source: 'stated',
   },
 }
+const NOTE_RULE: Rule = {
+  ...WIDE,
+  id: 'pref-fitness-note',
+  pref: {
+    kind: 'budget',
+    match: 'fitness',
+    value: 'about three sessions a week',
+    stated: 'fitness about three sessions a week',
+    source: 'stated',
+  },
+}
 const MEALS = ['lunch', 'dinner']
 
 const NARROW = 'remember that lunch between 12:00 and 13:00 for 30 min'
@@ -1050,4 +1061,24 @@ test.describe('PLANNER (task 106): a changed rule names the blocks outside it, k
     )
     await noLineSince(page, seen, `"${FIT}" in place`)
   })
+
+  for (const themeMode of ['carbon', 'white'] as const) {
+    test(`a budget row whose words give no spec says it stays a note (${themeMode})`, async ({
+      page,
+    }, testInfo) => {
+      await restoreWeek(page, 'on', LUNCH_WEEK(NOTE_RULE))
+      await openSettings(page)
+      await page.evaluate((themeMode) => window.__mewConfigure?.({ themeMode }), themeMode)
+      if (themeMode === 'white') await expect(page.locator('.nx.sys.sys--light')).toHaveCount(1)
+      const row = consoleRule(page, 'fitness')
+      const status = row.locator('[role="status"]')
+      await expect(status).toHaveCount(1)
+      await expect(status).toHaveText(
+        'I read no weekly budget in these words, so I keep them as a note.'
+      )
+      const shot = testInfo.outputPath(`rule-note-${themeMode}.png`)
+      await page.screenshot({ path: shot })
+      await testInfo.attach(shot, { contentType: 'image/png' })
+    })
+  }
 })

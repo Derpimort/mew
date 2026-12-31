@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Block, ChatMessage, MemoryEvent, Settings } from '../../domain/types'
-import { priorityPref } from '../../domain/planPrefs'
+import { parseBudget, priorityPref } from '../../domain/planPrefs'
 import { NOT_LOADED } from '../firstUse'
 import {
   aiAdapterMock,
@@ -601,6 +601,33 @@ describe("PERF 25 — the executors' other doors, cold", () => {
     }
   )
 
+  it('a rule edited while the chunk is on its way has its spec re-derived when the chunk lands', async () => {
+    const originalRule = parseBudget('about 2 sessions of reading a week')!
+    const original: MemoryEvent = {
+      id: 'reading-original',
+      ts: AT.getTime() - 60_000,
+      kind: 'preference',
+      dayKey: TODAY,
+      pref: originalRule,
+    }
+    const chunk = onItsWay()
+    const { store, st, flush } = await boot(chunk.answer, { memory: [original] })
+    const saving = st().saveStandingPref({ ...originalRule, value: 'about 4 sessions a week' })
+    await flush()
+    expect(store.standingRulebook(st()).prefs[0]?.spec).toEqual({
+      t: 'budget',
+      unit: 'count',
+      target: 2,
+    })
+    chunk.open()
+    await saving
+    await flush()
+    expect(store.standingRulebook(st()).prefs[0]).toMatchObject({
+      value: 'about 4 sessions a week',
+      spec: { t: 'budget', unit: 'count', target: 4 },
+    })
+  })
+
   it('"update" on a rule that drifted, while the chunk stays out: the reload line in the chat, the nudge stays open and memory as it is; once it is in, the same tap updates the rule once', async () => {
     const DRIFT: ChatMessage = {
       id: 'drift',
@@ -798,6 +825,7 @@ const EX_DOORS: Record<string, string> = {
   nudgeAction: 'exReady, else tapOnceIn',
   bringBackRule: 'exReady, else tapOnceIn (the console line)',
   saveStandingPref: 'exReady, else tapOnceIn (the console line)',
+  splitInTwo: 'exReady, else tapOnceIn (the dock tap waits for the split executor)',
 }
 const FACTORY_DOORS: Record<string, string> = {
   speak: 'builds the turn executor; its tools run past the turn wait',

@@ -257,11 +257,11 @@ export function runIntent(
         exec.duplicate({ query: intent.query ?? '', ...(intent.duplicate ?? {}), at: intent.at })
       )
     case 'split': {
-      /* #73: split a block around a clock range or another block. The same
-         executor the rescue chip's split runs, so an ambiguous name or a series
-         block asks with chips (CHOICES_POSTED) exactly as edit does. */
+      /* A gap split or a split in two reaches the same executor as the rescue
+         chip, so an ambiguous name or a series asks with chips exactly as edit
+         does. */
       const sp = intent.split ?? {}
-      const around = sp.pieces
+      const around = sp.into
         ? undefined
         : sp.gapStartMin != null && sp.gapEndMin != null
           ? { startMin: sp.gapStartMin, endMin: sp.gapEndMin }
@@ -269,11 +269,10 @@ export function runIntent(
       return quietIfChoices(
         exec.split({
           query: intent.query ?? '',
-          ...(around ? { around } : {}),
+          ...(sp.into ? { into: sp.into } : around ? { around } : {}),
           at: intent.at,
-          pieces: sp.pieces,
-          eachMin: sp.eachMin,
           tailMin: sp.tailMin,
+          restApproved: sp.restApproved,
           dayOffset: sp.dayOffset,
           scope: intent.seriesScope,
           ...(intent.orCapture ? { orCapture: intent.orCapture } : {}),

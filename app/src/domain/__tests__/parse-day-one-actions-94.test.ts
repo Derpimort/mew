@@ -8,12 +8,12 @@ const read = (text: string) => parseCommand(text, NOW)
 
 describe('task 94 B5: a block splits into two', () => {
   it.each<[string, object]>([
-    ['split deep work in half', { kind: 'split', query: 'deep work', split: { pieces: 2 } }],
+    ['split deep work in half', { kind: 'split', query: 'deep work', split: { into: 'halves' } }],
     [
       'split paperwork into two 30 minute blocks',
-      { kind: 'split', query: 'paperwork', split: { pieces: 2, eachMin: 30 } },
+      { kind: 'split', query: 'paperwork', split: { into: { headMin: 30 } } },
     ],
-    ['split the walk in two', { kind: 'split', query: 'walk', split: { pieces: 2 } }],
+    ['split the walk in two', { kind: 'split', query: 'walk', split: { into: 'halves' } }],
   ])('"%s"', (text, want) => {
     expect(read(text)).toMatchObject(want)
   })

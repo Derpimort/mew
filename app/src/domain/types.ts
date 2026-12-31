@@ -20,6 +20,11 @@ export type TimeWindow = 'morning' | 'afternoon' | 'evening'
 export interface CalendarLink {
   calId: string
   eventId: string
+  /** task 263: a live calendar's event names its meeting by this (Google's
+      iCalUID), so a file's copy meets it by UID. An .ics file's event id is
+      its UID already, so a file's link holds none; a link pulled before this
+      holds none until its next pull. */
+  iCalUID?: string
 }
 
 export interface Block {
@@ -1074,25 +1079,24 @@ export interface ScheduleIntent {
       one day on at the same clock, 'next_free' relocates to the soonest clear
       slot from now. The target is the `query` (+ `at`). */
   relmove?: { direction: 'earlier' | 'later' | 'next_day' | 'next_free'; amountMin?: number }
-  /** split (#73): split the `query` block (+ `at`/`seriesScope` like edit) into
-      two around a gap. The gap is a clock range (gapStartMin/gapEndMin) or
-      another block to split around (aroundQuery + aroundAt, e.g. "the 1pm
-      call"). dayOffset pins the day when the ask names one. The first piece
-      ends where the gap opens; the second picks up where it closes and keeps
-      the rest of the length. */
+  /** split (#73): split the `query` block (+ `at`/`seriesScope` like edit)
+      around a gap or into contiguous halves. The gap is a clock range
+      (gapStartMin/gapEndMin) or another block (aroundQuery + aroundAt). `into`
+      instead requests halves or a stated first-piece length. dayOffset pins
+      the day when the ask names one. */
   split?: {
     gapStartMin?: number
     gapEndMin?: number
     aroundQuery?: string
     aroundAt?: string
+    /** two contiguous pieces, evenly or with the first piece's stated length */
+    into?: 'halves' | { headMin: number }
+    /** the owner confirmed the stated first piece and the unequal remainder */
+    restApproved?: boolean
     dayOffset?: number
     /** the rescue chip's explicit length to keep after the gap ("keep 45m after"),
         carried when a split chip re-asks; absent ⇒ the rest of the block's length */
     tailMin?: number
-    /** task 94, B5: split into two without a named gap; `eachMin` is the
-        stated piece length, otherwise each is half the block */
-    pieces?: 2
-    eachMin?: number
   }
   /** merge (#74): join the matched same-tag blocks on one day into one block —
       the first keeps its id and spans the run. The target is the `query`; `at`

@@ -299,20 +299,33 @@ describe('task 99, round 2 — two blocks for one meeting fold into one', () => 
     expect(alone([sync(FAMILY.id, moved)], [FAMILY], pair).blocks).toHaveLength(2)
   })
 
-  /* a known limit, pinned so a change to the rule shows here: a block from
-     Google stores no UID, so a file's event at its span with its title joins
-     it whatever the file's UID says. File first, the pull compares the UIDs
-     and keeps two, and the file's next import folds them by title and span */
-  it('the limit, pinned: a Google block takes a file event of another UID by title and span', () => {
+  /* the limit this row pinned, closed by task 263: a block from Google keeps
+     its event's UID on its link, so a file's event meets it by UID. Two UIDs
+     at one title and span stay two in either order and at the file's next
+     import, and one UID joins under two titles with Google first too. A
+     Google block pulled before that holds no UID and meets a file by title
+     and span until its next pull (google-uid-263.test.ts) */
+  it('the limit, closed: two UIDs stay two in either order, one UID joins under two titles', () => {
     const elsewhere = { iCalUID: 'other@home' }
     const g = alone([sync(GOOGLE.id, elsewhere)], [GOOGLE])
-    expect(alone([sync(WORK.id)], [WORK], g.blocks).blocks).toHaveLength(1)
+    const gw = alone([sync(WORK.id)], [WORK], g.blocks)
+    expect(gw.blocks).toHaveLength(2)
     const w = alone([sync(WORK.id)], [WORK])
-    const two = alone([sync(GOOGLE.id, elsewhere)], [GOOGLE], w.blocks)
-    expect(two.blocks).toHaveLength(2)
-    /* the file again, unchanged: the fold reads the Google block by title */
-    const again = alone([sync(WORK.id)], [WORK], two.blocks)
-    expect(again.blocks).toHaveLength(1)
-    expect(again).toMatchObject({ added: 0, removed: 0, joined: 1 })
+    const wg = alone([sync(GOOGLE.id, elsewhere)], [GOOGLE], w.blocks)
+    expect(wg.blocks).toHaveLength(2)
+    /* the file again, unchanged: the Google block's UID keeps them apart */
+    for (const two of [gw, wg]) {
+      const again = alone([sync(WORK.id)], [WORK], two.blocks)
+      expect(again.blocks).toHaveLength(2)
+      expect(again).toMatchObject({ added: 0, removed: 0, joined: 0 })
+    }
+    /* one UID under two titles, Google first: one meeting that names both */
+    const renamed = alone([sync(GOOGLE.id, { title: 'Weekly team sync' })], [GOOGLE])
+    const one = alone([sync(WORK.id)], [WORK], renamed.blocks)
+    expect(one.blocks).toHaveLength(1)
+    expect(linkKeys(one.blocks[0].external)).toEqual([
+      `${GOOGLE.id}:g-77`,
+      `${WORK.id}:sync-1@acme`,
+    ])
   })
 })

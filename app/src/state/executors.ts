@@ -41,7 +41,7 @@ import {
 import { rangeDayKeys, rangeStartLabel, readRange, stripRangePhrase } from '../domain/timeRange'
 import * as week from '../domain/week'
 import { placeTag } from '../domain/lifeTag'
-import { SPLIT_MIN_PIECE, nextPartTitle, splitGeometry } from '../domain/split'
+import { SPLIT_MIN_PIECE, halvesGeometry, nextPartTitle, splitGeometry } from '../domain/split'
 import {
   type BatchOp,
   type BatchScope,
@@ -139,6 +139,7 @@ import {
   priorityOrder,
   rankOf,
 } from '../domain/planPrefs'
+import { specFromWords } from '../domain/specWords'
 import { budgetsReply, budgetsTap, fitReply, planningContextText } from '../domain/planningContext'
 import { REMOVE_NAMED, choicePicked } from '../domain/choices'
 import type { DayCtx, DayProposal, WeekLine, WeekPiece } from '../domain/dayProposal'
@@ -2931,69 +2932,9 @@ export function createExecutors(ctx: ExecCtx) {
     return moveResolved(target, slot.dayKey, slot.startMin)
   }
 
-  /** Task 94, B5: split into two without a named gap. The first piece keeps
-      the start, the second takes the next clear slot on the same day. */
-  function execSplitEven(args: SplitArgs): string {
-    if (args.orCapture && captureInstead(args)) return execCapture(args.orCapture)
-    const { around: _around, tailMin, dayOffset, scope } = args
-    const s = get()
-    const onDay = dayOffset != null ? addDaysKey(dayKey(new Date(s.nowMs)), dayOffset) : undefined
-    const r = resolvePrecise(
-      args.query,
-      'split',
-      args.at,
-      false,
-      (b) => `split ${baseOf(args.query)} at ${fmtTime(b.startMin)} in half`,
-      onDay
-    )
-    if ('reply' in r) return r.reply
-    const t = r.block
-    const base = t.title.split('—')[0].trim()
-    if (t.status !== 'open') return `${base} is already done, so it stays whole.`
-    const membership = week.seriesMembership(s.blocks, t)
-    if (membership && membership.count > 1 && scope !== 'this')
-      return `${base} repeats — say "just this one" to split this occurrence alone.`
-    const pieces = args.pieces ?? 2
-    const total = t.endMin - t.startMin
-    const each = args.eachMin ?? (tailMin != null ? total - tailMin : Math.floor(total / pieces))
-    const rest = total - each
-    if (each < 15 || rest < 15) return `${base} stays whole: two pieces need at least 15 min each.`
-    if (args.eachMin && args.eachMin * 2 !== total)
-      return `${base} is ${total} min; two ${each}-minute pieces cover ${2 * each} min, so it stays whole — name a length that fits?`
-    const firstEnd = t.startMin + each
-    const slot = week.nextFreeSlot(
-      s.blocks.filter((b) => b.id !== t.id),
-      t.dayKey,
-      firstEnd,
-      rest,
-      0,
-      s.settings.meetingBufferMin ?? 0,
-      plannableOf(s.settings)
-    )
-    if (!slot)
-      return `${base} stays whole: ${dayName(t.dayKey, dayKey(new Date(s.nowMs)))} has no free ${rest} min after ${fmtTime(firstEnd)} inside your hours.`
-    const owned = !!t.external
-    const blocks = s.blocks.map((b) => (b.id === t.id ? { ...ownCopy(t), endMin: firstEnd } : b))
-    const tail = week.place(blocks, {
-      title: nextPartTitle(base),
-      tag: t.tag,
-      dayKey: t.dayKey,
-      startMin: slot.startMin,
-      endMin: slot.startMin + rest,
-      protected: t.protected,
-      attention: t.attention,
-      takenFrom: wordsFrom(t),
-    })!
-    setBlocks([...blocks, tail])
-    noteReferentId(t.id)
-    if (owned) dismissExternal([t])
-    return `Split ${base} into two — ${fmtTime(t.startMin)}–${fmtTime(firstEnd)} and ${fmtTime(slot.startMin)}–${fmtTime(slot.startMin + rest)}. "undo that" joins them back.`
-  }
-
-  /** Split one block into two around a gap (#73, the #16 command surface). One
-      executor for every door: the typed "split the deck around the 1pm call",
-      the keyed split_block tool, and the rescue chip's exact "split the deck
-      around 13:00-13:45, keep 45m after" (rules.ts runSplit). The geometry is
+  /** Split one block around a gap or into contiguous halves. One executor for
+      every door: the typed ask, the keyed split_block tool, the rescue chip,
+      the Week dock, and the keyless "split it in two". The geometry is
       domain/split.ts; this owns the laws and the ONE mutation:
       — a [calendar] block splits as MEW's own copy (PLANNER 1c); the block
         split AROUND may be one, and that is the common case;
@@ -3010,9 +2951,8 @@ export function createExecutors(ctx: ExecCtx) {
      positional bag; its fields are now siblings of query and around, and the
      body reads them through the same `opts` name so nothing below moved. */
   function execSplit(args: SplitArgs): string {
-    if (args.pieces) return execSplitEven(args)
-    const { query, around } = args
-    if (!around) return execSplitEven(args)
+    if (args.orCapture && captureInstead(args)) return execCapture(args.orCapture)
+    const { query, around, into, restApproved } = args
     const opts: { at?: string; tailMin?: number; dayOffset?: number; scope?: RecurScope } = args
     const s = get()
     const now = new Date(s.nowMs)
@@ -3028,26 +2968,26 @@ export function createExecutors(ctx: ExecCtx) {
     const scoped = (sc?: RecurScope) => (sc ? ` ${scopeWord(sc)}` : '')
     const clock = (g: { startMin: number; endMin: number }) =>
       `${fmtTime(g.startMin)}-${fmtTime(g.endMin)}`
-    const aroundAsTyped =
-      'startMin' in around
+    const aroundAsTyped = around
+      ? 'startMin' in around
         ? clock(around)
         : `the ${around.at ? `${around.at} ` : ''}${around.query}`
+      : ''
+    const intoAsTyped =
+      into === 'halves' ? 'in two' : into ? `into two ${into.headMin} min blocks` : ''
+    const again = (b: Block, scope?: RecurScope) =>
+      `split ${q} at ${fmtTime(b.startMin)} ${into ? intoAsTyped : `around ${aroundAsTyped}`}${keep}${dayPhrase(b.dayKey)}${scoped(scope ?? opts.scope)}${restApproved ? ', then the rest' : ''}`
 
+    if (!into && !around) return `To split ${query}, name a gap, or ask for it in two.`
     const onDay = opts.dayOffset != null ? addDaysKey(todayKey, opts.dayOffset) : undefined
-    const res = resolveTarget(query, 'edit')
+    const byId = args.id ? s.blocks.find((b) => b.id === args.id) : undefined
+    if (args.id && !byId) return `That block is gone, so nothing splits.`
+    const res = byId ? { block: byId } : resolveTarget(query, 'edit')
     if ('reply' in res) return res.reply
     let target: Block | undefined
     if ('block' in res) target = res.block
     else {
-      const r = resolvePrecise(
-        query,
-        'split',
-        opts.at,
-        false,
-        (b) =>
-          `split ${q} at ${fmtTime(b.startMin)} around ${aroundAsTyped}${keep}${dayPhrase(b.dayKey)}${scoped(opts.scope)}`,
-        onDay
-      )
+      const r = resolvePrecise(query, 'split', opts.at, false, (b) => again(b), onDay)
       if ('reply' in r) return r.reply
       target = r.block
     }
@@ -3056,51 +2996,77 @@ export function createExecutors(ctx: ExecCtx) {
     const base = t.title.split('—')[0].trim()
     const when = t.dayKey === todayKey ? 'today' : fmtDowLong(t.dayKey)
     if (t.status !== 'open') return `${base} is already done, so it stays whole.`
+    if (into && into !== 'halves' && !restApproved && week.duration(t) !== into.headMin * 2) {
+      const geo = halvesGeometry(t, into)
+      if (!geo.ok) {
+        if (into.headMin >= week.duration(t))
+          return `${base} runs ${lengthText(week.duration(t))}, too short for a ${into.headMin} min first piece and a second, so it stays whole.`
+        return `${base} runs ${fmtTime(t.startMin)}–${fmtTime(t.endMin)}; a split in two needs at least ${SPLIT_MIN_PIECE} min on each side, so it stays whole.`
+      }
+      const rest = week.duration(t) - into.headMin
+      return postChoices(
+        `${base} runs ${lengthText(week.duration(t))}, not two ${into.headMin} min blocks. Split it ${into.headMin} min, then the rest (${lengthText(rest)})?`,
+        [
+          {
+            label: `split ${into.headMin} min, then the rest`,
+            reply: `${again(t, opts.scope)}, then the rest`,
+          },
+          { label: 'leave it whole', reply: 'ok, keep it as it is' },
+        ]
+      )
+    }
     noteReferentId(t.id) // the turn touched one block — "it" now points here
 
     /* the gap: a clock range as given, or the span of the block to split around
        on the same day (it may be a calendar event — that's the common case) */
-    let gap: { startMin: number; endMin: number }
+    let gap: { startMin: number; endMin: number } | null = null
     let aroundName: string | null = null
-    if ('startMin' in around) {
-      gap = { startMin: around.startMin, endMin: around.endMin }
-    } else {
-      const pool = s.blocks.filter((b) => b.dayKey === t.dayKey && b.id !== t.id)
-      const atMin = around.at ? parseTimeValue(around.at) : null
-      const r = week.findTarget(pool, around.query, todayKey, { at: atMin, includeDone: true })
-      if (r.status === 'ambiguous') {
-        return postChoices(
-          `which "${baseOf(around.query)}" should ${base} split around?`,
-          r.candidates.slice(0, 5).map((c) => ({
-            label: `around the ${fmtTime(c.startMin)}`,
-            reply: `split ${q} at ${fmtTime(t.startMin)} around ${clock(c)}${keep}${dayPhrase(t.dayKey)}${scoped(opts.scope)}`,
-          }))
-        )
+    if (!into && around) {
+      if ('startMin' in around) {
+        gap = { startMin: around.startMin, endMin: around.endMin }
+      } else {
+        const pool = s.blocks.filter((b) => b.dayKey === t.dayKey && b.id !== t.id)
+        const atMin = around.at ? parseTimeValue(around.at) : null
+        const r = week.findTarget(pool, around.query, todayKey, { at: atMin, includeDone: true })
+        if (r.status === 'ambiguous') {
+          return postChoices(
+            `which "${baseOf(around.query)}" should ${base} split around?`,
+            r.candidates.slice(0, 5).map((c) => ({
+              label: `around the ${fmtTime(c.startMin)}`,
+              reply: `split ${q} at ${fmtTime(t.startMin)} around ${clock(c)}${keep}${dayPhrase(t.dayKey)}${scoped(opts.scope)}`,
+            }))
+          )
+        }
+        if (r.status !== 'ok') {
+          return `I'm looking for "${around.query}"${around.at ? ` at ${around.at}` : ''} ${when === 'today' ? 'today' : `on ${when}`} to split ${base} around — what time is it?`
+        }
+        gap = { startMin: r.block.startMin, endMin: r.block.endMin }
+        aroundName = `${r.block.title.split('—')[0].trim()} ${fmtTime(gap.startMin)}–${fmtTime(gap.endMin)}`
       }
-      if (r.status !== 'ok') {
-        return `I'm looking for "${around.query}"${around.at ? ` at ${around.at}` : ''} ${when === 'today' ? 'today' : `on ${when}`} to split ${base} around — what time is it?`
-      }
-      gap = { startMin: r.block.startMin, endMin: r.block.endMin }
-      aroundName = `${r.block.title.split('—')[0].trim()} ${fmtTime(gap.startMin)}–${fmtTime(gap.endMin)}`
     }
-    const gapName = aroundName ?? `${fmtTime(gap.startMin)}–${fmtTime(gap.endMin)}`
+    const gapName = aroundName ?? (gap ? `${fmtTime(gap.startMin)}–${fmtTime(gap.endMin)}` : '')
 
     /* #343: a live series asks how far the split reaches, re-asked with the
        resolved clock gap so this & following / the whole series can apply it */
     const membership = week.seriesMembership(s.blocks, t)
     if (membership && membership.count > 1 && opts.scope !== 'this') {
-      if (!opts.scope) {
-        return offerRecurringScope(
-          base,
-          (sc) =>
-            `split ${q} at ${fmtTime(t.startMin)} around ${clock(gap)}${keep}${dayPhrase(t.dayKey)} ${scopeWord(sc)}`
+      if (!opts.scope)
+        return offerRecurringScope(base, (sc) =>
+          into
+            ? again(t, sc)
+            : `split ${q} at ${fmtTime(t.startMin)} around ${clock(gap!)}${keep}${dayPhrase(t.dayKey)} ${scopeWord(sc)}`
         )
-      }
-      return splitSeries(t, gap, opts.tailMin, opts.scope, todayKey)
+      return splitSeries(t, gap, opts.tailMin, opts.scope, todayKey, into)
     }
 
-    const geo = splitGeometry(t, gap.startMin, gap.endMin, opts.tailMin)
-    if (!geo.ok) return splitRefusal(geo.reason, base, t, gap, gapName, opts.tailMin)
+    const geo = into
+      ? halvesGeometry(t, into)
+      : splitGeometry(t, gap!.startMin, gap!.endMin, opts.tailMin)
+    if (!geo.ok) {
+      if (into)
+        return `${base} runs ${fmtTime(t.startMin)}–${fmtTime(t.endMin)}; a split in two needs at least ${SPLIT_MIN_PIECE} min on each side, so it stays whole.`
+      return splitRefusal(geo.reason, base, t, gap!, gapName, opts.tailMin)
+    }
     const prefs = activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
     const before = s.blocks
     /* PLANNER 1c: a calendar event splits as MEW's own copy; its event is
@@ -3166,35 +3132,37 @@ export function createExecutors(ctx: ExecCtx) {
         : false
     const pacing = asideSentences(paced.notes)
     const onWhen = when === 'today' ? '' : ` on ${when}`
-    const between = aroundName ? `, around ${aroundName}` : `, leaving ${gapName} free`
+    const between = into ? '' : aroundName ? `, around ${aroundName}` : `, leaving ${gapName} free`
     const notes = noteOverlaps(over, tail.startMin, tail.endMin, prefs)
     const shares = notes.length ? ` — ${tail.title} ${notesText(notes)}` : ''
     const ownWords = owned ? ' It is your own copy now; your calendar keeps the original.' : ''
     const back =
       notes.length || owned
         ? offerRestore(
-            `${base} splits${onWhen} around ${gapName}, as you asked${notes.length ? `: ${tail.title} ${notesText(notes)}` : ''}.${ownWords} ${base} stood ${fmtTime(t.startMin)}–${fmtTime(t.endMin)} before.`,
+            `${base} splits${onWhen} ${into ? intoAsTyped : `around ${gapName}`}, as you asked${notes.length ? `: ${tail.title} ${notesText(notes)}` : ''}.${ownWords} ${base} stood ${fmtTime(t.startMin)}–${fmtTime(t.endMin)} before.`,
             before,
             todayKey,
             notes
           )
         : false
-    return `Split — ${base} now runs ${fmtTime(geo.head.startMin)}–${fmtTime(geo.head.endMin)}${onWhen}, and ${tail.title} picks up ${fmtTime(tail.startMin)}–${fmtTime(tail.endMin)}${between}${driftNote}${shares}.${pacing}${choices ? ' The options for that overlap are on screen.' : ''}${ownWords}${back ? ' Putting it back is one tap away on screen.' : ''}`
+    return `Split — ${base} now runs ${fmtTime(geo.head.startMin)}–${fmtTime(geo.head.endMin)}${onWhen}, and ${tail.title} picks up ${fmtTime(tail.startMin)}–${fmtTime(tail.endMin)}${between}${driftNote}${shares}${membership && opts.scope === 'this' ? ', just this one' : ''}.${pacing}${choices ? ' The options for that overlap are on screen.' : ''}${ownWords}${back ? ' Putting it back is one tap away on screen.' : ''}`
   }
 
-  /** #73: split every open occurrence a scope reaches around the same clock gap
-      — 'series' all of them, 'following' this one and the ones after (re-linked
+  /** Split every open occurrence a scope reaches around the same clock gap or
+      into halves — 'series' all of them, 'following' this one and those after (re-linked
       as their own series from here, the way applyEditScope bounds an edit). An
-      occurrence the gap doesn't fit, or whose part 2 would land on something,
-      stays whole and is named; the rest split as a single split does. PLANNER
+      occurrence the gap doesn't fit, whose length differs from the confirmed one,
+      or whose part 2 would land on something stays whole and is named; the rest
+      split as a single split does. PLANNER
       1c lands a single split over held time; across a series, an occurrence
       keeps that check, so one ask never covers many blocks at once. */
   function splitSeries(
     target: Block,
-    gap: { startMin: number; endMin: number },
+    gap: { startMin: number; endMin: number } | null,
     tailMin: number | undefined,
     scope: 'following' | 'series',
-    todayKey: string
+    todayKey: string,
+    into?: 'halves' | { headMin: number }
   ): string {
     const s = get()
     const rid = target.recurringBlockId
@@ -3212,12 +3180,17 @@ export function createExecutors(ctx: ExecCtx) {
     let blocks = s.blocks
     const days = new Set<string>()
     const whole: string[] = []
+    const wholeForLength: string[] = []
     let splitCount = 0
     for (const occ of affected) {
       const relink = newId
         ? { recurringBlockId: newId, ...(bound?.tail ? { rrule: bound.tail } : {}) }
         : {}
-      const geo = splitGeometry(occ, gap.startMin, gap.endMin, tailMin)
+      const geo = into
+        ? halvesGeometry(occ, into)
+        : splitGeometry(occ, gap!.startMin, gap!.endMin, tailMin)
+      const wrongLength =
+        !!into && into !== 'halves' && week.duration(occ) !== week.duration(target)
       const shortened = geo.ok
         ? blocks.map((b) => (b.id === occ.id ? { ...occ, endMin: geo.head.endMin } : b))
         : blocks
@@ -3231,8 +3204,13 @@ export function createExecutors(ctx: ExecCtx) {
             prefs
           )
         : []
-      if (!geo.ok || clash.length) {
-        whole.push(occ.dayKey === todayKey ? 'today' : fmtDowLong(occ.dayKey))
+      if (wrongLength || !geo.ok || clash.length) {
+        const day = occ.dayKey === todayKey ? 'today' : fmtDowLong(occ.dayKey)
+        if (wrongLength || (into && !geo.ok))
+          wholeForLength.push(
+            `${day}'s ${occ.title.split('—')[0].trim()} runs ${lengthText(week.duration(occ))}`
+          )
+        else whole.push(day)
         if (newId) blocks = blocks.map((b) => (b.id === occ.id ? { ...occ, ...relink } : b))
         continue
       }
@@ -3254,8 +3232,19 @@ export function createExecutors(ctx: ExecCtx) {
       if (tail.tag === 'work' && !week.isBackground(tail)) days.add(occ.dayKey)
     }
     const base = target.title.split('—')[0].trim()
-    if (!splitCount)
-      return `none of the ${base} blocks had room to split around ${fmtTime(gap.startMin)}–${fmtTime(gap.endMin)}, so they all stay whole — pick another gap?`
+    const lengthNote = wholeForLength.length
+      ? wholeForLength.map((line) => `${line}, so it stays whole.`).join(' ')
+      : ''
+    const roomNote = whole.length
+      ? `${joinHuman(whole).charAt(0).toUpperCase()}${joinHuman(whole).slice(1)} was full around that time, so ${whole.length === 1 ? 'that one stays' : 'those stay'} whole.`
+      : ''
+    if (!splitCount) {
+      if (roomNote || lengthNote)
+        return `No ${base} blocks split. ${[roomNote, lengthNote].filter(Boolean).join(' ')}`
+      return into
+        ? `none of the ${base} blocks could split in two with room for both pieces, so they all stay whole.`
+        : `none of the ${base} blocks had room to split around ${fmtTime(gap!.startMin)}–${fmtTime(gap!.endMin)}, so they all stay whole — pick another gap?`
+    }
     if (newId && bound?.head) {
       blocks = blocks.map((b) =>
         b.recurringBlockId === rid && b.status !== 'rolled' && b.dayKey < target.dayKey
@@ -3275,11 +3264,14 @@ export function createExecutors(ctx: ExecCtx) {
       scope === 'series'
         ? 'across the whole series'
         : `from ${target.dayKey === todayKey ? 'today' : fmtDowLong(target.dayKey)} on`
-    const kept = whole.length
-      ? ` ${joinHuman(whole).charAt(0).toUpperCase()}${joinHuman(whole).slice(1)} was full around that time, so ${whole.length === 1 ? 'that one stays' : 'those stay'} whole.`
-      : ''
+    const kept = [roomNote, lengthNote]
+      .filter(Boolean)
+      .map((line) => ` ${line}`)
+      .join('')
     const pacing = asideSentences(paced.notes)
-    return `Split — ${base} ${reach}: ${splitCount} block${splitCount === 1 ? '' : 's'} now pause ${fmtTime(gap.startMin)}–${fmtTime(gap.endMin)} and pick up again after.${kept}${pacing}`
+    return into
+      ? `Split — ${base} ${reach}: ${splitCount} block${splitCount === 1 ? '' : 's'} split in two.${kept}${pacing}`
+      : `Split — ${base} ${reach}: ${splitCount} block${splitCount === 1 ? '' : 's'} now pause ${fmtTime(gap!.startMin)}–${fmtTime(gap!.endMin)} and pick up again after.${kept}${pacing}`
   }
 
   /** #73: why a split didn't happen, asked plainly — nothing changed. */
@@ -3652,14 +3644,21 @@ export function createExecutors(ctx: ExecCtx) {
   function execRemember(
     said: PrefPayload,
     more: readonly PrefPayload[] = [],
-    place?: RuleFitPlace
+    place?: RuleFitPlace,
+    edited = false
   ): string {
     /* SEC 5b: a match that repeats outside text keeps where its words came from */
     const marked = (p: PrefPayload): PrefPayload => {
       const marks = marksFor(p.match)
       return marks.takenFrom == null && !marks.fromBrain ? p : { ...p, ...marks }
     }
-    const pref = marked(said)
+    const next = { ...said }
+    if (edited) {
+      const spec = specFromWords(said)
+      if (spec) next.spec = spec
+      else delete next.spec
+    }
+    const pref = marked(next)
     /* the standing times before the change, for its receipt (task 100) */
     const before = standingNow()
     /* a priority at a rank is a move: the others shift around it in the same
