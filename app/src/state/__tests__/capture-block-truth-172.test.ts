@@ -113,7 +113,7 @@ describe('a keyless block keeps its title as typed', () => {
     ['block some time for taxes tomorrow at 9', 'taxes', 'work', 540, 600],
     ['block time for reading tomorrow at 9', 'reading', 'private', 540, 600],
     ['block two hours for reading tomorrow', 'reading', 'private', 480, 540],
-    ['block my morning for writing tomorrow', 'writing', 'work', 540, 600, true],
+    ['block my morning for writing tomorrow', 'writing', 'work', 540, 720, true],
     ['block "The Deck" tomorrow at 9', 'The Deck', 'work', 540, 600],
     ['block "For Mom" tomorrow at 9', 'For Mom', 'work', 540, 600],
   ])('%s', async (text, title, tag, startMin, endMin, breather) => {
