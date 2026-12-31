@@ -337,6 +337,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- Two calendar blocks once joined by title and time come apart when the calendars show they are two
+  different meetings. The followed block keeps its id, your done mark, tag, and protection; the
+  other opens beside it with the same tag and protection, and a second pull leaves them there.
+  A meeting whose calendar has not yet given it an id stays joined.
 - Keyless reopen requests accept a trailing "please", "pls" or "thanks". "Reopen all of them" and
   "reopen both" reopen the consecutive completions or chooser options just named, with each one's
   day and time and one undo to complete them again. "All of them" takes the whole run, while "both"
