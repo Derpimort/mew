@@ -13406,7 +13406,9 @@ export const useMew = create<MewState>((set, get) => {
              own reload does, and the update goes once it has landed; a
              refused copy keeps this version running, with that line */
           void heldGoes(true)
-            .then((go) => go === false || applyUpdate())
+            .then((go) => {
+              if (go !== false) return applyUpdate()
+            })
             .catch((err) => {
               const why =
                 typeof err === 'string' && err
