@@ -27,7 +27,7 @@ import { perfYear, YEAR_CALENDARS, YEAR_NOW, type PerfYear } from '../../domain/
 import { prefContradictions } from '../../domain/insights'
 import { plannableOf } from '../../domain/plannable'
 import { addDaysKey, dayKey, fromDayKey, minOfDay } from '../../domain/time'
-import type { Block, Capture, MemoryEvent } from '../../domain/types'
+import type { Block, Capture, MemoryEvent, PrefPayload } from '../../domain/types'
 import {
   aiAdapterMock,
   brainMock,
@@ -129,10 +129,7 @@ const flush = async () => {
   for (let i = 0; i < 10; i++) await settle((ms) => vi.advanceTimersByTime(ms))
 }
 
-/** A start on the year. With `chunks` false it returns once the start has
-    read the week, while the start still waits on its chunks (the planner
-    row holds one back): `started` is the rest of it. */
-async function boot(year: PerfYear, chunks = true): Promise<{ started: Promise<void> }> {
+async function boot(year: PerfYear) {
   vi.resetModules()
   store = await import('../store')
   ;({ useMew } = store)
@@ -153,10 +150,8 @@ async function boot(year: PerfYear, chunks = true): Promise<{ started: Promise<v
     },
     true
   )
-  const started = st().hydrate()
-  if (chunks) await started
+  await st().hydrate()
   await flush()
-  return { started }
 }
 
 const lastId = () => st().chat.at(-1)?.id
@@ -453,37 +448,67 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
   }, 60_000)
 
   it('the list is made again when the planner’s rule reader comes in, and equals a list made fresh', async () => {
-    let release = () => {}
-    const held = new Promise<void>((resolve) => (release = resolve))
-    /* the planner's chunk, held out at this start: a mock of its own, since
-       a hoisted mock's module outlives the reset of each start. A start
-       waits on its chunks at its end, so the row reads the list while this
-       start waits */
+    /* the planner's rule reader, held back at this start: a mock of its
+       own, since a hoisted mock's module outlives the reset of each start.
+       The rest of the planner is in, so the start runs as it always does,
+       and the list reads the reader alone (store.ts reads it there only) */
+    const reader = { in: false }
     vi.doMock('../../domain/dayProposal', async (importOriginal) => {
-      await held
-      return importOriginal<typeof import('../../domain/dayProposal')>()
-    })
-    try {
-      const { started } = await boot(YEARS.folded, false)
-      expect(st().hydrated, 'the premise: the start has read the week').toBe(true)
-      expect(store.dayPlanner === null, 'the premise: the planner’s chunk is still out').toBe(true)
-      /* a work stop taught in plain talk: the planner's reader reads it as
-         the end of work (task 251) */
-      const stop: MemoryEvent = {
-        id: 'rule-stop',
-        ts: st().nowMs,
-        kind: 'preference',
-        dayKey: TODAY,
-        pref: {
-          kind: 'time-default',
-          match: 'work stop',
-          value: 'starts 09:00',
-          stated: 'I stop work at 9',
-          source: 'stated',
+      const real = await importOriginal<typeof import('../../domain/dayProposal')>()
+      return {
+        ...real,
+        get asPlannerPrefs() {
+          return reader.in ? real.asPlannerPrefs : undefined
         },
       }
-      useMew.setState({ memory: [...st().memory, stop] })
+    })
+    try {
+      /* a standing time for one waiting item: a time and a length the owner
+         gave it, and that it stays put. A block holds that time on every day
+         of the fit's horizon, so the item's own time finds no clear day; the
+         reader makes that time an anchor, and the list places the item by
+         it. With no reader, nothing in the rulebook speaks for the item */
+      const year = YEARS.folded
+      const item = year.captures.find((c) => c.title === 'Fix the shelf')!
+      const match = item.title.toLowerCase()
+      const said = (k: number, kind: PrefPayload['kind'], value: string): MemoryEvent => ({
+        id: `rule-standing-${k}`,
+        ts: YEAR_NOW.getTime() - 1000 + k,
+        kind: 'preference',
+        dayKey: TODAY,
+        pref: { kind, match, value, stated: value, source: 'stated' },
+      })
+      const holds = Array.from({ length: 15 }, (_, k): Block => ({
+        id: `hold-${k}`,
+        title: 'Held',
+        tag: 'private',
+        dayKey: addDaysKey(TODAY, k),
+        startMin: 14 * 60,
+        endMin: 15 * 60,
+        protected: false,
+        status: 'open',
+        calendarRefs: [],
+        estimateSource: 'user',
+      }))
+      await boot({
+        ...year,
+        memory: [
+          ...year.memory,
+          said(0, 'time-default', 'starts 14:00'),
+          said(1, 'duration-default', '60m'),
+          said(2, 'flexibility', 'stays put'),
+        ],
+        blocks: [...year.blocks, ...holds],
+      })
+      expect(store.dayPlanner !== null, 'the premise: the planner is in').toBe(true)
+      expect(store.dayPlanner?.asPlannerPrefs === undefined, 'the premise: its reader is out').toBe(
+        true
+      )
       const before = st().inboxOffers()
+      expect(
+        before.some((o) => o.itemId === item.id),
+        'the premise: the item is offered'
+      ).toBe(true)
       /* what the list reads, the reader aside */
       const reads = () => {
         const s = st()
@@ -502,10 +527,8 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
         }
       }
       const was = reads()
-      release()
-      await started
-      await flush()
-      expect(store.dayPlanner !== null, 'the planner’s chunk is in').toBe(true)
+      reader.in = true
+      expect(store.dayPlanner?.asPlannerPrefs !== undefined, 'the reader is in').toBe(true)
       /* the premise: only the reader came in */
       for (const [what, read] of Object.entries(reads()))
         expect.soft(read === was[what as keyof typeof was], `${what} as it was`).toBe(true)
@@ -516,7 +539,6 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
       useMew.setState({ captures: [...st().captures] })
       expect(after).toEqual(st().inboxOffers())
     } finally {
-      release()
       vi.doUnmock('../../domain/dayProposal')
     }
   }, 60_000)
