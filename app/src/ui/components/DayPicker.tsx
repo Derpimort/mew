@@ -17,6 +17,7 @@
 
 import { useEffect, useId, useRef, useState } from 'react'
 import { fmtDow, fmtDowLong } from '../../domain/time'
+import { useLayer } from '../layers'
 import {
   addMonthsKey,
   cellLabel,
@@ -63,28 +64,28 @@ export function DayPicker({
     cellRefs.current.get(active)?.focus()
   }, [active])
 
-  /* Escape precedence + outside press, only while open (mounted) */
+  /* a dialog on the app's layers (task 91): Tab and Shift+Tab stay inside, the
+     page behind is inert, and Escape closes it first, ahead of the dial's own
+     Escape (demote), returning focus to the button that opened it */
+  useLayer(true, {
+    root: () => dialogRef.current,
+    modal: true,
+    close: onClose,
+    initial: () => cellRefs.current.get(active) ?? null,
+    returnTo: () => triggerRef.current,
+  })
+
+  /* an outside press, only while open (mounted) */
   useEffect(() => {
     const within = (t: EventTarget | null, el: HTMLElement | null) =>
       t instanceof Node && !!el?.contains(t)
-    const onKey = (e: KeyboardEvent) => {
-      if (!within(e.target, dialogRef.current)) return
-      if (pickerKeyIntent(e.key)?.kind !== 'close') return
-      e.preventDefault()
-      e.stopPropagation() // capture phase: the dial's demote never hears it
-      onClose()
-    }
     const onDown = (e: PointerEvent) => {
       if (within(e.target, dialogRef.current) || within(e.target, triggerRef.current)) return
       onDismiss()
     }
-    document.addEventListener('keydown', onKey, true)
     document.addEventListener('pointerdown', onDown, true)
-    return () => {
-      document.removeEventListener('keydown', onKey, true)
-      document.removeEventListener('pointerdown', onDown, true)
-    }
-  }, [onClose, onDismiss, triggerRef])
+    return () => document.removeEventListener('pointerdown', onDown, true)
+  }, [onDismiss, triggerRef])
 
   const moveTo = (key: string) => {
     if (key === active) return
@@ -98,24 +99,6 @@ export function DayPicker({
     e.preventDefault()
     if (intent.kind === 'pick') onPick(active)
     else moveTo(stepActiveDay(active, intent))
-  }
-
-  /* a basic trap: Tab / Shift+Tab cycle inside the dialog (the palette's) */
-  const onTrapKey = (e: React.KeyboardEvent) => {
-    if (e.key !== 'Tab') return
-    const stops = dialogRef.current?.querySelectorAll<HTMLElement>(
-      'button, [tabindex]:not([tabindex="-1"])'
-    )
-    if (!stops || !stops.length) return
-    const first = stops[0]
-    const last = stops[stops.length - 1]
-    if (e.shiftKey && document.activeElement === first) {
-      e.preventDefault()
-      last.focus()
-    } else if (!e.shiftKey && document.activeElement === last) {
-      e.preventDefault()
-      first.focus()
-    }
   }
 
   const weeks = monthGrid(active)
@@ -133,7 +116,6 @@ export function DayPicker({
       /* a press on the dialog's own text keeps focus in it, so Escape still
          has a target inside */
       tabIndex={-1}
-      onKeyDown={onTrapKey}
       onBlur={(e) => {
         const to = e.relatedTarget
         if (!(to instanceof Node)) return // the window lost focus, or a re-render

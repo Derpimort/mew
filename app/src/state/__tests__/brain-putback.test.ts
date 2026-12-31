@@ -994,8 +994,9 @@ describe('MEMORY S6b — a restore keeps a way back', () => {
     await putBack()
     expect(h.imports).toBe(imports)
     expect(chat().at(-1)!.body).toBe(
-      /* the forget's row, and the rule's row it replaces */
-      'Putting it back sets aside what changed here since the restore: 2 memory changes. I keep a copy of that first in Documents/MEW/mew-backup-before-put-back.json, and one tap brings it back.'
+      /* the forget's receipt in chat (task 91), the forget's row, and the
+         rule's row it replaces */
+      'Putting it back sets aside what changed here since the restore: 1 chat message and 2 memory changes. I keep a copy of that first in Documents/MEW/mew-backup-before-put-back.json, and one tap brings it back.'
     )
   })
 

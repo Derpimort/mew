@@ -347,7 +347,7 @@ test.describe('task 83: "place it" keeps the planner rules, and "X before Y" is 
     )
     expect(m![1], "B1 (APP): today's first fitting slot after the walk").toBe('17:00')
 
-    await offer.getByRole('button', { name: 'place it', exact: true }).click()
+    await offer.getByRole('button', { name: 'place it: paperwork', exact: true }).click()
     await expect(
       tile(page, TODAY, 'paperwork, 17:00 to 17:30'),
       'B2 (APP): paperwork sits today at 17:00–17:30, after the walk'
