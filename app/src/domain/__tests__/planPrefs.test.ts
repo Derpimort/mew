@@ -20,10 +20,10 @@ import {
   priorityLine,
   priorityOrder,
   priorityPref,
-  specFromWords,
   specValueText,
 } from '../planPrefs'
 import { flexOverride } from '../prefs'
+import { specFromWords } from '../specWords'
 import type { PrefPayload, PrefSpec } from '../types'
 
 const NOW = new Date(2026, 5, 9, 9, 0)

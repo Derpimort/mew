@@ -132,8 +132,8 @@ import {
   priorityLine,
   priorityOrder,
   rankOf,
-  specFromWords,
 } from '../domain/planPrefs'
+import { specFromWords } from '../domain/specWords'
 import { budgetsReply, fitReply, planningContextText } from '../domain/planningContext'
 import { REMOVE_NAMED, choicePicked } from '../domain/choices'
 import type { DayCtx, DayProposal } from '../domain/dayProposal'
