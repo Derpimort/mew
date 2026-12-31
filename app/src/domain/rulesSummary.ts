@@ -30,13 +30,16 @@ const GROUPS: { head: string; kinds: PrefKind[]; byClock: boolean }[] = [
 ]
 
 /** The rules as lines, a heading and one line per group that holds any;
-    none when the rulebook is empty. `learned`: the rules MEW learned and
-    the owner confirmed, as the memory console names them, last. */
+    none when the rulebook is empty. `series`: the series the owner made,
+    blocks that repeat (seriesNamed, task 256), in one line after the rules.
+    `learned`: the rules MEW learned and the owner confirmed, as the memory
+    console names them, last. */
 export function rulesLines(
   prefs: readonly PrefPayload[],
-  learned: readonly { title: string; label: string }[] = []
+  learned: readonly { title: string; label: string }[] = [],
+  series: readonly string[] = []
 ): string[] {
-  if (!prefs.length && !learned.length) return []
+  if (!prefs.length && !learned.length && !series.length) return []
   const out = ['Your rules, by kind:']
   const ranked = priorityLine(prefs)
   if (ranked) out.push(`Priorities: ${ranked}`)
@@ -45,6 +48,7 @@ export function rulesLines(
     const ordered = g.byClock ? [...of].sort((a, b) => clockOf(a) - clockOf(b)) : of
     if (ordered.length) out.push(`${g.head}: ${ordered.map((p) => prefLine(p)).join(' · ')}`)
   }
+  if (series.length) out.push(`Repeating blocks: ${series.join(' · ')}`)
   if (learned.length)
     out.push(`Learned and confirmed: ${learned.map((r) => `${r.title} → ${r.label}`).join(' · ')}`)
   return out
