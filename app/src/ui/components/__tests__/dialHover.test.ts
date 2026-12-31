@@ -1,0 +1,68 @@
+/* Task 248: the dial's hover look (.nx-stage[data-dial-hover]) ends once the pointer is off the
+   dial, also when the node it was over went away under it. A card that closes under the pointer
+   is that node: React's leave comes from the node the pointer leaves, so a move off the dial in
+   one step brought no leave, and the look (the callouts and the focus chip shown) stayed until
+   the pointer next crossed the dial. Node's own EventTarget stands in for the document, and each
+   move names the element the pointer is over. The browser row is the task 248 case of
+   e2e/motion-features-after-lift.spec.ts. */
+
+import { describe, expect, it, vi } from 'vitest'
+import { dialHoverOff, dialHoverOn } from '../dialHover'
+
+const ARC = { on: 'an arc of the dial' }
+const PAGE = { on: 'the page beside the dial' }
+
+function dial() {
+  const stage = {
+    dataset: {} as DOMStringMap,
+    contains: (node: unknown) => node === ARC,
+  } as unknown as HTMLElement
+  const doc = new EventTarget()
+  /** the pointer moves, over `over` */
+  const move = (over: unknown) => {
+    const event = new Event('mousemove')
+    Object.defineProperty(event, 'target', { value: over })
+    doc.dispatchEvent(event)
+  }
+  const add = vi.spyOn(doc, 'addEventListener')
+  const remove = vi.spyOn(doc, 'removeEventListener')
+  /** the document's listeners still in place */
+  const watching = () => add.mock.calls.length - remove.mock.calls.length
+  return { stage, doc, move, watching }
+}
+
+describe("task 248: the dial's hover look ends once the pointer is off the dial", () => {
+  it('a card closes under the pointer and the pointer leaves the dial in one move: the look goes at that move', () => {
+    const { stage, doc, move } = dial()
+    dialHoverOn(stage, doc)
+    expect(
+      stage.dataset.dialHover,
+      '(precondition) the pointer is on the dial: the look is on'
+    ).toBe('true')
+    /* the card goes from under the pointer: no leave comes, its node is gone */
+    move(PAGE)
+    expect(stage.dataset.dialHover, "the pointer's move off the dial ends the look").toBe('false')
+  })
+
+  it('(guard) a move on the dial keeps the look', () => {
+    const { stage, doc, move } = dial()
+    dialHoverOn(stage, doc)
+    move(ARC)
+    expect(stage.dataset.dialHover).toBe('true')
+  })
+
+  it("(guard) React's leave ends the look; one watch at a time, and none once the look is off", () => {
+    const { stage, doc, move, watching } = dial()
+    dialHoverOn(stage, doc)
+    dialHoverOn(stage, doc)
+    expect(watching(), 'an enter after an enter: one watch').toBeLessThanOrEqual(1)
+    dialHoverOff(stage)
+    expect(stage.dataset.dialHover).toBe('false')
+    expect(watching(), 'the leave ends the watch').toBe(0)
+    dialHoverOn(stage, doc)
+    move(PAGE)
+    expect(watching(), 'the move off the dial ends the watch').toBe(0)
+    move(PAGE)
+    expect(stage.dataset.dialHover).toBe('false')
+  })
+})
