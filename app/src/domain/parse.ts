@@ -1720,26 +1720,6 @@ const SPLIT_DAY =
 function parseSplit(text: string, now: Date): ScheduleIntent | null {
   const restApproved = /\s*,\s*then the rest(?=\s|$)/i.test(text)
   if (restApproved) text = text.replace(/\s*,\s*then the rest(?=\s|$)/i, '')
-  /* halves and two stated pieces, ahead of "around" */
-  const even = text.match(
-    /^split\s+(.+?)\s+(?:in half|in two|into two(?:\s+(\d+)\s*(?:minute|minutes|min|mins)\s+blocks?)?)\.?$/i
-  )
-  if (even) {
-    const target = extractTargetAt(even[1])
-    const query = cleanTitle(stripTimeWords(target.rest))
-    if (!query) return null
-    return {
-      kind: 'split',
-      query,
-      ...(target.at ? { at: target.at } : {}),
-      split: {
-        pieces: 2,
-        ...(even[2] ? { eachMin: Number(even[2]) } : {}),
-        ...(restApproved ? { restApproved: true } : {}),
-      },
-      orCapture: text,
-    }
-  }
   let dayOffset: number | undefined
   const dayM = text.match(SPLIT_DAY)
   if (dayM && dayM.index != null) {
@@ -1786,8 +1766,9 @@ function parseSplit(text: string, now: Date): ScheduleIntent | null {
         ...(restApproved ? { restApproved: true } : {}),
         ...day,
       },
+      orCapture: text,
     }
-  if (halves) return { ...base, split: { into: 'halves', ...day } }
+  if (halves) return { ...base, split: { into: 'halves', ...day }, orCapture: text }
   if (!around) return null
   const range = parseClockRange(around)
   if (range) {

@@ -2887,67 +2887,6 @@ export function createExecutors(ctx: ExecCtx) {
     return moveResolved(target, slot.dayKey, slot.startMin)
   }
 
-  /** Split into two without a named gap. The first piece keeps
-      the start, the second takes the next clear slot on the same day. */
-  function execSplitEven(args: SplitArgs): string {
-    if (args.orCapture && captureInstead(args)) return execCapture(args.orCapture)
-    const { around: _around, tailMin, dayOffset, scope } = args
-    const s = get()
-    const onDay = dayOffset != null ? addDaysKey(dayKey(new Date(s.nowMs)), dayOffset) : undefined
-    const r = resolvePrecise(
-      args.query,
-      'split',
-      args.at,
-      false,
-      (b) => `split ${baseOf(args.query)} at ${fmtTime(b.startMin)} in half`,
-      onDay
-    )
-    if ('reply' in r) return r.reply
-    const t = r.block
-    const base = t.title.split('—')[0].trim()
-    if (t.status !== 'open') return `${base} is already done, so it stays whole.`
-    const membership = week.seriesMembership(s.blocks, t)
-    if (membership && membership.count > 1 && scope !== 'this')
-      return `${base} repeats — say "just this one" to split this occurrence alone.`
-    const pieces = args.pieces ?? 2
-    const total = t.endMin - t.startMin
-    const each = args.eachMin ?? (tailMin != null ? total - tailMin : Math.floor(total / pieces))
-    const rest = total - each
-    if (each < 15 || rest < 15) return `${base} stays whole: two pieces need at least 15 min each.`
-    if (args.eachMin && args.eachMin * 2 !== total) {
-      const { pieces: _pieces, eachMin: _eachMin, ...restArgs } = args
-      return execSplit({ ...restArgs, into: { headMin: each } })
-    }
-    const firstEnd = t.startMin + each
-    const slot = week.nextFreeSlot(
-      s.blocks.filter((b) => b.id !== t.id),
-      t.dayKey,
-      firstEnd,
-      rest,
-      0,
-      s.settings.meetingBufferMin ?? 0,
-      plannableOf(s.settings)
-    )
-    if (!slot)
-      return `${base} stays whole: ${dayName(t.dayKey, dayKey(new Date(s.nowMs)))} has no free ${rest} min after ${fmtTime(firstEnd)} inside your hours.`
-    const owned = !!t.external
-    const blocks = s.blocks.map((b) => (b.id === t.id ? { ...ownCopy(t), endMin: firstEnd } : b))
-    const tail = week.place(blocks, {
-      title: nextPartTitle(base),
-      tag: t.tag,
-      dayKey: t.dayKey,
-      startMin: slot.startMin,
-      endMin: slot.startMin + rest,
-      protected: t.protected,
-      attention: t.attention,
-      takenFrom: wordsFrom(t),
-    })!
-    setBlocks([...blocks, tail])
-    noteReferentId(t.id)
-    if (owned) dismissExternal([t])
-    return `Split ${base} into two — ${fmtTime(t.startMin)}–${fmtTime(firstEnd)} and ${fmtTime(slot.startMin)}–${fmtTime(slot.startMin + rest)}. "undo that" joins them back.`
-  }
-
   /** Split one block around a gap or into contiguous halves. One executor for
       every door: the typed ask, the keyed split_block tool, the rescue chip,
       the Week dock, and the keyless "split it in two". The geometry is
@@ -2967,9 +2906,8 @@ export function createExecutors(ctx: ExecCtx) {
      positional bag; its fields are now siblings of query and around, and the
      body reads them through the same `opts` name so nothing below moved. */
   function execSplit(args: SplitArgs): string {
-    if (args.pieces) return execSplitEven(args)
+    if (args.orCapture && captureInstead(args)) return execCapture(args.orCapture)
     const { query, around, into, restApproved } = args
-    if (!into && !around) return execSplitEven(args)
     const opts: { at?: string; tailMin?: number; dayOffset?: number; scope?: RecurScope } = args
     const s = get()
     const now = new Date(s.nowMs)
@@ -2993,7 +2931,7 @@ export function createExecutors(ctx: ExecCtx) {
     const intoAsTyped =
       into === 'halves' ? 'in two' : into ? `into two ${into.headMin} min blocks` : ''
     const again = (b: Block, scope?: RecurScope) =>
-      `split ${q} at ${fmtTime(b.startMin)} ${into ? intoAsTyped : `around ${aroundAsTyped}`}${keep}${dayPhrase(b.dayKey)}${scoped(scope ?? opts.scope)}`
+      `split ${q} at ${fmtTime(b.startMin)} ${into ? intoAsTyped : `around ${aroundAsTyped}`}${keep}${dayPhrase(b.dayKey)}${scoped(scope ?? opts.scope)}${restApproved ? ', then the rest' : ''}`
 
     if (!into && !around) return `To split ${query}, name a gap, or ask for it in two.`
     const onDay = opts.dayOffset != null ? addDaysKey(todayKey, opts.dayOffset) : undefined
@@ -3013,6 +2951,19 @@ export function createExecutors(ctx: ExecCtx) {
     const base = t.title.split('—')[0].trim()
     const when = t.dayKey === todayKey ? 'today' : fmtDowLong(t.dayKey)
     if (t.status !== 'open') return `${base} is already done, so it stays whole.`
+    if (into && into !== 'halves' && !restApproved && week.duration(t) !== into.headMin * 2) {
+      const rest = week.duration(t) - into.headMin
+      return postChoices(
+        `${base} runs ${lengthText(week.duration(t))}, not two ${into.headMin} min blocks. Split it ${into.headMin} min, then the rest (${lengthText(rest)})?`,
+        [
+          {
+            label: `split ${into.headMin} min, then the rest`,
+            reply: `${again(t, opts.scope)}, then the rest`,
+          },
+          { label: 'leave it whole', reply: 'ok, keep it as it is' },
+        ]
+      )
+    }
     noteReferentId(t.id) // the turn touched one block — "it" now points here
 
     /* the gap: a clock range as given, or the span of the block to split around
@@ -3064,19 +3015,6 @@ export function createExecutors(ctx: ExecCtx) {
       if (into)
         return `${base} runs ${fmtTime(t.startMin)}–${fmtTime(t.endMin)}; a split in two needs at least ${SPLIT_MIN_PIECE} min on each side, so it stays whole.`
       return splitRefusal(geo.reason, base, t, gap!, gapName, opts.tailMin)
-    }
-    if (into && into !== 'halves' && !restApproved && week.duration(t) !== into.headMin * 2) {
-      const rest = week.duration(t) - into.headMin
-      return postChoices(
-        `${base} runs ${lengthText(week.duration(t))}; two ${into.headMin} min blocks would leave ${lengthText(rest)}. Split it ${into.headMin} min, then the rest?`,
-        [
-          {
-            label: `split ${into.headMin} min, then the rest`,
-            reply: `${again(t, opts.scope)}, then the rest`,
-          },
-          { label: 'leave it whole', reply: 'ok, keep it as it is' },
-        ]
-      )
     }
     const prefs = activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
     const before = s.blocks
@@ -3162,8 +3100,9 @@ export function createExecutors(ctx: ExecCtx) {
   /** Split every open occurrence a scope reaches around the same clock gap or
       into halves — 'series' all of them, 'following' this one and those after (re-linked
       as their own series from here, the way applyEditScope bounds an edit). An
-      occurrence the gap doesn't fit, or whose part 2 would land on something,
-      stays whole and is named; the rest split as a single split does. PLANNER
+      occurrence the gap doesn't fit, whose length differs from the confirmed one,
+      or whose part 2 would land on something stays whole and is named; the rest
+      split as a single split does. PLANNER
       1c lands a single split over held time; across a series, an occurrence
       keeps that check, so one ask never covers many blocks at once. */
   function splitSeries(
@@ -3198,6 +3137,8 @@ export function createExecutors(ctx: ExecCtx) {
       const geo = into
         ? halvesGeometry(occ, into)
         : splitGeometry(occ, gap!.startMin, gap!.endMin, tailMin)
+      const wrongLength =
+        !!into && into !== 'halves' && week.duration(occ) !== week.duration(target)
       const shortened = geo.ok
         ? blocks.map((b) => (b.id === occ.id ? { ...occ, endMin: geo.head.endMin } : b))
         : blocks
@@ -3211,7 +3152,7 @@ export function createExecutors(ctx: ExecCtx) {
             prefs
           )
         : []
-      if (!geo.ok || clash.length) {
+      if (wrongLength || !geo.ok || clash.length) {
         whole.push(occ.dayKey === todayKey ? 'today' : fmtDowLong(occ.dayKey))
         if (newId) blocks = blocks.map((b) => (b.id === occ.id ? { ...occ, ...relink } : b))
         continue

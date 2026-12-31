@@ -1018,10 +1018,6 @@ export interface ScheduleIntent {
     /** the rescue chip's explicit length to keep after the gap ("keep 45m after"),
         carried when a split chip re-asks; absent ⇒ the rest of the block's length */
     tailMin?: number
-    /** task 94, B5: split into two without a named gap; `eachMin` is the
-        stated piece length, otherwise each is half the block */
-    pieces?: 2
-    eachMin?: number
   }
   /** merge (#74): join the matched same-tag blocks on one day into one block —
       the first keeps its id and spans the run. The target is the `query`; `at`

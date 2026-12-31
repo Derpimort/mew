@@ -248,7 +248,7 @@ export function runIntent(
          chip, so an ambiguous name or a series asks with chips exactly as edit
          does. */
       const sp = intent.split ?? {}
-      const around = sp.pieces
+      const around = sp.into
         ? undefined
         : sp.gapStartMin != null && sp.gapEndMin != null
           ? { startMin: sp.gapStartMin, endMin: sp.gapEndMin }
@@ -258,8 +258,6 @@ export function runIntent(
           query: intent.query ?? '',
           ...(sp.into ? { into: sp.into } : around ? { around } : {}),
           at: intent.at,
-          pieces: sp.pieces,
-          eachMin: sp.eachMin,
           tailMin: sp.tailMin,
           restApproved: sp.restApproved,
           dayOffset: sp.dayOffset,

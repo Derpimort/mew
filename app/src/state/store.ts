@@ -6638,7 +6638,7 @@ export const useMew = create<MewState>((set, get) => {
       ask
         ? ask
         : copyOnly
-          ? `${base} is your own copy now; your calendar keeps the original. It stood ${placementLabel(from, todayKey)} as a calendar event before.`
+          ? `${base} stood ${placementLabel(from, todayKey)} as a calendar event before.`
           : `${base} sits ${placementLabel(b, todayKey)}, as you asked: it ${notesText(notes)}. It stood ${placementLabel(from, todayKey)} before.`,
       [
         ...(ask

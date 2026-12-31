@@ -257,10 +257,6 @@ export interface SplitArgs {
   into?: 'halves' | { headMin: number }
   /** the owner confirmed the stated first piece and the unequal remainder */
   restApproved?: boolean
-  /** a typed split into two, with no gap to name */
-  pieces?: 2
-  /** the length of each piece when the owner states it; otherwise half */
-  eachMin?: number
   /** the start time pinning which of several same-named blocks */
   at?: string
   /** how long the second piece runs — the rescue chip's "keep Nm after"; without
