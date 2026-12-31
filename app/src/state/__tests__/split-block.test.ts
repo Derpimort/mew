@@ -350,7 +350,9 @@ describe('#73 — split the deck around the 1pm call', () => {
       await say(`split walk into two ${head} min blocks`)
       await settle()
       expect(lastMew()).toBe(
-        `Walk runs 12:00–${length === 45 ? '12:45' : '12:40'}; a split in two needs at least 15 min on each side, so it stays whole.`
+        head === 60
+          ? 'Walk runs 45 min, too short for a 60 min first piece and a second, so it stays whole.'
+          : 'Walk runs 12:00–12:40; a split in two needs at least 15 min on each side, so it stays whole.'
       )
       expect(chipMsgs(), 'no chip offers a split the geometry refuses').toHaveLength(offers)
       expect(snapshot()).toBe(before)
@@ -460,6 +462,37 @@ describe('#73 — split the deck around the 1pm call', () => {
       startMin: 540,
       endMin: 630,
     })
+    expect(lastMew()).toContain("Wednesday's Walk runs 1.5h, so it stays whole.")
+  })
+
+  it('when no occurrence splits, it names both the clash and the different length', async () => {
+    const walk = (id: string, dayKey: string, length = 120) =>
+      block({
+        id,
+        title: 'Walk',
+        dayKey,
+        startMin: 9 * 60,
+        endMin: 9 * 60 + length,
+        recurringBlockId: 'walk-series',
+        rrule: { freq: 'WEEKLY', interval: 1 },
+      })
+    const held = block({
+      id: 'held',
+      title: 'Held meeting',
+      dayKey: TODAY,
+      startMin: 9 * 60 + 30,
+      endMin: 10 * 60 + 30,
+    })
+    await fresh([walk('walk-tue', TODAY), walk('walk-wed', WED, 90), held])
+    const before = snapshot()
+    await say('split walk into two 30 min blocks across the whole series')
+    await settle()
+    const offer = chipMsgs().at(-1)!
+    await useMew.getState().pickChoice(offer.id, offer.choices![0].id)
+    await settle()
+
+    expect(snapshot()).toBe(before)
+    expect(lastMew()).toContain('Today was full around that time, so that one stays whole.')
     expect(lastMew()).toContain("Wednesday's Walk runs 1.5h, so it stays whole.")
   })
 
