@@ -1877,6 +1877,15 @@ describe('PERF 6 — without the desktop side, every way back is kept', () => {
     h.shellOut = false
     await relaunch()
     await tap(bringMsg()!, bring.id)
+    /* task 97 (N6): what changed since the put-back is counted from its
+       line, in the session that said it; after a reload the tap asks,
+       naming nothing, and the ask's chip brings it back */
+    expect(useMew.getState().captures).toEqual([])
+    const again = chat().at(-1)!
+    expect(again.body).toBe(
+      'Bringing it back sets aside what changed here since the put-back. I keep a copy of that first in Documents/MEW/mew-backup-before-restore.json, and one tap puts it back.'
+    )
+    await tap(again, bring.id)
     expect(useMew.getState().captures.map((c) => c.title)).toEqual(['Call the dentist'])
   })
 

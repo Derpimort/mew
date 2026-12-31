@@ -617,4 +617,36 @@ describe('one brain handshake at a time', () => {
     await expect(brain.getPage('pref/rule-one')).rejects.toThrow()
     expect(inits).toBe(2)
   })
+
+  /* written with the fix: the wait is for the address and key that failed */
+  it('a new key right after a failed handshake tries at once', async () => {
+    vi.useFakeTimers()
+    let token = 'old'
+    const inits: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: unknown, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { method: string }
+        const auth = new Headers(init?.headers).get('Authorization')
+        if (body.method === 'initialize') {
+          inits.push(auth ?? '')
+          return auth === 'Bearer new'
+            ? new Response('', { status: 200, headers: { 'mcp-session-id': 's1' } })
+            : new Response('', { status: 401 })
+        }
+        const page = JSON.stringify({ slug: 'pref/rule-one', body: 'a rule' })
+        const result = { content: [{ type: 'text', text: page }] }
+        return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result }), { status: 200 })
+      })
+    )
+    const brain = createGbrainHttp({
+      url: () => 'http://127.0.0.1:9',
+      token: () => token,
+      enabled: () => true,
+    })
+    await expect(brain.getPage('pref/rule-one')).rejects.toThrow()
+    token = 'new'
+    await expect(brain.getPage('pref/rule-one')).resolves.toMatchObject({ slug: 'pref/rule-one' })
+    expect(inits).toEqual(['Bearer old', 'Bearer new'])
+  })
 })
