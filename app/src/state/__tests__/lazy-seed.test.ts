@@ -136,12 +136,13 @@ describe('PERF 1 — the seed chunk, cold', () => {
   })
 })
 
-/* Task 87 (review m1): a seed that lands late lands only on a profile with
-   nothing of the owner's own: no block, no row, no inbox item and no line
-   of theirs (the reload line's "while the page stays empty"). Otherwise the
-   next start keeps the week theirs. A profile with none of those still gets
-   it at the next start (the 23:00 row above). */
-describe('task 87: a late seed lands only where nothing is the owner’s', () => {
+/* Task 87 (review m1): onboarding ended on a profile the seed never reached
+   (its chunk was out at the first start) opens the same empty week as
+   everywhere else, with the sample a tap away: no later start seeds it
+   unasked, over the owner's inbox, their words, or nothing at all. A start
+   while onboarding is still open seeds as before (the 23:00 row above, and
+   task 199's inbox row in landing-settings.test.ts). */
+describe('task 87: once onboarding ends, a late seed never lands unasked', () => {
   async function nextStart() {
     await writesSettled()
     vi.resetModules()
@@ -150,6 +151,25 @@ describe('task 87: a late seed lands only where nothing is the owner’s', () =>
     await st().hydrate()
   }
   const sampleSaid = () => st().chat.filter((m) => /^Here.s a sample week/.test(m.body))
+  const chips = () => st().chat.flatMap((m) => (m.choices ?? []).map((c) => c.label))
+
+  it('onboarding ended with nothing else: the next start keeps the open week, and the sample is a tap away', async () => {
+    chunk.failNext = true
+    await st().hydrate()
+    expect(
+      st().chat.filter((m) => m.body === NOT_LOADED.seed),
+      '(premise) the reload line'
+    ).toHaveLength(1)
+    st().dismissOnboarding()
+    await nextStart()
+    expect(st().blocks, 'no sample block').toEqual([])
+    expect(sampleSaid(), 'no sample line').toEqual([])
+    expect(chips(), 'the sample, a tap away').toContain('show a sample week')
+    expect(
+      st().chat.filter((m) => m.body === NOT_LOADED.seed),
+      'no reload line promising the sample'
+    ).toEqual([])
+  })
 
   it('an inbox item kept while the seed was away: the next start brings no sample over it', async () => {
     chunk.failNext = true
