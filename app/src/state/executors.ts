@@ -2075,12 +2075,39 @@ export function createExecutors(ctx: ExecCtx) {
     return { reply: `I'm looking for a done block${where} — name it, and I'll open it again.` }
   }
 
+  function latestCompletionBatch(): Block[] {
+    const s = get()
+    const completed = s.memory.filter((e) => e.kind === 'completed' && e.blockId)
+    const latest = completed.reduce((max, e) => Math.max(max, e.ts), -1)
+    if (latest < 0) return []
+    const ids = new Set(completed.filter((e) => e.ts === latest).map((e) => e.blockId))
+    const days = weekKeys(new Date(s.nowMs))
+    return s.blocks.filter((b) => ids.has(b.id) && b.status === 'done' && days.includes(b.dayKey))
+  }
+
   /* task 88: "not done with the deck", "reopen the deck": the named done block
      opens again (the same args as complete) */
   function execUncomplete(args: UncompleteArgs): string {
     const { query, at } = args
     const s = get()
     const todayKey = dayKey(new Date(s.nowMs))
+    if (query === '@done-all' || query === '@done-both') {
+      const batch = latestCompletionBatch()
+      const exact = query === '@done-all' ? batch.length >= 2 : batch.length === 2
+      if (exact) {
+        for (const b of batch) {
+          noteReferentId(b.id)
+          reopenDone(b)
+        }
+        return `${andList(batch.map((b) => baseOf(b.title)))} are open again; say "undo that" and they're done again.`
+      }
+      const days = weekKeys(new Date(s.nowMs))
+      const done = s.blocks
+        .filter((b) => b.status === 'done' && days.includes(b.dayKey))
+        .sort((a, b) => b.dayKey.localeCompare(a.dayKey) || a.startMin - b.startMin)
+      if (done.length) return askWhichReopen('done', done, todayKey)
+      return "Which done blocks do you mean? Name them, and I'll open them again."
+    }
     if (args.blockId) {
       const target = s.blocks.find((b) => b.id === args.blockId)
       if (!target)

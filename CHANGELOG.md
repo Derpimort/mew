@@ -321,6 +321,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- Keyless reopen requests accept a trailing "please", "pls" or "thanks". "Reopen all of them" and
+  "reopen both" reopen exactly the blocks in the completion just named, say each one, and take one
+  undo to complete them again; an empty completion history brings chip choices instead of a capture.
 - With a model key, "reopen X" opens the named done block through the same door as the keyless
   line, by its id or by title and day, with the same receipt and one undo.
 - Quitting MEW from the tray or the app menu, or installing an update on Windows, waits for a

@@ -1226,13 +1226,18 @@ export const REFERENT = '@referent'
     answers with its own question. */
 export const PLURAL_REFERENT = '@them'
 const PLURAL_POINTER = /^(?:them|these|those)(?:\s+(?:ones|blocks))?$/i
-function pluralQuery(phrase: string): string | null {
-  const p = phrase
+function trimCourtesy(phrase: string): string {
+  return phrase
     .trim()
     .replace(/^please\s+/i, '')
     .replace(/[?.!]+$/, '')
+    .replace(/\s+(?:please|pls|thanks)$/i, '')
+    .replace(/[?.!]+$/, '')
     .trim()
-  return PLURAL_POINTER.test(p) ? PLURAL_REFERENT : null
+}
+
+function pluralQuery(phrase: string): string | null {
+  return PLURAL_POINTER.test(trimCourtesy(phrase)) ? PLURAL_REFERENT : null
 }
 
 /** Done-pick sentinel (task 88, review r1 on #345): "the one", "the block"
@@ -1266,11 +1271,7 @@ function anchorText(raw: string): string {
     the phrase names a real title (then the caller resolves it the ordinary
     way). Pure text → sentinel; no week is consulted here. */
 export function referentQuery(phrase: string): string | null {
-  const p = phrase
-    .trim()
-    .replace(/^please\s+/i, '')
-    .replace(/[?.!]+$/, '')
-    .trim()
+  const p = trimCourtesy(phrase)
   if (!p) return null
   if (DEICTIC.test(p)) return REFERENT
   if (NEXT_ONE.test(p)) return '@next'
@@ -2456,6 +2457,9 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
     lower.match(/^(.+?)\s+(?:is|was)(?:\s+not|n't)\s+done(?:\s+yet)?$/) ??
     lower.match(/^mark\s+(.+?)\s+(?:as\s+)?(?:not\s+done|undone|open)$/)
   if (undoneM) {
+    const plural = trimCourtesy(undoneM[1])
+    if (/^all\s+(?:of\s+)?them$/i.test(plural)) return { kind: 'uncomplete', query: '@done-all' }
+    if (/^both$/i.test(plural)) return { kind: 'uncomplete', query: '@done-both' }
     /* finding B: a day of this week pins which done block opens again. The
        pointer is read after each thing that comes off the line, the day
        (review r1 Y1) and then the time (push 4): "reopen it on monday at 9"
@@ -2468,7 +2472,8 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
       day == null
         ? undoneM[1]
         : stripRemoveDayPhrases(undoneM[1]).replace(/\b(?:today|yesterday|tomorrow)\b/g, ' ')
-    const { at, rest } = extractTargetAt(named)
+    const { at, rest: targetRest } = extractTargetAt(named)
+    const rest = trimCourtesy(targetRest)
     const whole = referentQuery(named)
     const atRef = whole?.match(/^@at:(\d+)$/)
     const head = rest
