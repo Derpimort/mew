@@ -8,11 +8,13 @@
    failed is kept until it is asked again). A later write to the same row
    takes over from the held one, so a retry never puts an older version back. When the retries keep failing, MEW
    says so once (hooks.trouble); when everything held has landed, it says so
-   (hooks.recovered). An export, and so every backup, carries what is held,
-   so a copy taken meanwhile is the week on screen. A restore or a wipe
-   replaces the copy: while it runs nothing held is retried over it, once it
-   lands what was held for the copy before goes with it, and when it fails
-   the copy is as it was, so what is held stays held and is tried again.
+   (hooks.recovered). An export, and so every backup, carries what is on
+   its way, held or sent and not landed yet (task 276: a copy taken
+   mid-round, or while a write outlasts the exit's wait), so a copy taken
+   meanwhile is the week on screen. A restore or a wipe replaces the copy:
+   while it runs nothing held is retried over it, once it lands what was
+   held for the copy before goes with it, and when it fails the copy is as
+   it was, so what is held stays held and is tried again.
 
    Task 111: a write that awaits before it reaches the store (the brain
    ledger's save, and the plain save the store falls back to) reads which
@@ -296,12 +298,14 @@ export function keepWrites<S extends StoragePort>(
     return copies === copy
   }
 
-  /** The export with what is held laid over it. */
+  /** The export with what is on its way laid over it: each row's one
+      intent, held or sent (a row is in one of the two, never both). */
   function overlay(json: string): string {
-    if (heldCount() === 0) return json
+    const over = (t: KeptTable) => new Map([...held[t], ...sent[t]])
+    if (TABLES.every((t) => !held[t].size && !sent[t].size)) return json
     const state = JSON.parse(json) as Record<string, unknown>
     for (const table of ['blocks', 'captures', 'chat', 'memory'] as const) {
-      const rows = held[table]
+      const rows = over(table)
       if (!rows.size) continue
       const list = Array.isArray(state[table]) ? (state[table] as Row[]) : []
       const next = list.filter((r) => !rows.has(r.id))
@@ -309,7 +313,7 @@ export function keepWrites<S extends StoragePort>(
       if (table === 'chat' || table === 'memory') next.sort((a, b) => (a.ts ?? 0) - (b.ts ?? 0))
       state[table] = next
     }
-    const settings = held.settings.get(SETTINGS)?.row
+    const settings = over('settings').get(SETTINGS)?.row
     if (settings) state.settings = stripSecrets(settingsOf(settings))
     return JSON.stringify(state) // compact, as the export is (PERF 11)
   }

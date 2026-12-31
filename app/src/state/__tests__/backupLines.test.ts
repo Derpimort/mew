@@ -42,6 +42,8 @@ const forms: Record<keyof typeof backupLines | keyof typeof heldLines, () => str
   saved: () => [heldLines.saved],
   /* task 109: the reload's line while the close journal is refused too */
   leave: () => [heldLines.leave(PATH), heldLines.leave(null)],
+  /* task 273: the line's reload with this window's copy refused, as said */
+  refused: () => [heldLines.refused + heldLines.leave(null)],
   heldOffer: () => [
     backupLines.heldOffer(PATH, 'today 9:00'),
     backupLines.heldOffer(PATH, 'Wed Dec 30'),

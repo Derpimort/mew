@@ -69,7 +69,7 @@ import {
 } from '../domain/insights'
 import { dayShape } from '../domain/dayShape'
 import { listReadout, nextReadout, progressReadout } from '../domain/listing'
-import { modelTitle, ownCopy, wordsFrom } from '../domain/outsideText'
+import { keptMarks, modelTitle, ownCopy, wordsMark } from '../domain/outsideText'
 import { titled } from '../domain/modelCopy'
 import { quoted } from '../domain/quoted'
 import { type SlotQuery, type TimeWindow, moveBlockedBy, scoreSlots } from '../domain/scheduler'
@@ -2419,7 +2419,7 @@ export function createExecutors(ctx: ExecCtx) {
       for (const occ of occs) {
         const made = week.place(blocks, {
           title: target.title,
-          takenFrom: wordsFrom(target),
+          ...keptMarks(target),
           tag: target.tag,
           dayKey: occ.dayKey,
           startMin: occ.startMin,
@@ -2490,7 +2490,7 @@ export function createExecutors(ctx: ExecCtx) {
     }
     const made = week.place(s.blocks, {
       title: target.title,
-      takenFrom: wordsFrom(target),
+      ...keptMarks(target),
       tag: target.tag,
       dayKey: copyKey,
       startMin,
@@ -3198,7 +3198,7 @@ export function createExecutors(ctx: ExecCtx) {
       endMin: geo.tail.endMin,
       protected: t.protected,
       attention: t.attention,
-      takenFrom: wordsFrom(t),
+      ...keptMarks(t),
     })!
     blocks = [...blocks, tail]
     let driftNote = ''
@@ -3328,6 +3328,7 @@ export function createExecutors(ctx: ExecCtx) {
         endMin: geo.tail.endMin,
         protected: occ.protected,
         attention: occ.attention,
+        ...wordsMark(occ),
       })!
       blocks = [...blocks, tail]
       splitCount++
@@ -3670,7 +3671,7 @@ export function createExecutors(ctx: ExecCtx) {
       ...own,
       startMin,
       endMin,
-      ...(patch.title ? titled(own, patch.title) : {}),
+      ...(patch.title ? titled(own, patch.title, get().blocks) : {}),
       ...(patch.tag ? { tag: patch.tag, tagBy: 'owner' as const } : {}),
       ...(patch.attention ? { attention: patch.attention } : {}),
       ...(patch.due != null ? { due: patch.due } : {}),
@@ -3739,6 +3740,16 @@ export function createExecutors(ctx: ExecCtx) {
     else queueMicrotask(() => post([msg]))
   }
 
+  function sameHeldRule(a: PrefPayload, b: PrefPayload): boolean {
+    const words = (value: string) => value.trim().replace(/\s+/g, ' ').toLowerCase()
+    return (
+      a.kind === b.kind &&
+      words(a.match) === words(b.match) &&
+      words(a.value) === words(b.value) &&
+      JSON.stringify(a.spec ?? null) === JSON.stringify(b.spec ?? null)
+    )
+  }
+
   /** Task 106: the blocks a flex or anchor rule names that sit outside it
       are offered the fit under the receipt; with a `place` (a save from
       Settings' meal row or the memory console, which posts nothing in chat),
@@ -3778,12 +3789,15 @@ export function createExecutors(ctx: ExecCtx) {
       )
     }
     /* the local memory is the always-on home (single-device floor); the
-       brain mirrors it when connected, and a restated rule upserts both
-       sides (slug = kind+match in the brain; newest event wins locally).
-       Task 86: the records one line wrote land in this one call, so one
-       "undo that" takes them all back */
+       brain mirrors it when connected, and a changed rule upserts both
+       sides (slug = kind+match in the brain; newest event wins locally). A
+       rule already held writes nothing. Task 86: the records one line wrote
+       land in this one call, so one "undo that" takes them all back */
     const also = more.map(marked)
-    for (const p of [pref, ...also]) {
+    const all = [pref, ...also]
+    const held = localPrefState(get().memory).live
+    const changed = all.filter((p) => !held.some((current) => sameHeldRule(current, p)))
+    for (const p of changed) {
       logMemory({ kind: 'preference', dayKey: dayKey(new Date(get().nowMs)), pref: p })
       if (brainOn() && !brainRecordsOn()) {
         void mirrorOff([prefRef(p)], (k) => [k.prefPage(p)]).then(() => refreshBrainPrefs())
@@ -3795,9 +3809,10 @@ export function createExecutors(ctx: ExecCtx) {
        floor's alone) is a weekly count with its session length, neither flex
        nor anchor, and the model's remember keeps one rule a call. A line that
        kept two would want one count over both, made when such a line exists */
-    const fitted = [pref, ...also].find((p) => p.spec?.t === 'flex' || p.spec?.t === 'anchor')
+    const fitted = all.find((p) => p.spec?.t === 'flex' || p.spec?.t === 'anchor')
     if (fitted) offerRuleFit({ match: fitted.match }, dayKey(new Date(get().nowMs)), '', place)
-    return `Remembered — ${rememberedText(pref, also)}.${standingSaid(before)}`
+    if (!changed.length) return `I already hold "${rememberedText(pref, also)}". Nothing changed.`
+    return `Remembered — ${rememberedText(changed[0], changed.slice(1))}.${standingSaid(before)}`
   }
 
   /** Task 86 (d): the records one line said, kept in one step; the first
