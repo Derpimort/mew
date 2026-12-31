@@ -2072,9 +2072,13 @@ export function createExecutors(ctx: ExecCtx) {
               ? `${names[0]} or ${names[1]}`
               : `${names.slice(0, -1).join(', ')}, or ${names[names.length - 1]}`
       const pin = (b: Block) => (b.dayKey === todayKey ? ' today' : ` on ${fmtDowLong(b.dayKey)}`)
+      const question =
+        done.length === 1 || !alwaysAsk
+          ? 'Which one?'
+          : 'Which ones? "reopen all of them" takes every one.'
       return {
         reply: postChoices(
-          `${spell(done.length)} done ${done.length === 1 ? 'block' : 'blocks'}${where} — ${tail}? ${alwaysAsk ? 'Which ones?' : 'Which one?'}`,
+          `${spell(done.length)} done ${done.length === 1 ? 'block' : 'blocks'}${where} — ${tail}? ${question}`,
           done.slice(0, 5).map((b) => ({
             label: name(b),
             reply: `reopen ${baseOf(b.title)}${pin(b)} at ${fmtTime(b.startMin)}`,
