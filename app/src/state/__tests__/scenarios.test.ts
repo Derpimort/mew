@@ -2005,14 +2005,14 @@ describe('brain senses', () => {
     ).toBe('resized')
     await vi.advanceTimersByTimeAsync(0)
 
-    const receipts = fakeDb.chatAsc().filter((m) => m.body.startsWith('Resized — Dock proof'))
+    const receipts = fakeDb.chatAsc().filter((m) => /^Resized — dock proof/i.test(m.body))
     expect(receipts, 'one stored receipt holds the second tap').toHaveLength(1)
     expect(receipts[0].body).toContain('(90 min)')
 
     await vi.advanceTimersByTimeAsync(60_000)
     const writes = brainFake.ingests.filter((p) => p.slug.startsWith('week/'))
     expect(writes, 'the run of taps is one day-page write').toHaveLength(1)
-    const lines = writes[0].timeline?.filter((t) => t.summary.includes('Dock proof'))
+    const lines = writes[0].timeline?.filter((t) => /dock proof/i.test(t.summary))
     expect(lines, 'the brain hears the latest words, not the first tap').toEqual([
       expect.objectContaining({ summary: expect.stringContaining('(90 min)') }),
     ])
