@@ -279,7 +279,7 @@ describe('placing past the throughput line (#301)', () => {
         },
       ]
     )
-    await useMew.getState().speak('block 30m for follow-ups tomorrow at 18')
+    await useMew.getState().speak('block 30m for call to action tomorrow at 18')
     await settle()
     const offers = meterMsgs()
     expect(offers).toHaveLength(1)
@@ -317,7 +317,7 @@ describe('placing past the throughput line (#301)', () => {
         },
       ]
     )
-    await useMew.getState().speak('block 30m for follow-ups tomorrow at 18')
+    await useMew.getState().speak('block 30m for call to action tomorrow at 18')
     await settle()
     const offers = meterMsgs()
     expect(offers).toHaveLength(1)
@@ -338,7 +338,7 @@ describe('placing past the throughput line (#301)', () => {
       ],
       livedMemory()
     )
-    await useMew.getState().speak('block 30m for follow-ups tomorrow at 18')
+    await useMew.getState().speak('block 30m for call to action tomorrow at 18')
     await settle()
     const offers = meterMsgs()
     expect(offers).toHaveLength(1)
@@ -425,7 +425,9 @@ describe('the chips (#296 shape — a pick is a user turn)', () => {
 
     /* the pick posted the reply as an ordinary user turn */
     expect(
-      chat().some((m) => m.role === 'user' && m.body === 'move the budget model to thursday')
+      chat().some(
+        (m) => m.role === 'user' && m.body === 'move the budget model to thursday at 9:00'
+      )
     ).toBe(true)
     /* the executor moved the block — tools stay the only mutation path */
     const moved = blocks().find((b) => b.title === 'budget model')!
