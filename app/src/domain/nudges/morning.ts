@@ -53,18 +53,42 @@ const MADE_AGAIN_SAME_DAY: ReadonlySet<string> = new Set<NudgeId>([
   'morning-brief',
 ])
 
-/** The queue as it should post now, in the order it was made. */
+/** The queue as it should post now, in the order it was made. A carry-over's
+   slot search sees the spans the earlier carry-overs just offered. */
 export function settleQueued(queued: ChatMessage[], ctx: NudgeCtx): ChatMessage[] {
+  const offered: Block[] = []
   const made = queued.flatMap((m) => {
+    const settledCtx = offered.length ? { ...ctx, blocks: [...ctx.blocks, ...offered] } : ctx
     const ended = dayKey(new Date(m.ts)) < ctx.todayKey
-    if (ended && DAY_BOUND.has(m.nudgeType ?? '')) return []
-    if (MOMENT.has(m.nudgeType ?? '')) {
-      const now = stillNow(m, ctx)
-      return now ? [now] : []
+    let out: ChatMessage[]
+    if (ended && DAY_BOUND.has(m.nudgeType ?? '')) out = []
+    else if (MOMENT.has(m.nudgeType ?? '')) {
+      const now = stillNow(m, settledCtx)
+      out = now ? [now] : []
+    } else if (!ended && !MADE_AGAIN_SAME_DAY.has(m.nudgeType ?? '')) out = [m]
+    else {
+      const again = remade(m, settledCtx)
+      out = again === undefined ? [m] : again ? [again] : []
     }
-    if (!ended && !MADE_AGAIN_SAME_DAY.has(m.nudgeType ?? '')) return [m]
-    const again = remade(m, ctx)
-    return again === undefined ? [m] : again ? [again] : []
+    for (const card of out) {
+      const p = card.payload ?? {}
+      const b = ctx.blocks.find((item) => item.id === p.blockId)
+      if (
+        card.nudgeType === 'close-loop' &&
+        b &&
+        typeof p.toDayKey === 'string' &&
+        typeof p.toStartMin === 'number'
+      ) {
+        offered.push({
+          ...b,
+          id: `carry-offer-${card.id}`,
+          dayKey: p.toDayKey,
+          startMin: p.toStartMin,
+          endMin: p.toStartMin + (b.endMin - b.startMin),
+        })
+      }
+    }
+    return out
   })
   /* one per kind and subject, the latest standing */
   const seen = new Set<string>()
@@ -199,11 +223,11 @@ function remade(m: ChatMessage, ctx: NudgeCtx): ChatMessage | null | undefined {
 }
 
 /** The slot an open block was offered, while it is ahead and still free; else
-   the next free span: today from a quarter hour on, while the owner's day is
-   on (`eodMin`, engine.ts dayEndOf), then the next three days from 9:00, as
-   the evening's offer searched. The morning's settle and the chip's tap both
-   read it (a tap on "Today at 16:00" after 16:00 has gone, or been taken,
-   finds the next one). */
+    the next free span: today from a quarter hour on, while the owner's day is
+    on (`eodMin`, engine.ts dayEndOf), then the next three days from 9:00, as
+    the evening's offer searched. The morning's settle and the chip's tap both
+    read it (a tap on "Today at 16:00" after 16:00 has gone, or been taken,
+    finds the next one). */
 export function carrySlot(
   blocks: Block[],
   todayKey: string,

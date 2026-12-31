@@ -10920,6 +10920,12 @@ export const useMew = create<MewState>((set, get) => {
          window closes, as above (task 171, J1) */
       if (following) return holdDropped()
       loaded = closed.loaded
+      const startMs = nowFn()
+      const lastRunMs = Object.values(loaded.settings?.nudgeLastFired ?? {}).reduce(
+        (latest, mark) => (mark && mark.ts < startMs ? Math.max(latest, mark.ts) : latest),
+        0
+      )
+      const leftDay = lastRunMs ? dayKey(new Date(lastRunMs)) : ''
       /* PERF 3: what storage holds now, the base every later change is
          compared with (a restore or an import replaced the tables just
          before this load, so its full write is already done) */
@@ -11136,21 +11142,36 @@ export const useMew = create<MewState>((set, get) => {
          offer wait on this same load. A failed load says nothing here: the
          next use tries again, and says the reload line if it fails too */
       const reader = loadReplyReader()
-      const planner = loadDayPlanner().then(() => {
-        /* a closed night has no in-memory queue: rebuild its carry-over offers
-           from the stored week, with the chat as the once-only record */
-        if (!dayPlanner || importing || following || relaunching) return
-        const offers = dayPlanner.closedCarryOffers(
-          [...get().chat, ...get().queuedNudges],
-          nudgeCtxNow()
-        )
+      const closedCarry = async () => {
+        if (importing || following || relaunching) return
+        /* a failed or late chunk leaves one keyed pass for the first load that lands */
+        if (!dayPlanner) {
+          afterPlanner.set('closed-carry', () => void closedCarry())
+          return
+        }
+        /* a closed night has no in-memory queue: rebuild the live close-loop's
+           offer from the stored week, with chat and the queue as its once record */
+        const current = [...get().chat, ...get().queuedNudges]
+        let offers = dayPlanner.closedCarryOffers(current, nudgeCtxNow(), leftDay)
+        const { chat, chatHasEarlier } = get()
+        if (offers.length && chatHasEarlier && chat.length) {
+          const older = await storage.loadChatOlderThan(chat[0].ts).catch(() => null)
+          if (!older) return
+          offers = dayPlanner.closedCarryOffers(
+            [...older, ...get().chat, ...get().queuedNudges],
+            nudgeCtxNow(),
+            leftDay
+          )
+        }
+        if (!offers.length) return
         set({
           queuedNudges: [
             ...get().queuedNudges,
-            ...offers.map((n) => ({ ...nudgeMsg(n), ts: Date.parse(n.key!) })),
+            ...offers.map((n) => ({ ...nudgeMsg(n), ts: fromDayKey(n.key!).getTime() })),
           ],
         })
-      })
+      }
+      const planner = loadDayPlanner().then(() => closedCarry())
       /* the keyless floor (PERF 8: the grammar, the rules floor and its line
          reads): a line sent meanwhile, and a chip's recheck, wait on this
          same load, so the first line typed after a start reads with it */

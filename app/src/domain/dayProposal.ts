@@ -59,25 +59,25 @@ import type {
   Tag,
   WeekAsk,
 } from './types'
-import { freeWindows, isAllDay } from './week'
+import { freeWindows, isAllDay, openItems } from './week'
 import { weekPlan, type WeekPlan } from './weekProposal'
 
-/** A closed night has no in-memory queue. Draft the latest open day's offers;
-   the existing settleQueued path gives them their true slot and words. */
-export function closedCarryOffers(chat: ChatMessage[], ctx: NudgeCtx): NudgeInstance[] {
+/** A closed night has no in-memory queue. The day MEW last ran, or without a
+   run marker the latest eligible past day, gets the live close-loop's one offer. */
+export function closedCarryOffers(
+  chat: ChatMessage[],
+  ctx: NudgeCtx,
+  leftDay = ''
+): NudgeInstance[] {
   const def = NUDGES.find((d) => d.id === 'close-loop')!
-  let latest = ''
-  return ctx.blocks.reduce<NudgeInstance[]>((out, b) => {
-    if (b.status !== 'open' || b.external || b.dayKey >= ctx.todayKey) return out
-    if (b.dayKey > latest) {
-      latest = b.dayKey
-      out = []
-    }
-    if (
-      b.dayKey === latest &&
-      !chat.some((m) => m.nudgeType === 'close-loop' && m.payload?.blockId === b.id)
-    )
-      out.push({
+  const days = leftDay ? [leftDay] : [...new Set(ctx.blocks.map((b) => b.dayKey))].sort().reverse()
+  for (const day of days) {
+    if (day >= ctx.todayKey) continue
+    const b = openItems(ctx.blocks, day).find((item) => !item.external)
+    if (!b) continue
+    if (chat.some((m) => m.nudgeType === 'close-loop' && m.payload?.blockId === b.id)) return []
+    return [
+      {
         type: def.id,
         label: def.label,
         ...closeLoopOffer(
@@ -87,9 +87,10 @@ export function closedCarryOffers(chat: ChatMessage[], ctx: NudgeCtx): NudgeInst
           false
         ),
         key: b.dayKey,
-      })
-    return out
-  }, [])
+      },
+    ]
+  }
+  return []
 }
 
 export interface DayCtx {
