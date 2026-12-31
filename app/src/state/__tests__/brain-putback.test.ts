@@ -3548,3 +3548,60 @@ describe('task 114 — a put-back while a pass of the brain is in flight', () =>
     })
   })
 })
+
+describe("task 268 — what the brain's pass brings back after a restore is no change of the owner's", () => {
+  const holds = (id: string) => memory().some((e) => e.id === id)
+  const asked = () => chat().some((m) => m.choices?.some((c) => c.id.startsWith('set-aside-')))
+  /* the restore is made while the brain does not answer; once it answers,
+     its pass brings back from the brain's day page this device's own event
+     from before the restore (e-today), on a day the backup lacks */
+  const restoreWhileAway = async () => {
+    await boot()
+    h.brainDown = true
+    await restore()
+    expect(holds('e-today'), 'SPEC: the backup lacks e-today').toBe(false)
+    h.brainDown = false
+    for (let i = 0; i < 600 && !holds('e-today'); i++) await run(1_000)
+    expect(holds('e-today'), "SPEC: the brain's pass brings e-today back").toBe(true)
+  }
+
+  it("the restore line says what the brain's pages bring back once it answers", async () => {
+    await boot()
+    h.brainDown = true
+    await restore()
+    expect(mewSaid(/^Restored\./), 'SPEC: the restore is said').toHaveLength(1)
+    expect(mewSaid(/^Restored\./)[0].body).toMatch(
+      /^Restored\. Your brain's pages for these records follow as soon as it answers, and what it holds beyond them comes back here then\. /
+    )
+  })
+
+  it('a tap with only what the brain brought back since puts back at once', async () => {
+    await restoreWhileAway()
+    expect(chip(), 'SPEC: the way back is offered').not.toBeNull()
+    await putBack()
+    expect(asked(), 'the tap asks nothing').toBe(false)
+    expect(mewSaid(/^Put back:/), 'the put-back is said').toHaveLength(1)
+  })
+
+  it('and at the next start too', async () => {
+    await restoreWhileAway()
+    await relaunch()
+    expect(holds('e-today'), 'SPEC: e-today stays after the start').toBe(true)
+    expect(chip(), 'SPEC: the way back is offered after the start').not.toBeNull()
+    await putBack()
+    expect(asked(), 'the tap asks nothing').toBe(false)
+    expect(mewSaid(/^Put back:/), 'the put-back is said').toHaveLength(1)
+  })
+
+  it("an owner's change since is still asked about, and counted without what the brain brought", async () => {
+    await restoreWhileAway()
+    useMew.getState().toggleComplete('b-old')
+    await run(5_000)
+    await putBack()
+    expect(asked(), "SPEC (guard): the owner's change is asked about").toBe(true)
+    const ask = chat().findLast((m) => m.choices?.some((c) => c.id.startsWith('set-aside-')))!
+    expect(ask.body, 'one memory change: the done mark, without e-today').toMatch(
+      /\b1 memory change\b/
+    )
+  })
+})
