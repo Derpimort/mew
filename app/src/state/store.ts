@@ -1932,7 +1932,7 @@ function broughtSinceRestore(
   if (!held && !isTauri()) return
   const me = records.origin().by
   const counted = (e: MemoryEvent) => !me || !e.by || e.by === me
-  const bare = ({ by: _by, ...row }: MemoryEvent) => sortedJson(row)
+  const bare = (row: MemoryEvent) => sortedJson(row)
   const mine = put.filter((e) => {
     const was = had.get(e.id)
     return counted(e) && (!was || bare(was) !== bare(e))
