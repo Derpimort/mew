@@ -7,11 +7,21 @@
    Every step has a positive-voice "later", and no step's markup threatens the
    floor. Clicking through (probe round-trip, pick, apply) is the E2E's job. */
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { OnboardingKeysStep, OnboardingCalendarStep, OnboardingPlanStep } from '../OnboardingSteps'
 import { OAUTH_PORTS } from '../../../adapters/desktop'
 import { useMew } from '../../../state/store'
+
+/* The store's own hook (zustand) answers a server render with its INITIAL state,
+   which would hide a setState made before the render. Here the hook reads the live
+   state, as the browser's first paint does (the Settings page's rows do the same). */
+vi.mock('../../../state/store', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../../state/store')>()
+  const live = <T,>(selector: (state: ReturnType<typeof real.useMew.getState>) => T) =>
+    selector(real.useMew.getState())
+  return { ...real, useMew: Object.assign(live, real.useMew) }
+})
 
 const ids = { titleId: 'ob-t', bodyId: 'ob-b' }
 const keys = () => renderToStaticMarkup(<OnboardingKeysStep {...ids} />)
