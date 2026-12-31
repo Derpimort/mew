@@ -350,6 +350,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   alike for their first 64 characters each keep a page of their own in the brain. The second one
   used to take the first one's page, and letting either go let the other go there too. A note's
   page from an earlier version stays its page, and the move into the brain takes each note.
+- With this device refusing writes and its localStorage refusing too, "reload MEW" now waits: one
+  line says your latest changes live in this window and offers "download a copy", says how that copy
+  comes back after the reload, and has its own "reload MEW" for when you choose. On the desktop a
+  copy of its own is written first and named (`Documents/MEW/mew-backup-held-<day>.json`); every
+  backup leaves it as it is, and each start offers every such copy back, the newest first, each with
+  the time it was written, until you bring it back or keep it in the folder.
 - With your memory kept in the brain, a change still being saved as a restore or a put-back starts
   (a block ticked done a moment before, say) no longer lands in the copy that comes in.
 - A shape's piece put back by its chip is a set piece on its own day again, after a drag or a

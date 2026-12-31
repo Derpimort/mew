@@ -292,6 +292,10 @@ vi.mock('../../adapters/desktop', () => ({
   restoreSnapshotPath: () => 'Documents/MEW/mew-backup-before-restore.json',
   writeRestoreSnapshot: async () => null,
   readRestoreSnapshot: async () => null,
+  /* task 109: no held copy is kept or offered here */
+  keepHeldCopy: async () => null,
+  heldCopies: async () => [],
+  endHeldCopy: async () => null,
   onUpdateReady: (cb: (v: string) => void) => {
     desktopFake.updateReady = cb
   },
