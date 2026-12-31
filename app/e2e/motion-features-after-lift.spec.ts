@@ -402,6 +402,22 @@ test.describe('task 209: the animation features load after the curtain has lifte
     await expect
       .poll(() => page.evaluate(() => new Date().getHours()), { message: 'the clock took: 9:xx' })
       .toBe(9)
+    /* task 87: boot's "Skip all" lets the demo go with the lines its first tick said, and the
+       sample it then shows says its own a tick at a time (the brief again, then right-size, one a
+       tick). Those ticks land here, before any record, so each start below meets the same nudges:
+       one that landed between the reference and the refused start would raise the companion's
+       glow (an unanswered nudge is its attention), a look no motion feature draws. A tick posts
+       at most one; the first tick that adds none ends it */
+    const nudges = () => page.locator('.session-scroll .tui-nudge').count()
+    for (let i = 0, was = -1; i < 8; i++) {
+      const now = await nudges()
+      if (now === was) break
+      was = now
+      await page.evaluate(() =>
+        (window as unknown as { __mewSetIdle?: (min: number) => void }).__mewSetIdle?.(0)
+      )
+      await page.waitForTimeout(200)
+    }
   })
   test.afterEach(() => {
     expect(errs.pageErrors, 'page errors').toEqual([])
