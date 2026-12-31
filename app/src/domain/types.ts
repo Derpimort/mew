@@ -848,8 +848,9 @@ export interface ScheduleIntent {
         block per occurrence, all linked by recurringBlockId (#159). */
     rrule?: Rrule
     /** #117: "tonight" / "this evening" / "after dinner" with no clock time —
-        placed in the evening, from the classic day's end */
-    window?: 'evening'
+        placed in the evening, from the classic day's end; "add X this
+        afternoon" (task 93) inside the afternoon */
+    window?: TimeWindow
     /** #117: "after dinner" — the evening, and after that day's dinner too */
     afterDinner?: boolean
     /** "next friday" said on a Friday: a week on, with today one tap away */
@@ -881,7 +882,9 @@ export interface ScheduleIntent {
         names the date (task 144) */
     dated?: boolean
   }[]
-  frees?: { dayKey: string; startMin: number; endMin: number; label: string }[]
+  /** `part`: the part of the day the line named ("free up tomorrow morning"),
+      for the receipt (task 93) */
+  frees?: { dayKey: string; startMin: number; endMin: number; label: string; part?: TimeWindow }[]
   /** the keyless floor's plan: what the line said past the blocks it placed
       (task 73), each as said, and the same ask again when it is a time, a
       day or a length alone ("block focus 1-3") */

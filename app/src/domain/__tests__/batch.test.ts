@@ -259,7 +259,8 @@ describe('the keyless batch grammar', () => {
         confirmToken: 'k7f2',
       },
     ],
-    ['push everything back an hour', { op: 'shift', deltaMin: 60 }],
+    /* task 93: an empty selector shifts today from now on (9:00 here) */
+    ['push everything back an hour', { afterMin: 540, op: 'shift', deltaMin: 60 }],
     [
       `move all today's "work" to tomorrow — yes, all 2 · 1x9`,
       {
