@@ -1,9 +1,11 @@
 /* Task 87 (owner's decision), PART A: the first run is the owner's own week. Through the built app,
    keyless, on a fresh profile. This is the proof for the PR that merges: "later — an empty week",
    and the key card's true line. PART B (the PR held for the owner) is first-run-sample.spec.ts.
-   (a) The key card, the first card after the tour, says what is true: MEW works keyless now, and a
-       model is optional (Settings offers the Claude plan, the ChatGPT plan on desktop, or a key).
-       It no longer says "test a key to continue", which reads as if a key is needed.
+   (a) The key card, the first card after the tour, says what is true on the web build, which
+       this runs: MEW works keyless now, a model is optional, and Settings connects one with a key
+       of your own. It names no plan: each build's card names only what that build offers, and
+       the Claude and ChatGPT plans are the desktop card's. It no longer says "test a key to
+       continue", which reads as if a key is needed.
    (b) The last card's "later — an empty week", on the untouched seed:
        - the week holds no block, on disk and on the Week grid;
        - memory holds no row of a history: none with the demo's mark (domain/seedRow.ts) and none
@@ -15,7 +17,8 @@
 
    Written UNRUN against the RC tip 8c58a8e (v2026.12-rc2), where it reads RED at its claims:
    - (a): the card's words (ui/components/OnboardingSteps.tsx:101-124) carry "test a key to
-     continue", say "keyless" only in a button, and say nothing of "optional" or the Claude plan;
+     continue", say "keyless" only in a button, say nothing of "optional", and do not say that
+     Settings connects a model. They name no plan, so that one claim reads green there;
    - (b): the demo stays (store.ts:12045, dismissOnboarding, writes hasSeenOnboarding alone).
      Its blocks and history stay. The start's tick has posted the brief ("first up: Q3 deck …")
      and the right-size nudge ("your realistic best has been about …", nudges/library.ts:193).
@@ -309,8 +312,11 @@ test.describe('task 87 PART A: the first run is the owner’s own week, keyless'
       .toMatch(/\bkeyless\b|\bwithout (?:a|any) key\b|\bno key\b/i)
     expect.soft(own, 'APP: the key card says a model is optional').toMatch(/\boptional\b/i)
     expect
-      .soft(all, 'APP: the key card names the Claude plan that Settings offers')
-      .toMatch(/\bClaude plan\b/i)
+      .soft(own, 'APP: the key card says Settings connects one with a key, as the web build does')
+      .toMatch(/\bSettings\b[^.]*\ba key\b/i)
+    expect
+      .soft(all, "APP: ... and names no plan (the Claude and ChatGPT plans are the desktop card's)")
+      .not.toMatch(/\b(?:Claude|ChatGPT) plan\b/i)
   })
 
   test(`(b) "${LATER}": no block, no history, no line about a past, no "seen N times"`, async ({
