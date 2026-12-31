@@ -2823,7 +2823,7 @@ export function createExecutors(ctx: ExecCtx) {
         `${changed}${retag ? 'tag' : 'move'} ${n} block${n === 1 ? '' : 's'} ${change}? ${plan.moves.map(line).join(' · ')}.${staysLine}${sharesLine}${ownsLine}`,
         [
           { label: 'do it', reply },
-          { label: 'keep them as they are', reply: 'ok, keep them as they are' },
+          { label: 'keep them as they are', reply: 'ok, keep them as they are', family: 'ack' },
         ]
       )
     }

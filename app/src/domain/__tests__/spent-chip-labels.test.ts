@@ -70,11 +70,11 @@ describe('the spent answer is classified by family and current state', () => {
 
   it('an id-routed act and a to-do keep their own doors', () => {
     expect(answer('keep it in my brain', { id: 'brain-records-yes' })).toBe('act')
-    expect(answer('make it a to-do')).toBe('todo')
+    expect(answer('make it a to-do', { family: 'todo' })).toBe('todo')
   })
 
   it('an acknowledgment and an ordinary command stay different', () => {
-    expect(answer('keep both')).toBe('ack')
+    expect(answer('keep both', { id: 'keep' })).toBe('ack')
     expect(answer('undo that')).toBeNull()
   })
 
@@ -103,15 +103,15 @@ describe('the spent answer is classified by family and current state', () => {
   })
 
   it('a picked sibling makes the acknowledgment answered', () => {
-    expect(answer('keep both', {}, true)).toBe('answered')
-    expect(spentLine(choice('keep both'))).toBe(
+    expect(answer('keep both', { id: 'keep' }, true)).toBe('answered')
+    expect(spentLine(choice('keep both', { id: 'keep' }))).toBe(
       '"keep both" was for an offer already answered. The week shows that answer. "undo that" takes back the newest change.'
     )
   })
 
   it('a to-do answered by a sibling points to the Inbox', () => {
-    expect(answer('make it a to-do', {}, true)).toBe('answered')
-    expect(spentLine(choice('make it a to-do'))).toBe(
+    expect(answer('make it a to-do', { family: 'todo' }, true)).toBe('answered')
+    expect(spentLine(choice('make it a to-do', { family: 'todo' }))).toBe(
       '"make it a to-do" was for an offer already answered. The Inbox holds that answer.'
     )
   })

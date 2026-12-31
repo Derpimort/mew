@@ -146,18 +146,13 @@ const SPENT_ACT_IDS = new Set([
   'day-meals',
   'day-start',
 ])
-const SPENT_ACK = new Set([
-  'keep both',
-  'keep it here',
-  'just today',
-  'leave as-is',
-  'keep the day as it is',
-  'keep them',
-  'keep it as planned',
-  'keep them as they are',
-  'keep things as they are',
-  'not now',
-])
+const SPENT_ACK_IDS = new Set(['keep', 'leave', 'day-keep', 'notnow', 'later'])
+
+function spentAck(choice: ChatChoice): boolean {
+  return (
+    choice.family === 'ack' || SPENT_ACK_IDS.has(choice.id) || choice.id.startsWith('offer-keep-')
+  )
+}
 
 export type SpentAnswer = 'act' | 'ack' | 'answered' | 'todo'
 
@@ -172,23 +167,23 @@ function spentFamily(choice: ChatChoice): ChatChoice['family'] | null {
 export function spentAnswer(
   msg: ChatMessage,
   choice: ChatChoice,
-  text: string
+  _text: string
 ): SpentAnswer | null {
   if (choice.id === 'brain-records-yes' || choice.id === 'brain-records-here') return 'act'
-  if (msg.choices?.some((c) => c.picked)) return 'answered'
-  if (
+  const act =
     SPENT_ACT_IDS.has(choice.id) ||
     choice.id.startsWith('close-aside-') ||
     choice.id.startsWith('series-clash-') ||
     choice.id.startsWith('rule-fit-') ||
     choice.id.startsWith('day-room-')
-  )
-    return 'act'
-  if (choice.label === 'make it a to-do') return 'todo'
-  const said = norm(text)
-  if (SPENT_ACK.has(said) || /^keep \d{1,2}:\d{2}$/.test(said)) return 'ack'
-  if (spentFamily(choice)) return 'answered'
-  return null
+  const family = spentFamily(choice)
+  const ack = spentAck(choice)
+  if (!act && !family && !ack) return null
+  if (msg.choices?.some((c) => c.picked)) return 'answered'
+  if (act) return 'act'
+  if (family === 'todo') return 'todo'
+  if (ack) return 'ack'
+  return 'answered'
 }
 
 /** The next step after a closed or answered offer, in the owner's words. */
@@ -199,7 +194,11 @@ export function spentLine(choice: ChatChoice, picked = false): string {
     return `"${choice.label}" was for a series offer ${state}. For those words, type "${choice.reply}".`
   if (family === 'rescue')
     return `"${choice.label}" was for a rescue offer ${state}. For those words, type "${choice.reply}".`
-  if (choice.label === 'make it a to-do')
+  if (choice.id === 'adopt-back')
+    return `"${choice.label}" was for an offer already answered. Your rules hold that answer.`
+  if (choice.id === 'sample-send')
+    return `"${choice.label}" was for an offer already answered. Your brain holds that answer.`
+  if (family === 'todo')
     return `"${choice.label}" was for an offer already answered. The Inbox holds that answer.`
   return `"${choice.label}" was for an offer already answered. The week shows that answer. "undo that" takes back the newest change.`
 }
