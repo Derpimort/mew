@@ -169,13 +169,25 @@ describe('CSP — connect-src reaches every provider Settings offers', () => {
     expect(desktop.filter((source) => !web.includes(source))).toEqual(Object.keys(DESKTOP_ONLY))
   })
 
-  it('the Brain row offers every web connect-src origin, and no blocked origin', () => {
+  it('the Brain row agrees with every web connect-src origin, in both directions', () => {
     vi.stubGlobal('location', { origin: 'https://mew.example' })
     const offers = (brainUrl: string) =>
       effectiveBrain({ brainEnabled: true, brainUrl, brainToken: '' }, false).on
-    for (const source of sources(webCsp()).filter((source) => source.startsWith('http')))
-      expect(offers(source), source).toBe(true)
-    expect(offers('http://localhost:3131')).toBe(false)
+    const allowed = sources(webCsp()).filter((source) => source.startsWith('http'))
+    const known = [
+      ...new Set([
+        ...allowed,
+        'https://api.anthropic.com',
+        'https://api.openai.com',
+        'https://www.googleapis.com',
+        'https://accounts.google.com',
+        'http://localhost:11434',
+        'http://127.0.0.1:11434',
+        'http://localhost:3131',
+        'https://elsewhere.example',
+      ]),
+    ]
+    for (const origin of known) expect(offers(origin), origin).toBe(allowed.includes(origin))
 
     expect(offers('https://mew.example/brain'), "connect-src 'self'").toBe(true)
     expect(offers('https://elsewhere.example/brain')).toBe(false)

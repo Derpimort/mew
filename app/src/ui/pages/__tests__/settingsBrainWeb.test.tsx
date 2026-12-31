@@ -34,6 +34,8 @@ vi.stubGlobal('location', { origin: 'https://mew.example' })
 const initial = useMew.getState().settings
 const DESKTOP_DOWNLOAD = 'https://github.com/Derpimort/mew/releases/latest'
 const WEB_LINE = 'The desktop app reaches your gbrain; here MEW uses on-device memory.'
+const POLICY_LINE =
+  "Here MEW uses on-device memory. This gbrain address is outside this build's connection policy."
 
 function brainRow(settings: Partial<Settings>) {
   useMew.setState({ settings: { ...DEFAULT_SETTINGS, brainEnabled: true, ...settings } })
@@ -61,6 +63,22 @@ describe('Settings Brain row on the web', () => {
     expect(row).toContain('role="switch"')
     expect(text(row)).not.toContain('Enriching your on-device memory')
     expect(text(row)).not.toContain('Not answering right now')
+  })
+
+  it.each(['https://brain.example.com', 'http://localhost:8080'])(
+    'an address the desktop policy also blocks makes no desktop promise: %s',
+    (brainUrl) => {
+      const row = brainRow({ brainUrl })
+      expect(text(row)).toContain(POLICY_LINE)
+      expect(text(row)).not.toContain('The desktop app reaches your gbrain')
+      expect(row).not.toContain(DESKTOP_DOWNLOAD)
+    }
+  )
+
+  it('a loopback address the desktop policy allows keeps the desktop route', () => {
+    const row = brainRow({ brainUrl: 'http://127.0.0.1:8080' })
+    expect(text(row)).toContain(WEB_LINE)
+    expect(row).toContain(DESKTOP_DOWNLOAD)
   })
 
   it('an address allowed by connect-src keeps the enriching offer', () => {
