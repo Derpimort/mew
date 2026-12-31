@@ -438,7 +438,7 @@
   color: var(--muted);
 }
 .focus-view .focus-row-hit:focus-visible {
-  outline: 3px solid var(--ice);
+  outline: var(--focus-ring-strong);
   outline-offset: -3px;
 }
 .focus-day-empty {

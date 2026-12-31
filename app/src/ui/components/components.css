@@ -995,7 +995,7 @@
   pointer-events: auto;
 }
 .nx-task:focus-visible {
-  outline: 3px solid var(--ice);
+  outline: var(--focus-ring-strong);
   outline-offset: var(--focus-offset);
   border-radius: 8px;
 }
