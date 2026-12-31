@@ -376,8 +376,11 @@ describe("#139 — a typed chip label is that chip's pick, in every family", () 
     await settle()
     const load = chat().find((m) => /against your usual/.test(m.body))
     if (load) {
-      expect(load.choices!.map((c) => c.label)).toEqual(['keep it as planned', 'trim to my usual'])
-      await say('trim to my usual')
+      expect(load.choices!.map((c) => c.label)).toEqual([
+        'keep it as planned',
+        'move board notes to monday 9:00',
+      ])
+      await say('move board notes to monday 9:00')
       await settle()
       expect(captures()).toEqual([])
       expect(lastBody()).toMatch(/^(Moved|Done)/)
