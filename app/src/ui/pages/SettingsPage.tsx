@@ -3,6 +3,7 @@
    and model settings keep their full behavior, re-skinned. */
 
 import {
+  useContext,
   useEffect,
   useId,
   useMemo,
@@ -56,7 +57,7 @@ import { memoryConsole } from '../../domain/console'
 import { MEAL_LENGTHS, taughtMeal, taughtMealNext, taughtMealText } from '../../domain/mealRule'
 import { ApiKeySetupFlow } from '../components/ApiKeySetupFlow'
 import { OfferedKeySetup, OfferedServeKey } from '../components/KeyOfferFields'
-import { BRAIN_KEY_WAITS } from '../components/keyOffer'
+import { BRAIN_KEY_WAITS, settleKeyOffer } from '../components/keyOffer'
 import { keySetupView } from '../components/apiKeySetup'
 import SimpleGraph from '../react-bits/simple-graph'
 import { PlannableHoursField } from '../components/PlannableHoursField'
@@ -70,6 +71,7 @@ import {
 import { searchRefusalsVersion, subscribeSearchRefusals } from '../../adapters/model/searchRefusals'
 import { ChatGptPlanAccess } from '../components/PlanAccess'
 import { ClaudePlanAccess } from '../components/ClaudePlanAccess'
+import { useLayer } from '../layers'
 
 const TAGS: VisibleTag[] = ['work', 'private', 'health']
 const VIS_CLASS = { details: 'det', busy: 'busy', hidden: 'hid' } as const
@@ -136,6 +138,8 @@ function ModelPicker({
 }) {
   const known = models.some((m) => m.id === value)
   const [custom, setCustom] = useState(!known)
+  /* task 92: named by its Settings row's title, as a switch is */
+  const labelledBy = useContext(SwitchLabelContext)
   return (
     <span
       style={{
@@ -148,6 +152,8 @@ function ModelPicker({
     >
       <select
         className="modelsel"
+        aria-labelledby={labelledBy}
+        aria-label={labelledBy ? undefined : 'Model'}
         value={custom ? '__custom__' : value}
         onChange={(e) => {
           const v = e.target.value
@@ -168,6 +174,7 @@ function ModelPicker({
       {custom && (
         <span className="keyfield">
           <input
+            aria-label="custom model id"
             placeholder="exact model id"
             defaultValue={known ? '' : value}
             onBlur={(e) => {
@@ -186,11 +193,27 @@ function ModelPicker({
 
 export function SettingsPage() {
   const setPage = useMew((s) => s.setPage)
+  /* Settings is a page and a layer (task 91): opening it lands focus on its
+     heading; Escape (when no editor or dialog inside it is open) goes back to
+     the week, as "back to your week" does, and focus lands on the "settings"
+     link that opened it */
+  const rootRef = useRef<HTMLDivElement>(null)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  useLayer(true, {
+    root: () => rootRef.current,
+    scope: 'page',
+    close: () => setPage('week'),
+    initial: () => headingRef.current,
+    returnTo: () => document.querySelector('.navlink[data-nav="settings"]'),
+  })
   /* task 106 (review M2): a count shown in place goes with the page */
   const pickRuleFitHere = useMew((s) => s.pickRuleFitHere)
   useEffect(() => () => pickRuleFitHere('keep'), [pickRuleFitHere])
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
+    <div
+      ref={rootRef}
+      style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}
+    >
       <div
         style={{
           display: 'flex',
@@ -202,9 +225,14 @@ export function SettingsPage() {
         }}
       >
         <span className="disp brand">MEW</span>
-        <span className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>
+        <h1
+          ref={headingRef}
+          tabIndex={-1}
+          className="mono"
+          style={{ fontSize: 11, fontWeight: 400, color: 'var(--muted)', margin: 0 }}
+        >
           settings
-        </span>
+        </h1>
         <button
           type="button"
           className="navlink gold"
@@ -676,7 +704,7 @@ function CalendarsCard() {
                     onClick={() => !landing && cycleVisibility(c.id, t)}
                     aria-disabled={landing || undefined}
                     aria-busy={landing || undefined}
-                    title="click to cycle details → busy → hidden"
+                    title="cycles details → busy → hidden"
                   >
                     {VIS_LABEL[v]}
                   </button>
@@ -1088,7 +1116,7 @@ function TimeCycle({
       <button
         type="button"
         className="on"
-        title="click to cycle times"
+        title="cycles the times"
         onClick={() => onChange(presets[(idx + 1) % presets.length])}
       >
         {fmtPreset(value)}
@@ -1138,7 +1166,7 @@ function MealCycle({ meal }: { meal: ScaffoldMealId }) {
         <button
           type="button"
           className="on"
-          title="click to cycle the window"
+          title="cycles the window"
           onClick={() => {
             const next = wins[(wIdx + 1) % wins.length]
             patch({ startMin: next.startMin, endMin: next.endMin })
@@ -1151,7 +1179,7 @@ function MealCycle({ meal }: { meal: ScaffoldMealId }) {
         <button
           type="button"
           className="on"
-          title="click to cycle the duration"
+          title="cycles the duration"
           onClick={() => patch({ durationMin: durs[(dIdx + 1) % durs.length] })}
         >
           {plan.durationMin} min
@@ -1241,7 +1269,7 @@ function BufferCycle() {
       <button
         type="button"
         className="on"
-        title="click to cycle the buffer"
+        title="cycles the buffer"
         onClick={() =>
           updateSettings({ meetingBufferMin: BUFFER_PRESETS[(idx + 1) % BUFFER_PRESETS.length] })
         }
@@ -1282,7 +1310,7 @@ function NudgesCard() {
           <button
             type="button"
             className="on"
-            title="click to cycle presets"
+            title="cycles the presets"
             onClick={() => {
               const next = QUIET_PRESETS[(quietIdx + 1) % QUIET_PRESETS.length]
               updateSettings({ quietHours: { startMin: next.startMin, endMin: next.endMin } })
@@ -1525,6 +1553,16 @@ export function PrivacyModelCard() {
   useEffect(() => {
     if (brainOffer) waitsRef.current?.scrollIntoView?.({ block: 'center' })
   }, [brainOffer])
+  /* task 91, joined with the keys law: the offered serve key's field is a layer,
+     as a rule's editor is. Escape settles the offer ahead of Settings' own
+     Escape, and focus goes back to the row's stored key */
+  const serveCellRef = useRef<HTMLSpanElement>(null)
+  useLayer(serveRow && !!brainOffer, {
+    root: () => serveCellRef.current,
+    close: settleKeyOffer,
+    initial: () => serveCellRef.current?.querySelector('input') ?? null,
+    returnTo: () => serveCellRef.current?.querySelector('button.keyfield') ?? null,
+  })
   const exportData = useMew((s) => s.exportData)
   const restoreFile = useMew((s) => s.restoreFile)
   /* DATA-SAFETY m2: what the restore picker said, shown where the tap was */
@@ -1883,31 +1921,33 @@ export function PrivacyModelCard() {
           t="Serve key"
           s="Sent only to your gbrain serve (Authorization: Bearer). Stays on this device — backups never carry it. Blank is fine for a local, unauthed serve."
         >
-          {brainOffer ? (
-            <OfferedServeKey offered={brainOffer} />
-          ) : editingBrainToken ? (
-            <span className="keyfield">
-              <input
-                autoFocus
-                type="password"
-                placeholder="serve API key"
-                defaultValue={settings.brainToken}
-                onBlur={(e) => {
-                  updateSettings({ brainToken: e.target.value.trim() })
-                  setEditingBrainToken(false)
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
-                }}
-              />
-            </span>
-          ) : (
-            <button type="button" className="keyfield" onClick={() => setEditingBrainToken(true)}>
-              {settings.brainToken
-                ? `••••••••${settings.brainToken.slice(-4)}`
-                : 'no key (local serve)'}
-            </button>
-          )}
+          <span ref={serveCellRef} style={{ display: 'contents' }}>
+            {brainOffer ? (
+              <OfferedServeKey offered={brainOffer} />
+            ) : editingBrainToken ? (
+              <span className="keyfield">
+                <input
+                  autoFocus
+                  type="password"
+                  placeholder="serve API key"
+                  defaultValue={settings.brainToken}
+                  onBlur={(e) => {
+                    updateSettings({ brainToken: e.target.value.trim() })
+                    setEditingBrainToken(false)
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
+                  }}
+                />
+              </span>
+            ) : (
+              <button type="button" className="keyfield" onClick={() => setEditingBrainToken(true)}>
+                {settings.brainToken
+                  ? `••••••••${settings.brainToken.slice(-4)}`
+                  : 'no key (local serve)'}
+              </button>
+            )}
+          </span>
         </SetRow>
       )}
       {settings.brainEnabled && settings.brainMode === 'supabase' && (

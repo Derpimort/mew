@@ -434,11 +434,12 @@ export function weekPlan(
 
   /* a budget named by an area ("work", "rest") counts every block of that
      area, so no one title is its own: a bare ask names what it still asks,
-     with the week's pieces in */
+     with the week's pieces in. Its goal is its floor, else its target ("rest
+     3 times a week" writes a target alone), as the engine reads an item's */
   if (!ask.items.length)
     for (const b of budgets) {
       const tag = budgetTag(b.match)
-      const goal = b.spec.floor
+      const goal = b.spec.floor ?? b.spec.target
       if (!tag || goal == null) continue
       const counted = working.filter((x) => week.includes(x.dayKey) && holds(x) && x.tag === tag)
       const got = b.spec.unit === 'count' ? counted.length : counted.reduce((s, x) => s + len(x), 0)

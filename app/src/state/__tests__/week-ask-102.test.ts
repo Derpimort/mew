@@ -14,6 +14,7 @@ import { HOURS, at, block, rule } from '../../domain/__tests__/referenceDay'
 import { addDaysKey } from '../../domain/time'
 import { countsFor, ledgerLine } from '../../domain/ledger'
 import { scenariosActive } from '../../domain/choices'
+import { parseWeeklyCount } from '../../domain/plainRules'
 import {
   aiAdapterMock,
   brainMock,
@@ -372,6 +373,18 @@ describe('task 102 — "plan X this week"', () => {
     expect(total(ps)).toBeGreaterThanOrEqual(180)
     expect(days(ps).every((d) => [TUE, THU, SAT].includes(d))).toBe(true)
   })
+
+  /* the plain rule writes a target alone: "fitness 3 times a week" */
+  it('with a budget of a target alone, as the plain rule writes it: places its target', async () => {
+    const said = parseWeeklyCount('fitness 3 times a week')!.pref
+    expect(said.spec).toEqual({ t: 'budget', unit: 'count', target: 3 })
+    await boot({ rules: [said] })
+    await say('plan fitness this week')
+    const ps = placesOf(lastOffer())
+    expect(ps).toHaveLength(3)
+    expect(ps.every((p) => /^fitness$/i.test(p.title))).toBe(true)
+    expect(days(ps)).toHaveLength(3)
+  })
 })
 
 describe('task 102 — a capped session budget holds in a day plan', () => {
@@ -468,6 +481,16 @@ describe('task 102 — what a bare ask says of the budgets it reads', () => {
     await say('plan my week')
     expect(lastOffer().body).toMatch(
       /\bWork still asks \d+h(?: \d+m)?: it counts every work block, so it is yours to fill by name\./
+    )
+  })
+
+  it('an area budget of a target alone is named too: "rest 3 times a week"', async () => {
+    const rest = parseWeeklyCount('rest 3 times a week')!.pref
+    expect(rest).toMatchObject({ match: 'rest', spec: { t: 'budget', unit: 'count', target: 3 } })
+    await boot({ rules: [...RULES, rest] })
+    await say('plan my week')
+    expect(lastOffer().body).toMatch(
+      /\bRest still asks \d+ sessions?: it counts every rest block, so it is yours to fill by name\./
     )
   })
 

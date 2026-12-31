@@ -18,6 +18,7 @@ import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } fro
 import { useMew } from '../../state/store'
 import { flatten, totalHits, type SearchHit } from '../../domain/search'
 import { GlobalSearch } from './GlobalSearch'
+import { useLayer } from '../layers'
 import { QuickCapture } from './QuickCapture'
 
 type Mode = 'command' | 'search' | 'capture'
@@ -277,19 +278,17 @@ function PaletteSurface({
 
   const inputRef = useRef<HTMLInputElement>(null)
   const dialogRef = useRef<HTMLDivElement>(null)
-  /* where focus was before we opened — restored on close (acceptance: Esc
-     returns focus to where the user was). Captured once, on mount. */
-  const returnTo = useRef<Element | null>(
-    typeof document !== 'undefined' ? document.activeElement : null
-  )
-
-  /* close + restore focus in one place so every exit path (Esc, outside click,
-     a chosen command) behaves the same. */
-  const close = useCallback(() => {
-    onClose()
-    const el = returnTo.current
-    if (el instanceof HTMLElement) el.focus()
-  }, [onClose])
+  /* The palette is a dialog on the app's layers (task 91): Tab stays inside, the
+     page behind is inert, Escape closes it (a lingering toast first), and focus
+     goes back to where it was when the palette opened, a Week block included;
+     every exit path (Esc, outside click, a chosen command) closes the same way. */
+  const close = onClose
+  useLayer(true, {
+    root: () => dialogRef.current,
+    modal: true,
+    close: () => (toast ? setToast(null) : onClose()),
+    initial: () => inputRef.current,
+  })
 
   /* switch panes: clear the query and reset the selection together, so every
      mode change (tab click, a command that jumps panes) starts a fresh list at
@@ -409,15 +408,6 @@ function PaletteSurface({
 
   /* ── the dialog's own keyboard map ────────────────────────────────── */
   const onKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Escape') {
-      e.preventDefault()
-      if (toast) {
-        setToast(null) // first Esc clears a lingering chip…
-        return
-      }
-      close() // …then closes
-      return
-    }
     if (e.key === 'ArrowDown' && navCount) {
       e.preventDefault()
       setSel((s) => (s + 1) % navCount)
@@ -431,25 +421,6 @@ function PaletteSurface({
     if (e.key === 'Enter') {
       e.preventDefault()
       enter(e.shiftKey)
-    }
-  }
-
-  /* a basic focus trap: Tab/Shift+Tab cycle within the dialog (acceptance:
-     focus stays in the palette; Tab does not escape to the page behind). */
-  const onTrapKey = (e: React.KeyboardEvent) => {
-    if (e.key !== 'Tab') return
-    const focusables = dialogRef.current?.querySelectorAll<HTMLElement>(
-      'button, [href], input, textarea, [tabindex]:not([tabindex="-1"])'
-    )
-    if (!focusables || !focusables.length) return
-    const first = focusables[0]
-    const last = focusables[focusables.length - 1]
-    if (e.shiftKey && document.activeElement === first) {
-      e.preventDefault()
-      last.focus()
-    } else if (!e.shiftKey && document.activeElement === last) {
-      e.preventDefault()
-      first.focus()
     }
   }
 
@@ -469,10 +440,7 @@ function PaletteSurface({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        onKeyDown={(e) => {
-          onTrapKey(e)
-          onKeyDown(e)
-        }}
+        onKeyDown={onKeyDown}
       >
         <h2 id={titleId} className="sr-only">
           Command palette

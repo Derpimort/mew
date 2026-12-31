@@ -113,13 +113,15 @@ describe('#173 — the composer is named and described', () => {
   })
 })
 
-describe('#173 — "↓ new" does not announce at rest', () => {
-  it('pinned to the bottom, the status pill is absent (no false announcement)', () => {
+describe('#173 — "↓ new" is absent at rest', () => {
+  it('pinned to the bottom, the pill is absent', () => {
     // SSR can't trip the scroll gate, so we lock the at-rest invariant: the
-    // role=status pill only mounts once the user scrolls off the bottom, so a
-    // fresh log never speaks "new messages available".
+    // pill only mounts once the user scrolls off the bottom. Task 92: it is a
+    // plain button named for what it does, no status of its own.
     useMew.setState({ chat: [USER, MEW], thinking: false })
-    expect(renderToStaticMarkup(<SessionLog />)).not.toContain('new messages available')
+    const html = renderToStaticMarkup(<SessionLog />)
+    expect(html).not.toContain('show the new messages')
+    expect(html).not.toContain('new messages available')
   })
 })
 
