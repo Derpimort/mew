@@ -130,6 +130,10 @@ describe('task 106: the chat offer and the count in place both arrive once the p
 
     open()
     await vi.dynamicImportSettled()
+    /* the chunk lands in its own time: the row reads once it is in */
+    await vi.waitFor(() => expect(store.dayPlanner, 'the planner is in').not.toBeNull(), {
+      timeout: 5_000,
+    })
     await flush()
 
     expect(st().ruleFitHere?.place, 'the count, under the meal row').toBe('meal')
