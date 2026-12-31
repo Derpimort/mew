@@ -319,6 +319,27 @@ function restartFor(s: Store): Promise<'restart' | ChatMessage> {
     void s.getState().nudgeAction(offer.id, idOf(offer, 'restart now'))
   })
 }
+/** Task 278: on the moved clock, the keeper's next round sends the held
+    rows again and they wait there (nothing held, the rows on their way):
+    `release` lets them land */
+async function roundOnItsWay(): Promise<() => void> {
+  io.refuse = false
+  let release = () => {}
+  io.hold = new Promise<void>((r) => (release = r))
+  for (let i = 0; !io.asked && i < 40; i++) await vi.advanceTimersByTimeAsync(1_000)
+  expect(io.asked, "SPEC: the keeper's round has the rows on their way").toBeGreaterThan(0)
+  expect(stored('deck')?.dayKey, 'SPEC: still on their way').toBe(TODAY)
+  return release
+}
+/** restartFor on the moved clock: the store's short waits run meanwhile */
+async function restartOn(a: Store): Promise<'restart' | ChatMessage> {
+  let got: 'restart' | ChatMessage | undefined
+  void restartFor(a).then((x) => (got = x))
+  return vi.waitFor(() => {
+    expect(got, 'SPEC: the tap ends, one way or the other').toBeDefined()
+    return got!
+  })
+}
 /** a reload line's chip, as a part that loads on first use posts it */
 const chipOn = (line: 'palette' | 'brain') => async (s: Store) => {
   const { NOT_LOADED } = await import('../firstUse')
@@ -859,6 +880,35 @@ describe("task 278: an update's restart keeps the held copy first", () => {
     const a = await start()
     expect(await restartFor(a)).toBe('restart')
     expect(sh.applies).toEqual([{ held: [], text: undefined }])
+  })
+
+  it("(1) the keeper's round on its way at the tap (nothing held, the rows sent): a held copy of the window is kept before the update goes", async () => {
+    const a = await start()
+    clockMoves()
+    moveRefused(a)
+    await vi.advanceTimersByTimeAsync(0)
+    const release = await roundOnItsWay()
+    await restartOn(a)
+    expect(sh.applies[0]?.held, 'a held copy of the window, before the update').toEqual([HELD])
+    bothMoved(sh.applies[0].text)
+    release()
+    clockRuns()
+  })
+
+  it("(1) a held copy named on the trouble line, the keeper's round on its way at the tap: the copy stays in the folder as the update goes, and its line keeps its words", async () => {
+    const a = await start()
+    clockMoves()
+    moveRefused(a)
+    const line = await troubleLine(a)
+    expect(heldFiles(), 'SPEC: the trouble line names its copy').toEqual([HELD])
+    const release = await roundOnItsWay()
+    await restartOn(a)
+    expect(sh.applies[0]?.held, 'the copy, in the folder as the update goes').toEqual([HELD])
+    expect(a.getState().chat.find((m) => m.id === line.id)?.resolved).not.toBe(
+      'saved on this device'
+    )
+    release()
+    clockRuns()
   })
 })
 
