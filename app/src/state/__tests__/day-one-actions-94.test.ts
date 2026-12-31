@@ -201,29 +201,31 @@ describe('task 94 B9: stop suggesting that quiets the last nudge kind', () => {
           role: 'nudge',
           body: 'A shape for today',
           ts: Date.now(),
-          nudgeType: 'day-proposal',
-          nudgeLabel: 'day proposal',
+          nudgeType: 'morning-brief',
+          nudgeLabel: 'morning brief',
           actions: [],
         },
       ],
     }))
     await say('stop suggesting that')
-    expect(lastMew()).toBe('Day proposal stays quiet. "undo that" brings it back.')
+    expect(lastMew()).toBe('Morning brief stays quiet. "undo that" brings it back.')
     expect(
       memory().some(
         (e) =>
-          e.kind === 'nudge_outcome' && e.nudgeType === 'day-proposal' && e.outcome === 'declined'
+          e.kind === 'nudge_outcome' && e.nudgeType === 'morning-brief' && e.outcome === 'declined'
       )
     ).toBe(true)
-    const count = useMew.getState().chat.filter((m) => m.nudgeType === 'day-proposal').length
+    const count = useMew.getState().chat.filter((m) => m.nudgeType === 'morning-brief').length
     await useMew.getState().tick()
-    expect(useMew.getState().chat.filter((m) => m.nudgeType === 'day-proposal')).toHaveLength(count)
+    expect(useMew.getState().chat.filter((m) => m.nudgeType === 'morning-brief')).toHaveLength(
+      count
+    )
     expect(inbox()).toEqual([])
     await say('undo that')
     expect(
       memory().some(
         (e) =>
-          e.kind === 'nudge_outcome' && e.nudgeType === 'day-proposal' && e.outcome === 'declined'
+          e.kind === 'nudge_outcome' && e.nudgeType === 'morning-brief' && e.outcome === 'declined'
       )
     ).toBe(false)
     expect(inbox()).toEqual([])
