@@ -3,18 +3,20 @@
    stop growing with history.
 
    1. A tick later in the same day, with the history as it was, folds no
-      aggregates and no insights: the day's one fold serves it.
+      aggregates, no insights and no drift check (which standing rules the
+      last two weeks contradict): the day's one read serves it.
    2. A tick later in the same day, with nothing new to offer, looks for no
       habit (the learn pass) and no week shape (the scaffold pass) again: a
       pass that found nothing looks again once what it reads has changed.
    3. With every waiting item offered today, a tick runs no slot search.
    4. The Inbox's list is made once for what it reads: the page reads it in
       its render (InboxPage.tsx), so a keystroke runs no slot search.
-   Guards: the passes look again, and the day folds again, once the history,
-   the chat, the week or the day changes; the list is made again when the
-   clock, the inbox, the week, the rules or the owner's hours change, and
-   equals a list made fresh; the tick offers the item the whole list offers
-   first.
+   Guards: the passes look again, and the day folds and checks again, once
+   the history, the chat, the week or the day changes. The list is made
+   again, and equals a list made fresh, when anything it reads changes: the
+   day, the minute, the inbox, the week, the rules, the brain's rules, the
+   energy gear, the owner's hours, and the planner's rule reader coming in.
+   The tick offers the item the whole list offers first.
 
    The last test logs the tick and a keystroke's medians on this runner, RAW
    and FOLDED; they are this runner's numbers, and nothing asserts a time.
@@ -23,7 +25,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { perfYear, YEAR_CALENDARS, YEAR_NOW, type PerfYear } from '../../domain/__tests__/perfYear'
 import { prefContradictions } from '../../domain/insights'
-import { addDaysKey, dayKey } from '../../domain/time'
+import { addDaysKey, dayKey, fromDayKey } from '../../domain/time'
 import type { Block, Capture, MemoryEvent } from '../../domain/types'
 import {
   aiAdapterMock,
@@ -39,6 +41,7 @@ import {
 const calls = vi.hoisted(() => ({
   aggregates: 0,
   insights: 0,
+  drifts: 0,
   fitOffers: 0,
   detectTaskRules: 0,
   weekScaffold: 0,
@@ -60,6 +63,10 @@ vi.mock('../../domain/insights', async (importOriginal) => {
     computeInsights: (...args: Parameters<typeof real.computeInsights>) => {
       calls.insights++
       return real.computeInsights(...args)
+    },
+    prefContradictions: (...args: Parameters<typeof real.prefContradictions>) => {
+      calls.drifts++
+      return real.prefContradictions(...args)
     },
   }
 })
@@ -92,6 +99,12 @@ vi.mock('../../domain/scaffold', async (importOriginal) => {
       return real.weekScaffold(...args)
     },
   }
+})
+/* the planner's chunk, held out at a start when a test asks */
+const hold = vi.hoisted(() => ({ planner: null as Promise<void> | null }))
+vi.mock('../../domain/dayProposal', async (importOriginal) => {
+  if (hold.planner) await hold.planner
+  return importOriginal<typeof import('../../domain/dayProposal')>()
 })
 vi.mock('../../adapters/storage', () => storageMock())
 vi.mock('../../adapters/desktop', () => desktopMock())
@@ -181,7 +194,7 @@ afterEach(() => {
 })
 
 describe('PERF 10: the tick and the Inbox stop growing with history', () => {
-  it('a tick later in the same day, with the history as it was, folds no aggregates and no insights', async () => {
+  it('a tick later in the same day, with the history as it was, folds no aggregates, no insights and no drift check', async () => {
     await boot(YEARS.folded)
     expect(await steady()).toBe(true)
     letLearnLook()
@@ -191,6 +204,7 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
     expect(lastId()).toBe(before) // the tick posted nothing
     expect.soft(calls.aggregates - was.aggregates).toBe(0)
     expect.soft(calls.insights - was.insights).toBe(0)
+    expect.soft(calls.drifts - was.drifts).toBe(0)
   }, 60_000)
 
   it('a tick later in the same day, with nothing new to offer, looks for no habit and no week shape again', async () => {
@@ -216,6 +230,7 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
       await tickOnce()
       return {
         folds: calls.aggregates - was.aggregates,
+        drifts: calls.drifts - was.drifts,
         habits: calls.detectTaskRules - was.detectTaskRules,
         shapes: calls.weekScaffold - was.weekScaffold,
       }
@@ -234,6 +249,7 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
     }
     const logged = await looks(() => useMew.setState({ memory: [...st().memory, done] }))
     expect(logged.folds).toBeGreaterThan(0)
+    expect(logged.drifts).toBeGreaterThan(0)
     expect(logged.habits).toBeGreaterThan(0)
     expect(logged.shapes).toBeGreaterThan(0)
     /* a line in the chat: the learn pass reads what it has offered there */
@@ -262,6 +278,7 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
     /* the next day: every pass, and the fold */
     const next = await looks(() => vi.setSystemTime(new Date(`${addDaysKey(TODAY, 1)}T10:00:00`)))
     expect(next.folds).toBeGreaterThan(0)
+    expect(next.drifts).toBeGreaterThan(0)
     expect(next.habits).toBeGreaterThan(0)
     expect(next.shapes).toBeGreaterThan(0)
   }, 60_000)
@@ -296,8 +313,29 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
     }
     let before = st().inboxOffers()
     expect(before).toEqual(fresh())
-    const changes: [string, () => void][] = [
-      ['a week passes', () => useMew.setState({ nowMs: st().nowMs + 7 * 86_400_000 })],
+    const firstOffer = () => st().inboxOffers()[0]
+    const titleOf = (itemId: string) =>
+      st()
+        .captures.find((c) => c.id === itemId)!
+        .title.toLowerCase()
+    /* [what changes, the change, whether it moves the list for certain] */
+    const changes: [string, () => void, boolean][] = [
+      ['a week passes', () => useMew.setState({ nowMs: st().nowMs + 7 * 86_400_000 }), true],
+      [
+        'the clock reaches the first offer’s day, 15 minutes before it',
+        () => {
+          const o = firstOffer()
+          const at = fromDayKey(o.dayKey)
+          at.setMinutes(o.startMin - 15)
+          useMew.setState({ nowMs: at.getTime() })
+        },
+        false,
+      ],
+      [
+        'a minute later: the first offer’s start is no longer 15 minutes ahead',
+        () => useMew.setState({ nowMs: st().nowMs + 60_000 }),
+        true,
+      ],
       [
         'a new item waits',
         () => {
@@ -309,6 +347,7 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
           }
           useMew.setState({ captures: [...st().captures, item] })
         },
+        true,
       ],
       [
         'a block takes the first offer’s time',
@@ -328,14 +367,12 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
           }
           useMew.setState({ blocks: [...st().blocks, b] })
         },
+        true,
       ],
       [
         'a rule names a time for the first offer’s item',
         () => {
-          const o = st().inboxOffers()[0]
-          const title = st()
-            .captures.find((c) => c.id === o.itemId)!
-            .title.toLowerCase()
+          const title = titleOf(firstOffer().itemId)
           const rule: MemoryEvent = {
             id: 'rule-new',
             ts: st().nowMs,
@@ -351,6 +388,30 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
           }
           useMew.setState({ memory: [...st().memory, rule] })
         },
+        true,
+      ],
+      [
+        'a brain comes on, and its rules name a time for the first offer’s item',
+        () => {
+          const title = titleOf(firstOffer().itemId)
+          useMew.setState({
+            settings: {
+              ...st().settings,
+              brainEnabled: true,
+              brainUrl: 'http://127.0.0.1:9',
+              brainToken: 'token',
+            },
+          })
+          store.setBrainPrefs([
+            { kind: 'time-default', match: title, value: 'starts 20:00', stated: 'starts 20:00' },
+          ])
+        },
+        true,
+      ],
+      [
+        'the energy gear goes off',
+        () => useMew.setState({ settings: { ...st().settings, energyFit: 'off' } }),
+        true,
       ],
       [
         'the owner’s hours move to the early morning',
@@ -358,15 +419,54 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
           useMew.setState({
             settings: { ...st().settings, plannableHours: { startMin: 6 * 60, endMin: 9 * 60 } },
           }),
+        true,
       ],
     ]
-    for (const [what, change] of changes) {
+    for (const [what, change, moves] of changes) {
       change()
       const after = st().inboxOffers()
       /* the premise: this change moves the list */
-      expect(JSON.stringify(after) === JSON.stringify(before), what).toBe(false)
+      if (moves) expect(JSON.stringify(after) === JSON.stringify(before), what).toBe(false)
       expect(after, what).toEqual(fresh())
       before = after
+    }
+  }, 60_000)
+
+  it('the list is made again when the planner’s rule reader comes in, and equals a list made fresh', async () => {
+    let release = () => {}
+    hold.planner = new Promise<void>((resolve) => (release = resolve))
+    try {
+      await boot(YEARS.folded)
+      expect(store.dayPlanner).toBeNull() // the premise: the planner's chunk is still out
+      /* a work stop taught in plain talk: the planner's reader reads it as
+         the end of work (task 251) */
+      const stop: MemoryEvent = {
+        id: 'rule-stop',
+        ts: st().nowMs,
+        kind: 'preference',
+        dayKey: TODAY,
+        pref: {
+          kind: 'time-default',
+          match: 'work stop',
+          value: 'starts 09:00',
+          stated: 'I stop work at 9',
+          source: 'stated',
+        },
+      }
+      useMew.setState({ memory: [...st().memory, stop] })
+      const before = st().inboxOffers()
+      release()
+      await store.loadDayPlanner()
+      expect(store.dayPlanner).not.toBeNull()
+      const after = st().inboxOffers()
+      expect(JSON.stringify(after) === JSON.stringify(before), 'the reader moves the list').toBe(
+        false
+      )
+      useMew.setState({ captures: [...st().captures] })
+      expect(after).toEqual(st().inboxOffers())
+    } finally {
+      release()
+      hold.planner = null
     }
   }, 60_000)
 
