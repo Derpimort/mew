@@ -33,6 +33,7 @@
    read as a plan, to the quarter hour (item 6). */
 
 import { dowOf, minutesOn } from './ledger'
+import { budgetSpecOf } from './planPrefs'
 import { matchesPref } from './prefs'
 import { fmtTime } from './time'
 import type { Block, Dow, PlannableHours, PrefKind, PrefPayload } from './types'
@@ -208,8 +209,8 @@ export function fitCheck(
   /* a minutes budget's daily floor, after what the day holds for it and what
      its own flex pieces (a flex whose match names the budget's) cover */
   for (const p of prefs) {
-    const s = p.spec
-    if (s?.t !== 'budget' || s.unit !== 'min' || !s.dailyFloorMin) continue
+    const s = budgetSpecOf(p) // its words when it has no spec (task 256)
+    if (!s || s.unit !== 'min' || !s.dailyFloorMin) continue
     if (!(s.days?.length ? s.days : WEEKDAYS).includes(dow)) continue
     const need = Math.max(0, s.dailyFloorMin - minutesOn(day, dayKey, p.match))
     const covering = parts.filter((x) => x.kind === 'flex' && matchesPref(x.match, p.match))

@@ -81,6 +81,7 @@ import {
   type TaskDuration,
 } from '../domain/insights'
 import { consoleSummary, memoryConsole } from '../domain/console'
+import { seriesNamed } from '../domain/seriesNamed'
 import { stampNew, withWhy } from '../domain/blockWhy'
 import { isRollCandidate, weeklyReview, type WeeklyReview } from '../domain/review'
 import { composeReviewOffer, shouldOfferReview } from '../domain/nudges/review'
@@ -3470,6 +3471,8 @@ function weekContext(
     ...standingRulebook(s), // #71: the card's rulebook, brain rows only once it answered
     insights,
     energy: energyProfile(lived, agg, now), // #15: rhythm rows, parity with the card
+    /* task 256: the series the owner made, said once as blocks that repeat */
+    series: seriesNamed(s.blocks, todayKey),
   })
   return {
     todayKey,

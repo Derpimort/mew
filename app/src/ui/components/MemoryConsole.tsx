@@ -12,7 +12,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import type { MemoryConsoleData, StandingRuleView, TaskRuleView } from '../../domain/console'
 import { ruleSource } from '../../domain/console'
-import { rankOf, saysOnce } from '../../domain/planPrefs'
+import { budgetSpecOf, rankIn, saysOnce } from '../../domain/planPrefs'
 import { batchAdminRule, type LearnedRule } from '../../domain/prefs'
 import { orderFor } from '../../domain/plannerTerms'
 import type { ChatChoice, PrefPayload, TimeWindow } from '../../domain/types'
@@ -51,9 +51,12 @@ function noSpecNote(pref: PrefPayload): string | undefined {
   if (pref.kind === 'ordering') {
     return orderFor(pref.match, [pref]) || batchAdminRule([pref]) ? undefined : NO_SPEC.ordering
   }
+  /* task 256: the planner reads a priority with no number at the next rank,
+     and a budget by its words, so the note shows only when they hold none */
   if (pref.kind === 'priority') {
-    return rankOf({ ...pref, spec: undefined }) == null ? NO_SPEC.priority : undefined
+    return rankIn({ ...pref, spec: undefined }, [pref]) == null ? NO_SPEC.priority : undefined
   }
+  if (pref.kind === 'budget') return budgetSpecOf(pref) ? undefined : NO_SPEC.budget
   return NO_SPEC[pref.kind]
 }
 

@@ -112,6 +112,9 @@ export interface MemoryConsoleData {
   priorities?: PriorityView[]
   budgets?: BudgetView[]
   shapes?: ShapeView[]
+  /** task 256: the series the owner made, blocks that repeat, each in words
+      (seriesNamed); present only when the caller hands them in */
+  series?: string[]
   pending: PendingOfferView[]
   /** matches on the won't-learn list (dismissed offers + forgotten rules),
       each re-enablable */
@@ -133,6 +136,9 @@ export interface ConsoleInputs {
   /** the (band × task-type) profile from local memory, or null under its data
       floor. Optional: absent reads as no profile, so the rhythm keeps its two rows */
   energy?: EnergyProfile | null
+  /** task 256: the series the owner made, each in words (seriesNamed).
+      Optional: absent reads as none */
+  series?: readonly string[]
 }
 
 /** how many completions formed a rule — its match IS a normTitle key, so this
@@ -152,6 +158,7 @@ function ruleTitle(rule: LearnedRule): string {
 
 export function memoryConsole(input: ConsoleInputs): MemoryConsoleData {
   const { events, prefs, insights, energy, brainOnly } = input
+  const series = [...(input.series ?? [])]
 
   const rules = confirmedRulesFrom(events)
   const taskRules: TaskRuleView[] = rules.map((rule) => {
@@ -274,6 +281,7 @@ export function memoryConsole(input: ConsoleInputs): MemoryConsoleData {
     taskRules.length === 0 &&
     rhythm.length === 0 &&
     standingRules.length === 0 &&
+    series.length === 0 &&
     pending.length === 0 &&
     dismissed.length === 0
 
@@ -285,6 +293,7 @@ export function memoryConsole(input: ConsoleInputs): MemoryConsoleData {
     priorities,
     budgets,
     shapes,
+    ...(series.length ? { series } : {}),
     pending,
     dismissed,
     empty,
@@ -312,6 +321,8 @@ export function consoleSummary(data: MemoryConsoleData): string[] {
   for (const r of data.rhythm) lines.push(`• ${r.label}: ${r.value}`)
   for (const r of data.standingRules)
     lines.push(`• ${ruleSource(r)}: ${saysOnce(r.pref) ? r.match : `${r.match} → ${r.value}`}`)
+  /* task 256: a series is blocks, not a rule, said once as such */
+  if (data.series?.length) lines.push(`• repeating blocks: ${data.series.join(' · ')}`)
   if (data.pending.length)
     lines.push(`about to ask about: ${data.pending.map((p) => p.match).join(', ')}`)
   if (data.dismissed.length) lines.push(`not learning (your call): ${data.dismissed.join(', ')}`)

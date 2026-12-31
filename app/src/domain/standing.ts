@@ -5,6 +5,7 @@
 import { normTitle } from './insights'
 import { workThing } from './parseWords'
 import { isWorkStop } from './plannerTerms'
+import { budgetSpecOf } from './planPrefs'
 import { matchesPref, parseDurationValue, parseTimeValue } from './prefs'
 import { addDaysKey, dayKey as keyOf, fmtTime, fromDayKey, mondayOf } from './time'
 import type { Block, Dow, PrefPayload, PrefSpec } from './types'
@@ -29,8 +30,9 @@ export function weightOf(match: string, prefs: readonly PrefPayload[]): Weight |
   const same = (p: PrefPayload) => normTitle(p.match) === normTitle(match)
   const ranked = prefs.find((x) => same(x) && (x.kind === 'priority' || x.spec?.t === 'priority'))
   const stays = prefs.some((x) => x.kind === 'flexibility' && same(x) && STAYS_PUT.test(x.value))
-  const b = prefs.find((x) => same(x) && x.spec?.t === 'budget')?.spec
-  const budget = b?.t === 'budget' ? b : null
+  /* a budget kept with words only counts by its words (task 256) */
+  const budget =
+    prefs.map((x) => (same(x) ? budgetSpecOf(x) : undefined)).find((b) => b != null) ?? null
   if (!ranked && !stays && !budget) return null
   return { priority: !!ranked, stays, budget, work: workThing(match, prefs) }
 }
