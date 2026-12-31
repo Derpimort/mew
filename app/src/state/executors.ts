@@ -1286,7 +1286,6 @@ export function createExecutors(ctx: ExecCtx) {
                 endMin: existing.endMin,
               },
               notes: held,
-              setBy: existing.setBy,
             })
         }
         if (mealAlt) alternatives.push({ placedId: moved.id, ...mealAlt })
@@ -1627,7 +1626,7 @@ export function createExecutors(ctx: ExecCtx) {
       if (ctx.turnInFlight) ctx.pendingAltMsgs.push(rest)
       else post([rest])
     }
-    for (const b of putBacks) offerPutBack(b.id, b.from, todayKey, b.notes, undefined, b.setBy)
+    for (const b of putBacks) offerPutBack(b.id, b.from, todayKey, b.notes)
     if (driftWas.size) offerDriftBack(driftWas, driftFor, todayKey)
     /* #12: any own flexible block left overlapping gets a real choice (chips) */
     const driftAsk = stuckDrifts.length ? offerDriftChoices(stuckDrifts, todayKey) : false
