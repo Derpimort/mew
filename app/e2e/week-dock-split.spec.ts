@@ -32,11 +32,6 @@ const own = (id: string, title: string, startMin: number, endMin: number) => ({
 const SEEDED = [
   own('dock-walk', 'Walk', H(12), H(13)),
   own('dock-stretch', 'Stretch', H(14), H(15)),
-  {
-    ...own('dock-import', 'Imported review', H(10), H(11)),
-    calendarRefs: ['c'],
-    external: { calId: 'c', eventId: 'import-1' },
-  },
 ]
 
 const LOCAL = new Set(['localhost', '127.0.0.1', '[::1]'])
@@ -135,7 +130,7 @@ async function weekOf(page: Page, context: BrowserContext) {
         req.onerror = () => reject(req.error)
         req.onsuccess = () => {
           const db = req.result
-          const tx = db.transaction(['blocks', 'kv'], 'readwrite')
+          const tx = db.transaction('blocks', 'readwrite')
           const store = tx.objectStore('blocks')
           const all = store.getAll()
           all.onsuccess = () => {
@@ -148,27 +143,6 @@ async function weekOf(page: Page, context: BrowserContext) {
               )
                 store.delete(b.id)
             for (const b of seeded) store.put(b)
-            const kv = tx.objectStore('kv')
-            const get = kv.get('settings')
-            get.onsuccess = () => {
-              kv.put({
-                key: 'settings',
-                value: {
-                  ...get.result?.value,
-                  hasSeenOnboarding: true,
-                  calendars: [
-                    {
-                      id: 'c',
-                      name: 'Work',
-                      who: 'me',
-                      provider: 'google',
-                      kind: 'import',
-                      readOnly: true,
-                    },
-                  ],
-                },
-              })
-            }
           }
           tx.oncomplete = () => {
             db.close()
@@ -195,6 +169,30 @@ const tile = (page: Page, title: string) =>
 const dock = (page: Page) => page.locator('.wk-dock .nx-card')
 const composer = (page: Page) => page.locator('.prompt-row textarea')
 
+const REVIEW_ICS = [
+  'BEGIN:VCALENDAR',
+  'X-WR-CALNAME:Work',
+  'BEGIN:VEVENT',
+  'UID:import-1@example',
+  `DTSTART:${DAY.replaceAll('-', '')}T100000`,
+  `DTEND:${DAY.replaceAll('-', '')}T110000`,
+  'SUMMARY:Imported review',
+  'END:VEVENT',
+  'END:VCALENDAR',
+].join('\r\n')
+
+async function importReview(page: Page) {
+  await page.getByRole('button', { name: 'settings', exact: true }).click()
+  await page.locator('input[type="file"][accept=".ics,text/calendar"]').setInputFiles({
+    name: 'work.ics',
+    mimeType: 'text/calendar',
+    buffer: Buffer.from(REVIEW_ICS),
+  })
+  await expect(page.getByText(/^Imported Work/i)).toBeVisible()
+  await page.getByRole('button', { name: /back to your week/ }).click()
+  await expect(tile(page, 'Imported review')).toBeVisible()
+}
+
 async function say(page: Page, text: string) {
   await composer(page).fill(text)
   await composer(page).press('Enter')
@@ -220,26 +218,27 @@ test('the dock takes over an imported block in place, with the drag receipt and 
   context,
 }) => {
   await weekOf(page, context)
-  await expect
-    .poll(async () => (await byId(page, 'dock-import'))?.external, {
-      message: '(premise) the connected calendar keeps the block external after hydration',
-    })
-    .toEqual({ calId: 'c', eventId: 'import-1' })
+  await importReview(page)
+  const before = await byTitle(page, 'Imported review')
+  if (!before?.external) throw new Error('(premise) the real import keeps its external link')
+  const id = before.id
+  const source = before.external
+  const sourceKey = `${source.calId}:${source.eventId}`
   await tile(page, 'Imported review').click()
   await expect(dock(page)).toContainText('Imported review')
   await dock(page).getByRole('button', { name: 'make it my own copy', exact: true }).click()
 
   await expect
-    .poll(async () => (await byId(page, 'dock-import'))?.external, {
+    .poll(async () => (await byId(page, id))?.external, {
       message: 'the calendar link is detached without moving the block',
     })
     .toBeUndefined()
-  expect(await byId(page, 'dock-import')).toMatchObject({
+  expect(await byId(page, id)).toMatchObject({
     dayKey: DAY,
     startMin: H(10),
     endMin: H(11),
   })
-  await expect.poll(async () => (await settings(page)).dismissedEvents).toContain('c:import-1')
+  await expect.poll(async () => (await settings(page)).dismissedEvents).toContain(sourceKey)
   await expect(
     page.getByText(/It is your own copy now; your calendar keeps the original/).last()
   ).toBeVisible()
@@ -248,12 +247,10 @@ test('the dock takes over an imported block in place, with the drag receipt and 
     .getByRole('button', { name: /put it back/ })
     .last()
     .click()
-  await expect
-    .poll(async () => (await byId(page, 'dock-import'))?.external)
-    .toEqual({ calId: 'c', eventId: 'import-1' })
+  await expect.poll(async () => (await byId(page, id))?.external).toEqual(source)
   await expect
     .poll(async () => (await settings(page)).dismissedEvents ?? [])
-    .not.toContain('c:import-1')
+    .not.toContain(sourceKey)
 })
 
 test('the dock splits a block in two with a receipt, and one undo restores it', async ({
