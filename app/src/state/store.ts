@@ -215,6 +215,7 @@ import {
   readRestoreSnapshot,
   hasBackup,
   heldCopies,
+  endHeldCopy,
   keepBackup,
   keepHeldCopy,
   openBackupFolder,
@@ -682,6 +683,7 @@ const writeHooks: WriteHooks = {
   },
   /* task 137: the outbox writes on their way belong to the copy replaced */
   replaced: () => {
+    letHeldGo()
     journalReplaced()
     outboxCopyReplaced()
   },
@@ -728,14 +730,63 @@ let leaveOpen: { id: string; held: string | null } | null = null
     so it goes first). A restore reads the tables alone. */
 const heldStamped = (json: string) =>
   JSON.stringify({ heldAt: nowFn(), ...(JSON.parse(json) as Record<string, unknown>) })
+/* Task 273: this window's held copy, by name once one landed, and the one
+   line its writers take (the reload's lines and chips, the trouble line, the
+   backup, the way out): each exports the window at its turn, so the last
+   write holds the newest window */
+let heldName: string | null = null
+let heldLine: Promise<unknown> = Promise.resolve()
+/* review M1: the line's last write, which an end leaves as it is (its name,
+   or null when it was refused); review M2: the writes sent so far, counted
+   by the store's wrote hook */
+let heldWrote: string | null = null
+let heldSends = 0
+/* review m4: the lines this page posts about its held rows. A copy's end
+   settles these alone, so a line from an earlier page, or one whose rows
+   were let go, never reads "saved on this device" */
+const heldLineIds = new Set<string>()
+/** Task 273 (review m1, m4): rows let go (a replace that lands, a
+    read-back's start, a follow) never reach this device: the window lets
+    go of its copy's name, so the copy stays offered at the next start, and
+    of its lines about those rows, which no end settles */
+const letHeldGo = () => {
+  heldName = null
+  heldLineIds.clear()
+}
 /** Task 109 (review M1): the window as it is now, with what the keeper
-    holds, in a copy of its own on the desktop (`own`: the name the open
-    line's copy has). Its name, or null when none was written. */
-const keepHeldWindow = (own?: string | null) =>
-  storage
-    .exportJson()
-    .then((json) => keepHeldCopy(heldStamped(json), own ?? undefined))
-    .catch(() => null)
+    holds, in a copy of its own on the desktop (task 273: on the held line,
+    under this window's name). Its name, or null when none was written. */
+const keepHeldWindow = (): Promise<string | null> => {
+  const keep = heldLine.then(() =>
+    storage
+      .exportJson()
+      .then((json) => keepHeldCopy(heldStamped(json), heldName ?? undefined))
+      .catch(() => null)
+      .then((name) => {
+        heldWrote = name
+        if (name) heldName = name
+        return name
+      })
+  )
+  heldLine = keep
+  return keep
+}
+/** Task 273: the held line's last write, once nothing more waits on it: its
+    name, or null when it was refused */
+async function heldLanded(): Promise<string | null> {
+  for (let last = heldLine; ; last = heldLine) {
+    await last
+    if (last === heldLine) return heldWrote
+  }
+}
+/** Task 273: nothing is held, so this window's copy holds nothing this
+    device lacks: it is ended (renamed to a kept name, which no start
+    offers), after any write on the line */
+const endHeldWindow = () =>
+  (heldLine = heldLine.then(async () => {
+    if (heldName) await endHeldCopy(heldName)
+    heldName = null
+  }))
 const heardJournal = (e: StorageEvent) => e.key === JOURNAL_KEY && journalWaits()
 const notifier = createNotifier() // native on the desktop shell, browser API on web (#168)
 export const log = logger.withContext('store')
@@ -922,8 +973,10 @@ function restoreNudge(body: string, retry = false): ChatMessage {
     its writes: what is safe (the backup just written, named), and the one
     tap that keeps a copy. */
 function storageNudge(written: string | null): ChatMessage {
+  const id = uid()
+  heldLineIds.add(id)
   return {
-    id: uid(),
+    id,
     role: 'nudge',
     body: heldLines.held(written),
     ts: nowFn(),
@@ -957,11 +1010,13 @@ function heldNudge(body: string, file: string): ChatMessage {
     the close journal too: where the changes are, a copy first (on the
     desktop a copy of its own, written just now), then this line's own
     reload. */
-function leaveNudge(written: string | null): ChatMessage {
+function leaveNudge(written: string | null, body = heldLines.leave(written)): ChatMessage {
+  const id = uid()
+  heldLineIds.add(id)
   return {
-    id: uid(),
+    id,
     role: 'nudge',
-    body: heldLines.leave(written),
+    body,
     ts: nowFn(),
     nudgeType: 'storage',
     nudgeLabel: 'saving',
@@ -4070,6 +4125,10 @@ export const useMew = create<MewState>((set, get) => {
       () => {
         backupTimer = null
         void flushBackup()
+        /* task 273: the window's copy follows it while rows are held, and
+           ends once none is (the keeper says "Saved" only after its
+           trouble line) */
+        if (heldName) void (storage.keeper.held() ? keepHeldWindow() : heldEnds())
       },
       Math.max(0, due - now)
     )
@@ -4086,11 +4145,27 @@ export const useMew = create<MewState>((set, get) => {
      the shell's exit waits 3 s at most */
   const flushOnTheWayOut = async () => {
     await writesLanded()
-    return get().settings.backupHold ? backupsLanded() : flushBackup()
+    await (get().settings.backupHold ? backupsLanded() : flushBackup())
+    /* task 273 (review m2): rows that landed by now, during the backup's
+       write included, end the copy */
+    await heldLandedEnds()
   }
+  /* task 273: the window's close and the shell's exit keep the held copy
+     first while rows are held (the shell waits 3 s at most), whatever the
+     disk's hold: a start writes its backup from this device's copy. With
+     nothing held, a copy this window kept is ended */
   registerCloseFlush(
-    () => writesInFlight() || backupsUnderWay > 0 || (backupDirty && !get().settings.backupHold),
-    flushOnTheWayOut
+    () =>
+      writesInFlight() ||
+      backupsUnderWay > 0 ||
+      (backupDirty && !get().settings.backupHold) ||
+      storage.keeper.held() > 0 ||
+      heldName != null,
+    async () => {
+      await writesLanded()
+      if (storage.keeper.held()) await keepHeldWindow()
+      return flushOnTheWayOut()
+    }
   )
   beforeLeave(flushOnTheWayOut)
   queueBackupSoon = queueBackup
@@ -4109,6 +4184,7 @@ export const useMew = create<MewState>((set, get) => {
      PERF 22: a chat write waits for the chat window; the dated copy's day
      is the backup's own bookkeeping, so a change to it alone queues none */
   writeHooks.wrote = (table, settings) => {
+    heldSends++
     if (table === 'chat') return queueBackup(CHAT_BACKUP_MS)
     if (settings) {
       const { backupDatedDay: _day, ...held } = stripSecrets(settings)!
@@ -4122,27 +4198,56 @@ export const useMew = create<MewState>((set, get) => {
     log.warn('storage/write', { note: 'kept on screen, tried again every 30 s' }, err)
     void (async () => {
       /* on the desktop a backup now carries everything on screen: the export
-         lays what is held over this device's copy */
-      const written = isTauri() ? await backupToDisk().catch(() => null) : null
-      post([storageNudge(written)])
+         lays what is held over this device's copy. Task 273: so does the
+         held copy beside it, which the line names: the next start writes
+         the backup from this device's copy, and offers the held copy back */
+      if (isTauri()) await backupToDisk().catch(() => null)
+      const written = isTauri() ? await keepHeldWindow() : null
+      post([storageNudge(written && backupPath(written))])
     })()
   }
-  writeHooks.recovered = () => post([mewMsg(heldLines.saved)])
+  /* task 273: nothing is held: the lines about held rows are settled, and
+     the window's copy is ended */
+  function settleHeldLines(how: string) {
+    for (const m of get().chat) if (heldLineIds.has(m.id) && !m.resolved) resolveNudge(m.id, how)
+    heldLineIds.clear()
+  }
+  function heldEnds() {
+    settleHeldLines('saved on this device')
+    return endHeldWindow()
+  }
+  /* review m2: a copy whose rows have all landed ends on the way out too */
+  const heldLandedEnds = () => (heldName && !storage.keeper.held() ? heldEnds() : undefined)
+  const landedGoes = async () => {
+    await heldLandedEnds()
+    return true
+  }
+  writeHooks.recovered = () => {
+    void heldEnds()
+    post([mewMsg(heldLines.saved)])
+  }
   /* task 109: a reload carries what the keeper holds in the close journal
      (task 139). When this device refuses the journal too, the reload waits:
      one line in the chat, on the week, with a copy first (on the desktop
      the backup is written first, as the keeper's own line does) and its own
      "reload MEW" after it. An open one is said once */
   checkBeforeLeave(async () => {
-    if (!storage.keeper.held() || closeJournal()) return true
+    /* review m2, round 2: rows that landed by now end the copy */
+    if (!storage.keeper.held()) return landedGoes()
+    if (closeJournal()) return true
     /* review n1: the open line, found by its id wherever it sits */
     const open =
       leaveOpen && get().chat.some((m) => m.id === leaveOpen!.id && !m.resolved) ? leaveOpen : null
     /* review M1: on the desktop a copy of its own, which no backup writes
-       over and the next start offers back; the open line's copy is written
-       over with what the window holds now */
-    const held = isTauri() ? await keepHeldWindow(open?.held) : null
+       over and the next start offers back; the window's copy is written
+       over with what the window holds now (task 273: on the held line) */
+    const held = isTauri() ? await keepHeldWindow() : null
+    /* review M1: the rows landed while it was written: the reload carries
+       them, and the copy ends */
+    if (!storage.keeper.held()) return landedGoes()
     if (!open || open.held !== held) {
+      /* review m3: the line this one replaces is settled */
+      if (open) resolveNudge(open.id, 'see the line below')
       const line = leaveNudge(held && backupPath(held))
       leaveOpen = { id: line.id, held }
       post([line])
@@ -4317,6 +4422,7 @@ export const useMew = create<MewState>((set, get) => {
        owner's save on its way meets the seat, which refuses it, and the
        line says so */
     storage.keeper.forget()
+    letHeldGo() // its copy stays offered (task 273, review m1)
     /* task 171 (J1): an import's landing window goes with the seat, also
        one a failed read-back left open for the read that shows the import:
        a tab that follows writes nothing, and holds nothing for later */
@@ -10787,6 +10893,17 @@ export const useMew = create<MewState>((set, get) => {
       connectShellTray()
       heldBackup = null // a start holds no backup read before it (DS-1)
       storage.keeper.reset() // nor a write held for the screen before it (M5)
+      /* whose copy stays offered (task 273, review m1); the lines about
+         what was held read what holds, written before the read (m4) */
+      if (heldLineIds.size) {
+        settleHeldLines(
+          heldName
+            ? 'kept in the folder for the next start'
+            : "the window reads this device's copy now"
+        )
+        await writesLanded()
+      }
+      letHeldGo()
       /* nor an undo: no undo reaches across a start (task 78), as a reloaded
          page holds none */
       preMutationSnapshot = null
@@ -13420,12 +13537,33 @@ export const useMew = create<MewState>((set, get) => {
         /* task 109: the reload line's own "reload MEW": it goes while this
            device refuses the journal too, the owner's call, with or without a
            copy taken (review n2). On the desktop the line's copy is written
-           over first with what the window holds then (review M1) */
+           over first with what the window holds then (review M1). Task 273:
+           while rows are held, on the held line, and the page goes once the
+           line has landed; a refused copy keeps the page, and a line says so
+           with the download (the web's line: its reload is the owner's call) */
         case 'storage:reload': {
-          const held = leaveOpen?.id === msgId ? leaveOpen.held : null
+          const held = leaveOpen?.id === msgId && leaveOpen.held
           const settled = async () => {
             await writesSettled()
-            if (held && isTauri()) await keepHeldWindow(held)
+            /* review M2: written again while a write went out after its
+               export began, three times at most; review M1: rows that land
+               meanwhile end the copy, and the page goes */
+            for (let round = 0; held && storage.keeper.held() && round < 3; round++) {
+              const sent = heldSends
+              void keepHeldWindow()
+              const name = await heldLanded()
+              if (!storage.keeper.held()) break
+              if (!name) {
+                const line = leaveNudge(null, heldLines.refused + heldLines.leave(null))
+                leaveOpen = { id: line.id, held: null }
+                post([line])
+                return false
+              }
+              if (heldSends === sent) break
+            }
+            /* review m2, round 2: rows that landed by now, during the way
+               out's backup included, end the copy as the page goes */
+            return heldLandedEnds()
           }
           void reloadMew(settled, undefined, true)
           break
