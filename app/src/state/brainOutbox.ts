@@ -2090,8 +2090,10 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
             .catch((err: unknown) => (err instanceof BrainToolError ? null : Promise.reject(err)))
           if (there?.body && recordHash(there.body) === page.hash) continue
         }
+        if (opts.stop?.()) break
         await deps.brain.putRecord(page)
         sent++
+        opts.sent?.(ref)
       }
       return sent
     },
