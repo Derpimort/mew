@@ -225,6 +225,7 @@ import {
   writeSafetyBackup,
   type Snapshot,
 } from '../adapters/desktop'
+import { keptAnswer } from '../adapters/persistAnswer'
 import { trayShape, type TrayShape } from '../domain/tray'
 import {
   CHOICES_POSTED,
@@ -302,7 +303,14 @@ import { ReauthRequiredError } from '../adapters/calendar/types'
 import { BRAIN_LANDED, firstUse, NOT_LOADED, SEED_LANDED } from './firstUse'
 import type { CalendarDeps } from './calendarActions'
 import { lazyBrain, type BrainStack } from './lazyBrain'
-import { beforeLeave, checkBeforeLeave, trackWrites, writesSettled } from './pendingWrites'
+import {
+  beforeLeave,
+  checkBeforeLeave,
+  trackWrites,
+  writesInFlight,
+  writesLanded,
+  writesSettled,
+} from './pendingWrites'
 import { reloadMew, reloadOffer } from './reloadMew'
 import { claimSeat, seatEnv, type SeatEvents, type WriterSeat } from './writer'
 import { isSeedRow, onNoPage } from '../domain/seedRow'
@@ -2298,6 +2306,15 @@ export interface MewState {
       Non-persisted, re-derived on every registration attempt; the Settings
       row reads it for the kind collision note. */
   hotkeyCollision: boolean
+  /** Task 117: the OS refused to release the capture hotkey, alone or as a
+      rebind's first step, so the key is still MEW's and the setting keeps it
+      (review m1, m2). Non-persisted, re-derived on every registration
+      attempt; the Settings row names the key. */
+  hotkeyHeld: boolean
+  /** Task 117 (web): the browser's answer to "keep MEW's copy" — false, it
+      may clear IndexedDB when its disk runs short, and Settings' backup row
+      offers a copy. Null on the desktop, and before or without an answer. */
+  storageKept: boolean | null
   /** Rebind (accelerator string) or disable (null) the OS-global capture
       hotkey. The shell is the validator: only a binding the OS accepted
       persists — a refusal flips hotkeyCollision and keeps the old binding
@@ -3895,9 +3912,14 @@ export const useMew = create<MewState>((set, get) => {
      the start after it keeps and offers the backup). The shell's close and
      exit carry the same check (task 188, the second of the two to land). A
      write already under way still lands first (m4). */
-  const flushOnTheWayOut = () => (get().settings.backupHold ? backupsLanded() : flushBackup())
+  /* task 117: a write still on its way lands first, so the backup holds it;
+     the shell's exit waits 3 s at most */
+  const flushOnTheWayOut = async () => {
+    await writesLanded()
+    return get().settings.backupHold ? backupsLanded() : flushBackup()
+  }
   registerCloseFlush(
-    () => backupsUnderWay > 0 || (backupDirty && !get().settings.backupHold),
+    () => writesInFlight() || backupsUnderWay > 0 || (backupDirty && !get().settings.backupHold),
     flushOnTheWayOut
   )
   beforeLeave(flushOnTheWayOut)
@@ -4641,10 +4663,22 @@ export const useMew = create<MewState>((set, get) => {
      the validator; false lands as the collision flag the Settings row reads.
      The trigger needs no wiring of its own: the shell emits the tray's
      quick-capture route, which onTrayAction above already owns. */
+  /* task 117 review (m1): the key the shell last took, which the OS holds
+     until a release it takes */
+  let keyHeld: string | null = null
   async function syncCaptureHotkey(accel: string | null): Promise<boolean> {
-    const ok = await setCaptureHotkey(accel)
-    set({ hotkeyCollision: !ok })
-    return ok
+    const answer = await setCaptureHotkey(accel)
+    if (answer === true) keyHeld = accel
+    /* task 117: a release the OS refused, alone or a rebind's first step,
+       keeps the key with MEW (review m2); a refused bind is a key another
+       app holds */
+    set({ hotkeyCollision: answer === 'taken', hotkeyHeld: answer === 'held' })
+    /* review m1: a restore whose settings turn the key off asks for a
+       release; refused, the setting stays on the key the OS holds, so the
+       switch is on and its tap releases */
+    if (answer === 'held' && keyHeld !== null && get().settings.globalCaptureHotkey !== keyHeld)
+      get().updateSettings({ globalCaptureHotkey: keyHeld })
+    return answer === true
   }
 
   /* what searchAll matches against, folded once per blocks, captures and
@@ -10346,6 +10380,8 @@ export const useMew = create<MewState>((set, get) => {
     commandPaletteMode: 'command',
     weeklyReviewOpen: false,
     hotkeyCollision: false,
+    hotkeyHeld: false,
+    storageKept: null,
 
     queryBrain(question: string) {
       /* PERF 25 (task 204): the answer is the executors' (state/executors.ts).
@@ -10664,7 +10700,13 @@ export const useMew = create<MewState>((set, get) => {
       /* the persisted binding registers on every desktop boot — and again
          after a restore re-hydrates (#284); null keeps the OS untouched
          beyond releasing whatever this session held */
+      /* task 117 (2, web): the browser's answer to "keep MEW's copy", for
+         Settings' backup row; the desktop keeps its copies in Documents/MEW */
       if (isTauri()) void syncCaptureHotkey(get().settings.globalCaptureHotkey)
+      else
+        void keptAnswer().then((kept) => {
+          if (kept !== get().storageKept) set({ storageKept: kept })
+        })
       /* the week is set: the chip reply reader loads in its own chunk now,
          and so does the backup chunk (#291 J7, PERF 16); a line said
          meanwhile (DS-1's word above, a put-back's) and a tap on the restore

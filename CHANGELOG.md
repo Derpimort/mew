@@ -323,6 +323,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   takes back from the brain the rules the restore sent it, so a rule only the backup had stops
   shaping your week. If the brain is away then, the rule stays out here, and the brain lets it go
   once it answers.
+- Quitting MEW from the tray or the app menu, or installing an update on Windows, waits for a
+  change still on its way to the device's copy, so the backup it writes holds that change. On the
+  web, a browser that keeps MEW's copy only as space allows is named on Settings' Backup & restore
+  row, with a copy to download. When the OS keeps the OS-wide capture key as you turn it off or
+  change it, the key stays with MEW, and Settings names it, with the switch to release it again.
 - A rule MEW keeps in your own words now shapes your plans: a weekly budget in words ("fitness 3
   sessions a week"), an ordering with a verb ("paperwork comes after the walk"), and a priority in
   words. "Gym matters most" puts gym first, in your plans, in "what are my priorities" and in the

@@ -17,7 +17,7 @@ import type { Block, Settings } from '../../domain/types'
    for an update, the shell's ready call and the backups written when the
    installer took over */
 const disk = vi.hoisted(() => ({
-  writes: [] as { dated: boolean; chat: string[] }[],
+  writes: [] as { dated: boolean; chat: string[]; done?: string[] }[],
   exports: 0,
   close: [] as { dirty: () => boolean; flush: () => Promise<void> }[],
   updateReady: null as ((version: string) => void) | null,
@@ -29,6 +29,9 @@ const disk = vi.hoisted(() => ({
   shellOut: false,
   /* a write held at the disk: each write waits for it (a write under way) */
   gate: null as Promise<void> | null,
+  /* a block write held at the store: each waits for it (task 117: a write
+     in flight when the shell's exit asks for the backup) */
+  storeGate: null as Promise<void> | null,
 }))
 /* the brain outbox's hooks into the store, as the store hands them in */
 const outbox = vi.hoisted(() => ({ deps: null as { reconciled?: () => Promise<void> } | null }))
@@ -37,14 +40,26 @@ vi.mock('../../adapters/storage', () => {
   const real = storageMock()
   return {
     ...real,
-    createDexieStorage: () => ({
-      ...real.createDexieStorage(),
-      /* what these tests read of a backup: the chat lines it holds */
-      exportJson: async () => {
-        disk.exports++
-        return JSON.stringify({ chat: fakeDb.chatAsc().map((m) => m.id) })
-      },
-    }),
+    createDexieStorage: () => {
+      const port = real.createDexieStorage()
+      return {
+        ...port,
+        putBlocks: async (bs: { id: string }[]) => {
+          if (disk.storeGate) await disk.storeGate
+          return port.putBlocks(bs)
+        },
+        /* what these tests read of a backup: the chat lines it holds, and
+           the blocks done */
+        exportJson: async () => {
+          disk.exports++
+          const done = [...fakeDb.blocks.values()] as { id: string; status: string }[]
+          return JSON.stringify({
+            chat: fakeDb.chatAsc().map((m) => m.id),
+            done: done.filter((b) => b.status === 'done').map((b) => b.id),
+          })
+        },
+      }
+    },
   }
 })
 vi.mock('../../adapters/notify', () => notifyMock())
@@ -75,7 +90,8 @@ vi.mock('../../adapters/desktop', async () => {
     desktopShellReady: async () => !disk.shellOut,
     desktopShellLoaded: () => !disk.shellOut,
     writeBackup: async (json: string, opts: { dated?: boolean } = {}) => {
-      disk.writes.push({ dated: opts.dated !== false, chat: JSON.parse(json).chat })
+      const { chat, done } = JSON.parse(json) as { chat: string[]; done?: string[] }
+      disk.writes.push({ dated: opts.dated !== false, chat, done })
       if (disk.gate) await disk.gate
       return true
     },
@@ -154,6 +170,7 @@ beforeEach(async () => {
   disk.kept = []
   disk.shellOut = false
   disk.gate = null
+  disk.storeGate = null
   ;({ useMew } = await import('../store'))
 })
 /* task 227: each row's store outlives the row and writes to the same disk
@@ -299,6 +316,29 @@ describe('PERF 22 — a chat line alone waits for its own window; the dated copy
     expect(disk.writes).toHaveLength(1)
     expect(disk.writes[0].chat).toEqual(fakeDb.chatAsc().map((m) => m.id))
     expect(disk.close.filter((hook) => hook.dirty())).toEqual([])
+  })
+
+  /* task 117 (1): the tray's quit, the app menu's Quit and an update's
+     install on Windows ask through the shell's exit (task 188), as the
+     window's close does: the ask waits for a block write still in flight,
+     and the backup holds it */
+  it("the shell's exit waits for a block write still in flight, and the backup holds it", async () => {
+    await boot()
+    let land = () => {}
+    disk.storeGate = new Promise<void>((r) => (land = r))
+    st().toggleComplete('b2')
+    await vi.advanceTimersByTimeAsync(0)
+    let answered = false
+    const exit = (async () => {
+      for (const hook of disk.close) if (hook.dirty()) await hook.flush()
+    })().then(() => (answered = true))
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(answered, 'the exit waits for the write').toBe(false)
+    expect(disk.writes, 'no backup before the write lands').toEqual([])
+    land()
+    await exit
+    expect(disk.writes).toHaveLength(1)
+    expect(disk.writes[0].done).toEqual(['b2'])
   })
 
   it('a reload writes the chat that waited before the page goes', async () => {
