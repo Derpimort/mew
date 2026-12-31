@@ -201,31 +201,31 @@ function remade(m: ChatMessage, ctx: NudgeCtx): ChatMessage | null | undefined {
 /** A closed night has no in-memory queue. Draft the latest open day's offers;
    the existing settleQueued path gives them their true slot and words. */
 export function closedCarryOffers(chat: ChatMessage[], ctx: NudgeCtx): NudgeInstance[] {
-  const open = ctx.blocks.filter(
-    (b) => b.status === 'open' && !b.external && b.dayKey < ctx.todayKey
-  )
-  const latest = open
-    .map((b) => b.dayKey)
-    .sort()
-    .at(-1)
   const def = NUDGES.find((d) => d.id === 'close-loop')!
-  return open
-    .filter(
-      (b) =>
-        b.dayKey === latest &&
-        !chat.some((m) => m.nudgeType === 'close-loop' && m.payload?.blockId === b.id)
+  let latest = ''
+  return ctx.blocks.reduce<NudgeInstance[]>((out, b) => {
+    if (b.status !== 'open' || b.external || b.dayKey >= ctx.todayKey) return out
+    if (b.dayKey > latest) {
+      latest = b.dayKey
+      out = []
+    }
+    if (
+      b.dayKey === latest &&
+      !chat.some((m) => m.nudgeType === 'close-loop' && m.payload?.blockId === b.id)
     )
-    .map((b) => ({
-      type: def.id,
-      label: def.label,
-      ...closeLoopOffer(
-        b,
-        { toDayKey: ctx.todayKey, toStartMin: Math.max(ctx.nowMin + 15, 9 * 60) },
-        ctx.todayKey,
-        false
-      ),
-      key: b.dayKey,
-    }))
+      out.push({
+        type: def.id,
+        label: def.label,
+        ...closeLoopOffer(
+          b,
+          { toDayKey: ctx.todayKey, toStartMin: Math.max(ctx.nowMin + 15, 9 * 60) },
+          ctx.todayKey,
+          false
+        ),
+        key: b.dayKey,
+      })
+    return out
+  }, [])
 }
 
 /** The slot an open block was offered, while it is ahead and still free; else
