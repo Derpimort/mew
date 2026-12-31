@@ -995,6 +995,9 @@ export interface ScheduleIntent {
   orCapture?: string
   toDayKey?: string
   toStartMin?: number
+  /** keyless move: the destination was a bare hour, so a start outside the
+      owner's hours asks before anything moves. */
+  bareHour?: boolean
   /** move: a relative start shift in minutes (#320): "30 min earlier" (−30),
       "push it back an hour" (+60). The executor computes the absolute start
       from the referent's CURRENT start after resolution, on the same day —

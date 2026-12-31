@@ -20,6 +20,7 @@ describe('a time said in passing is not a move', () => {
       kind: 'move',
       query: '@referent',
       toStartMin: 15 * 60,
+      bareHour: true,
     })
   })
 
@@ -78,13 +79,18 @@ describe('a move reads the amount beside its direction', () => {
 
 describe('a bare hour in a keyless move', () => {
   it.each([
-    ['move lunch to 1', 'lunch', 13 * 60],
-    ['move gym to 7', 'gym', 19 * 60],
-    ['move standup to 9', 'standup', 9 * 60],
-    ['move standup to 11', 'standup', 11 * 60],
-    ['move lunch to 13', 'lunch', 13 * 60],
-    ['move lunch to 1am', 'lunch', 60],
-  ] as const)('%s reads its stated destination', (line, query, toStartMin) => {
-    expect(parseCommand(line, NOW)).toEqual({ kind: 'move', query, toStartMin })
+    ['move lunch to 1', 'lunch', 13 * 60, true],
+    ['move gym to 7', 'gym', 19 * 60, true],
+    ['move standup to 9', 'standup', 9 * 60, true],
+    ['move standup to 11', 'standup', 11 * 60, true],
+    ['move lunch to 13', 'lunch', 13 * 60, true],
+    ['move lunch to 1am', 'lunch', 60, false],
+  ] as const)('%s reads its stated destination', (line, query, toStartMin, bareHour) => {
+    expect(parseCommand(line, NOW)).toEqual({
+      kind: 'move',
+      query,
+      toStartMin,
+      ...(bareHour ? { bareHour: true } : {}),
+    })
   })
 })

@@ -2139,6 +2139,7 @@ export function createExecutors(ctx: ExecCtx) {
       query,
       toDayOffset,
       toStartMin,
+      bareHour,
       relStartMin,
       at,
       allowOverlap = false,
@@ -2184,6 +2185,11 @@ export function createExecutors(ctx: ExecCtx) {
         ? `I'm looking for "${query}" on ${dayWord(fromDay, todayKey) ?? fmtDowLong(fromDay)} to move — say it the way it reads on the week?`
         : `I'm looking for "${query}" to move — say it the way it reads on the week?`
     const toKey = toDayOffset != null ? addDaysKey(todayKey, toDayOffset) : target.dayKey
+    if (bareHour && toStartMin != null) {
+      const hours = plannableOf(s.settings)
+      if (toStartMin < hours.startMin || toStartMin >= hours.endMin)
+        return `${fmtTime(toStartMin)} is outside your hours (${plannableLabel(hours)}). Name a time inside them and I'll move ${baseOf(target.title)} there.`
+    }
     /* task 161: a new time for a live series takes the scope its words gave;
        with none and no day named, it asks once (the chips name the scope) */
     /* a relative move ("30 min later") is the relative-move path: one block */
