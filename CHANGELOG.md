@@ -274,6 +274,14 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- A work stop you say in plain words ("I stop work at 16:45") holds wherever MEW moves work for
+  you, as the same stop taught through a model does: a move to another day, a block moved aside to
+  make room, and the plans MEW offers end your work by it, and a drop past it asks before it stays
+  there. "Plan my week" reads it as the end of your working day and offers your two habits beside
+  it. Said in both ways, the newer one holds. A time you gave a length and a weekly count ("gym is
+  always at 9am", "gym 3 times a week, 60 min") keeps its place when new work lands on it, on the
+  days it stands, as it does in the day's plan, and so does one in your priorities when the new work
+  ranks above it.
 - An order that puts something after another says true words at the end of your day too. When the
   thing it follows closes your hours, MEW places it earlier and says so ("before run, since run
   closes your hours"); when the run ends past your hours, or leaves less time than the item needs,
