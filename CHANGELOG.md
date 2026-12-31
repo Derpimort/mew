@@ -121,6 +121,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Changed
 
+- "later — an empty week" at the end of the first-run steps now gives an empty week of your own:
+  the demo week, its three weeks of sample history and what MEW said about it make way, and MEW
+  says the week is yours and open. A profile that already holds something of yours (a block you
+  moved, an inbox item, a rule) keeps everything. The key step says what is true: MEW plans keyless
+  right now, a model is optional, and Settings connects one whenever you like. In the desktop app
+  that is your Claude plan, your ChatGPT plan or a key of your own; on the web, a key of your own.
 - The desktop window now goes down to 520 × 360, as small as the Focus view holds, so MEW can sit
   beside your work as a strip with what is on now. The Week shows in any size of window, and on a
   window too narrow for the whole week it says that Focus fits the window, with a tap that opens it.
@@ -280,6 +286,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- An order that puts something after another says true words at the end of your day too. When the
+  thing it follows closes your hours, MEW places it earlier and says so ("before run, since run
+  closes your hours"); when the run ends past your hours, or leaves less time than the item needs,
+  the line gives the run's end. A calendar event's meeting buffer counts in that time, as it does
+  when MEW looks for room, and when the item's own deadline comes first, the line names the deadline.
+  "Your hours after it are full" stays for hours your blocks hold.
 - After MEW starts again, the chat reads in the order you saw it. An offer MEW made while it was
   answering you comes back under the reply it followed, and lines said in the same moment keep
   their order. Lines saved before this version stay in the order they were saved, and a line said
@@ -707,6 +719,14 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   meantime, such as your connected calendars, keeps your newer list.
 - MEW keeps the theme you chose for its next start, so a new window or a reload paints it from the
   very first frame, the opening curtain included: white opens in white, and carbon in carbon.
+- "bring it back" after a put-back asks first when anything changed since the put-back, the way the
+  put-back asks: it names what it would set aside and keeps a copy of that (on the desktop in
+  Documents/MEW/mew-backup-before-restore.json; in the browser until that tab is reloaded or
+  closed), and one tap on "put it back" returns it. Once the desktop app reloads or restarts, it
+  asks first each time, in general words. Chat lines that came with a backup count as part of it,
+  whatever clock stamped them, so a put-back asks only about lines said after the restore.
+  Switching your brain on starts one connection at a time, and after one fails the next waits a few
+  seconds. The undo's step card reads "taking that back", and the restore line names keys once.
 
 ### Under the hood
 
