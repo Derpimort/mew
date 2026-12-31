@@ -391,7 +391,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   too, the page stays and a line says so, with "download a copy". Closing the window or quitting
   MEW keeps that copy as well, and the next start offers it back. The storage line names that
   copy, which each backup brings up to date while changes wait; once everything is saved, the copy
-  moves to a kept name in the folder and its lines read "saved on this device".
+  moves to a kept name in the folder and its lines read "saved on this device". When a restore
+  lands or another tab takes over first, the copy stays in the folder, and the next start offers it.
 - With your memory kept in the brain, a change still being saved as a restore or a put-back starts
   (a block ticked done a moment before, say) no longer lands in the copy that comes in.
 - A shape's piece put back by its chip is a set piece on its own day again, after a drag or a
