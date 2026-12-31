@@ -23,7 +23,8 @@ import {
   specValueText,
 } from '../planPrefs'
 import { flexOverride } from '../prefs'
-import type { PrefPayload } from '../types'
+import { specFromWords } from '../specWords'
+import type { PrefPayload, PrefSpec } from '../types'
 
 const NOW = new Date(2026, 5, 9, 9, 0)
 const ranked = (...names: string[]): PrefPayload[] =>
@@ -344,6 +345,271 @@ describe('PLANNER slice 2 — words from a spec, and a tag given anew (review #2
     expect(priorityChanges(now, ['fitness', 'work'], 'x', { fitness: 'health' }).set).toEqual([
       priorityPref('fitness', 1, 'x', 'health'),
     ])
+  })
+})
+
+describe('a planner spec read back from the words the console edits', () => {
+  const written = (spec: PrefSpec, value = specValueText(spec)): PrefPayload => ({
+    kind: spec.t,
+    match: 'reading',
+    value,
+    stated: value,
+    spec,
+    source: 'stated',
+  })
+  const cases: {
+    name: string
+    spec: PrefSpec
+    changedValue: string
+    changedSpec: PrefSpec
+  }[] = [
+    {
+      name: 'priority and its unspoken tag',
+      spec: { t: 'priority', rank: 2, tag: 'work' },
+      changedValue: 'priority 3',
+      changedSpec: { t: 'priority', rank: 3, tag: 'work' },
+    },
+    {
+      name: 'budget target, including a bare count',
+      spec: { t: 'budget', unit: 'count', target: 3 },
+      changedValue: '4 sessions a week',
+      changedSpec: { t: 'budget', unit: 'count', target: 4 },
+    },
+    {
+      name: 'budget floor',
+      spec: { t: 'budget', unit: 'min', floor: 120 },
+      changedValue: 'at least 3h a week',
+      changedSpec: { t: 'budget', unit: 'min', floor: 180 },
+    },
+    {
+      name: 'budget cap',
+      spec: { t: 'budget', unit: 'count', cap: 4 },
+      changedValue: 'at most 6 sessions a week',
+      changedSpec: { t: 'budget', unit: 'count', cap: 6 },
+    },
+    {
+      name: 'budget floor and cap range',
+      spec: { t: 'budget', unit: 'count', floor: 2, cap: 4 },
+      changedValue: '3–5 sessions a week',
+      changedSpec: { t: 'budget', unit: 'count', floor: 3, cap: 5 },
+    },
+    {
+      name: 'budget floor with a target',
+      spec: { t: 'budget', unit: 'min', floor: 120, target: 180 },
+      changedValue: 'at least 3h a week, aiming for 4h',
+      changedSpec: { t: 'budget', unit: 'min', floor: 180, target: 240 },
+    },
+    {
+      name: 'budget daily floor and its days',
+      spec: { t: 'budget', unit: 'min', dailyFloorMin: 30, days: ['mon', 'wed'] },
+      changedValue: 'at least 45 min each tue, thu',
+      changedSpec: { t: 'budget', unit: 'min', dailyFloorMin: 45, days: ['tue', 'thu'] },
+    },
+    {
+      name: 'flex up to 90 minutes and its unspoken skippable flag',
+      spec: {
+        t: 'flex',
+        minMin: 45,
+        maxMin: 60,
+        earliestStartMin: 660,
+        latestStartMin: 810,
+        skippable: true,
+      },
+      changedValue: '30–75 min, starting between 12:00 and 13:30',
+      changedSpec: {
+        t: 'flex',
+        minMin: 30,
+        maxMin: 75,
+        earliestStartMin: 720,
+        latestStartMin: 810,
+        skippable: true,
+      },
+    },
+    {
+      name: 'flex range over 90 minutes with a unit on each end',
+      spec: { t: 'flex', minMin: 60, maxMin: 120, earliestStartMin: 1080, latestStartMin: 1200 },
+      changedValue: '1.5h–2.5h, starting between 19:00 and 21:00',
+      changedSpec: {
+        t: 'flex',
+        minMin: 90,
+        maxMin: 150,
+        earliestStartMin: 1140,
+        latestStartMin: 1260,
+      },
+    },
+    {
+      name: 'flex one length',
+      spec: { t: 'flex', minMin: 45, maxMin: 45, earliestStartMin: 660, latestStartMin: 705 },
+      changedValue: '1h, starting between 12:00 and 12:45',
+      changedSpec: {
+        t: 'flex',
+        minMin: 60,
+        maxMin: 60,
+        earliestStartMin: 720,
+        latestStartMin: 765,
+      },
+    },
+    {
+      name: 'anchor duration, tolerance and pm',
+      spec: {
+        t: 'anchor',
+        atMin: 1005,
+        durationMin: 60,
+        toleranceMin: 30,
+        weekendToleranceMin: 60,
+      },
+      changedValue: 'at 5:30pm for 2h, give or take 10 min',
+      changedSpec: {
+        t: 'anchor',
+        atMin: 1050,
+        durationMin: 120,
+        toleranceMin: 10,
+        weekendToleranceMin: 60,
+      },
+    },
+    {
+      name: 'anchor without a duration or tolerance',
+      spec: { t: 'anchor', atMin: 1005, toleranceMin: 0 },
+      changedValue: 'at 18:00',
+      changedSpec: { t: 'anchor', atMin: 1080, toleranceMin: 0 },
+    },
+    {
+      name: 'float',
+      spec: { t: 'float', startMin: 1230, endMin: 1275, uses: ['reading', 'gaming'] },
+      changedValue: 'reading or gaming, 19:00–20:00',
+      changedSpec: { t: 'float', startMin: 1140, endMin: 1200, uses: ['reading', 'gaming'] },
+    },
+    {
+      name: 'float useByDay stays while its uses are unchanged',
+      spec: {
+        t: 'float',
+        startMin: 1230,
+        endMin: 1275,
+        uses: ['reading', 'gaming'],
+        useByDay: { tue: 'reading' },
+      },
+      changedValue: 'reading or gaming, 19:00–20:00',
+      changedSpec: {
+        t: 'float',
+        startMin: 1140,
+        endMin: 1200,
+        uses: ['reading', 'gaming'],
+        useByDay: { tue: 'reading' },
+      },
+    },
+    {
+      name: 'if-then',
+      spec: { t: 'if-then', when: 'walk is done', then: 'paperwork' },
+      changedValue: 'when gym is done, paperwork',
+      changedSpec: { t: 'if-then', when: 'gym is done', then: 'paperwork' },
+    },
+    {
+      name: 'budget range with a different unit on each end',
+      spec: { t: 'budget', unit: 'min', floor: 30, cap: 120 },
+      changedValue: '45 min–3h a week',
+      changedSpec: { t: 'budget', unit: 'min', floor: 45, cap: 180 },
+    },
+    {
+      name: 'flex range with a different unit on each end',
+      spec: { t: 'flex', minMin: 45, maxMin: 120, earliestStartMin: 660, latestStartMin: 810 },
+      changedValue: '30 min–1.5h, starting between 12:00 and 13:00',
+      changedSpec: {
+        t: 'flex',
+        minMin: 30,
+        maxMin: 90,
+        earliestStartMin: 720,
+        latestStartMin: 780,
+      },
+    },
+    {
+      name: 'a target and a weekday floor do not make a weekly floor',
+      spec: { t: 'budget', unit: 'min', target: 180, dailyFloorMin: 30 },
+      changedValue: 'about 4h a week, at least 45 min each weekday',
+      changedSpec: { t: 'budget', unit: 'min', target: 240, dailyFloorMin: 45 },
+    },
+    {
+      name: 'a target and named daily days keep exactly those days',
+      spec: { t: 'budget', unit: 'min', target: 180, dailyFloorMin: 30, days: ['mon', 'wed'] },
+      changedValue: 'about 4h a week, at least 45 min each tue, thu',
+      changedSpec: {
+        t: 'budget',
+        unit: 'min',
+        target: 240,
+        dailyFloorMin: 45,
+        days: ['tue', 'thu'],
+      },
+    },
+    {
+      name: 'a weekly cap and a weekday floor do not make a weekly floor',
+      spec: { t: 'budget', unit: 'min', cap: 240, dailyFloorMin: 360 },
+      changedValue: 'at most 5h a week, at least 7h each weekday',
+      changedSpec: { t: 'budget', unit: 'min', cap: 300, dailyFloorMin: 420 },
+    },
+    {
+      name: 'flex with a trailing note',
+      spec: { t: 'flex', minMin: 30, maxMin: 30, earliestStartMin: 720, latestStartMin: 780 },
+      changedValue: '45 min, starting between 14:00 and 15:00, away from my desk',
+      changedSpec: {
+        t: 'flex',
+        minMin: 45,
+        maxMin: 45,
+        earliestStartMin: 840,
+        latestStartMin: 900,
+      },
+    },
+    {
+      name: 'flex with free words before its length',
+      spec: { t: 'flex', minMin: 30, maxMin: 30, earliestStartMin: 720, latestStartMin: 780 },
+      changedValue: 'away from my desk, 45 min, starting between 14:00 and 15:00',
+      changedSpec: {
+        t: 'flex',
+        minMin: 45,
+        maxMin: 45,
+        earliestStartMin: 840,
+        latestStartMin: 900,
+      },
+    },
+    {
+      name: 'flex with its length after the window',
+      spec: { t: 'flex', minMin: 30, maxMin: 30, earliestStartMin: 720, latestStartMin: 780 },
+      changedValue: 'starting between 14:00 and 15:00 for 45 min',
+      changedSpec: {
+        t: 'flex',
+        minMin: 45,
+        maxMin: 45,
+        earliestStartMin: 840,
+        latestStartMin: 900,
+      },
+    },
+    {
+      name: 'budget with a trailing note',
+      spec: { t: 'budget', unit: 'count', target: 3 },
+      changedValue: 'about 4 sessions a week, away from my desk',
+      changedSpec: { t: 'budget', unit: 'count', target: 4 },
+    },
+    {
+      name: 'anchor with a trailing note',
+      spec: {
+        t: 'anchor',
+        atMin: 1050,
+        durationMin: 60,
+        toleranceMin: 10,
+        weekendToleranceMin: 60,
+      },
+      changedValue: 'at 18:00 for 2h, give or take 15 min, away from my desk',
+      changedSpec: {
+        t: 'anchor',
+        atMin: 1080,
+        durationMin: 120,
+        toleranceMin: 15,
+        weekendToleranceMin: 60,
+      },
+    },
+  ]
+
+  it.each(cases)('$name: reads back whole and follows an edit', (row) => {
+    expect(specFromWords(written(row.spec))).toEqual(row.spec)
+    expect(specFromWords(written(row.changedSpec, row.changedValue))).toEqual(row.changedSpec)
   })
 })
 

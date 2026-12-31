@@ -38,6 +38,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - A one-hour Week block keeps a readable title at laptop size. Resize grips are 24 px where there
   is room and share a tight band evenly, and a resize starts where it was pressed. The dock's
   "longer" and "shorter" chips step 15 minutes, with one receipt for consecutive taps.
+- The Week dock now takes a calendar block over in place as your own copy, and splits any open timed
+  block in two. "Split the walk in two", "split walk into two 30 min blocks" and "split stretch in
+  half" work without a model key too. Each change posts a receipt, and put-back or one undo restores
+  the block and its calendar link.
 - Point at an option and see the day it would make. Hover or focus a chip in the chat or a plan
   card, and the Focus view draws what it adds and moves on the dial and in the day list, the Week
   grid shows it on its day, and a line at the foot of the panel says it in words ("tomorrow: Lunch
@@ -310,6 +314,14 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- With your memory kept in the brain, a change still being saved as a restore or a put-back starts
+  (a block ticked done a moment before, say) no longer lands in the copy that comes in.
+- A shape's piece put back by its chip is a set piece on its own day again, after a drag or a
+  named-time ask over held time. A piece that never had that mark gets none.
+- Editing a standing rule in Settings now changes what MEW plans from it: the new words set the rule's
+  shape, or if they give no planner reading the row keeps them as a note and says so ("I read no
+  weekly budget in these words, so I keep them as a note."). "Undo that" takes back the change on
+  the Week and keeps both the edited words and the new rule's shape.
 - Disconnecting a calendar whose sign-in or event deletes fail keeps MEW's record of the events it
   sent there and offers a one-tap "try again" that signs in and retries only the cleanup. A true
   sign-out keeps the record too and offers "sign in and remove", or "leave them" to leave the

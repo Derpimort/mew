@@ -396,6 +396,25 @@ describe('task 106: a rule changed in Settings or the console counts the blocks 
     expect(offers()).toEqual([])
   })
 
+  it("the console's save with a trailing note keeps the flex rule, every word and the count", async () => {
+    await boot()
+    const original = standingRulebook(st()).prefs.find((p) => p.match === 'lunch')!
+    const value = '30 min, starting between 12:00 and 13:00, away from my desk'
+    await st().saveStandingPref({ ...original, value, stated: `lunch ${value}` })
+    await flush()
+    const saved = standingRulebook(st()).prefs.find((p) => p.match === 'lunch')!
+    expect(saved.value).toBe(value)
+    expect(saved.spec).toEqual({
+      t: 'flex',
+      minMin: 30,
+      maxMin: 30,
+      earliestStartMin: 720,
+      latestStartMin: 780,
+    })
+    expect(st().ruleFitHere?.body).toBe('5 lunches this week sit outside that.')
+    expect(st().ruleFitHere?.choices.map((c) => c.label)).toEqual(['fit them to it', 'leave them'])
+  })
+
   it("the console's bring-back shows it under that rule", async () => {
     await boot()
     await st().bringBackRule({ pref: shorter() })
