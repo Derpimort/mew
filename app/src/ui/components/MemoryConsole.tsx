@@ -459,7 +459,7 @@ function StandingRuleRow({
 }: {
   r: StandingRuleView
   onSave: (pref: PrefPayload) => unknown
-  onForget: (pref: PrefPayload) => void
+  onForget: (pref: PrefPayload, from: Element) => void
 }) {
   const [editing, setEditing] = useState(false)
   const [value, setValue] = useState(r.value)
