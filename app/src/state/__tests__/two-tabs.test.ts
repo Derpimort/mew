@@ -3014,46 +3014,49 @@ describe("two-tabs: a start that follows after its journal pass closes an import
     vi.stubGlobal('localStorage', memStorage())
   })
 
-  it("the landing's read fails, and the seat moves while the next start lays a journal: a change made while A follows is never laid, and one made once A writes again is written at once", async () => {
-    await profile()
-    const a = await openTab()
-    const b = await openTab()
-    slow.failRead = tabNo.get(a)!
-    await a
-      .getState()
-      .importData(BACKUP)
-      .catch(() => {})
-    expect(a.getState().openFailed, "A's read-back did not open").toBe(true)
-    /* a close's journal waits: the gym, done */
-    const gymDone = { ...WEEK.find((x) => x.id === 'gym')!, status: 'done' }
-    localStorage.setItem(
-      JOURNAL,
-      JSON.stringify({ v: SCHEMA_VERSION, rows: { blocks: { gym: gymDone } } })
-    )
-    /* A's next start (the line's tap) lays it, and its first write meets
+  it.each(Array.from({ length: 60 }, (_, i) => i + 1))(
+    "the landing's read fails, and the seat moves while the next start lays a journal: a change made while A follows is never laid, and one made once A writes again is written at once (repeat %d)",
+    async () => {
+      await profile()
+      const a = await openTab()
+      const b = await openTab()
+      slow.failRead = tabNo.get(a)!
+      await a
+        .getState()
+        .importData(BACKUP)
+        .catch(() => {})
+      expect(a.getState().openFailed, "A's read-back did not open").toBe(true)
+      /* a close's journal waits: the gym, done */
+      const gymDone = { ...WEEK.find((x) => x.id === 'gym')!, status: 'done' }
+      localStorage.setItem(
+        JOURNAL,
+        JSON.stringify({ v: SCHEMA_VERSION, rows: { blocks: { gym: gymDone } } })
+      )
+      /* A's next start (the line's tap) lays it, and its first write meets
        B's take-over */
-    slow.beforeWrite = {
-      tab: tabNo.get(a)!,
-      key: 'putBlocks',
-      when: () => true,
-      run: async () => {
-        void b.getState().takeOverHere()
-        await until(() => a.getState().writerSeat === 'follower', 'A follows')
-      },
+      slow.beforeWrite = {
+        tab: tabNo.get(a)!,
+        key: 'putBlocks',
+        when: () => true,
+        run: async () => {
+          void b.getState().takeOverHere()
+          await until(() => a.getState().writerSeat === 'follower', 'A follows')
+        },
+      }
+      await a.getState().hydrate()
+      expect(slow.beforeWrite, "A's start laid the journal").toBeNull()
+      expect(a.getState().writerSeat, 'A follows').toBe('follower')
+      a.getState().updateSettings({ briefMin: 7 * 60 })
+      await landed()
+      /* A takes the seat back: a change is written at once */
+      await a.getState().takeOverHere()
+      await until(() => a.getState().writerSeat === 'writer', 'A writes again')
+      a.getState().updateSettings({ wrapMin: 18 * 60 })
+      await landed()
+      expect(a.getState().writerSeat, 'A still writes when storage is read').toBe('writer')
+      const settings = (await stored()).settings
+      expect(settings?.wrapMin, 'the change made once A writes again').toBe(18 * 60)
+      expect(settings?.briefMin, 'the change A made while it followed').toBe(8 * 60 + 30)
     }
-    await a.getState().hydrate()
-    expect(slow.beforeWrite, "A's start laid the journal").toBeNull()
-    expect(a.getState().writerSeat, 'A follows').toBe('follower')
-    a.getState().updateSettings({ briefMin: 7 * 60 })
-    await landed()
-    /* A takes the seat back: a change is written at once */
-    await a.getState().takeOverHere()
-    await until(() => a.getState().writerSeat === 'writer', 'A writes again')
-    a.getState().updateSettings({ wrapMin: 18 * 60 })
-    await landed()
-    expect(a.getState().writerSeat, 'A still writes when storage is read').toBe('writer')
-    const settings = (await stored()).settings
-    expect(settings?.wrapMin, 'the change made once A writes again').toBe(18 * 60)
-    expect(settings?.briefMin, 'the change A made while it followed').toBe(8 * 60 + 30)
-  })
+  )
 })
