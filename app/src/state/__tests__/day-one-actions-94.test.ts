@@ -289,6 +289,33 @@ describe('task 94 B7: two blocks trade times with one undo', () => {
     expect(lastMew()).toContain('Each keeps its own length')
   })
 
+  it('a shape piece swapped onto another day leaves the shape mark behind', async () => {
+    await boot([
+      block({ id: 'fit', title: 'fitness', tag: 'health', setBy: 'shape' }),
+      block({
+        id: 'pw',
+        title: 'Paperwork',
+        dayKey: '2026-06-12',
+        startMin: 11 * 60,
+        endMin: 12 * 60,
+      }),
+    ])
+    await say('swap fitness and paperwork')
+    expect(blocks().find((b) => b.id === 'fit')).toMatchObject({
+      dayKey: '2026-06-12',
+      setBy: undefined,
+    })
+  })
+
+  it('a shape piece swapped inside its day keeps the shape mark', async () => {
+    await boot([
+      block({ id: 'fit', title: 'fitness', tag: 'health', setBy: 'shape' }),
+      block({ id: 'pw', title: 'Paperwork', startMin: 11 * 60, endMin: 12 * 60 }),
+    ])
+    await say('swap fitness and paperwork')
+    expect(blocks().find((b) => b.id === 'fit')).toMatchObject({ setBy: 'shape' })
+  })
+
   it('a which-one chip pins the target time and lands the swap', async () => {
     await boot([
       block({ id: 'fit-9', title: 'fitness', tag: 'health' }),
@@ -373,6 +400,15 @@ describe('task 94 B8: the day readout names done and left', () => {
       expect(inbox()).toEqual([])
     }
   )
+
+  it('counts and names the same done blocks, leaving a breather out of both', async () => {
+    await boot([
+      block({ id: 'rest', title: 'Breather', tag: 'rest', status: 'done' }),
+      block({ id: 'done', title: 'Paperwork', status: 'done' }),
+    ])
+    await say('what did I get done today?')
+    expect(lastMew()).toBe('Today: 1 mew · 0 open blocks left. Done: Paperwork.')
+  })
 })
 
 describe('task 94 B9: stop suggesting that quiets the last nudge kind', () => {
