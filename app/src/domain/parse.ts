@@ -2581,11 +2581,14 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
   const moveM = asMove(lower).match(/^move\s+(.+?)\s+to\s+(.+)$/)
   if (moveM) {
     const day = parseDayOffset(moveM[2], now)
-    const bareHour = moveM[2].match(/^(?:[1-9]|1\d|2[0-3])$/)
+    const withoutDay = day
+      ? moveM[2].replace(new RegExp(`\\b(?:(?:on|next)\\s+)?${day.matched}\\b`, 'i'), ' ').trim()
+      : moveM[2]
+    const bareHour = withoutDay.match(/^(?:at\s+)?([1-9]|1\d|2[0-3])$/)
     const bareHourMin = bareHour
-      ? Number(bareHour[0]) * 60 + (Number(bareHour[0]) <= 7 ? 12 * 60 : 0)
+      ? Number(bareHour[1]) * 60 + (Number(bareHour[1]) <= 7 ? 12 * 60 : 0)
       : undefined
-    const time = parseDestTime(moveM[2]) ?? bareHourMin ?? parsePart(moveM[2])?.start ?? undefined
+    const time = bareHourMin ?? parseDestTime(moveM[2]) ?? parsePart(moveM[2])?.start ?? undefined
     const refQ =
       referentQuery(moveM[1]) ??
       referentQuery(moveM[1].replace(/\b(?:back|up|forward)\s*$/i, '').trim())

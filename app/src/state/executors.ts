@@ -2155,6 +2155,25 @@ export function createExecutors(ctx: ExecCtx) {
     const now = new Date(s.nowMs)
     const todayKey = dayKey(now)
     const fromDay = fromDayOffset != null ? addDaysKey(todayKey, fromDayOffset) : undefined
+    if (bareHour && toStartMin != null) {
+      const hours = plannableOf(s.settings)
+      if (toStartMin < hours.startMin || toStartMin >= hours.endMin) {
+        const time = fmtTime(toStartMin)
+        const hour = Math.floor(toStartMin / 60)
+        const minute = toStartMin % 60
+        const explicit = `${hour % 12 || 12}${minute ? `:${String(minute).padStart(2, '0')}` : ''}${hour >= 12 ? 'pm' : 'am'}`
+        const day =
+          toDayOffset == null
+            ? ''
+            : toDayOffset === 1
+              ? ' tomorrow'
+              : ` ${fmtDowLong(addDaysKey(todayKey, toDayOffset))}`
+        return postChoices(
+          `${baseOf(query)} at ${time} is outside your hours (${plannableLabel(hours)}). If you meant ${explicit}, tap ${time} to move it there.`,
+          [{ label: time, reply: `move ${baseOf(query)} to${day} ${time}` }]
+        )
+      }
+    }
     const res = resolveTarget(query, 'move')
     if ('reply' in res) return res.reply
     let target: Block | undefined
@@ -2185,11 +2204,6 @@ export function createExecutors(ctx: ExecCtx) {
         ? `I'm looking for "${query}" on ${dayWord(fromDay, todayKey) ?? fmtDowLong(fromDay)} to move — say it the way it reads on the week?`
         : `I'm looking for "${query}" to move — say it the way it reads on the week?`
     const toKey = toDayOffset != null ? addDaysKey(todayKey, toDayOffset) : target.dayKey
-    if (bareHour && toStartMin != null) {
-      const hours = plannableOf(s.settings)
-      if (toStartMin < hours.startMin || toStartMin >= hours.endMin)
-        return `${fmtTime(toStartMin)} is outside your hours (${plannableLabel(hours)}). Name a time inside them and I'll move ${baseOf(target.title)} there.`
-    }
     /* task 161: a new time for a live series takes the scope its words gave;
        with none and no day named, it asks once (the chips name the scope) */
     /* a relative move ("30 min later") is the relative-move path: one block */
