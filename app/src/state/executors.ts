@@ -235,7 +235,8 @@ export interface ExecCtx {
     order: string[],
     stated: string,
     tags?: Record<string, Tag>,
-    named?: readonly string[]
+    named?: readonly string[],
+    wholeList?: boolean
   ) => { sets: PrefPayload[]; gone: PrefPayload[] }
   baseOf: (text: string) => string
   brainOffered: (ev: MemoryEvent | undefined) => boolean
@@ -3881,7 +3882,7 @@ export function createExecutors(ctx: ExecCtx) {
 
   function execReorderPriorities(args: ReorderPrioritiesArgs): string {
     const before = standingNow()
-    return reorderCore(args.order, args.stated) + standingSaid(before)
+    return reorderCore(args.order, args.stated, {}, [], args.wholeList) + standingSaid(before)
   }
 
   /** The ranking becomes `order`, and the reply says how it stands. `also`
@@ -3890,14 +3891,15 @@ export function createExecutors(ctx: ExecCtx) {
     raw: string[],
     said?: string,
     tags: Record<string, Tag> = {},
-    also: string[] = []
+    also: string[] = [],
+    wholeList = false
   ): string {
     const order = raw.map((m) => m.trim()).filter(Boolean)
     const stated = said?.trim() || `priorities: ${order.join(', ')}`
     /* what the owner's words named is recorded as told; an entry that only
        moved down a place keeps its own words and where it came from */
     const named = said?.trim() ? [...also, ...namedIn(said, order)] : undefined
-    const { sets, gone } = applyPriorityOrder(order, stated, tags, named)
+    const { sets, gone } = applyPriorityOrder(order, stated, tags, named, wholeList)
     const line = priorityLine(rulebookNow())
     if (!sets.length && !gone.length)
       return line

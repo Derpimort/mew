@@ -504,42 +504,54 @@ export function createDexieStorage(): StoragePort & BrainSyncStore {
       /* A bump can leave the DB at a higher version than this build last saw.
          Note it once per load so the trail shows which schema served the data.
          The note is the trail's, never the load's (DATA-SAFETY M5): a store
-         that refuses it (a full disk) is still read, and noted next time. */
-      try {
-        const seen = (await db.kv.get('schemaVersion'))?.value
-        if (seen !== SCHEMA_VERSION) {
-          await db.kv.put({ key: 'schemaVersion', value: SCHEMA_VERSION })
-          await audit(
-            'migrate',
-            `schema now at v${SCHEMA_VERSION}${typeof seen === 'number' ? ` (was v${seen})` : ' (first run on this version)'}`
-          )
+         that refuses it (a full disk) is still read, and noted next time.
+         PERF 10: it is noted while the tables are read, and done before
+         anything else is written to the trail */
+      const noted = (async () => {
+        try {
+          const seen = (await db.kv.get('schemaVersion'))?.value
+          if (seen !== SCHEMA_VERSION) {
+            await db.kv.put({ key: 'schemaVersion', value: SCHEMA_VERSION })
+            await audit(
+              'migrate',
+              `schema now at v${SCHEMA_VERSION}${typeof seen === 'number' ? ` (was v${seen})` : ' (first run on this version)'}`
+            )
+          }
+        } catch (err) {
+          /* a follower's read leaves the note to the writer (task 77) */
+          if (!isSeatMoved(err))
+            console.warn('[mew/storage] could not note the schema version', err)
         }
-      } catch (err) {
-        /* a follower's read leaves the note to the writer (task 77) */
-        if (!isSeatMoved(err)) console.warn('[mew/storage] could not note the schema version', err)
-      }
+      })()
 
       /* Chat hydrates as the newest window only (#250 phase 2): boot stays
          flat however long the profile has lived. `reverse().limit(n)` walks
          the (ts, id) index from the newest end; re-reversing restores the
          ascending order the full `orderBy('ts')` scan used to return. Older
          pages come through loadChatBefore on demand; exportJson still reads
-         the whole table. */
+         the whole table. PERF 10: one row past the window says whether older
+         rows wait, in the same read (a count after it was a round trip). */
       const [blocks, captures, chatWindow, memory, settingsRow, broughtIn] = await Promise.all([
         db.blocks.toArray(),
         db.captures.toArray(),
-        db.chat.orderBy('ts').reverse().limit(CHAT_BOOT_PAGE).toArray(),
+        db.chat
+          .orderBy('ts')
+          .reverse()
+          .limit(CHAT_BOOT_PAGE + 1)
+          .toArray(),
         db.memory.orderBy('ts').toArray(),
         db.kv.get('settings'),
         db.kv.get(BROUGHT_IN_KEY),
       ])
+      await noted
       const state: PersistedState = {
         blocks,
         captures,
-        chat: chatWindow.reverse(),
+        chat: chatWindow.slice(0, CHAT_BOOT_PAGE).reverse(),
         memory,
         settings: (settingsRow?.value as Settings) ?? null,
         ...(broughtIn ? { broughtIn: true as const } : {}),
+        chatHasEarlier: chatWindow.length > CHAT_BOOT_PAGE,
       }
 
       /* Validate the loaded state (chat: the hydrated window — rows outside
