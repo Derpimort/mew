@@ -246,6 +246,24 @@ describe('PERF 16 — the answers to the restore offer, cold', () => {
   )
 })
 
+/* Task 258: the card's buttons, typed while it is open, are its taps (the
+   other nudge families are in typed-nudge-labels-258.test.ts) */
+describe("task 258: the backup-found card's words, typed", () => {
+  it('"bring it back" typed on the open card brings the backup back, as the tap does', async () => {
+    restartWithTheOfferOpen()
+    await st().hydrate()
+    await st().speak('bring it back')
+    expect(open('restore-offer'), 'CLAIM: the card is answered').toBe(false)
+    expect(chat().at(-1)?.body, 'CLAIM: the backup comes back').toMatch(/^Restored/)
+    expect(
+      chat()
+        .filter((m) => m.role === 'user')
+        .map((m) => m.body),
+      'as a tap: no line of the owner’s'
+    ).toEqual([])
+  })
+})
+
 /* Task 153: the offer's words ride the backup chunk (#291 J7). A seeded first
    start whose chunk does not arrive says the reload line in the offer's place
    and keeps the disk held for the offer; the reload line's promise is that a
