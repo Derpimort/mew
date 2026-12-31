@@ -344,12 +344,8 @@ export async function leaveCalendarDisconnect(d: CalendarDeps, calId: string): P
   }
   try {
     await d.storage.deleteSyncForCalendar(calId)
-  } catch (failure) {
-    const reason =
-      failure instanceof Error && failure.name === 'SeatMoved'
-        ? 'because MEW is open in another tab'
-        : 'because it could not be forgotten'
-    d.say(`The record is kept on this device ${reason}.`)
+  } catch {
+    d.say('The record is kept on this device because it could not be forgotten.')
     return
   }
   if (!(await d.seatHeld())) {
