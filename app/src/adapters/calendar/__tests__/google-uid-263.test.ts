@@ -142,6 +142,21 @@ describe('task 263 — a Google block pulled before this change', () => {
 })
 
 describe('saved joins whose UIDs disagree', () => {
+  const UID = 'sync-1@acme'
+  const old = (): Block => ({
+    id: 'old-g',
+    title: 'Team sync',
+    tag: 'work',
+    dayKey: '2026-06-11',
+    startMin: 10 * 60,
+    endMin: 10 * 60 + 30,
+    protected: false,
+    status: 'open',
+    calendarRefs: [GOOGLE.id],
+    estimateSource: 'user',
+    external: { calId: GOOGLE.id, eventId: 'g-77' },
+  })
+
   it("comes apart once, keeping the owner's fields on the followed block", () => {
     const joined: Block = {
       ...old(),
@@ -154,7 +169,7 @@ describe('saved joins whose UIDs disagree', () => {
         by: 'owner',
         act: 'moved',
         on: '2026-06-10',
-        from: { day: '2026-06-11', startMin: 10 * 60 },
+        from: { day: '2026-06-11', start: 10 * 60 },
       },
       external: {
         calId: GOOGLE.id,

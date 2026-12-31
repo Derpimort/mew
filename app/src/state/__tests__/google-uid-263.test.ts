@@ -375,7 +375,7 @@ describe('saved joins with different UIDs', () => {
         by: 'owner',
         act: 'moved',
         on: '2026-06-10',
-        from: { day: THU, startMin: 10 * 60 },
+        from: { day: THU, start: 10 * 60 },
       },
       external: {
         calId: GCAL,
