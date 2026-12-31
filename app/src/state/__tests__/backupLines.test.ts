@@ -40,6 +40,8 @@ const forms: Record<keyof typeof backupLines | keyof typeof heldLines, () => str
   freshCopyNext: () => [backupLines.freshCopyNext(PATH)],
   held: () => [heldLines.held(PATH), heldLines.held(null)],
   saved: () => [heldLines.saved],
+  /* task 109: the reload's line while the close journal is refused too */
+  leave: () => [heldLines.leave(PATH), heldLines.leave(null)],
   openFailed: () => [heldLines.openFailed],
   cleared: () => [backupLines.cleared('Documents/MEW'), backupLines.cleared(null)],
   restoreUnread: () => [backupLines.restoreUnread],

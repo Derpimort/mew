@@ -15,6 +15,12 @@ export const heldLines = {
     }`,
   /** M5: everything held has landed */
   saved: 'Saved: everything from this window is on this device now.',
+  /** task 109: "reload MEW" while rows are held and the close journal is
+      refused too; on the desktop the backup was written first */
+  leave: (backup: string | null) =>
+    backup
+      ? `Your latest changes live in this window for now, and everything from this window is safe in ${backup}, written just now. A reload starts from this device's copy, which is from before them.`
+      : "Your latest changes live in this window for now: a reload starts from this device's copy, which is from before them. Download a copy first, then reload MEW.",
   /** M5: the copy is out of reach at the start; nothing is written to it */
   openFailed:
     'Your week on this device is out of reach just now, so I keep it exactly as it is and write to it once it opens.',

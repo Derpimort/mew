@@ -300,7 +300,7 @@ import { ReauthRequiredError } from '../adapters/calendar/types'
 import { BRAIN_LANDED, firstUse, NOT_LOADED, SEED_LANDED } from './firstUse'
 import type { CalendarDeps } from './calendarActions'
 import { lazyBrain, type BrainStack } from './lazyBrain'
-import { beforeLeave, trackWrites, writesSettled } from './pendingWrites'
+import { beforeLeave, checkBeforeLeave, trackWrites, writesSettled } from './pendingWrites'
 import { reloadMew, reloadOffer } from './reloadMew'
 import { claimSeat, seatEnv, type SeatEvents, type WriterSeat } from './writer'
 import { isSeedRow, onNoPage } from '../domain/seedRow'
@@ -694,9 +694,8 @@ const leave = () => {
   leaving = true
   setTimeout(() => (leaving = false), 3_000)
 }
-const closeJournal = () => {
-  if (!following) writeJournal(storage.keeper.pending(), closeAsk, seatNo)
-}
+/* false when localStorage refused the journal (task 109) */
+const closeJournal = () => following || writeJournal(storage.keeper.pending(), closeAsk, seatNo)
 const heardJournal = (e: StorageEvent) => e.key === JOURNAL_KEY && journalWaits()
 const notifier = createNotifier() // native on the desktop shell, browser API on web (#168)
 export const log = logger.withContext('store')
@@ -893,6 +892,27 @@ function storageNudge(written: string | null): ChatMessage {
     actions: written
       ? [{ id: 'folder', label: 'open the folder', kind: 'secondary' }]
       : [{ id: 'download', label: 'download a copy', kind: 'primary' }],
+  }
+}
+
+/** Task 109: "reload MEW" waits while rows are held and this device refuses
+    the close journal too: where the changes are, a copy first (on the
+    desktop the backup, written just now), then this line's own reload. */
+function leaveNudge(written: string | null): ChatMessage {
+  return {
+    id: uid(),
+    role: 'nudge',
+    body: heldLines.leave(written),
+    ts: nowFn(),
+    nudgeType: 'storage',
+    nudgeLabel: 'saving',
+    payload: { leave: 1 },
+    actions: [
+      written
+        ? { id: 'folder', label: 'open the folder', kind: 'secondary' }
+        : { id: 'download', label: 'download a copy', kind: 'primary' },
+      { id: 'reload', label: 'reload MEW', kind: 'secondary' },
+    ],
   }
 }
 
@@ -3719,6 +3739,19 @@ export const useMew = create<MewState>((set, get) => {
     })()
   }
   writeHooks.recovered = () => post([mewMsg(heldLines.saved)])
+  /* task 109: a reload carries what the keeper holds in the close journal
+     (task 139). When this device refuses the journal too, the reload waits:
+     one line in the chat, on the week, with a copy first (on the desktop
+     the backup is written first, as the keeper's own line does) and its own
+     "reload MEW" after it. An open one is said once */
+  checkBeforeLeave(async () => {
+    if (!storage.keeper.held() || closeJournal()) return true
+    const written = isTauri() ? await backupToDisk().catch(() => null) : null
+    const last = get().chat.at(-1)
+    if (!last?.payload?.leave || last.resolved) post([leaveNudge(written)])
+    if (get().page !== 'week') set({ page: 'week' })
+    return false
+  })
   /* DATA-SAFETY M6: this device's copy was cleared while MEW ran (deleted,
      evicted). Everything the screen holds goes back into it, and one line
      says so; the chat older than the screen's window lives on in the backups
@@ -12570,9 +12603,18 @@ export const useMew = create<MewState>((set, get) => {
               return screenCopy()
             })
             .then((json) => downloadJson(json, `mew-backup-${todayKey}.json`))
+          /* task 109: the reload line's copy comes first, and its "reload
+             MEW" stays live for the step after it */
+          if (payload.leave) return
           break
         case 'storage:folder':
           void openBackupFolder()
+          if (payload.leave) return
+          break
+        /* task 109: the reload line's own "reload MEW", after its copy: it
+           goes while this device refuses the journal too */
+        case 'storage:reload':
+          void reloadMew(writesSettled, undefined, true)
           break
         case 'storage:retry-disconnect': {
           const calId = String(payload.calId)
