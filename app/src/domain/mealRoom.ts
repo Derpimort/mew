@@ -8,7 +8,7 @@
 import { proposalDay } from './plannerTerms'
 import { matchesPref, parseDurationValue, type LearnedRule } from './prefs'
 import type { PlacementNote } from './preview'
-import { mealClassOf, mealWindowFor, taughtMealRule } from './sustenance'
+import { mealClassOf, mealLengthFor, mealWindowFor, taughtMealRule } from './sustenance'
 import { fmtTime } from './time'
 import {
   DEFAULT_SUSTENANCE_MEALS,
@@ -22,7 +22,8 @@ import {
     (`lo`–`hi`), its shortest and longest length, the span a placed block
     sits in to be named, and the words for it. A window's room is its first
     clear start; a time's (a said time, or an anchor's) the clear start
-    nearest it. Null for a rule that is not its meal's taught one (a newer
+    nearest it. A said time's meal is as long as the morning pass makes it
+    (review M1). Null for a rule that is not its meal's taught one (a newer
     rule holds), or a said time with no length to look for room by. */
 type Room = {
   lo: number
@@ -35,7 +36,7 @@ type Room = {
   where: string
 }
 
-function roomOf(p: PrefPayload, prefs: readonly PrefPayload[]): Room | null {
+function roomOf(p: PrefPayload, prefs: readonly PrefPayload[], sizes: MealSizes): Room | null {
   const cls = mealClassOf(p.match)
   const taught = cls ? taughtMealRule(prefs, cls) : null
   if (!cls || !taught || taught.rule !== p) return null
@@ -52,14 +53,18 @@ function roomOf(p: PrefPayload, prefs: readonly PrefPayload[]): Room | null {
     }
   }
   const at = taught.t === 'anchor' ? taught.spec.atMin : taught.atMin
-  /* a said time's length is the morning pass's: a taught length, else the
-     meal's own (lunch and dinner) */
+  /* a said time's length is the morning pass's (lunch and dinner): a taught
+     or learned length, else the owner's Settings length; another meal's is
+     a taught length */
   const told = prefs.find((x) => x.kind === 'duration-default' && mealClassOf(x.match) === cls)
   const len =
     taught.t === 'anchor'
       ? taught.spec.durationMin
-      : ((told ? parseDurationValue(told.value) : null) ??
-        (cls === 'lunch' || cls === 'dinner' ? DEFAULT_SUSTENANCE_MEALS[cls].durationMin : null))
+      : cls === 'lunch' || cls === 'dinner'
+        ? mealLengthFor(cls, prefs, sizes.meals ?? DEFAULT_SUSTENANCE_MEALS, sizes.learned)
+        : told
+          ? parseDurationValue(told.value)
+          : null
   if (len == null) return null
   const wins = mealWindowFor(cls, [p])
   const span = wins.find((w) => w.startMin <= at && at <= w.endMin) ?? wins[0]
@@ -74,7 +79,8 @@ function roomOf(p: PrefPayload, prefs: readonly PrefPayload[]): Room | null {
   }
 }
 
-/** What sizes a said time's meal (stub, review M1). */
+/** What sizes a said time's meal as the morning pass sizes it (review M1):
+    the owner's Settings meals, and the learned rules. Absent, the defaults. */
 export type MealSizes = {
   meals?: Record<ScaffoldMealId, ScaffoldMealPlan>
   learned?: LearnedRule[]
@@ -85,27 +91,32 @@ export type MealSizes = {
     hold that meal: the rule, and the room in it where the meal runs its
     shortest clear of the day's blocks, said at its longest that room holds.
     `blocks` holds the placed block. `fromMin`: the minute the room starts
-    from (now, today). A day that holds the meal (the placed block may be
-    it) gets none. */
+    from (now, today). `sizes`: what sizes a said time's meal. A day that
+    holds the meal (the placed block may be it) gets none. */
 export function mealRoomNotes(
   placed: Block,
   blocks: readonly Block[],
   prefs: readonly PrefPayload[],
   fromMin = 0,
-  _sizes: MealSizes = {}
+  sizes: MealSizes = {}
 ): PlacementNote[] {
   const day = proposalDay(blocks, placed.dayKey)
   return prefs.flatMap((p): PlacementNote[] => {
-    const r = roomOf(p, prefs)
+    const r = roomOf(p, prefs, sizes)
     if (!r) return []
     if (placed.startMin >= r.span.endMin || placed.endMin <= r.span.startMin) return []
     if (day.some((b) => matchesPref(b.title, p.match))) return []
     const busy = (s: number, e: number) => day.some((b) => b.startMin < e && s < b.endMin)
+    /* a time's room may also end as a block begins (review M2) */
+    const near = r.atMin
     const roomFrom = (min: number) => {
-      const clear = [r.lo, ...(r.atMin != null ? [r.atMin] : []), ...day.map((b) => b.endMin)]
+      const clear = [
+        r.lo,
+        ...(near != null ? [near, ...day.map((b) => b.startMin - r.minLen)] : []),
+        ...day.map((b) => b.endMin),
+      ]
         .map((s) => Math.max(s, min))
         .filter((s) => s >= r.lo && s <= r.hi && !busy(s, s + r.minLen))
-      const near = r.atMin
       return near == null
         ? clear.sort((a, b) => a - b)[0]
         : clear.sort((a, b) => Math.abs(a - near) - Math.abs(b - near) || a - b)[0]

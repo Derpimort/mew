@@ -116,6 +116,18 @@ export function taughtMealRule(
   return null
 }
 
+/** Task 255 (review F1): a meal's rule older than its taught rule. Rules
+    are kept per kind and name, so a window and a later time for lunch both
+    stay in the rulebook; the planner terms and the day proposal's pieces
+    leave the older one out, so it steers no placer and the one reader is the
+    only reader. A rule that names no meal, the taught rule itself, and a
+    newer rule the reader does not read (an anchor with no length) are not. */
+export function olderMealRule(p: PrefPayload, prefs: readonly PrefPayload[]): boolean {
+  const cls = mealClassOf(p.match)
+  const taught = cls ? taughtMealRule(prefs, cls) : null
+  return !!taught && taught.rule !== p && prefs.indexOf(p) > prefs.indexOf(taught.rule)
+}
+
 /** The class's windows with the standing rulebook applied (task 255: the
     meal's taught rule, `taughtMealRule`, in any of its shapes). The taught
     rule takes the place of the window nearest it; the other windows
@@ -361,6 +373,21 @@ export interface ScaffoldPlacement {
 const SCAFFOLD_ORDER: readonly ScaffoldMealId[] = ['lunch', 'dinner'] // dinner scored after lunch, so adjacency sees it
 const SCAFFOLD_TITLE: Record<ScaffoldMealId, string> = { lunch: 'Lunch', dinner: 'Dinner' }
 
+/** The length the morning pass gives a meal (#328): a taught or learned
+    length, else the owner's Settings plan's. The meal-room note sizes a said
+    time by it too (task 255, review M1). */
+export function mealLengthFor(
+  meal: ScaffoldMealId,
+  prefs: readonly PrefPayload[],
+  meals: Record<ScaffoldMealId, ScaffoldMealPlan>,
+  learned?: LearnedRule[]
+): number {
+  return (
+    resolveTaskSpec(SCAFFOLD_TITLE[meal], {}, [...prefs], undefined, learned).spec.durationMin ??
+    meals[meal].durationMin
+  )
+}
+
 /** the placements as a working block — so the next meal (and the breather
     pass) score against the day as it will be, not as it was */
 function asBlock(todayKey: string, p: ScaffoldPlacement): Block {
@@ -418,9 +445,7 @@ export function scaffoldDay(
     /* #328: the scaffold inherits the resolver — a confirmed duration rule (or
        a stated one) sizes the meal; the circadian window stays firm via the
        meal seam below. No rule ⇒ the plan default, byte-identical. */
-    const durationMin =
-      resolveTaskSpec(SCAFFOLD_TITLE[meal], {}, prefs, undefined, opts.learned).spec.durationMin ??
-      plan.durationMin
+    const durationMin = mealLengthFor(meal, prefs, opts.meals, opts.learned)
     const q: SlotQuery = {
       title: SCAFFOLD_TITLE[meal],
       tag: 'private',
