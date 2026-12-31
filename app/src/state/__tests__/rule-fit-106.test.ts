@@ -229,8 +229,8 @@ describe('task 106: a changed rule names the placed blocks outside it, and offer
   it('a rule every placed block keeps: the receipt alone', async () => {
     await boot()
     await say(PUT_BACK)
-    expect(said().find((b) => b.startsWith('Remembered'))).toMatch(
-      /^Remembered — lunch 1h, starting between 12:00 and 16:00\./
+    expect(said().find((b) => b.startsWith('I already hold'))).toBe(
+      'I already hold "lunch 1h, starting between 12:00 and 16:00". Nothing changed.'
     )
     expect(offers()).toEqual([])
   })

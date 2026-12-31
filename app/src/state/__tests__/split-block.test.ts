@@ -642,6 +642,56 @@ describe('#73 — the laws hold', () => {
   })
 })
 
+/* SEC 5d (task 222): a split's next part keeps the marks of the block it was cut
+   from. Its title here, "Q3 sync (part 2)", repeats no 12 characters of the
+   invite's words in a row, so the place alone would give it no mark: the mark comes
+   from the block itself. An event's own copy (takenFrom) stays one; words that only
+   repeat an invite (titleFrom) stay only that, so the piece plans and yields as the
+   block does */
+describe("SEC 5d — a split's next part keeps the marks of the block it was cut from", () => {
+  const INVITE_WORDS = 'Q3 sync — Dana and the offsite team'
+
+  it("a one-off: the next part keeps the words' mark, and an event's copy stays one", async () => {
+    await fresh([
+      block({ id: 'q3', title: INVITE_WORDS, titleFrom: 'c' }),
+      block({ id: 'cp', title: INVITE_WORDS, dayKey: WED, takenFrom: 'c' }),
+    ])
+    await useMew.getState().splitInTwo('q3')
+    await useMew.getState().splitInTwo('cp')
+    await settle()
+    expect(
+      blocks()
+        .filter((b) => b.title === 'Q3 sync (part 2)')
+        .map((b) => [b.dayKey, b.titleFrom, b.takenFrom])
+    ).toEqual([
+      [TODAY, 'c', undefined],
+      [WED, undefined, 'c'],
+    ])
+  })
+
+  it("across a series: each day's next part keeps its day's words' mark, as no event's copy", async () => {
+    const day = (id: string, dayKey: string): Block => ({
+      ...occurrence(id, dayKey),
+      title: INVITE_WORDS,
+      titleFrom: 'c',
+    })
+    await fresh([day('su-tue', TODAY), day('su-wed', WED)], [], 'local')
+    scriptedModel.midTurn = (exec) => {
+      exec.split({ query: 'Q3 sync', around: { startMin: 570, endMin: 585 }, scope: 'series' })
+    }
+    await say('split the q3 sync around 9:30-9:45 across the whole series')
+    await settle()
+    expect(
+      blocks()
+        .filter((b) => b.title === 'Q3 sync (part 2)')
+        .map((b) => [b.dayKey, b.titleFrom, b.takenFrom])
+    ).toEqual([
+      [TODAY, 'c', undefined],
+      [WED, 'c', undefined],
+    ])
+  })
+})
+
 describe('#73 — the split_block tool reads only a real gap or a real around', () => {
   it('passes a clock gap or an around block through; anything else answers without a call', async () => {
     const calls: unknown[][] = []

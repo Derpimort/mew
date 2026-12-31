@@ -163,13 +163,13 @@ const deep: Block = {
 
 /** a store whose saved week holds `old` (and `more`), its calendar
     connected; the client id comes last, so no sync runs before the test's */
-async function bootWithOld(routed = false, more: Block[] = []) {
+async function bootWithOld(routed = false, more: Block[] = [], base: Block = old) {
   const { calendars, matrix } = pristine.settings
   google.events = []
   google.writes = []
   await freshStore(useMew, {
     at: WED,
-    blocks: [call, old, ...more],
+    blocks: [call, base, ...more],
     pristine,
     settings: {
       sustenance: 'off',
@@ -359,5 +359,63 @@ describe('task 263 — with Google routed', () => {
     expect.soft(syncs()).toHaveLength(2)
     expect(ofMeeting()).toEqual([])
     expect(routedCall()).toBe(true)
+  })
+})
+
+describe('saved joins with different UIDs', () => {
+  const joined = (): Block => ({
+    ...old,
+    tag: 'private',
+    protected: true,
+    status: 'done',
+    estimateSource: 'history',
+    calendarRefs: [GCAL, 'ics:Work'],
+    external: {
+      calId: GCAL,
+      eventId: 'g-77',
+      iCalUID: UID,
+      alsoOn: [{ calId: 'ics:Work', eventId: OTHER }],
+    },
+  })
+
+  it('syncNow splits a Google-first join once, keeps valid owner fields, and writes nothing', async () => {
+    await bootWithOld(false, [], joined())
+    google.events = [pulled()]
+    await st().syncNow()
+    expect(syncs()).toHaveLength(2)
+    const followed = syncs().find((b) => b.id === 'old-g')!
+    expect(followed).toMatchObject({
+      title: 'Team sync',
+      dayKey: THU,
+      startMin: 10 * 60,
+      endMin: 10 * 60 + 30,
+      tag: 'private',
+      protected: true,
+      status: 'done',
+      estimateSource: 'history',
+    })
+    const other = syncs().find((b) => b.id !== 'old-g')!
+    expect(other).toMatchObject({
+      title: 'Team sync',
+      tag: 'private',
+      protected: true,
+      status: 'open',
+      estimateSource: 'history',
+      external: { calId: 'ics:Work', eventId: OTHER },
+    })
+    expect(google.writes).toEqual([])
+
+    const week = st().blocks
+    await st().syncNow()
+    expect(st().blocks).toEqual(week)
+  })
+
+  it('the file import receipt does not call a UID split a moved copy', async () => {
+    await bootWithOld(false, [], joined())
+    await imp('Work', file('Work', OTHER))
+    expect(syncs()).toHaveLength(2)
+    expect(line()).toBe(
+      "Imported Work — 0 events in this window landed in the week, 1 updated. They're calendar facts: I plan around them, never over them."
+    )
   })
 })

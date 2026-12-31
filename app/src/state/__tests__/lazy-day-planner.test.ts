@@ -907,5 +907,7 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
       }
     }
     expect(eager).toEqual([])
-  })
+    /* a source walk: under v8 coverage (the desktop workflow's coverage job, run 53035824599)
+       this row took 2,215 ms; 10 s is about 4.5x that */
+  }, 10_000)
 })

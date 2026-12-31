@@ -80,6 +80,7 @@ const CHAINS: Record<string, Placed> = {
   ".split('—')[0].trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')": {
     key: 'a brain link query',
   },
+  ".replace(/\\s+(?:please|pls|thanks)$/i, '')": { key: 'a courtesy suffix on a reopen' },
   ".replace(/[^\\w\\s]/g, '').trim()": { key: 'the owner’s typed words (parse)' },
   ".replace(/\\b(?:together|into\\s+one|blocks?|my|the|both|two|all|these|those|on)\\b/g, ' ').replace(/\\s+/g, ' ').trim()":
     { key: 'the owner’s typed words (parse)' },
@@ -152,5 +153,14 @@ describe("the owner's copy of a calendar's event keeps where its words came from
     }
     expect(found).toEqual(KNOWN)
     for (const f of Object.keys(KNOWN)) expect(source(f), f).toContain('takenFrom')
+  })
+
+  /* SEC 5d (task 222): wordsFrom also reads a block whose title only repeats an invite
+     (titleFrom). Setting takenFrom from it would make that block an event's own copy,
+     which keeps its time (askOrder.ts). A copy and a split's next part keep each mark as
+     it is (keptMarks); a series' next day and a series day's next part keep the words'
+     mark alone (wordsMark), as they held no takenFrom before. */
+  it('no place sets takenFrom from wordsFrom: a copy, a next part or a next day keeps its marks through keptMarks or wordsMark', () => {
+    expect(ALL.filter((f) => /takenFrom: wordsFrom\(/.test(source(f)))).toEqual([])
   })
 })

@@ -94,6 +94,7 @@ import {
   brainMarkOf,
   carrying,
   markOf,
+  marksAtStart,
   modelCopy,
   outsideOf,
   ruleRead,
@@ -313,9 +314,13 @@ import { lazyBrain, type BrainStack } from './lazyBrain'
 import {
   beforeLeave,
   checkBeforeLeave,
+  outboxChangeOnItsWay,
+  outboxCopyReplaced,
+  outboxWritesSettled,
   trackWrites,
   writesInFlight,
   writesLanded,
+  writesLandedWithin,
   writesSettled,
 } from './pendingWrites'
 import { reloadMew, reloadOffer } from './reloadMew'
@@ -678,9 +683,11 @@ const writeHooks: WriteHooks = {
   sent: (table, ids, rows) => {
     if (seated() && !journalDoor) journalSent(table, ids, rows)
   },
+  /* task 137: the outbox writes on their way belong to the copy replaced */
   replaced: () => {
     letHeldGo()
     journalReplaced()
+    outboxCopyReplaced()
   },
 }
 const storage: SeatedWrites<StoragePort & BrainSyncStore> & { keeper: WriteKeeper } = keepWrites(
@@ -748,6 +755,10 @@ const letHeldGo = () => {
   heldName = null
   heldLineIds.clear()
 }
+/** Task 276 (review M1): a row is on its way, held for a retry or sent and
+    not landed. A round sends every held row, so `held()` alone reads 0
+    while that round's writes are out */
+const onItsWay = () => Object.keys(storage.keeper.pending()).length > 0
 /** Task 109 (review M1): the window as it is now, with what the keeper
     holds, in a copy of its own on the desktop (task 273: on the held line,
     under this window's name). Its name, or null when none was written. */
@@ -1413,6 +1424,12 @@ export const takesSeat = (choiceId: string) =>
 const PUT_BACK_LINE = 'putback-'
 const putBackLineId = (which: 'said' | 'wait' | 'again' | 'unread' | 'bring', id: string) =>
   `${PUT_BACK_LINE}${which}-${id}`
+/** Task 137: an import's line, when an owner's change was still on its way
+    through the brain outbox once the import stopped waiting for it: the
+    copy kept first (brought back by the `chip`) lacks it, and so does the
+    import's data, as the late save is let go then (task 111) */
+const lateLine = (chip: string) =>
+  ` A change you made just before this was still being saved after 3 seconds, so the copy kept for "${chip}" lacks it, and so does your data here.`
 /** task 132: the tap that moves a series off what it shares time with */
 export const SERIES_CLASH = 'series-clash-'
 /* task 161 (round 5): the chip under a series the owner typed that keeps its
@@ -2433,6 +2450,10 @@ export interface MewState {
       wrong-block mutation is worse than a kind "which one?", so an absent or
       removed referent asks rather than guesses. */
   lastReferent: { blockId: string; ts: number } | null
+  /** Non-persisted: the consecutive completion run or chooser options a plural
+      reopen names, newest first. An ordinary line or a new day clears the run. */
+  lastDoneIds: string[]
+  lastDoneSource: 'completion' | 'chooser' | null
   /** Non-persisted: the desktop sidecar brain's lifecycle, live from the
       shell's mew://brain-status beats ('off' on the web, or before the first
       beat). Settings renders it so a dead built-in brain is visibly dead —
@@ -4114,10 +4135,10 @@ export const useMew = create<MewState>((set, get) => {
       () => {
         backupTimer = null
         void flushBackup()
-        /* task 273: the window's copy follows it while rows are held, and
-           ends once none is (the keeper says "Saved" only after its
-           trouble line) */
-        if (heldName) void (storage.keeper.held() ? keepHeldWindow() : heldEnds())
+        /* task 273: the window's copy follows it while rows are on their
+           way (held, or a round's sent: task 276), and ends once none is
+           (the keeper says "Saved" only after its trouble line) */
+        if (heldName) void (onItsWay() ? keepHeldWindow() : heldEnds())
       },
       Math.max(0, due - now)
     )
@@ -4131,9 +4152,17 @@ export const useMew = create<MewState>((set, get) => {
      exit carry the same check (task 188, the second of the two to land). A
      write already under way still lands first (m4). */
   /* task 117: a write still on its way lands first, so the backup holds it;
-     the shell's exit waits 3 s at most */
-  const flushOnTheWayOut = async () => {
-    await writesLanded()
+     the shell's exit waits 3 s at most. Task 276: the exit gives that wait
+     `writesWithin` ms of them (desktopShell's WRITES_SHARE). A write still
+     out then rides the backup as sent: every export lays what is on its
+     way over this device's copy (the write keeper), so the backup holds all
+     the window held when the wait began. A write sent after the last
+     backup began asked for this one (backupDirty); one sent before rode
+     that backup. This device's copy has the write only once it lands */
+  const flushOnTheWayOut = async (writesWithin?: number) => {
+    if (writesWithin == null) await writesLanded()
+    else if (!(await writesLandedWithin(writesWithin)))
+      log.warn('backup/exit-time', { note: 'a write still on its way rides this backup' })
     await (get().settings.backupHold ? backupsLanded() : flushBackup())
     /* task 273 (review m2): rows that landed by now, during the backup's
        write included, end the copy */
@@ -4150,10 +4179,16 @@ export const useMew = create<MewState>((set, get) => {
       (backupDirty && !get().settings.backupHold) ||
       storage.keeper.held() > 0 ||
       heldName != null,
-    async () => {
-      await writesLanded()
-      if (storage.keeper.held()) await keepHeldWindow()
-      return flushOnTheWayOut()
+    async (writesWithin?: number) => {
+      /* task 276: the exit's share for writes on their way is measured
+         once, across this wait and the backup's; the held copy's write
+         comes out of the rest. Past the share, a copy this window kept is
+         written again while its rows are still sent (review M1) */
+      const until = Date.now() + (writesWithin ?? 0)
+      if (writesWithin == null) await writesLanded()
+      else await writesLandedWithin(writesWithin)
+      if (storage.keeper.held() || (heldName && onItsWay())) await keepHeldWindow()
+      return flushOnTheWayOut(writesWithin == null ? undefined : Math.max(0, until - Date.now()))
     }
   )
   beforeLeave(flushOnTheWayOut)
@@ -4205,11 +4240,40 @@ export const useMew = create<MewState>((set, get) => {
     settleHeldLines('saved on this device')
     return endHeldWindow()
   }
-  /* review m2: a copy whose rows have all landed ends on the way out too */
-  const heldLandedEnds = () => (heldName && !storage.keeper.held() ? heldEnds() : undefined)
+  /* review m2: a copy whose rows have all landed ends on the way out too
+     (task 276, review M1: none is held or sent; past the exit's share a
+     sent row has not landed) */
+  const heldLandedEnds = () => (heldName && !onItsWay() ? heldEnds() : undefined)
   const landedGoes = async () => {
     await heldLandedEnds()
     return true
+  }
+  /* task 273: the page goes once the writes have settled. While rows are
+     held (`keep`), a copy of the window is written first, and again while a
+     write went out after its export began (review M2), three times at most;
+     rows that land meanwhile end the copy (review M1). A refused copy keeps
+     the page, with a line that says so and offers the download (false).
+     Task 278: the line's own reload, and an update's restart. Rows on
+     their way count as held (task 276's reading): a round that goes out
+     while the copy is written has landed nothing yet */
+  async function heldGoes(keep: boolean): Promise<unknown> {
+    await writesSettled()
+    for (let round = 0; keep && onItsWay() && round < 3; round++) {
+      const sent = heldSends
+      void keepHeldWindow()
+      const name = await heldLanded()
+      if (!onItsWay()) break
+      if (!name) {
+        const line = leaveNudge(null, heldLines.refused + heldLines.leave(null))
+        leaveOpen = { id: line.id, held: null }
+        post([line])
+        return false
+      }
+      if (heldSends === sent) break
+    }
+    /* review m2, round 2: rows that landed by now, during the way out's
+       backup included, end the copy as the page goes */
+    return heldLandedEnds()
   }
   writeHooks.recovered = () => {
     void heldEnds()
@@ -5394,7 +5458,7 @@ export const useMew = create<MewState>((set, get) => {
             await landImport('put-back', kept ? () => records.putBackImported() : undefined)
             /* #330: its line is said while it lands, so a copy it keeps is
                offered after that line (5512) */
-            await endPutBack(id, kept, snap.brainSent)
+            await endPutBack(id, kept, snap.brainSent, copy.late)
             return false
           })
           if (cut) {
@@ -5468,6 +5532,10 @@ export const useMew = create<MewState>((set, get) => {
        the import closes it (holdLetGo): here, and in putBack (`mine`) */
     const mine = holdForImport()
     try {
+      /* task 137: a row saved just before, still on its way through the brain
+         outbox, is waited for (3 s at most), so the copy holds it */
+      await outboxWritesSettled()
+      const late = outboxChangeOnItsWay()
       const asideId = uid()
       const asideJson = JSON.stringify({
         ...(JSON.parse(await storage.exportJson()) as Record<string, unknown>),
@@ -5482,7 +5550,7 @@ export const useMew = create<MewState>((set, get) => {
       set({ putBackSnapshot: { id: asideId, json: asideJson } })
       const wrote = await writeRestoreSnapshot(asideJson, 'put-back')
       const at = wrote === null ? 'tab' : wrote ? restoreSnapshotPath('put-back') : 'memory'
-      return { id: asideId, changed, at, mine }
+      return { id: asideId, changed, at, mine, late }
     } catch (err) {
       holdLetGo(mine)
       throw err
@@ -5798,11 +5866,17 @@ export const useMew = create<MewState>((set, get) => {
     say: (brain: string | null) => string,
     step: { atImport: boolean }
   ): Promise<RestoreTo> {
+    /* task 137: a row saved just before, still on its way through the brain
+       outbox, is waited for (3 s at most), so the copy holds it */
+    await outboxWritesSettled()
     /* MEMORY S6b: the way back, kept before the import: the local copy as
        it is now, with the brain ledger's times */
     const kept = brainRecordsOn()
     const id = uid()
     const times = kept ? await records.times().catch(() => null) : null
+    /* review m1: what is still on its way as the copy is taken is what it
+       lacks; a save that went on while the times were read is in it */
+    const late = outboxChangeOnItsWay()
     const before = JSON.parse(await storage.exportJson()) as Record<string, unknown>
     const snapshot = JSON.stringify({ ...before, restoreSnapshot: { id, times } })
     /* on the desktop the copy is a file every window reads: only the tab
@@ -5899,7 +5973,7 @@ export const useMew = create<MewState>((set, get) => {
           : `Your brain's pages for these records follow as soon as it answers, and what it holds beyond them comes back here too.`
     /* task 197: where the copy from before the earlier restore is, and its chip */
     const line = choicesMsg(
-      `${say(brain)}${restoreAsideLine(aside)}${keptAsideLine(landed.report)}${earlier ? earlier.words : ''}`,
+      `${say(brain)}${late ? lateLine('put it back') : ''}${restoreAsideLine(aside)}${keptAsideLine(landed.report)}${earlier ? earlier.words : ''}`,
       [
         { id: `${PUT_BACK}${id}`, label: 'put it back', reply: 'put it back', lasting: true },
         ...(earlier ? earlier.choices : []),
@@ -5995,8 +6069,15 @@ export const useMew = create<MewState>((set, get) => {
       once, with "bring it back" when it set something aside, and then the
       import's mark goes. `kept`: the brain's pages come back with it. The
       writer's (task 77, H8): from a tab whose seat moved, nothing more is
-      done or said, and the new writer finishes it (resumePutBack). */
-  async function endPutBack(id: string, kept: boolean, sent: readonly BrainSent[] = []) {
+      done or said, and the new writer finishes it (resumePutBack). `late`:
+      the copy it set aside was kept with an owner's change still on its
+      way (task 137), and the line says so. */
+  async function endPutBack(
+    id: string,
+    kept: boolean,
+    sent: readonly BrainSent[] = [],
+    late = false
+  ) {
     if (!seated()) return
     const p = brainRecordsOn() ? await records.putBackState() : null
     if (p?.id === id) {
@@ -6037,7 +6118,9 @@ export const useMew = create<MewState>((set, get) => {
               `${putBackLine(kept)}${lines ? ` ${lines.putBackCopyOutOfReach(restoreSnapshotPath('put-back'))}` : ''}`
             )
           : copy?.changed
-            ? choicesMsg(putBackLine(kept, copy.at), [bringBackChoice(copy.id)])
+            ? choicesMsg(`${putBackLine(kept, copy.at)}${late ? lateLine('bring it back') : ''}`, [
+                bringBackChoice(copy.id),
+              ])
             : mewMsg(putBackLine(kept))
       post([{ ...line, id: said }])
       if (copy === 'unread' && !lines) get().noteNotLoaded(NOT_LOADED.backupLines)
@@ -9447,6 +9530,11 @@ export const useMew = create<MewState>((set, get) => {
   }
   function clearReferent() {
     if (get().lastReferent) set({ lastReferent: null })
+    clearDoneBatch()
+  }
+
+  function clearDoneBatch() {
+    if (get().lastDoneSource != null) set({ lastDoneIds: [], lastDoneSource: null })
   }
 
   /* ── precise name+time targeting + done-block confirm (#334) ─────────────
@@ -9851,7 +9939,7 @@ export const useMew = create<MewState>((set, get) => {
       ...own,
       startMin,
       endMin,
-      ...(patch.title ? titled(own, patch.title) : {}),
+      ...(patch.title ? titled(own, patch.title, get().blocks) : {}),
       ...(patch.tag ? { tag: patch.tag, tagBy: 'owner' as const } : {}),
       ...(patch.attention ? { attention: patch.attention } : {}),
       ...(patch.due != null ? { due: patch.due } : {}),
@@ -10756,6 +10844,8 @@ export const useMew = create<MewState>((set, get) => {
     promptDraft: '',
     queuedSpeak: null,
     lastReferent: null,
+    lastDoneIds: [],
+    lastDoneSource: null,
     brainSidecar: 'off',
     restoreSnapshot: null,
     restoreEarlier: null,
@@ -11045,8 +11135,11 @@ export const useMew = create<MewState>((set, get) => {
         /* heal blocks whose source calendar is gone (restored backup, cleared
            connections): adopt them as MEW's own so sync can place them again */
         const swept = adoptOrphanedExternals(healed.blocks, settings.calendars)
+        /* SEC 5d (task 222): a block an earlier build placed under an invite's words
+           takes the invite's mark, as a place gives one now, and keeps it in storage */
+        const marked = marksAtStart(swept.blocks)
         /* task 81: every live series reaches SERIES_AHEAD_WEEKS ahead again */
-        const filled = fillSeries(swept.blocks, settings.seriesFill, bootDay)
+        const filled = fillSeries(marked, settings.seriesFill, bootDay)
         if (filled.changed) settings = { ...settings, seriesFill: filled.fill }
         /* the day-proposal key (PLANNER slice 6) heals by the same chat-as-truth
            rule: today's key with no proposal in today's chat means the pass
@@ -11074,7 +11167,13 @@ export const useMew = create<MewState>((set, get) => {
           hydrated: true,
           nowMs: nowFn(),
         })
-        if (swept.adopted || swept.relinked || healed.healed || filled.added.length)
+        if (
+          swept.adopted ||
+          swept.relinked ||
+          healed.healed ||
+          filled.added.length ||
+          marked !== swept.blocks
+        )
           persistBlocks(filled.blocks)
         if (filled.changed || held?.laid) persistSettings(settings)
         /* task 103: the week as stored meets the rulebook (no undo reaches
@@ -11553,6 +11652,11 @@ export const useMew = create<MewState>((set, get) => {
          loader, which hydrate started, so what reads the grammar in this turn
          (the floor, the drift offer's chips) finds it in or knows it is out */
       await keyless.load()
+      const floorLine = keyless.ready()?.parseCommand(trimmed, new Date(get().nowMs))
+      const pluralReopen =
+        floorLine?.kind === 'uncomplete' &&
+        (floorLine.query === '@done-all' || floorLine.query === '@done-both')
+      if (floorLine && floorLine.kind !== 'complete' && !pluralReopen) clearDoneBatch()
       /* fresh cancel handle for this turn; .signal rides into the adapter so a
          user 'stop' aborts the live stream/fetch (#117) */
       const abort = new AbortController()
@@ -13411,9 +13515,14 @@ export const useMew = create<MewState>((set, get) => {
              over (it is MEW's no longer) and rejects with the installer's
              own words, a string. On Windows, an installer that fails to
              start after the exit routine restarts MEW at once (task 188),
-             and that start offers the update again. */
-          void writesSettled()
-            .then(() => applyUpdate())
+             and that start offers the update again. Task 278: while rows
+             are held, a copy of the window is written first, as the line's
+             own reload does, and the update goes once it has landed; a
+             refused copy keeps this version running, with that line */
+          void heldGoes(true)
+            .then((go) => {
+              if (go !== false) return applyUpdate()
+            })
             .catch((err) => {
               const why =
                 typeof err === 'string' && err
@@ -13525,12 +13634,20 @@ export const useMew = create<MewState>((set, get) => {
         case 'storage:download':
           void storage
             .exportJson()
-            .catch((err: unknown) => {
-              /* this device reads nothing either: the copy is the screen's */
-              log.warn('storage/export', { note: 'the copy comes from the screen' }, err)
-              return screenCopy()
+            .then(
+              (json) => [json, false] as const,
+              (err: unknown) => {
+                /* this device reads nothing either: the copy is the screen's */
+                log.warn('storage/export', { note: 'the copy comes from the screen' }, err)
+                return [screenCopy(), true] as const
+              }
+            )
+            .then(([json, screen]) => {
+              downloadJson(json, `mew-backup-${todayKey}.json`)
+              /* task 278: one line says what the copy holds; the browser
+                 names the file, so the line names none */
+              post([mewMsg(heldLines.downloaded(screen))])
             })
-            .then((json) => downloadJson(json, `mew-backup-${todayKey}.json`))
           /* task 109: the reload line's copy comes first, and its "reload
              MEW" stays live for the step after it */
           if (payload.leave) return
@@ -13547,30 +13664,8 @@ export const useMew = create<MewState>((set, get) => {
            line has landed; a refused copy keeps the page, and a line says so
            with the download (the web's line: its reload is the owner's call) */
         case 'storage:reload': {
-          const held = leaveOpen?.id === msgId && leaveOpen.held
-          const settled = async () => {
-            await writesSettled()
-            /* review M2: written again while a write went out after its
-               export began, three times at most; review M1: rows that land
-               meanwhile end the copy, and the page goes */
-            for (let round = 0; held && storage.keeper.held() && round < 3; round++) {
-              const sent = heldSends
-              void keepHeldWindow()
-              const name = await heldLanded()
-              if (!storage.keeper.held()) break
-              if (!name) {
-                const line = leaveNudge(null, heldLines.refused + heldLines.leave(null))
-                leaveOpen = { id: line.id, held: null }
-                post([line])
-                return false
-              }
-              if (heldSends === sent) break
-            }
-            /* review m2, round 2: rows that landed by now, during the way
-               out's backup included, end the copy as the page goes */
-            return heldLandedEnds()
-          }
-          void reloadMew(settled, undefined, true)
+          const held = leaveOpen?.id === msgId && !!leaveOpen.held
+          void reloadMew(() => heldGoes(held), undefined, true)
           break
         }
         case 'storage:retry-disconnect': {

@@ -22,6 +22,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ## [Unreleased]
 
+## [2026.12.1] — 2026-12-31
+
 ### Added
 
 - "Plan my week" places what you ask for and what your budgets still ask, from now to Sunday.
@@ -202,6 +204,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   rule saved from now on that repeats an event's title or a recalled line reads it quoted too, after
   the event or the line is gone. A short title of plain words such as "Lunch", or one your own
   blocks also carry, reads as written in MEW's own sentences. What you read on screen is unchanged.
+- A block placed or renamed under an invite's words keeps that quote as well, whoever chose the
+  words (the model, a chip, or you): a "Vendor review — prep notes" block beside the invite reads
+  to the model as the invite's for as long as the block stands, after the invite is gone too. It
+  still plans and gives way like any of your own pieces, and what you read on screen is the same.
+  A block an earlier version placed that way takes the quote at the next start, while its invite
+  is still in your week.
 - An ask now lands even when the day you named is full. "Block 1h for taxes today" at 22:00 holds
   tomorrow morning and puts 22:00–23:00 beside it as one tap, saying it runs 30 minutes past your
   usual end; that tap moves the same block, and one undo brings it back. Moves, copies, the inbox,
@@ -335,6 +343,22 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   next start, once, including after a weekend. A start inside quiet hours holds it until they end;
   a block done, moved or removed meanwhile gets none, and MEW's own meals and breathers, optional,
   all-day and calendar blocks stay out.
+- Two calendar blocks once joined by title and time come apart when the calendars show they are two
+  different meetings. The followed block keeps its id, your done mark, tag, and protection; the
+  other opens beside it with the same tag and protection, and a second pull leaves them there.
+  A meeting whose calendar has not yet given it an id stays joined.
+- Keyless reopen requests accept a trailing "please", "pls" or "thanks". "Reopen all of them" and
+  "reopen both" reopen the consecutive completions or chooser options just named, with each one's
+  day and time and one undo to complete them again. "All of them" takes the whole run, while "both"
+  asks unless exactly two were named; a new day or an unrelated line clears the list. An empty list
+  brings a titled chooser with up to five names and a count of the rest, instead of a capture.
+- With your memory kept in the brain, a change you make just before a restore, a put-back or
+  "bring it back" is in the copy MEW keeps first: the import waits up to 3 seconds for its save.
+  If it is still being saved then, the import goes on, and its line says that the copy kept for
+  "put it back" or "bring it back" lacks the change, and so does your data here.
+- Remembering a rule MEW already holds keeps one row and says so, with casing or spacing alone
+  making no second rule and no second brain page. A keyless note gets the same true receipt, with
+  no undo promise when nothing changed; a forgotten or changed rule can still be remembered anew.
 - With a model key, "reopen X" opens that done block again, as it does without a key, and
   "undo that" marks it done again.
 - Typing a chip's own words after its offer is answered does the act that still applies: keep memory
@@ -363,9 +387,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   never trims a block you said stays put, an anchored block or a calendar event; when nothing
   on that day can move, the line names what stays.
 - Quitting MEW from the tray or the app menu, or installing an update on Windows, waits for a
-  change still on its way to the device's copy, so the backup it writes holds that change. On the
-  web, a browser that keeps MEW's copy only as space allows is named on Settings' Backup & restore
-  row, with a copy to download. When the OS keeps the OS-wide capture key as you turn it off or
+  change still on its way to the device's copy, so the backup it writes holds that change. A change
+  to your week, captures, chat or settings still on its way when the quit can wait no longer goes
+  into that backup as it was sent, and so does one in every backup, download and kept copy. On the
+  web, a browser that keeps
+  MEW's copy only as space allows is named on Settings' Backup & restore row, with a copy to
+  download. When the OS keeps the OS-wide capture key as you turn it off or
   change it, the key stays with MEW, and Settings names it, with the switch to release it again.
 - A rule MEW keeps in your own words now shapes your plans: a weekly budget in words ("fitness 3
   sessions a week"), an ordering with a verb ("paperwork comes after the walk"), and a priority in
@@ -415,6 +442,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   copy, which each backup brings up to date while changes wait; once everything is saved, the copy
   moves to a kept name in the folder and its lines read "saved on this device". When a restore
   lands or another tab takes over first, the copy stays in the folder, and the next start offers it.
+- On the desktop, "restart now" on an update keeps that copy first while this device refuses
+  writes, and the update goes once the copy is written; when this device refuses the copy too, the
+  page stays with the same line and "download a copy". After "download a copy", one line says what
+  the copy holds.
 - With your memory kept in the brain, a change still being saved as a restore or a put-back starts
   (a block ticked done a moment before, say) no longer lands in the copy that comes in.
 - A shape's piece put back by its chip is a set piece on its own day again, after a drag or a
@@ -1094,13 +1125,6 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   switch off and on, the same backup restored again, and the move's receipts. It shows counts,
   kinds, dates and verdicts only, only reads the backup, and removes the brain and the profile at
   the end, also when a check fails.
-- Three security advisories that came out on 29 December are cleared, so the scan in front of a
-  release passes again. The desktop app's Linux D-Bus libraries, zbus and zvariant, move to their
-  patched releases, together with the two companion crates those releases require. The lint
-  tooling's pattern matcher, minimatch, moves to 11.0.25 with the two small helpers it needs; one of
-  them was held a step back by the age pin from the last advisory update, and that pin moves up to the
-  version the fix asks for. These releases are less than a week old, which the security fix
-  justifies; nothing else in either lockfile changed version.
 - Pull requests get their UI proofs back sooner. The proofs now run in three groups side by side,
   all against one shared build, and the check that gates a merge keeps its name. The Lighthouse
   job now keeps its reports, and its command-line tool is pinned to an exact release, with
@@ -1120,7 +1144,7 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   right after Ctrl+K, while the palette is still on its way, runs the row the text selects, in
   the order it was typed.
 
-## [2026.12.0] — 2026-12-29
+## [2026.12.0] — 2026-12-31
 
 **The first published release since 0.7.0.** Everything under 2026.9.0 below ships in it for the
 first time — 2026.9.0 reached main on 2026-09-18 and was never published on its own.
@@ -1166,6 +1190,13 @@ first time — 2026.9.0 reached main on 2026-09-18 and was never published on it
   format MEW never ships, so that reader is no longer built in at all. The shell's Tauri core also
   takes its 2.11.6 patch, which closes a high-severity advisory in Tauri's own access checks on
   calls from the webview (GHSA-w28w-mhc8-qvjv).
+- Three security advisories that came out on 29 December are cleared, so the scan in front of a
+  release passes again. The desktop app's Linux D-Bus libraries, zbus and zvariant, move to their
+  patched releases, together with the two companion crates those releases require. The lint
+  tooling's pattern matcher, minimatch, moves to 11.0.25 with the two small helpers it needs; one of
+  them was held a step back by the age pin from the last advisory sweep, and that pin moves up to the
+  version the fix asks for. These releases are less than a week old, which the security fix
+  justifies; nothing else in either lockfile changed version.
 - The desktop shell and installer builder move to Tauri 2.13.1, bringing the latest tray and window
   fixes plus corrected per-machine MSI registry handling.
 - A trial build now opens the Linux app it made instead of stopping at the installer. The `.deb` is
@@ -1926,7 +1957,8 @@ intelligence layer that earns its keep every morning.
   release build (#144).
 - "Update later" no longer silently restores a backup; the retime `startMin` is now `const` (#138).
 
-[Unreleased]: https://github.com/Derpimort/mew/compare/v2026.12.0...HEAD
+[Unreleased]: https://github.com/Derpimort/mew/compare/v2026.12.1...HEAD
+[2026.12.1]: https://github.com/Derpimort/mew/compare/v2026.12.0...v2026.12.1
 [2026.12.0]: https://github.com/Derpimort/mew/compare/36f1736...v2026.12.0
 [2026.9.0]: https://github.com/Derpimort/mew/compare/v0.7.0...36f1736
 [0.7.0]: https://github.com/Derpimort/mew/compare/v0.6.0...v0.7.0
