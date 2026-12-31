@@ -112,7 +112,10 @@ async function clearSiteData() {
 }
 
 beforeEach(async () => {
-  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  vi.spyOn(console, 'warn').mockImplementation((...a: unknown[]) => {
+    const t = a.map(String).join(' ')
+    if (/cleared while MEW ran|storage\/lost|Closing db now/.test(t)) console.log('[scratch-275]', t)
+  })
   for (const c of connections()) c.close()
   await Dexie.delete('mew')
   await ownersWeek()
