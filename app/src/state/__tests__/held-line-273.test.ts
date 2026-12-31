@@ -322,6 +322,26 @@ async function troubleLine(a: Store): Promise<ChatMessage> {
   })
 }
 
+/** a tap's line on the moved clock: the store's short waits run while it is
+    looked for */
+async function lineOn(a: Store, tap: (s: Store) => unknown): Promise<ChatMessage> {
+  let got: 'reload' | ChatMessage | undefined
+  void after(a, tap).then((x) => (got = x))
+  return vi.waitFor(() => {
+    expect(got, 'SPEC: the tap waits, with a line').toBeTypeOf('object')
+    return got as ChatMessage
+  })
+}
+/** the rows on screen have landed: both moves and the name */
+const landed = () =>
+  vi.waitFor(
+    () => {
+      expect(stored('walk'), 'SPEC: the moves land').toMatchObject({ startMin: 15 * 60 })
+      expect(fakeDb.settings?.mewName, 'SPEC: the name lands').toBe('Pixie Two')
+    },
+    { timeout: 3_000 }
+  )
+
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(AT)
@@ -420,6 +440,98 @@ describe('task 273: one line for the held copy, and a reload that waits for it',
     void a.getState().nudgeAction(refused.id, idOf(refused, 'reload MEW'))
     await reloaded
     expect(reloads).toBe(1)
+  })
+
+  it("(1, review M2) the line's reload, then another reload chip, with the line's copy landing at once: the newest window is in the file as the page goes", async () => {
+    const a = await held()
+    const line = await leaveLine(a)
+    const hold = sh.hold(HELD_TEMP)
+    let atReload: string | undefined
+    onReload = () => (atReload = sh.disk.get(HELD_PATH))
+    void a.getState().nudgeAction(line.id, idOf(line, 'reload MEW'))
+    await hold.asked
+    a.getState().updateSettings({ mewName: 'Pixie Three' })
+    void chipOn('brain')(a)
+    hold.release() // before the chip's own wait lets its copy join the line
+    await vi.waitFor(() => expect(reloads).toBe(1))
+    expect(nameIn(atReload), 'the newest window is in the file as the page goes').toBe(
+      'Pixie Three'
+    )
+    bothMoved(atReload)
+  })
+
+  it("(1, review M2) a change while the line's copy is on its way, and no other tap: the newest window is in the file as the page goes", async () => {
+    const a = await held()
+    const line = await leaveLine(a)
+    const hold = sh.hold(HELD_TEMP)
+    let atReload: string | undefined
+    onReload = () => (atReload = sh.disk.get(HELD_PATH))
+    void a.getState().nudgeAction(line.id, idOf(line, 'reload MEW'))
+    await hold.asked
+    a.getState().updateSettings({ mewName: 'Pixie Three' })
+    hold.release()
+    await vi.waitFor(() => expect(reloads).toBe(1))
+    expect(nameIn(atReload), 'the newest window is in the file as the page goes').toBe(
+      'Pixie Three'
+    )
+    bothMoved(atReload)
+  })
+
+  it('(2, review M1) the line\'s reload while the keeper\'s round lands everything: "Saved", then the page goes, with no refused line', async () => {
+    const a = await start()
+    clockMoves()
+    moveRefused(a)
+    await troubleLine(a)
+    ls.refuse = true
+    const line = await lineOn(a, chipOn('palette'))
+    expect(named(line), 'SPEC: the line names its copy').toBe(HELD)
+    const hold = sh.hold(HELD_TEMP)
+    let asked = false
+    void hold.asked.then(() => (asked = true))
+    void a.getState().nudgeAction(line.id, idOf(line, 'reload MEW'))
+    await vi.waitFor(() => expect(asked, 'SPEC: the copy is on its way').toBe(true))
+    io.refuse = false // the keeper's next round lands everything
+    await vi.advanceTimersByTimeAsync(30_000)
+    await vi.waitFor(() =>
+      expect(
+        a.getState().chat.some((m) => m.body === SAVED),
+        'SPEC: "Saved"'
+      ).toBe(true)
+    )
+    hold.release()
+    await vi.waitFor(() => expect(reloads, 'the page goes').toBe(1))
+    expect(
+      a.getState().chat.some((m) => m.body === REFUSED_LINE),
+      'no refused line'
+    ).toBe(false)
+  })
+
+  it("(2, review M1) a reload chip while its leave check's copy is on its way, and the rows land meanwhile: the page goes, with no line, and the copy ends", async () => {
+    const a = await held()
+    ls.refuse = true
+    const hold = sh.hold(HELD_TEMP)
+    const tap = after(a, chipOn('palette'))
+    await hold.asked
+    io.refuse = false // the keeper's next round lands everything
+    await landed()
+    hold.release()
+    expect(await tap, 'the page goes').toBe('reload')
+    await settle()
+    expect(heldFiles(), 'the copy ends').toEqual([])
+    bothMoved(sh.disk.get(`MEW/mew-backup-kept-${TODAY}.json`))
+  })
+
+  it("(2, review m3) a named line that a later leave line replaces is settled: only the newest line's reload is live", async () => {
+    const a = await held()
+    const first = await leaveLine(a)
+    sh.refuse.add(HELD_TEMP)
+    const second = await after(a, chipOn('brain'))
+    expect(second, 'SPEC: the tap waits').not.toBe('reload')
+    expect(named(second as ChatMessage), 'SPEC: the new line names no file').toBe('')
+    expect(
+      a.getState().chat.find((m) => m.id === first.id)?.resolved,
+      'the named line is settled'
+    ).toBe('see the line below')
   })
 })
 
@@ -555,5 +667,39 @@ describe('task 273: writes that work keep no held copy', () => {
     )
     clockRuns()
     expect(offersIn(await start())).toEqual([])
+  })
+
+  it("(5, review m2) writes come back after the leave line, then the line's reload: the copy ends on the way out, and the next start offers none", async () => {
+    const a = await held()
+    const line = await leaveLine(a)
+    io.refuse = false // the keeper's next round lands everything
+    await landed()
+    await settle()
+    const reloaded = new Promise<void>((r) => (onReload = r))
+    void a.getState().nudgeAction(line.id, idOf(line, 'reload MEW'))
+    await reloaded
+    expect(heldFiles(), 'the copy ends on the way out').toEqual([])
+    bothMoved(sh.disk.get(`MEW/mew-backup-kept-${TODAY}.json`))
+    expect(offersIn(await start())).toEqual([])
+  })
+
+  it('(5, review m1) a read-back drops what the keeper held: the copy stays under its held name through the close, and the next start offers it', async () => {
+    const a = await held()
+    await leaveLine(a)
+    io.refuse = false
+    /* the read-back a restore's landing makes: the screen reads this
+       device's copy, and the keeper lets go of what it held for the screen
+       before it */
+    await a.getState().hydrate()
+    expect(stored('deck')?.dayKey, 'SPEC: the moves never landed').toBe(TODAY)
+    expect(
+      a.getState().blocks.find((b) => b.id === 'deck')?.dayKey,
+      'SPEC: the screen reads the device copy'
+    ).toBe(TODAY)
+    sh.close()
+    await settle()
+    expect(heldFiles(), 'the copy stays offered').toEqual([HELD])
+    bothMoved(sh.disk.get(HELD_PATH))
+    expect(offersIn(await start()).map((m) => m.body)).toEqual([OFFER(HELD, 'today 9:00')])
   })
 })

@@ -3648,7 +3648,7 @@ describe('DATA-SAFETY: storage trouble is seen and survived (M5, M6, m2, m5)', (
     expect(unsaved()).toEqual([])
   })
 
-  it('on the desktop the line says the backup on disk carries everything on screen', async () => {
+  it('on the desktop the line names the held copy, which carries everything on screen, and the backup on disk carries it too', async () => {
     desktopFake.tauri = true
     desktopFake.heldOn = true
     await fresh(TUE(9, 40))
