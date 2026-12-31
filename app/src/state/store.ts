@@ -8486,7 +8486,8 @@ export const useMew = create<MewState>((set, get) => {
     offerBack: 'named' | 'gesture' | 'none' = 'named',
     /* PLANNER slice 1: a caller that already placed through the tiers (next
        free slot) hands in what the landing costs and the runner-up */
-    landing?: { notes: PlacementNote[]; alternative: Placement | null }
+    landing?: { notes: PlacementNote[]; alternative: Placement | null },
+    takeOver = false
   ): string {
     const s = get()
     const now = new Date(s.nowMs)
@@ -8742,6 +8743,8 @@ export const useMew = create<MewState>((set, get) => {
             way: () => (driftWas.size ? driftBackWay(driftWas, [target.id], todayKey) : null),
           })
         : null
+    if (takeOver)
+      return `${target.title.split('—')[0].trim()} is your own copy now, still ${dayInWords(landKey, todayKey)} at ${fmtTime(start)}; your calendar keeps the original.${backOffered ? ' Handing it back to your calendar is one tap away.' : ''}`
     if (!drag)
       return `${lives}${moveAsk ? ' The options for that overlap are on screen.' : ''}${copy}${backOffered ? backLine : ''}`
     dragRow = drag.chips.length ? drag.chips : null
@@ -12500,7 +12503,16 @@ export const useMew = create<MewState>((set, get) => {
       dragRow = null
       let reply: string
       try {
-        reply = moveResolved(target, target.dayKey, target.startMin, undefined, false, 'gesture')
+        reply = moveResolved(
+          target,
+          target.dayKey,
+          target.startMin,
+          undefined,
+          false,
+          'gesture',
+          undefined,
+          true
+        )
       } finally {
         gathered = null
       }
