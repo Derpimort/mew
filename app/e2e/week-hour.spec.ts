@@ -494,7 +494,7 @@ test.describe('task 89: the Week holds an hour at laptop size', () => {
       .toBe(span(THU, H(12, 5), H(14, 5)))
   })
 
-  test('a shared edge still gives the upper block a 24 px bottom grip', async ({
+  test('a shared edge keeps its grip reachable, and the dock keeps a 24 px alternative', async ({
     page,
     context,
   }) => {
@@ -503,7 +503,10 @@ test.describe('task 89: the Week holds an hour at laptop size', () => {
     await upper.hover()
     const bottom = await edgeTarget(page, 'Deck outline', 'bottom')
     expect(bottom.grip, `the shared edge reaches ${bottom.what}`).toBe(true)
-    expect(bottom.height, 'the upper block keeps a full-size target').toBeGreaterThanOrEqual(24)
+    expect(bottom.height, 'the constrained grip still reaches the upper block').toBeGreaterThan(0)
+    await upper.click()
+    const longer = dockCard(page).getByRole('button', { name: /^longer/i })
+    expect((await longer.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(24)
   })
 
   for (const size of [

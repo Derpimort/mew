@@ -160,8 +160,8 @@ export function BlockCard({
           </span>
         )}
       </div>
-      {/* task 89: the pointer's other way to resize, where an hour is about
-          23 px tall: the same rule a drag of one grid line follows */}
+      {/* the pointer's other way to resize: one grid step through the same
+          dragMove rule, with any overlap named and a way back */}
       {onStep && !done && !allDay && !block.external && (
         <div className="csteps" role="group" aria-label="length">
           <button

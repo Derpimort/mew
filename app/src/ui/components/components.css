@@ -958,9 +958,8 @@
   position: relative;
   border-radius: 12px;
   cursor: pointer;
-  /* the column stacks its own tiles and grips: a grip's outer part (z-index -1)
-     paints over the column and under every tile (task 89) */
-  isolation: isolate;
+  /* Outer grips render before every tile, in tree order, so this column adds
+     no stacking context above the drag ghost. */
 }
 /* a focusable day column (it's a clickable region, made tabbable in WeekColumns).
    A plain outline would be clipped by the lane's own clipping, so the ring is a
@@ -1332,7 +1331,7 @@
 }
 .nxb-grip-out {
   position: absolute;
-  z-index: -1;
+  z-index: auto;
   cursor: ns-resize;
 }
 .nxb-grip-out::after {
