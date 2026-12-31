@@ -85,7 +85,9 @@ vi.mock('../../adapters/storage', () => {
 /* the desktop shell: off unless `desk.tauri`. Documents/MEW is `desk.disk`
    (file name → its text): every backup writes mew-backup.json, and the day's
    first one the dated copy too; a held copy takes its own name, the next free
-   one that day; its answer renames it to a kept name (refused while
+   one that day, and they list as the shell lists them, by day, then by
+   number (review round 3: a freed name is taken again); its answer renames
+   it to a kept name (refused while
    `refuseRename` is set, as a rename the disk refuses). `closes` are this
    start's close handlers, each as the shell holds it, and `flush` is the
    window's close: as the shell does, it runs every handler that has work. */
@@ -123,7 +125,15 @@ vi.mock('../../adapters/desktop', () => {
       desk.disk.set(name, json)
       return name
     },
-    heldCopies: async () => [...desk.disk.keys()].filter((f) => f.startsWith('mew-backup-held-')),
+    heldCopies: async () => {
+      const order = (f: string) => {
+        const [, day, n] = /^mew-backup-held-(\d{4}-\d{2}-\d{2})(?:-(\d+))?\.json$/.exec(f)!
+        return `${day}/${String(Number(n ?? 1)).padStart(6, '0')}`
+      }
+      return [...desk.disk.keys()]
+        .filter((f) => f.startsWith('mew-backup-held-'))
+        .sort((a, b) => order(a).localeCompare(order(b)))
+    },
     endHeldCopy: async (file: string) => {
       if (desk.refuseRename) return null
       const name = free(`mew-backup-kept-${desk.day}`)
@@ -499,6 +509,38 @@ describe('task 109: "reload MEW" with rows the write keeper holds', () => {
     expect(offersIn(c).map((m) => m.body)).toEqual([
       OFFER(second, 'today 10:00'),
       OFFER(HELD, 'today 9:00'),
+    ])
+  })
+
+  /* review round 3 (n1): an answered copy frees its name, and the next copy
+     takes it; the newest is still offered first, by when each was written */
+  it('a copy that takes a name an answered one freed is offered first: the newest first, by when each was written', async () => {
+    desk.tauri = true
+    const { writesSettled } = await import('../pendingWrites')
+    const b = await reloadedAfterLeave() // A, at 9:00
+    vi.setSystemTime(new Date(AT.getTime() + 60 * 60_000))
+    b.getState().dragMove('deck', NEXT, 13 * 60)
+    await writesSettled()
+    const lineB = (await after(b, chipOn('palette'))) as ChatMessage
+    expect(lineB, 'SPEC: the tap waits').not.toBe('reload')
+    const B = named(lineB)
+    expect(B, 'SPEC: B, a second copy').toBe(`mew-backup-held-${TODAY}-2.json`)
+    const c = await reloadFrom(b, lineB)
+    const a = offersIn(c).find((m) => m.body === OFFER(HELD, 'today 9:00'))
+    expect(a, 'SPEC: the start offers A').toBeDefined()
+    await c.getState().nudgeAction(a!.id, idOf(a!, 'keep it in the folder'))
+    await settle()
+    expect(desk.disk.has(HELD), 'SPEC: A is answered, its name free').toBe(false)
+    vi.setSystemTime(new Date(AT.getTime() + 2 * 60 * 60_000))
+    c.getState().dragMove('deck', NEXT, 14 * 60)
+    await writesSettled()
+    const lineC = (await after(c, chipOn('palette'))) as ChatMessage
+    expect(lineC, 'SPEC: the tap waits').not.toBe('reload')
+    expect(named(lineC), 'SPEC: C takes the name A freed').toBe(HELD)
+    const d = await reloadFrom(c, lineC)
+    expect(offersIn(d).map((m) => m.body)).toEqual([
+      OFFER(HELD, 'today 11:00'),
+      OFFER(B, 'today 10:00'),
     ])
   })
 
