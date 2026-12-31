@@ -1382,6 +1382,7 @@
   background: var(--muted);
   opacity: 0;
   transition: opacity 0.12s ease;
+  pointer-events: none;
 }
 .nxb-grip-out.top::after {
   bottom: 2px;
@@ -1410,6 +1411,7 @@
   background: currentColor;
   opacity: 0;
   transition: opacity 0.12s ease;
+  pointer-events: none;
 }
 .nxb-resize.top::after {
   top: 1px;
