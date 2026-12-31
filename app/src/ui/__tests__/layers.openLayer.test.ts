@@ -27,8 +27,10 @@ class TestElement {
   removeAttribute(name: string) {
     this.attributes.delete(name)
   }
-  closest() {
-    return null
+  closest(selector?: string): TestElement | null {
+    if (selector !== '[inert]') return null
+    if (this.hasAttribute('inert')) return this
+    return this.parentElement?.closest(selector) ?? null
   }
   querySelectorAll() {
     return []
@@ -67,13 +69,14 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function open(root: TestElement, modal: boolean, close: () => void) {
+function open(root: TestElement, modal: boolean, close: () => void, scope?: 'page') {
   closers.push(
     openLayerNow(() => ({
       root: () => root as unknown as Element,
       initial: () => root as unknown as Element,
       modal,
       close,
+      ...(scope ? { scope } : {}),
     }))
   )
 }
@@ -91,7 +94,7 @@ describe('openLayer: a dialog and a layer opening around it', () => {
     const settingsClosed = vi.fn()
     const setupClosed = vi.fn()
     open(setup, true, setupClosed)
-    open(settings, false, settingsClosed)
+    open(settings, false, settingsClosed, 'page')
 
     escape()
     expect(setupClosed).toHaveBeenCalledOnce()
