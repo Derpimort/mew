@@ -135,6 +135,90 @@ const COUNT_WORDS: Record<string, number> = {
   eight: 8,
 }
 
+const SPENT_ACT_IDS = new Set([
+  'brain-records-yes',
+  'brain-records-here',
+  'adopt-back',
+  'sample-send',
+  'end-fill',
+  'day-use',
+  'day-min',
+  'day-meals',
+  'day-start',
+])
+const SPENT_ACK_IDS = new Set(['keep', 'leave', 'day-keep'])
+
+function spentAck(choice: ChatChoice): boolean {
+  return (
+    choice.family === 'ack' || SPENT_ACK_IDS.has(choice.id) || choice.id.startsWith('offer-keep-')
+  )
+}
+
+export type SpentAnswer = 'act' | 'ack' | 'answered' | 'todo'
+
+function spentFamily(choice: ChatChoice): ChatChoice['family'] | null {
+  // Chips stored before family ids keep the original roll label as their rescue fallback.
+  return choice.family ?? (choice.label === 'roll to tomorrow' ? 'rescue' : null)
+}
+
+/** What a spent chip's own words mean now: a safe act, an acknowledgment, an
+   answered offer, a to-do, or an ordinary message. Family and current pick
+   state decide, never a literal weekday or rescue time. */
+export function spentAnswer(
+  msg: ChatMessage,
+  choice: ChatChoice,
+  _text: string
+): SpentAnswer | null {
+  if (choice.id === 'brain-records-yes' || choice.id === 'brain-records-here') return 'act'
+  const act =
+    SPENT_ACT_IDS.has(choice.id) ||
+    choice.id.startsWith('close-aside-') ||
+    choice.id.startsWith('series-clash-') ||
+    choice.id.startsWith('rule-fit-') ||
+    choice.id.startsWith('day-room-')
+  const family = spentFamily(choice)
+  const ack = spentAck(choice)
+  if (!act && !family && !ack) return null
+  if (msg.choices?.some((c) => c.picked)) return 'answered'
+  if (act) return 'act'
+  if (family === 'todo') return 'todo'
+  if (ack) return 'ack'
+  return 'answered'
+}
+
+/** The next step after a closed or answered offer, in the owner's words. */
+export function spentLine(choice: ChatChoice, picked = false): string {
+  const state = picked ? 'already answered' : 'now closed'
+  const family = spentFamily(choice)
+  if (family === 'series')
+    return `"${choice.label}" was for a series offer ${state}. For those words, type "${choice.reply}".`
+  if (family === 'rescue')
+    return `"${choice.label}" was for a rescue offer ${state}. For those words, type "${choice.reply}".`
+  if (choice.id === 'adopt-back')
+    return `"${choice.label}" was for an offer already answered. Your rules hold that answer.`
+  if (choice.id === 'sample-send')
+    return `"${choice.label}" was for an offer already answered. Your brain holds that answer.`
+  if (family === 'todo')
+    return `"${choice.label}" was for an offer already answered. The Inbox holds that answer.`
+  return `"${choice.label}" was for an offer already answered. The week shows that answer. "undo that" takes back the newest change.`
+}
+
+/** A known chip's exact label after its offer is spent. The newest matching
+   chip is returned with its message; the store decides whether its act still
+   applies. This never matches a label inside a longer sentence. */
+export function spentChipLabel(
+  chat: ChatMessage[],
+  text: string
+): { msgId: string; choice: ChatChoice } | null {
+  const said = norm(text)
+  if (!said) return null
+  for (let i = chat.length - 1; i >= 0; i--) {
+    const choice = chat[i].choices?.find((c) => norm(c.label) === said)
+    if (choice) return { msgId: chat[i].id, choice }
+  }
+  return null
+}
+
 /** A typed reply that IS one of the live chips' own labels (#139): the pick the
     tap would make, for every chip family — a rescue offer, a no-room time, a
     batch confirm, a series-scope ask. Typing what is on screen was doing nothing

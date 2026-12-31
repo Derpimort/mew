@@ -5,7 +5,7 @@
 
 import type { MemoryConsoleData } from '../../domain/console'
 import type { Insights } from '../../domain/insights'
-import type { PrefPayload, Tag, TimeWindow, WeekItem, WhyAsk } from '../../domain/types'
+import type { ChatChoice, PrefPayload, Tag, TimeWindow, WeekItem, WhyAsk } from '../../domain/types'
 import { quoted } from '../../domain/quoted'
 
 export interface WeekContext {
@@ -167,6 +167,7 @@ export interface FreeSpec {
 export interface ChoiceOption {
   label: string
   reply: string
+  family?: ChatChoice['family']
 }
 
 /** One classified braindump item for proposeScenarios (#293). durationMin is
