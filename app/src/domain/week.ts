@@ -834,11 +834,13 @@ export function nextFreeStartMin(nowMin: number): number {
     today, tomorrow, the rest of this week (to Sunday), or today on. Open or
     done is decided on top of this. */
 export function inClearDays(
-  b: Pick<Block, 'dayKey'>,
+  b: Pick<Block, 'dayKey' | 'startMin'>,
   scope: ClearScope | undefined,
   todayKey: string
 ): boolean {
   switch (scope) {
+    case 'afternoon':
+      return b.dayKey === todayKey && b.startMin >= 12 * 60 && b.startMin < 17 * 60
     case 'today':
       return b.dayKey === todayKey
     case 'tomorrow':

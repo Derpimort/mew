@@ -66,7 +66,7 @@ import {
   type TaskDuration,
 } from '../domain/insights'
 import { dayShape } from '../domain/dayShape'
-import { listReadout, nextReadout } from '../domain/listing'
+import { listReadout, nextReadout, progressReadout } from '../domain/listing'
 import { modelTitle, ownCopy, wordsFrom } from '../domain/outsideText'
 import { titled } from '../domain/modelCopy'
 import { quoted } from '../domain/quoted'
@@ -120,6 +120,7 @@ import {
   type ScenarioTaskSpec,
   type SplitArgs,
   type SuggestSlotsArgs,
+  type SwapArgs,
   type UncompleteArgs,
 } from '../adapters/model'
 import { type ScenarioTask, generateScenarios, validateScenario } from '../domain/scenarios'
@@ -2833,6 +2834,56 @@ export function createExecutors(ctx: ExecCtx) {
     return moveResolved(target, slot.dayKey, slot.startMin)
   }
 
+  /** Task 94, B5: split into two without a named gap. The first piece keeps
+      the start, the second takes the next clear slot on the same day. */
+  function execSplitEven(args: SplitArgs): string {
+    const s = get()
+    const r = resolvePrecise(
+      args.query,
+      'split',
+      args.at,
+      false,
+      (b) => `split ${baseOf(args.query)} at ${fmtTime(b.startMin)} in half`
+    )
+    if ('reply' in r) return r.reply
+    const t = r.block
+    const base = t.title.split('—')[0].trim()
+    if (t.status !== 'open') return `${base} is already done, so it stays whole.`
+    const total = t.endMin - t.startMin
+    const each = args.eachMin ?? Math.floor(total / 2)
+    const rest = total - each
+    if (each < 15 || rest < 15) return `${base} stays whole: two pieces need at least 15 min each.`
+    if (args.eachMin && args.eachMin * 2 !== total)
+      return `${base} is ${total} min; two ${each}-minute pieces cover ${2 * each} min, so it stays whole — name a length that fits?`
+    const firstEnd = t.startMin + each
+    const slot = week.nextFreeSlot(
+      s.blocks.filter((b) => b.id !== t.id),
+      t.dayKey,
+      firstEnd,
+      rest,
+      0,
+      s.settings.meetingBufferMin ?? 0,
+      plannableOf(s.settings)
+    )
+    if (!slot)
+      return `${base} stays whole. Today is full for part two's ${rest} min — name a day with room?`
+    const owned = !!t.external
+    const blocks = s.blocks.map((b) => (b.id === t.id ? { ...ownCopy(t), endMin: firstEnd } : b))
+    const tail = week.place(blocks, {
+      title: nextPartTitle(base),
+      tag: t.tag,
+      dayKey: t.dayKey,
+      startMin: slot.startMin,
+      endMin: slot.startMin + rest,
+      protected: t.protected,
+      attention: t.attention,
+      takenFrom: wordsFrom(t),
+    })!
+    setBlocks([...blocks, tail])
+    if (owned) dismissExternal([t])
+    return `Split ${base} into two — ${fmtTime(t.startMin)}–${fmtTime(firstEnd)} and ${fmtTime(slot.startMin)}–${fmtTime(slot.startMin + rest)}. "undo that" joins them back.`
+  }
+
   /** Split one block into two around a gap (#73, the #16 command surface). One
       executor for every door: the typed "split the deck around the 1pm call",
       the keyed split_block tool, and the rescue chip's exact "split the deck
@@ -2853,7 +2904,9 @@ export function createExecutors(ctx: ExecCtx) {
      positional bag; its fields are now siblings of query and around, and the
      body reads them through the same `opts` name so nothing below moved. */
   function execSplit(args: SplitArgs): string {
+    if (args.pieces) return execSplitEven(args)
     const { query, around } = args
+    if (!around) return execSplitEven(args)
     const opts: { at?: string; tailMin?: number; dayOffset?: number; scope?: RecurScope } = args
     const s = get()
     const now = new Date(s.nowMs)
@@ -4284,6 +4337,7 @@ export function createExecutors(ctx: ExecCtx) {
     const { day, tag, forModel } = args
     const s = get()
     const todayKey = dayKey(new Date(s.nowMs))
+    if (args.progress) return progressReadout(s.blocks, todayKey)
     if (args.next || args.at != null)
       return nextReadout(s.blocks, {
         todayKey,
@@ -4438,6 +4492,63 @@ export function createExecutors(ctx: ExecCtx) {
     return `Best slots for "${clean}", highest first: ${joinHuman(top)}. Place the first unless the user wants another.${eveningPart}${tonightPart}`
   }
 
+  /** Task 94, B7: two blocks trade times in one step. Calendar blocks become
+      MEW's own copies, as a move makes them; the sources stay on the calendar. */
+  function execSwap(args: SwapArgs): string {
+    const first = resolvePrecise(
+      args.first,
+      'move',
+      undefined,
+      false,
+      (b) => `swap ${baseOf(args.first)} at ${fmtTime(b.startMin)} and ${args.second}`
+    )
+    if ('reply' in first) return first.reply
+    const second = resolvePrecise(
+      args.second,
+      'move',
+      undefined,
+      false,
+      (b) => `swap ${args.first} and ${baseOf(args.second)} at ${fmtTime(b.startMin)}`
+    )
+    if ('reply' in second) return second.reply
+    const a = first.block
+    const b = second.block
+    if (a.id === b.id) return `${a.title.split('—')[0].trim()} already has one time, so it stays.`
+    const aStart = b.startMin
+    const aEnd = b.endMin
+    const bStart = a.startMin
+    const bEnd = a.endMin
+    const owned = [a, b].filter((x) => x.external)
+    setBlocks(
+      get().blocks.map((x) =>
+        x.id === a.id
+          ? { ...ownCopy(x), startMin: aStart, endMin: aEnd }
+          : x.id === b.id
+            ? { ...ownCopy(x), startMin: bStart, endMin: bEnd }
+            : x
+      )
+    )
+    if (owned.length) dismissExternal(owned)
+    return `Swapped ${a.title} and ${b.title} — ${a.title} is at ${fmtTime(aStart)} and ${b.title} is at ${fmtTime(bStart)}. "undo that" puts them back.`
+  }
+
+  /** Task 94, B9: the last nudge's kind is declined in memory. Existing undo
+      drops that event, so the same filter opens the kind again. */
+  function execSilence(): string {
+    const last = get().chat.findLast((m) => m.role === 'nudge' && m.nudgeType)
+    if (!last)
+      return 'A new suggestion will name its kind; say "stop suggesting that" after it and I\'ll keep that kind quiet.'
+    const type = last.nudgeType!
+    const label = last.nudgeLabel ?? type
+    logMemory({
+      kind: 'nudge_outcome',
+      dayKey: dayKey(new Date(get().nowMs)),
+      nudgeType: type,
+      outcome: 'declined',
+    })
+    return `${label.charAt(0).toUpperCase()}${label.slice(1)} stays quiet. "undo that" brings it back.`
+  }
+
   function execClear(scope: import('../domain/types').ClearScope): string {
     const s = get()
     const todayKey = dayKey(new Date(s.nowMs))
@@ -4450,8 +4561,10 @@ export function createExecutors(ctx: ExecCtx) {
     /* the mews the broom keeps (the silent-collateral guard holds): never swept,
        but no longer walled off — surfaced as a selectable removal offer (#334) */
     const doneInScope = s.blocks.filter((b) => b.status === 'done' && !b.external && inDayScope(b))
-    if (!removed.length && !doneInScope.length)
+    if (!removed.length && !doneInScope.length) {
+      if (scope === 'afternoon') return 'This afternoon is already a blank page.'
       return `${scope === 'upcoming' ? 'Everything ahead' : scope === 'week' ? 'The week' : `${scope.charAt(0).toUpperCase()}${scope.slice(1)}`} is already a blank page.`
+    }
     /* task 81: a series this clear leaves with nothing open from today on is
        over, so its rule ends on its last block left (endSeries), and the fill
        never grows it back, even after a long absence. A clear of today or of
@@ -4474,13 +4587,15 @@ export function createExecutors(ctx: ExecCtx) {
       persistBlocks(kept)
     }
     const scopeLabel =
-      scope === 'today'
-        ? 'today'
-        : scope === 'tomorrow'
-          ? 'tomorrow'
-          : scope === 'week'
-            ? 'this week'
-            : 'ahead'
+      scope === 'afternoon'
+        ? 'this afternoon'
+        : scope === 'today'
+          ? 'today'
+          : scope === 'tomorrow'
+            ? 'tomorrow'
+            : scope === 'week'
+              ? 'this week'
+              : 'ahead'
     /* a deliberate blank page is a temporal landmark — offer the fresh start.
        Surface any kept mews as selectable removals too, so "clear my evening"
        that hit three done blocks proposes them instead of walling them off. */
@@ -4892,12 +5007,14 @@ export function createExecutors(ctx: ExecCtx) {
     execRemove,
     execReorderPriorities,
     execResize,
+    execSilence,
     execSplit,
     execSuggestSlots,
+    execSwap,
     execUncomplete,
     execUndo,
   }
 }
 
-/** what createExecutors hands back: the 29 executors, once the chunk is in */
+/** what createExecutors hands back: the 31 executors, once the chunk is in */
 export type Executors = ReturnType<typeof createExecutors>

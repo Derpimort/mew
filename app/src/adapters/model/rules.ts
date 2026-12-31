@@ -203,6 +203,10 @@ export function runIntent(
       return exec.undoLast()
     case 'clear':
       return exec.clear(intent.scope ?? 'upcoming')
+    case 'swap':
+      return quietIfChoices(exec.swap(intent.swap ?? { first: '', second: '' }))
+    case 'silence':
+      return exec.silence()
     case 'edit':
       // #343: a scope word ("just this one", "from now on") the parser lifted off
       // rides through; absent on a series block, the executor asks with chips.
@@ -237,15 +241,18 @@ export function runIntent(
          executor the rescue chip's split runs, so an ambiguous name or a series
          block asks with chips (CHOICES_POSTED) exactly as edit does. */
       const sp = intent.split ?? {}
-      const around =
-        sp.gapStartMin != null && sp.gapEndMin != null
+      const around = sp.pieces
+        ? undefined
+        : sp.gapStartMin != null && sp.gapEndMin != null
           ? { startMin: sp.gapStartMin, endMin: sp.gapEndMin }
           : { query: sp.aroundQuery ?? '', ...(sp.aroundAt ? { at: sp.aroundAt } : {}) }
       return quietIfChoices(
         exec.split({
           query: intent.query ?? '',
-          around,
+          ...(around ? { around } : {}),
           at: intent.at,
+          pieces: sp.pieces,
+          eachMin: sp.eachMin,
           tailMin: sp.tailMin,
           dayOffset: sp.dayOffset,
           scope: intent.seriesScope,
@@ -501,6 +508,7 @@ export function runIntent(
         tag: intent.list?.tag,
         ...(intent.list?.next ? { next: true } : {}),
         ...(intent.list?.at != null ? { at: intent.list.at } : {}),
+        ...(intent.list?.progress ? { progress: true } : {}),
       })
   }
 }

@@ -264,7 +264,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - Day-one questions get real answers before you add a model key. "What's next?" and "am I free at
   3pm?" name the block and the free time around it; "help" offers five working asks, one tap each;
   "that's wrong" and "wrong day" keep your words out of the inbox and offer "undo that" first, with
-  tomorrow and a day pick for the wrong day.
+  tomorrow and a day pick for the wrong day. "Split deep work in half", "clear my afternoon" and
+  "swap fitness and paperwork" act in one undoable step, and the day readout counts mews and what's
+  left. "Stop suggesting that" quiets the last nudge's kind until "undo that" opens it again.
 - A rule you say in plain words, before you connect a model, is kept as a rule. "Fitness is my top
   priority, then paperwork, then work", "lunch is 45 minutes, any time between 11:00 and 13:30", "I
   stop work at 16:45", "fitness 3 times a week, 40 min" and "paperwork after partner time" each set

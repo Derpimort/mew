@@ -12,6 +12,7 @@
 
 import type { Block, Tag } from './types'
 import { addDaysKey, fmtDowLong, fmtTime } from './time'
+import { liveNow } from './liveNow'
 import { allDayOn, blocksForDay, contextMarkers, isAllDay, isBackground, isFixedTime } from './week'
 
 export interface ListingScope {
@@ -57,6 +58,12 @@ function dayLabel(key: string, todayKey: string): string {
   if (key === todayKey) return 'today'
   if (key === addDaysKey(todayKey, 1)) return 'tomorrow'
   return fmtDowLong(key).toLowerCase()
+}
+
+/** Task 94, B8: the day's completed and open counts, through liveNow's rules. */
+export function progressReadout(blocks: Block[], todayKey: string): string {
+  const live = liveNow(blocks, todayKey, 0)
+  return `Today: ${live.mewsToday === 1 ? '1 mew' : `${live.mewsToday} mews`} · ${live.openToday === 1 ? '1 open block' : `${live.openToday} open blocks`} left.`
 }
 
 const freeSpan = (min: number) => {
