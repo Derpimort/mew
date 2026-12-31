@@ -95,15 +95,44 @@ for (const themeMode of ['carbon', 'white'] as const) {
           const r = document.querySelector(selector)?.getBoundingClientRect()
           return { top: r?.top ?? 0, bottom: r?.bottom ?? 0 }
         }
-        return { tag: box('.stage-tag'), live: box('.stage-live'), pet: box('.stage-pet') }
+        return {
+          tag: box('.stage-tag'),
+          live: box('.stage-live'),
+          pet: box('.stage-pet'),
+          info: box('.stage-info'),
+        }
       })
       const gap = Math.min(boxes.pet.top - boxes.tag.bottom, boxes.pet.top - boxes.live.bottom)
+      const bottomGap = boxes.info.top - boxes.pet.bottom
+      if (pet === 'cat') {
+        const framing = await page.evaluate(() => {
+          const img = document.querySelector('.stage-pet img')!
+          const pet = document.querySelector('.stage-pet')!
+          return {
+            width: img.getBoundingClientRect().width / pet.getBoundingClientRect().width,
+            left: parseFloat(getComputedStyle(img).marginLeft) / pet.getBoundingClientRect().width,
+            top: parseFloat(getComputedStyle(img).marginTop) / pet.getBoundingClientRect().width,
+          }
+        })
+        expect
+          .soft(framing.width, 'the cat keeps the base image width share')
+          .toBeCloseTo(252 / 188, 3)
+        expect
+          .soft(framing.left, 'the cat keeps the base horizontal offset share')
+          .toBeCloseTo(-32 / 188, 3)
+        expect
+          .soft(framing.top, 'the cat keeps the base vertical offset share')
+          .toBeCloseTo(-26 / 188, 3)
+      }
       const shot = testInfo.outputPath(`companion-${themeMode}-${pet}.png`)
       await page.screenshot({ path: shot })
       await testInfo.attach(shot, { contentType: 'image/png' })
       expect
         .soft(gap, `the pet starts below both labels (measured gap ${gap.toFixed(2)} px)`)
         .toBeGreaterThanOrEqual(5)
+      expect
+        .soft(bottomGap, `the name starts below the pet (measured gap ${bottomGap.toFixed(2)} px)`)
+        .toBeGreaterThanOrEqual(4)
     })
   }
 }
