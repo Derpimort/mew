@@ -3823,7 +3823,7 @@ describe('DATA-SAFETY: storage trouble is seen and survived (M5, M6, m2, m5)', (
     expect(lastMsg().body).toMatch(/^Restored —/)
   })
 
-  it('"download a copy" when this device reads nothing either: the copy is the screen\'s', async () => {
+  it('"download a copy" when this device reads nothing either: the copy is the screen\'s, and one line says what it holds', async () => {
     await fresh(TUE(9, 40))
     await drain()
     fakeDb.refuse.add('chat')
@@ -3836,12 +3836,21 @@ describe('DATA-SAFETY: storage trouble is seen and survived (M5, M6, m2, m5)', (
     downloaded.length = 0
     act(line[0], 'download')
     await vi.waitFor(() => expect(downloaded).toHaveLength(1))
+    /* task 278: one line after it says what the copy holds, and the copy is
+       the screen as the tap found it, before that line */
+    expect(lastMsg().body).toBe(
+      'The copy you just downloaded holds what this window shows: the week, captures, the chat on screen, memory and settings.'
+    )
     expect(downloaded[0].name).toBe(`mew-backup-${dayKey(TUE(9, 40))}.json`)
     const copy = JSON.parse(downloaded[0].json)
     expect(copy.blocks.map((b: Block) => b.title)).toEqual(
       useMew.getState().blocks.map((b) => b.title)
     )
-    expect(copy.chat.map((m: ChatMessage) => m.id)).toEqual(chat().map((m) => m.id))
+    expect(copy.chat.map((m: ChatMessage) => m.id)).toEqual(
+      chat()
+        .slice(0, -1)
+        .map((m) => m.id)
+    )
     expect(copy.settings.anthropicKey ?? '').toBe('')
   })
 

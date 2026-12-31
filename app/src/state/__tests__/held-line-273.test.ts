@@ -24,10 +24,16 @@ import { aiAdapterMock, brainMock, fakeDb, notifyMock, storageMock } from './sto
 import { memStorage } from './memStorage'
 
 /* storage: block and settings writes refuse while `io.refuse` is set, as a
-   full disk does. A page gone (a later start made its own port) writes
-   nothing more. The export holds every table, as a backup does (settings
-   without the brain's token). */
-const io = vi.hoisted(() => ({ refuse: false, page: 0 }))
+   full disk does, and wait while `io.hold` does (task 278: `io.asked` counts
+   them). A page gone (a later start made its own port) writes nothing more.
+   The export holds every table, as a backup does (settings without the
+   brain's token). */
+const io = vi.hoisted(() => ({
+  refuse: false,
+  page: 0,
+  hold: null as Promise<void> | null,
+  asked: 0,
+}))
 vi.mock('../../adapters/storage', () => {
   const real = storageMock()
   return {
@@ -45,6 +51,10 @@ vi.mock('../../adapters/storage', () => {
         if (typeof v === 'function' && /^(put|delete|fold)/.test(k))
           port[k] = async (...a: unknown[]) => {
             if (page !== io.page) return new Promise(() => {})
+            if (io.hold && /^(putBlocks|deleteBlocks|putSettings)$/.test(k)) {
+              io.asked++
+              await io.hold
+            }
             if (io.refuse && /^(putBlocks|deleteBlocks|putSettings)$/.test(k))
               throw new DOMException('the disk is full', 'QuotaExceededError')
             return (v as (...x: unknown[]) => unknown)(...a)
@@ -76,6 +86,9 @@ function fakeShell() {
   const closes: CloseHandler[] = []
   const listeners = new Map<string, Listener>()
   let answered = () => {}
+  /* task 278: each update the shell was asked to apply, with the held
+     copies in the folder at that moment */
+  const applies: { held: string[]; text: string | undefined }[] = []
   const t = {
     fs: {
       mkdir: async () => {},
@@ -124,6 +137,11 @@ function fakeShell() {
     core: {
       invoke: async (cmd: string) => {
         if (cmd === 'backup_flushed') answered()
+        if (cmd === 'apply_update') {
+          const held = [...disk.keys()].filter((p) => /^MEW\/mew-backup-held-.*\.json$/.test(p))
+          applies.push({ held: held.map((p) => p.slice(4)), text: disk.get(held[0] ?? '') })
+          onApply()
+        }
         return null
       },
     },
@@ -138,6 +156,7 @@ function fakeShell() {
     disk,
     refuse,
     closes,
+    applies,
     win: {
       __TAURI_INTERNALS__: {},
       __TAURI__: t,
@@ -155,6 +174,10 @@ function fakeShell() {
     /** the window's close (hidden to the tray): each handler, as the shell calls it */
     close() {
       for (const cb of closes) cb({ preventDefault() {} })
+    },
+    /** the shell's word that an update is downloaded and staged */
+    update(version: string) {
+      listeners.get('mew://update-ready')!({ payload: version })
     },
     /** the shell's exit ask (the tray's quit): resolves at its answer */
     exit() {
@@ -197,12 +220,21 @@ const REFUSED_LINE = `This device refused this window's copy just now, so this p
 const OFFER = (file: string, when: string) =>
   `Your changes from ${when} are kept in Documents/MEW/${file}. Bringing them back restores that copy, with a way back to this one.`
 const SAVED = 'Saved: everything from this window is on this device now.'
+/** task 278: the line after "download a copy" (the browser names the file) */
+const DOWNLOADED =
+  'The copy you just downloaded holds this window as it is now, your latest changes included.'
+/** a plain browser's window: no shell */
+const web = () => {
+  const { __TAURI__: _t, __TAURI_INTERNALS__: _i, ...win } = sh.win
+  vi.stubGlobal('window', win)
+}
 
 let sh: ReturnType<typeof fakeShell>
 let ls: ReturnType<typeof memStorage>
 let page: EventTarget
 let reloads = 0
 let onReload = () => {}
+let onApply = () => {}
 
 async function start() {
   vi.resetModules()
@@ -264,6 +296,27 @@ function after(s: Store, tap: (s: Store) => unknown): Promise<'reload' | ChatMes
       }
     })
     void tap(s)
+  })
+}
+/** Task 278: "restart now" on the update's offer: the update goes (the
+    shell's apply_update), or MEW says a line first */
+function restartFor(s: Store): Promise<'restart' | ChatMessage> {
+  sh.update('2027.1.0')
+  const offer = s.getState().chat.at(-1)!
+  expect(offer.nudgeType, 'SPEC: the update is offered').toBe('update')
+  const before = s.getState().chat.length
+  return new Promise((done) => {
+    onApply = () => done('restart')
+    const off = s.subscribe((st) => {
+      const line = st.chat
+        .slice(before)
+        .find((m) => m.actions?.some((x) => x.label !== 'reload MEW'))
+      if (line) {
+        off()
+        done(line)
+      }
+    })
+    void s.getState().nudgeAction(offer.id, idOf(offer, 'restart now'))
   })
 }
 /** a reload line's chip, as a part that loads on first use posts it */
@@ -350,9 +403,12 @@ beforeEach(() => {
   ls = memStorage()
   vi.stubGlobal('localStorage', ls)
   io.refuse = false
+  io.hold = null
+  io.asked = 0
   files.got = () => {}
   reloads = 0
   onReload = () => {}
+  onApply = () => {}
   /* a reload: the page goes (pagehide), then the test starts the next one */
   vi.stubGlobal('location', {
     reload: () => {
@@ -769,5 +825,92 @@ describe('task 273: writes that work keep no held copy', () => {
     ).not.toBe('saved on this device')
     clockRuns()
     expect(offersIn(await start()).map((m) => m.body)).toEqual([OFFER(HELD, 'today 9:00')])
+  })
+})
+
+describe("task 278: an update's restart keeps the held copy first", () => {
+  it('(1, 2) with rows held, "restart now" keeps a held copy of the window before the update goes, and the next start offers it', async () => {
+    const a = await held()
+    expect(await restartFor(a), 'the update goes').toBe('restart')
+    expect(sh.applies.length, 'once').toBe(1)
+    expect(sh.applies[0].held, 'a held copy of the window, before the restart').toEqual([HELD])
+    bothMoved(sh.applies[0].text)
+    expect(nameIn(sh.applies[0].text)).toBe('Pixie Two')
+    expect(
+      offersIn(await start()).map((m) => m.body),
+      'the next start offers it'
+    ).toEqual([OFFER(HELD, 'today 9:00')])
+  })
+
+  it("(1) the held copy refused: the page stays, with a refused reload's line and chips, and the update waits", async () => {
+    const a = await held()
+    sh.refuse.add(HELD_TEMP)
+    const line = await restartFor(a)
+    expect(line, 'the page stays, with a line').toBeTypeOf('object')
+    expect((line as ChatMessage).body).toBe(REFUSED_LINE)
+    expect((line as ChatMessage).actions?.map((x) => x.label)).toEqual([
+      'download a copy',
+      'reload MEW',
+    ])
+    expect(sh.applies, 'no update').toEqual([])
+  })
+
+  it('(4, guard) with writes working, "restart now" keeps no held copy, and the update goes at once', async () => {
+    const a = await start()
+    expect(await restartFor(a)).toBe('restart')
+    expect(sh.applies).toEqual([{ held: [], text: undefined }])
+  })
+})
+
+describe('task 278: a download while a save round is on its way carries the window', () => {
+  it('(3) the line\'s "download a copy" while the keeper\'s round has the rows on their way: the copy holds the window as the tap lands, those rows included', async () => {
+    web()
+    const a = await start()
+    clockMoves()
+    moveRefused(a)
+    const line = await lineOn(a, (s) => {
+      ls.refuse = true
+      return chipOn('palette')(s)
+    })
+    expect(
+      line.actions?.map((x) => x.label),
+      'SPEC: the web line'
+    ).toEqual(['download a copy', 'reload MEW'])
+    io.refuse = false
+    let release = () => {}
+    io.hold = new Promise<void>((r) => (release = r))
+    for (let i = 0; !io.asked && i < 30; i++) await vi.advanceTimersByTimeAsync(1_000)
+    expect(io.asked, "SPEC: the keeper's round has the rows on their way").toBeGreaterThan(0)
+    expect(stored('deck')?.dayKey, 'SPEC: still on their way').toBe(TODAY)
+    const copy = new Promise<string>((r) => (files.got = r))
+    void a.getState().nudgeAction(line.id, idOf(line, 'download a copy'))
+    const json = await copy
+    bothMoved(json)
+    expect(nameIn(json)).toBe('Pixie Two')
+    release()
+    clockRuns()
+  })
+
+  it('(3) after "download a copy", one line says what the copy holds, and names no file: the browser names it', async () => {
+    web()
+    const a = await held()
+    ls.refuse = true
+    const line = (await after(a, chipOn('palette'))) as ChatMessage
+    expect(line, 'SPEC: the tap waits').not.toBe('reload')
+    const before = a.getState().chat.length
+    const copy = new Promise<string>((r) => (files.got = r))
+    await a.getState().nudgeAction(line.id, idOf(line, 'download a copy'))
+    await copy
+    await settle()
+    expect(
+      a
+        .getState()
+        .chat.slice(before)
+        .map((m) => m.body)
+    ).toEqual([DOWNLOADED])
+    expect(
+      a.getState().chat.find((m) => m.id === line.id)?.resolved,
+      'its reload stays live'
+    ).toBeFalsy()
   })
 })
