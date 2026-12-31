@@ -290,10 +290,15 @@ export function mergePull(
     /* task 99: the copy it follows here moved, so the block goes with it, and
        its copies outside this merge stay at their time, a block of their own */
     const others = away(b).length > 0
-    const split = others && here(own) && spanKey(e) !== spanKey(b)
+    const different = away(b).some((l) => l.iCalUID && l.iCalUID !== e.iCalUID)
+    const split = others && ((here(own) && spanKey(e) !== spanKey(b)) || different)
     if (split) {
       /* the move counts once, as this block's update below */
-      const left = { ...awayOnly(b)!, id: uid() }
+      const left = {
+        ...awayOnly(b)!,
+        id: uid(),
+        status: different && b.status === 'done' ? ('open' as const) : b.status,
+      }
       out.push(left)
       stayed.push({ block: left, movedTo: e.dayKey })
     }
@@ -307,6 +312,13 @@ export function mergePull(
     const relinked =
       !sameList(linkSigns(b.external), linkSigns(external)) ||
       !sameList(b.calendarRefs, calendarRefs)
+    if (different && b.why?.by === 'owner') {
+      /* a saved join whose UIDs disagree comes apart, but the followed block
+         keeps the owner's title, time and done mark; the other is open */
+      out.push({ ...b, external, calendarRefs })
+      followed.push({ id: b.id, e, counted: false })
+      continue
+    }
     /* a block that follows a copy outside this merge keeps its own words and
        time; only the copies it names can change */
     if (!here(own)) {

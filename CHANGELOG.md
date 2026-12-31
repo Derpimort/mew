@@ -331,6 +331,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- Two calendar blocks once joined by title and time come apart when their UIDs show they are
+  different meetings. The followed block keeps your title, move, and done mark; the other opens
+  beside it, and a second pull leaves them there. A side with no UID stays joined.
 - With a model key, "reopen X" opens that done block again, as it does without a key, and
   "undo that" marks it done again.
 - Typing a chip's own words after its offer is answered does the act that still applies: keep memory
