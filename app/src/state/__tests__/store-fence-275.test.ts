@@ -147,7 +147,6 @@ const code = (text: string) =>
 const DELETES = /deleteDatabase\(\s*'mew'\s*\)|Dexie\.delete\(\s*'mew'\s*\)/
 /** the store's start, in the file or through the rehearsal's engine */
 const STARTS = /import\(\s*'\.\.\/store'\s*\)|from\s+'[^']*\/brainRehearsal'/
-const REHEARSAL = path.join(APP, 'src/state/__tests__/brainRehearsal.ts')
 
 /** The files that delete 'mew' before a test and start the app's store. */
 function startersThatDelete(): string[] {
@@ -179,15 +178,14 @@ describe('task 275: each file that deletes the database between starts carries t
   })
 
   it('each numbers its tests before its first beforeEach, and fences the storage its store gets', () => {
-    const rehearsal = code(readFileSync(REHEARSAL, 'utf8'))
     const unfenced = startersThatDelete().flatMap((file) => {
       const text = code(readFileSync(path.join(APP, file), 'utf8'))
       const numbered = text.indexOf('fencePerTest()')
       const first = text.indexOf('beforeEach(')
       const misses: string[] = []
       if (numbered < 0 || (first >= 0 && numbered > first)) misses.push('fencePerTest()')
-      const port = /from\s+'[^']*\/brainRehearsal'/.test(text) ? rehearsal : text
-      if (!/\bfenceStorage\(\)|\bfenceLost\(/.test(port)) misses.push('fenceStorage or fenceLost')
+      if (!/\bfenceStorage\(\)|afterReset: fenceStorage\b|\bfenceLost\(/.test(text))
+        misses.push('fenceStorage or fenceLost')
       return misses.length ? [`${file}: ${misses.join(', ')}`] : []
     })
     expect(unfenced).toEqual([])

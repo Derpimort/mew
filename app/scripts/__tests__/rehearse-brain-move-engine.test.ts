@@ -16,6 +16,7 @@ import {
   aiAdapterMock,
   desktopMock,
   fencePerTest,
+  fenceStorage,
   notifyMock,
 } from '../../src/state/__tests__/storeHarness'
 import {
@@ -35,8 +36,14 @@ const h = vi.hoisted(() => ({
   world: null as ReturnType<typeof newWorld> | null,
   brain: null as ReturnType<typeof memoryBrain> | null,
 }))
+/* each launch's store gets the storage fenced to its test (storeHarness):
+   a launch an earlier test left puts nothing back into this test's
+   database. The rehearsal command sets no such step */
 function world() {
-  return (h.world ??= newWorld('http://rehearsal.invalid', 'rehearsal-token'))
+  return (h.world ??= {
+    ...newWorld('http://rehearsal.invalid', 'rehearsal-token'),
+    afterReset: fenceStorage,
+  })
 }
 function brain() {
   return (h.brain ??= memoryBrain())
