@@ -60,6 +60,7 @@ async function seeded() {
   expect(st().settings.seedPrint, 'the seed is in').toBeTruthy()
   expect(st().blocks.length, 'its week').toBeGreaterThan(0)
   expect(st().memory.some(isSeedRow), 'its history').toBe(true)
+  expect(st().chat.length, 'its line').toBeGreaterThan(0)
   expect(st().settings.hasSeenOnboarding, 'onboarding is open').toBe(false)
 }
 /* the next start, over the same storage */
@@ -68,6 +69,13 @@ async function relaunch() {
   useMew.setState(pristine, true)
   await st().hydrate()
   await flush()
+}
+/* the tour and the two steps' "later", then the plan step's
+   "later — an empty week" */
+function laterEmptyWeek() {
+  for (let i = 0; i < 3; i++) st().advanceOnboarding()
+  expect(st().onboardingStep, 'the plan step').toBe('plan')
+  st().endOnboardingEmpty()
 }
 /* the chip of the newest line that offers it */
 async function tap(label: string) {
@@ -83,6 +91,9 @@ const chips = () =>
   st()
     .chat.at(-1)
     ?.choices?.map((c) => c.label)
+/* what the seed's history has MEW say: a realistic best, a block that keeps
+   rolling, a count of times seen (the e2e spec reads the same) */
+const HISTORY = /realistic best|rolled forward|finished there|times? (now|running)|seen \d+ times/i
 /* the seed's blocks still to come today, the owner's to move */
 const ahead = (): Block[] =>
   st().blocks.filter((b) => b.dayKey === dayKey(WED) && b.status === 'open' && !b.placedBy)
@@ -101,12 +112,7 @@ const RULE: PrefPayload = {
 /* every way onboarding ends without a braindump: each step's "later" to the
    last one's, and "Skip all" from the tour or a step (Esc calls the same) */
 const ENDS: [string, () => void][] = [
-  [
-    'the last step’s "later — an empty week"',
-    () => {
-      for (let i = 0; i < 4; i++) st().advanceOnboarding()
-    },
-  ],
+  ['the last step’s "later — an empty week"', laterEmptyWeek],
   ['"Skip all" on the tour', () => st().dismissOnboarding()],
   [
     '"Skip all" on the calendar step',
@@ -125,6 +131,77 @@ beforeEach(() => {
 afterEach(() => {
   vi.clearAllTimers()
   vi.useRealTimers()
+})
+
+describe('task 87: "later — an empty week" gives one', () => {
+  it('on the untouched seed: the demo goes, MEW says the week is open, and the next start keeps it so', async () => {
+    await seeded()
+    laterEmptyWeek()
+    await flush()
+
+    expect(st().settings.hasSeenOnboarding, 'onboarding is done').toBe(true)
+    expect(st().blocks, 'no block of the demo').toEqual([])
+    expect(st().memory, 'no row of its history').toEqual([])
+    expect(bodies(), 'one line: the week is the owner’s and open').toEqual([WEEK_OPEN_LINE])
+    expect(fakeDb.blocks.size, 'no block on disk').toBe(0)
+    expect(fakeDb.memory.size, 'no row on disk').toBe(0)
+    expect(
+      fakeDb.chatAsc().map((m) => m.body),
+      'the one line on disk'
+    ).toEqual([WEEK_OPEN_LINE])
+
+    await relaunch()
+    expect(st().blocks, 'the seed does not come back at the next start').toEqual([])
+    expect(st().memory).toEqual([])
+    expect(bodies()[0], 'the open week’s line stays first').toBe(WEEK_OPEN_LINE)
+    /* the next start's morning brief reads the empty week: what follows the
+       line is the brief, and none of it is the sample's or claims a past */
+    expect(
+      st()
+        .chat.slice(1)
+        .map((m) => m.nudgeType),
+      'then the morning brief, alone'
+    ).toEqual(['morning-brief'])
+    expect(
+      st().chat.filter((m) => m.sample),
+      'no line of the sample’s'
+    ).toEqual([])
+    expect(bodies().join('\n'), 'no past claimed').not.toMatch(HISTORY)
+  })
+
+  it.each([
+    [
+      'a block of the seed moved',
+      async () => {
+        const [first] = ahead()
+        expect(st().dragMove(first.id, first.dayKey, first.startMin + 30)).toBe('moved')
+      },
+    ],
+    ['an inbox item', async () => void st().capture('Water the plants')],
+    ['a rule saved in Settings', async () => void (await st().saveStandingPref(RULE))],
+  ] as [string, () => Promise<void>][])(
+    'guard: with %s first, "later — an empty week" keeps everything',
+    async (_, own) => {
+      await seeded()
+      await own()
+      await vi.dynamicImportSettled()
+      await flush()
+      const blocks = st().blocks.map((b) => b.id)
+      const memory = st().memory.map((e) => e.id)
+      laterEmptyWeek()
+      await flush()
+      expect(st().settings.hasSeenOnboarding, 'onboarding is done').toBe(true)
+      expect(
+        st().blocks.map((b) => b.id),
+        'every block stays'
+      ).toEqual(blocks)
+      expect(
+        st().memory.map((e) => e.id),
+        'every row stays'
+      ).toEqual(memory)
+      expect(bodies(), 'MEW says nothing about an open week').not.toContain(WEEK_OPEN_LINE)
+    }
+  )
 })
 
 describe('task 87: however onboarding ends on the untouched seed, the week is the owner’s and open', () => {
@@ -149,7 +226,14 @@ describe('task 87: however onboarding ends on the untouched seed, the week is th
       await relaunch()
       expect(st().blocks, 'the seed does not come back at the next start').toEqual([])
       expect(st().memory).toEqual([])
-      expect(bodies()).toEqual([WEEK_OPEN_LINE])
+      expect(bodies()[0], 'the open week’s line stays first').toBe(WEEK_OPEN_LINE)
+      expect(
+        st()
+          .chat.slice(1)
+          .map((m) => m.nudgeType),
+        'then the morning brief, alone'
+      ).toEqual(['morning-brief'])
+      expect(bodies().join('\n'), 'no past claimed').not.toMatch(HISTORY)
     }
   )
 

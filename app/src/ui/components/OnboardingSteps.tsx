@@ -98,19 +98,20 @@ export function OnboardingKeysStep({ titleId, bodyId }: OnboardingStepProps) {
 
   return (
     <div className="ob-guide">
+      {/* task 87: what is true on the first run. MEW plans keyless now; a
+          model is optional, and Settings offers each way to connect one */}
       <StepHead
         titleId={titleId}
         bodyId={bodyId}
-        eyebrow="Step 1 of 3 · your key"
-        title="Understand looser asks"
-        body={`MEW already plans from plain phrases. Your own ${host} key lets it hold a real back-and-forth — and it never leaves this device.`}
+        eyebrow="Step 1 of 3 · a model, if you like"
+        title="MEW plans keyless, right now"
+        body="Plain phrases already place your week. A model is optional: it lets MEW follow looser asks. Settings connects one whenever you like: your Claude plan, your ChatGPT plan in the desktop app, or a key of your own."
       />
       <p className="ob-mini mono">
-        Need one?{' '}
+        Have a {host} key? Test it here; it never leaves this device. Need one?{' '}
         <a href={consoleUrl(provider)} target="_blank" rel="noreferrer noopener">
           open {host} keys ↗
-        </a>{' '}
-        — free to create, then paste it here.
+        </a>
       </p>
       <KeyProbeField provider={provider} model={model} onValidated={save} />
       <StepFoot
@@ -119,7 +120,7 @@ export function OnboardingKeysStep({ titleId, bodyId }: OnboardingStepProps) {
         onLater={advance}
       >
         <span className="ob-count mono" aria-hidden="true">
-          test a key to continue
+          a model is optional
         </span>
       </StepFoot>
     </div>
@@ -227,6 +228,8 @@ const CANNED_BRAINDUMP =
 export function OnboardingPlanStep({ titleId, bodyId }: OnboardingStepProps) {
   const speak = useMew((s) => s.speak)
   const advance = useMew((s) => s.advanceOnboarding)
+  /* task 87: "later — an empty week" gives one */
+  const emptyWeek = useMew((s) => s.endOnboardingEmpty)
   const [text, setText] = useState(CANNED_BRAINDUMP)
 
   const planIt = () => {
@@ -257,7 +260,7 @@ export function OnboardingPlanStep({ titleId, bodyId }: OnboardingStepProps) {
       <StepFoot
         laterLabel="later — an empty week"
         laterHint="The week stays open. Talk to MEW whenever you're ready."
-        onLater={advance}
+        onLater={emptyWeek}
       >
         <Button variant="primary" size="sm" disabled={!text.trim()} onClick={planIt}>
           plan my day →

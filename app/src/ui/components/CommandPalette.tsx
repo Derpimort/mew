@@ -366,7 +366,9 @@ function PaletteSurface({
   const submitCapture = useCallback(
     (autoPlace: boolean) => {
       const res = quickCapture(query, autoPlace)
-      if (res.kind === 'empty') {
+      /* task 234: a held key keeps the line in the field, so the same text
+         entered again goes in as typed */
+      if (res.kind === 'empty' || res.kind === 'held') {
         setToast(res.message)
         return
       }

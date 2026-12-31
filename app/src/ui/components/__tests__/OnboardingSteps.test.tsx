@@ -97,3 +97,25 @@ describe('OnboardingPlanStep (#306) — an editable braindump → a real turn', 
     assertPositiveFloor(html)
   })
 })
+
+/* Task 87: the key card says what is true. MEW plans keyless now; a model
+   is optional, and Settings offers the Claude plan, the ChatGPT plan (in the
+   desktop app) or a key. Nothing on it reads as if a key is needed. */
+describe('OnboardingKeysStep (task 87) — keyless now, a model optional', () => {
+  it('says MEW plans keyless now, and names what Settings offers', () => {
+    const html = keys()
+    expect(html).toMatch(/plans keyless, right now/i)
+    expect(html).toMatch(/a model is optional/i)
+    expect(html).toMatch(/Settings connects one whenever you like/)
+    expect(html).toMatch(/your Claude plan/)
+    expect(html).toMatch(/your ChatGPT plan in the desktop app/)
+    expect(html).toMatch(/a key of your own/)
+    assertPositiveFloor(html)
+  })
+
+  it('never reads as if a key is needed to go on', () => {
+    const html = keys()
+    expect(html).not.toMatch(/test a key to continue/i)
+    expect(html).not.toMatch(/to continue/i)
+  })
+})
