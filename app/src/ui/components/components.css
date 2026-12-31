@@ -3223,7 +3223,16 @@
 }
 
 /* task 87: a sample block in the Week grid says so in its corner, a tinted
-   rounded chip drawn over the block (no word added to its text or its name) */
+   rounded chip drawn over the block, and in its name (blockAriaLabel). A thin
+   tile has no room for the word: it carries the sample's gold tint instead,
+   a soft hatch under its title */
+.nxb-blk.sample.thin {
+  background-image: repeating-linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--gold) 22%, transparent) 0 4px,
+    transparent 4px 8px
+  );
+}
 .nxb-blk.sample:not(.thin)::after {
   content: 'sample';
   position: absolute;

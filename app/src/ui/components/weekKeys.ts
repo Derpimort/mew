@@ -229,15 +229,17 @@ export function stepWeekFocus(
     held) — so a screen reader knows an immovable block before trying it. */
 export function blockAriaLabel(b: Block): string {
   const done = b.status === 'done' ? ', done' : ''
+  /* task 87: a block of the sample week says so, as the tile's corner does */
+  const sample = b.sample ? ', sample' : ''
   if (isAllDay(b)) {
     /* a day label speaks its days, never a clock span it doesn't hold (#27) */
     const days = b.endDayKey
       ? `, ${fmtDowLong(b.dayKey).toLowerCase()} to ${fmtDowLong(b.endDayKey).toLowerCase()}`
       : ''
-    return `${b.title}, all day${days}${done}${b.external ? ', from your calendar' : ''}`
+    return `${b.title}, all day${days}${done}${b.external ? ', from your calendar' : ''}${sample}`
   }
   const nature = b.external ? ', from your calendar' : b.protected ? ', held' : ''
-  return `${b.title}, ${fmtTime(b.startMin)} to ${fmtTime(b.endMin)}${done}${nature}`
+  return `${b.title}, ${fmtTime(b.startMin)} to ${fmtTime(b.endMin)}${done}${nature}${sample}`
 }
 
 const spokenTitle = (b: Block): string => b.title.split('—')[0].trim()
