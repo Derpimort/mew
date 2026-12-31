@@ -34,6 +34,7 @@ import { useGridDrag } from './useGridDrag'
 import { rovingFocusId } from './orbitGeometry'
 import { applyWeekKey, blockAriaLabel, weekFocusOrder, weekKeyIntent } from './weekKeys'
 import { BlockCard } from './BlockCard'
+import { neighbourOf, useLayer } from '../layers'
 import { WEEK_W } from './weekWidth'
 import { WeekGhosts } from '../focus/WeekGhosts'
 import {
@@ -288,6 +289,27 @@ export function WeekColumns() {
       announce: setAnnounce,
     })
   }
+
+  /* the dock is a layer that pins over the week (task 91): Escape closes it,
+     from inside it or from the grid; focus goes back to the block it showed, or,
+     when an action took that block away (Remove), to its nearest neighbour in
+     the grid's own walking order, never to the page's body */
+  const dockRef = useRef<HTMLDivElement>(null)
+  const closeDock = () => {
+    setPinnedId(null)
+    setCard(null)
+  }
+  useLayer(!!card, {
+    root: () => dockRef.current,
+    close: closeDock,
+    scope: () => [wrapRef.current],
+    returnTo: () => {
+      if (!card) return null
+      const there = (id: string) => !!blockRefs.current.get(id)?.isConnected
+      const to = neighbourOf(focusOrder, card.id, focusOrder.filter(there))
+      return to ? (blockRefs.current.get(to) ?? null) : null
+    },
+  })
 
   /* the week's true hours: timed blocks only — an all-day label holds none */
   const plannedH = useMemo(() => {
@@ -683,7 +705,7 @@ export function WeekColumns() {
       <WeekHoverCard slot={slot} H={H} todayKey={todayKey} liveId={live.current?.id ?? null} />
 
       {/* the dock: pinned details live HERE on click, never floating over the grid */}
-      <div className="wk-dock">
+      <div className="wk-dock" ref={dockRef}>
         {card ? (
           <BlockCard
             variant="dock"
@@ -692,10 +714,7 @@ export function WeekColumns() {
             block={allBlocks.find((b) => b.id === card.id) ?? card}
             isNow={live.current?.id === card.id}
             pinned={pinnedId === card.id}
-            onClose={() => {
-              setPinnedId(null)
-              setCard(null)
-            }}
+            onClose={closeDock}
           />
         ) : (
           <span className="wk-dock-hint">click a block — its details and actions land here</span>

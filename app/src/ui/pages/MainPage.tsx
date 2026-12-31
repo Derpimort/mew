@@ -148,10 +148,20 @@ export function MainPage() {
             />
           </span>
           <span style={{ display: 'flex', gap: 14, alignItems: 'baseline' }}>
-            <button type="button" className="navlink" onClick={() => setPage('inbox')}>
+            <button
+              type="button"
+              className="navlink"
+              data-nav="inbox"
+              onClick={() => setPage('inbox')}
+            >
               inbox{inboxCount > 0 ? ` · ${inboxCount}` : ''}
             </button>
-            <button type="button" className="navlink" onClick={() => setPage('settings')}>
+            <button
+              type="button"
+              className="navlink"
+              data-nav="settings"
+              onClick={() => setPage('settings')}
+            >
               settings
             </button>
             {/* under 860 px only: the folded chat column */}

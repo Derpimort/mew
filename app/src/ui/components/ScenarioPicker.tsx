@@ -26,6 +26,7 @@ import {
   optionPreviewHandlers,
   useClearSpentPreviews,
 } from '../focus/optionPreview'
+import { chatInput, focusSoon } from '../layers'
 
 /** One day column: the density tint carries the class; the slivers are the
     proposed places, positioned by clock time. Decorative — the strip's own
@@ -128,7 +129,10 @@ export function ScenarioCards({
           sc={sc}
           previewKey={optionKey(msg.id, sc.id)}
           active={active}
-          onPick={() => pickScenario(msg.id, sc.id)}
+          onPick={() => {
+            pickScenario(msg.id, sc.id)
+            focusSoon(chatInput) // the cards turn inert once one is picked (task 91)
+          }}
         />
       ))}
     </div>
