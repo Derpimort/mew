@@ -378,6 +378,13 @@ describe('placing past the throughput line (#301)', () => {
           endMin: 13 * 60,
           protected: false,
         }),
+        block({
+          id: 'workshop',
+          title: 'Workshop',
+          startMin: 14 * 60,
+          endMin: 18 * 60,
+          external: { calId: 'stand-in-calendar', eventId: 'stand-in-event' },
+        }),
       ],
       [
         ...livedMemory(),
@@ -422,7 +429,6 @@ describe('placing past the throughput line (#301)', () => {
     )
     await useMew.getState().speak('block 30m for Design sync tomorrow at 18')
     await settle()
-    console.log('trim-debug-standing', JSON.stringify({ blocks: blocks(), offers: meterMsgs() }))
     const offers = meterMsgs()
     expect(offers).toHaveLength(1)
     expect(offers[0].choices?.some((c) => c.id === 'trim') ?? false).toBe(false)
