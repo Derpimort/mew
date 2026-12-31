@@ -1463,6 +1463,7 @@ describe('task 274: two copies kept at the same moment', () => {
     }
     return { release: () => open(), reached: () => reached }
   }
+  /* the kept names in the folder, sorted ("-2.json" sorts before ".json") */
   const keptFiles = (shell: Shell) =>
     [...shell.files.keys()].filter((p) => p.startsWith('MEW/mew-backup-kept-')).sort()
 
@@ -1478,7 +1479,7 @@ describe('task 274: two copies kept at the same moment', () => {
     hold.release()
     expect(await first).toBe(`Documents/MEW/${KEPT}`)
     expect(await second, 'the second keep names a file of its own').toBe(`Documents/MEW/${KEPT_2}`)
-    expect(keptFiles(shell)).toEqual([`MEW/${KEPT}`, `MEW/${KEPT_2}`])
+    expect(keptFiles(shell)).toEqual([`MEW/${KEPT}`, `MEW/${KEPT_2}`].sort())
     expect(shell.files.get(`MEW/${KEPT}`)).toBe('{"week":"first"}')
     expect(shell.files.get(`MEW/${KEPT_2}`)).toBe('{"week":"second"}')
   })
@@ -1498,7 +1499,7 @@ describe('task 274: two copies kept at the same moment', () => {
     expect(await kept, 'the declined backup names a file of its own').toBe(
       `Documents/MEW/${KEPT_2}`
     )
-    expect(keptFiles(shell)).toEqual([`MEW/${KEPT}`, `MEW/${KEPT_2}`])
+    expect(keptFiles(shell)).toEqual([`MEW/${KEPT}`, `MEW/${KEPT_2}`].sort())
     expect(shell.files.get(`MEW/${KEPT}`)).toBe('{"week":"held"}')
     expect(shell.files.get(`MEW/${KEPT_2}`)).toBe('{"week":"declined"}')
     expect(shell.files.has(`MEW/${HELD}`)).toBe(false)
@@ -1517,7 +1518,7 @@ describe('task 274: two copies kept at the same moment', () => {
     hold.release()
     expect(await kept).toBe(`Documents/MEW/${KEPT}`)
     expect(await ended, 'the held copy names a file of its own').toBe(KEPT_2)
-    expect(keptFiles(shell)).toEqual([`MEW/${KEPT}`, `MEW/${KEPT_2}`])
+    expect(keptFiles(shell)).toEqual([`MEW/${KEPT}`, `MEW/${KEPT_2}`].sort())
     expect(shell.files.get(`MEW/${KEPT}`)).toBe('{"week":"declined"}')
     expect(shell.files.get(`MEW/${KEPT_2}`)).toBe('{"week":"held"}')
     expect(shell.files.has(`MEW/${HELD}`)).toBe(false)
@@ -1537,7 +1538,7 @@ describe('task 274: two copies kept at the same moment', () => {
     hold.release()
     expect(await one).toBe(KEPT)
     expect(await two, 'the second held copy names a file of its own').toBe(KEPT_2)
-    expect(keptFiles(shell)).toEqual([`MEW/${KEPT}`, `MEW/${KEPT_2}`])
+    expect(keptFiles(shell)).toEqual([`MEW/${KEPT}`, `MEW/${KEPT_2}`].sort())
     expect(shell.files.get(`MEW/${KEPT}`)).toBe('{"week":"one"}')
     expect(shell.files.get(`MEW/${KEPT_2}`)).toBe('{"week":"two"}')
   })
