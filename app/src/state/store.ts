@@ -98,6 +98,7 @@ import {
   type Outside,
 } from '../domain/modelCopy'
 import { bareName } from '../domain/blockNames'
+import { UNDO_MENU_ASK } from '../domain/dayOneAsks'
 import { quoted } from '../domain/quoted'
 import { restInsertion, scoreSlots, type SlotQuery } from '../domain/scheduler'
 import { ownPassDay, plannableLabel, plannableOf } from '../domain/plannable'
@@ -3378,7 +3379,8 @@ function weekContext(
   s: MewState,
   recallLines: string[] = [],
   recallDegraded = false,
-  rules: RuleRead = AS_SAID
+  rules: RuleRead = AS_SAID,
+  undoOpen = false
 ): WeekContext {
   const now = new Date(s.nowMs)
   const todayKey = dayKey(now)
@@ -3419,6 +3421,7 @@ function weekContext(
     ...(referent ? { referent } : {}),
     realisticBestH: agg.realisticBestH,
     mewsToday: live.mewsToday,
+    undoOpen,
     insightLines: insights.lines,
     /* the full set rides along so the rules floor's `show insights` renders
        the same presenter rows as the Settings card (#287) */
@@ -10449,7 +10452,12 @@ export const useMew = create<MewState>((set, get) => {
            one older than that clears here. (PERF 25: after the wait above, so
            a line that met the reload line leaves the undo hold as it was, and
            "undo that" sent again reaches the same change) */
-        if (snapshotHolds) snapshotHolds = false
+        /* a help menu or correction offers undo itself, so it does not spend
+           the hold those chips need when one is tapped */
+        const undoMenu = UNDO_MENU_ASK.test(trimmed)
+        if (undoMenu) {
+          /* keep the last change's hold for this menu's own undo chip */
+        } else if (snapshotHolds) snapshotHolds = false
         else preMutationSnapshot = null
         /* "forget that" right after a kept rule (PLANNER slice 8), sent before
            the executors' chunk was in (H2): the rulebook is read again now that
@@ -10489,7 +10497,13 @@ export const useMew = create<MewState>((set, get) => {
            rulebook is the model's alone; the floor never shows these lines) */
         const outside = outsideNow()
         const { calendars } = get().settings
-        const ctx = weekContext(get(), recallLines, recallDegraded, ruleRead(calendars, outside))
+        const ctx = weekContext(
+          get(),
+          recallLines,
+          recallDegraded,
+          ruleRead(calendars, outside),
+          undoWouldAct()
+        )
         const thread = buildThread(get().chat)
         /* #96: the rules floor counts day words ("on thursday") from the SAME clock
            every executor resolves them against — never the wall clock beside it */

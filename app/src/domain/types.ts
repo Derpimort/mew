@@ -916,6 +916,15 @@ export interface ScheduleIntent {
   /* capture / chat */
   title?: string
   reply?: string
+  /** keyless help: working asks, each one a chip (task 94, B2) */
+  help?: true
+  /** the keep-a-rule chip shows the form without writing it */
+  helpRule?: true
+  /** a correction captures nothing: undo first, and a wrong day also offers
+      tomorrow and a day pick (task 94, B3) */
+  correction?: 'wrong' | 'day'
+  /** the day-pick chip's own ask */
+  pickDay?: true
   /* remember */
   pref?: PrefPayload
   /** task 86 (d): more records the same words wrote ("fitness 3 times a
@@ -953,8 +962,10 @@ export interface ScheduleIntent {
       ("propose today") */
   proposeDay?: { dayOffset: number; apply: boolean }
   /** list: which day(s) to itemize (a 0–13 day offset, or the whole week) and
-      an optional tag filter (#333) — read-only, mutates nothing. */
-  list?: { day: number | 'week'; tag?: Tag }
+      an optional tag filter (#333) — read-only, mutates nothing. `next` names
+      the block in progress or the next open one; `at` asks whether that minute
+      is free (task 94, B1). */
+  list?: { day: number | 'week'; tag?: Tag; next?: true; at?: number }
   /** resize (#335): a duration-only change that keeps the block's start —
       durationMin sets an absolute length, relDurationMin a signed delta
       ("30 min longer" = +30). The executor keeps the start and moves only the
