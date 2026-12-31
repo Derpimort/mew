@@ -263,7 +263,11 @@ test.describe('keys: the Week’s moves (task 92, F and G)', () => {
       'aria-label',
       new RegExp(`^Reply to Sam, ${to} to ${toEnd}`)
     )
-    await expect(receipt.getByRole('button', { name: `${m![1]} at ${to} — picked` })).toHaveCount(1)
+    await expect(
+      log
+        .locator(`[data-msg="${receiptId}"]`)
+        .getByRole('button', { name: `${m![1]} at ${to} — picked` })
+    ).toHaveCount(1)
     await expect(ghost, 'the drawing goes with the tap').toHaveCount(0)
   })
 })
