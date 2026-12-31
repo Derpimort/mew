@@ -14,7 +14,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SCHEMA_VERSION } from '../../adapters/storage-port'
 import { DEFAULT_SETTINGS, type Block, type ChatMessage, type Settings } from '../../domain/types'
 import { dayKey } from '../../domain/time'
-import { aiAdapterMock, brainMock, desktopMock, notifyMock } from './storeHarness'
+import {
+  aiAdapterMock,
+  brainMock,
+  desktopMock,
+  fenceLost,
+  fencePerTest,
+  notifyMock,
+} from './storeHarness'
 import { memStorage } from './memStorage'
 
 /* the restore's way back, kept on this device's disk across starts. Only
@@ -94,7 +101,7 @@ async function start({ chunkOut = false } = {}) {
       ...mod,
       createDexieStorage: () => {
         const port = mod.createDexieStorage()
-        return {
+        return fenceLost({
           ...port,
           load: () => {
             const step = hook.beforeLoad
@@ -102,7 +109,7 @@ async function start({ chunkOut = false } = {}) {
             step?.()
             return port.load()
           },
-        }
+        })
       },
     }
   })
@@ -182,6 +189,7 @@ async function weekStands({ useMew }: Started, want: string) {
   expect(week(await storedBlocks())).toBe(want)
 }
 
+fencePerTest()
 beforeEach(async () => {
   hook.beforeLoad = null
   disk.snapshots.clear()

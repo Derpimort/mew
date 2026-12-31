@@ -372,6 +372,16 @@ describe('task 86 (g): a standing rule that fits no kind is kept in the owner’
       .filter((p) => p.kind === 'fact')
       .map((p) => p.stated)
 
+  it('a note said again gets the held line, with no undo promise or to-do chip', async () => {
+    await boot()
+    await say(NOTE)
+    await say(NOTE)
+    const line = mewSaid().at(-1)!
+    expect(line.body).toBe(`I already hold "${NOTE}". Nothing changed.`)
+    expect(line.choices ?? []).toEqual([])
+    expect(keptNotes()).toEqual([NOTE])
+  })
+
   /* round 2 m1: the rule line the model reads says a note's words once too */
   it('the model reads a note as its words, once', async () => {
     await boot()

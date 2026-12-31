@@ -13,7 +13,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS, type Block, type Settings } from '../../domain/types'
 import { addDaysKey, dayKey } from '../../domain/time'
 import { fillSeries } from '../../domain/seriesFill'
-import { aiAdapterMock, brainMock, desktopMock, notifyMock } from './storeHarness'
+import {
+  aiAdapterMock,
+  brainMock,
+  desktopMock,
+  fencePerTest,
+  fenceStorage,
+  notifyMock,
+} from './storeHarness'
 
 vi.mock('../../adapters/desktop', () => desktopMock())
 vi.mock('../../adapters/notify', () => notifyMock())
@@ -54,6 +61,7 @@ async function device(settings: Settings, blocks: Block[] = []) {
 
 async function start() {
   vi.resetModules()
+  fenceStorage()
   const { useMew } = await import('../store')
   const { writesSettled } = await import('../pendingWrites')
   const at = Date.now()
@@ -62,6 +70,7 @@ async function start() {
   return { useMew, writesSettled }
 }
 
+fencePerTest()
 beforeEach(async () => {
   await new Promise<void>((done) => {
     const req = indexedDB.deleteDatabase('mew')
