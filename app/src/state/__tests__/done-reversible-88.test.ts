@@ -848,6 +848,8 @@ describe('(B) a typed reopen reaches a done block on a past day of this week', (
     vi.advanceTimersByTime(5_000)
     await say('done with notes tidy')
     vi.setSystemTime(new Date(2026, 5, 11, 9, 40))
+    await tick()
+    expect(st().lastDoneIds).toEqual([])
     await say('reopen both')
     expect([of('spec').status, of('notes').status]).toEqual(['done', 'done'])
     expect(chooser().body).toContain('Which ones?')
@@ -880,6 +882,7 @@ describe('(B) a typed reopen reaches a done block on a past day of this week', (
     await say('done with notes tidy')
     await say('move gym to 5')
     expect(of('gym').startMin).toBe(17 * 60)
+    expect(st().lastDoneIds).toEqual([])
 
     await say('reopen both')
     expect([of('spec').status, of('notes').status]).toEqual(['done', 'done'])

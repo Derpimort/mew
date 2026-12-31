@@ -2074,7 +2074,7 @@ export function createExecutors(ctx: ExecCtx) {
       const pin = (b: Block) => (b.dayKey === todayKey ? ' today' : ` on ${fmtDowLong(b.dayKey)}`)
       return {
         reply: postChoices(
-          `${spell(done.length)} done ${done.length === 1 ? 'block' : 'blocks'}${where} — ${tail}? Which ones?`,
+          `${spell(done.length)} done ${done.length === 1 ? 'block' : 'blocks'}${where} — ${tail}? ${alwaysAsk ? 'Which ones?' : 'Which one?'}`,
           done.slice(0, 5).map((b) => ({
             label: name(b),
             reply: `reopen ${baseOf(b.title)}${pin(b)} at ${fmtTime(b.startMin)}`,
