@@ -801,7 +801,7 @@ describe('(B) a typed reopen reaches a done block on a past day of this week', (
         'done',
       ])
       expect(lastMew()).toBe(
-        'Spec review (today 9:00) and Notes tidy (today 15:00) are open again; say "undo that" and they\'re done again.'
+        'Notes tidy (today 15:00) and Spec review (today 9:00) are open again; say "undo that" and they\'re done again.'
       )
       expect(st().captures).toEqual([])
 
@@ -904,7 +904,7 @@ describe('(B) a typed reopen reaches a done block on a past day of this week', (
     expect(parseCommand('done with both', WED)).toEqual({ kind: 'complete', query: 'both' })
     const moved = parseCommand('move both to friday', WED)
     expect(moved).toMatchObject({ kind: 'move', query: 'both' })
-    expect((moved as { toDayOffset?: number }).toDayOffset).toBe(2)
+    expect((moved as { toDayKey?: string }).toDayKey).toBe('2')
     expect(parseCommand('make it a to-do: reopen all of them', WED)).toEqual({
       kind: 'capture',
       title: 'reopen all of them',
