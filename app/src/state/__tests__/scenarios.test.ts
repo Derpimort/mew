@@ -582,6 +582,18 @@ function liveTheSeededWeeks() {
   }
 }
 
+/** Task 87 (review B2): the stories told from the week's blocks (the review,
+    the day's debrief a brain keeps) read the sample's blocks only while the
+    sample week is shown and untouched. A row that tells the owner's day on
+    the seeded week holds that week as a profile that lived it holds it: its
+    blocks off the sample's mark, in the store and on disk, as
+    liveTheSeededWeeks holds its history. */
+function liveTheSeededBlocks() {
+  const lived = ({ sample: _sample, ...b }: Block): Block => b
+  useMew.setState((s) => ({ blocks: s.blocks.map(lived) }))
+  for (const [id, row] of [...fakeDb.blocks]) fakeDb.blocks.set(id, lived(row as Block))
+}
+
 const chat = () => useMew.getState().chat
 const lastMsg = () => chat()[chat().length - 1]
 /** the morning day proposal (PLANNER slice 6): the tick's own message */
@@ -2525,6 +2537,7 @@ describe('day debrief', () => {
 
   it('TUE 18:15: close-loop gets the open thread first, then the story — exact two lines', async () => {
     await fresh(TUE(9, 40))
+    liveTheSeededBlocks() // the week the owner lived: its rest and tomorrow are theirs (task 87)
     useMew.getState().updateSettings({ brainEnabled: true })
     brainFake.reset()
     brainFake.healthy = true // the brain is there: the evening's page goes at once
