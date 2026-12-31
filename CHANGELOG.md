@@ -202,6 +202,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   rule saved from now on that repeats an event's title or a recalled line reads it quoted too, after
   the event or the line is gone. A short title of plain words such as "Lunch", or one your own
   blocks also carry, reads as written in MEW's own sentences. What you read on screen is unchanged.
+- A block placed or renamed under an invite's words keeps that quote as well, whoever chose the
+  words (the model, a chip, or you): a "Vendor review — prep notes" block beside the invite reads
+  to the model as the invite's for as long as the block stands, after the invite is gone too. It
+  still plans and gives way like any of your own pieces, and what you read on screen is the same.
+  A block an earlier version placed that way takes the quote at the next start, while its invite
+  is still in your week.
 - An ask now lands even when the day you named is full. "Block 1h for taxes today" at 22:00 holds
   tomorrow morning and puts 22:00–23:00 beside it as one tap, saying it runs 30 minutes past your
   usual end; that tap moves the same block, and one undo brings it back. Moves, copies, the inbox,
@@ -335,6 +341,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   "bring it back" is in the copy MEW keeps first: the import waits up to 3 seconds for its save.
   If it is still being saved then, the import goes on, and its line says that the copy kept for
   "put it back" or "bring it back" lacks the change, and so does your data here.
+- Remembering a rule MEW already holds keeps one row and says so, with casing or spacing alone
+  making no second rule and no second brain page. A keyless note gets the same true receipt, with
+  no undo promise when nothing changed; a forgotten or changed rule can still be remembered anew.
 - With a model key, "reopen X" opens that done block again, as it does without a key, and
   "undo that" marks it done again.
 - Typing a chip's own words after its offer is answered does the act that still applies: keep memory

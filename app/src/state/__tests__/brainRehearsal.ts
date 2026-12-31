@@ -59,6 +59,9 @@ export interface World {
   seq: number
   safetyAt: number
   firstPutAt: number
+  /** a test file's own step after each launch's module reset (its mocks
+      registered again); the rehearsal command sets none */
+  afterReset?: () => void
 }
 
 export const newWorld = (url: string, token: string): World => ({
@@ -305,6 +308,7 @@ interface Launch {
 
 async function launch(h: World): Promise<Launch> {
   vi.resetModules()
+  h.afterReset?.()
   h.live = h.calls.length
   const { useMew } = await import('../store')
   const sync = await import('../brainSync')

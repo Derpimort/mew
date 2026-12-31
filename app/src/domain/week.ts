@@ -3,6 +3,7 @@
 
 import type { Block, Capture, ClearScope, PrefPayload, Tag } from './types'
 import { DEFAULT_PLANNABLE_HOURS, type PlannableHours } from './types'
+import { markOf } from './modelCopy'
 import { flexOverride, parseTimeValue } from './prefs'
 import { addDaysKey, fmtTime, fromDayKey, snapStart, uid, windowOf } from './time'
 
@@ -407,6 +408,10 @@ export interface PlaceSpec {
   placedBy?: Block['placedBy']
   /** SEC 5b: a piece or a copy of a calendar's event keeps where its words came from */
   takenFrom?: string
+  /** SEC 5d: a piece or a copy of a block whose title repeats an invite keeps that mark
+      (outsideText.ts's keptMarks, wordsMark). Without one, place reads the title against
+      the week. */
+  titleFrom?: string
 }
 
 /** Place a block; when no explicit time, the first free slot wins. Returns null if the day is full. */
@@ -425,6 +430,11 @@ export function place(
     endMin = slot.endMin
   }
   if (endMin == null) endMin = startMin + dur
+  /* SEC 5d (task 222): a new block whose title repeats an invite in the week keeps
+     that invite's mark, whoever chose the words (the model, the owner, a chip), so
+     the model reads them quoted for as long as the block stands */
+  const titleFrom =
+    spec.takenFrom == null ? (spec.titleFrom ?? markOf(spec.title, blocks)) : undefined
   return {
     id: uid(),
     title: spec.title,
@@ -442,6 +452,7 @@ export function place(
     ...(spec.rrule != null ? { rrule: spec.rrule } : {}),
     ...(spec.placedBy ? { placedBy: spec.placedBy } : {}),
     ...(spec.takenFrom != null ? { takenFrom: spec.takenFrom } : {}),
+    ...(titleFrom != null ? { titleFrom } : {}),
   }
 }
 

@@ -326,3 +326,15 @@ describe('#15 — told while the brain was away, it applies and replays once', (
     expect(prefIngests('pref/time-default-lunch')).toBe(1)
   })
 })
+
+describe('a repeated remember leaves the brain copy alone', () => {
+  it('sends no second page for the same rule', async () => {
+    await fresh([LIVED], true, 'http://brain-repeat.test')
+    useMew.getState().saveStandingPref(LUNCH)
+    await flush()
+    expect(prefIngests('pref/time-default-lunch')).toBe(1)
+    useMew.getState().saveStandingPref(LUNCH)
+    await flush()
+    expect(prefIngests('pref/time-default-lunch')).toBe(1)
+  })
+})
