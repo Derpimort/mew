@@ -319,6 +319,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- With a brain connected and your memory kept on this device, two notes you teach MEW that start
+  alike for their first 64 characters each keep a page of their own in the brain. The second one
+  used to take the first one's page, and letting either go let the other go there too. A note's
+  page from an earlier version stays its page, and the move into the brain takes each note.
 - With your memory kept in the brain, a change still being saved as a restore or a put-back starts
   (a block ticked done a moment before, say) no longer lands in the copy that comes in.
 - A shape's piece put back by its chip is a set piece on its own day again, after a drag or a
