@@ -1,7 +1,7 @@
 /* Task 134: a store test never boots on the real date. A setup file of every
    test file (vitest.config.ts test.setupFiles).
 
-   The store, wherever a test file imports it (a reset's fresh copy too), is
+   A fake clock keeps a date it already holds (below). The store, wherever a test file imports it (a reset's fresh copy too), is
    the real module with its hydrate noted: a boot made while the clock is the
    real one (no fake timers, no date set) is noted for the test running, and
    the test fails when it ends, naming how to pin it. A fake clock starts at
@@ -16,6 +16,25 @@
    as it mocks it. */
 
 import { afterEach, expect, vi } from 'vitest'
+
+/* The suite clock is for a fake clock with no date of its own. Once the
+   config sets fakeTimers.now, vitest installs every fake clock there, even
+   over a date the test set first (vi.setSystemTime on real timers) or the
+   fake clock's own now (a second vi.useFakeTimers): suites that set their
+   day, then fake timers, would wake on the suite clock's. So an install
+   keeps a date the clock already holds, as it did before the config set a
+   now; a test's own `now` still wins. Marked on the function, so a worker
+   that runs this file again does not wrap it twice. */
+type Install = typeof vi.useFakeTimers & { keepsHeldDate?: true }
+if (!(vi.useFakeTimers as Install).keepsHeldDate) {
+  const install = vi.useFakeTimers.bind(vi)
+  const keeping: Install = (config) => {
+    const held = vi.getMockedSystemTime()
+    return install(held && config?.now === undefined ? { ...config, now: held } : config)
+  }
+  keeping.keepsHeldDate = true
+  vi.useFakeTimers = keeping
+}
 
 /** Suites that boot on the real date on purpose, each with why (hoisted
     with the mock below, which reads it). */

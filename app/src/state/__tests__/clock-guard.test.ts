@@ -90,4 +90,26 @@ describe('task 134 — a fake clock starts at the suite clock, in every zone and
     expect(dayKey(new Date()), "the reset lands on the suite clock's day").toBe(dayKey(TEST_NOW))
     expect(dayKey(TEST_NOW), "a day other than the test's").not.toBe(dayKey(at))
   })
+
+  it('a date the test set before it fakes timers stays the date (realDateGuard.setup.ts)', () => {
+    const at = new Date(2026, 5, 10, 9, 40)
+    vi.setSystemTime(at)
+    vi.useFakeTimers()
+    expect(new Date().toISOString(), 'not the suite clock').toBe(at.toISOString())
+  })
+
+  it("a second vi.useFakeTimers() keeps the fake clock's own now", () => {
+    vi.useFakeTimers()
+    const at = new Date(2026, 5, 10, 9, 40)
+    vi.setSystemTime(at)
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout'] })
+    expect(new Date().toISOString(), 'not the suite clock').toBe(at.toISOString())
+  })
+
+  it('a test that gives its own now starts there', () => {
+    vi.setSystemTime(new Date(2026, 5, 10, 9, 40))
+    const own = new Date(2026, 5, 12, 8, 0)
+    vi.useFakeTimers({ now: own })
+    expect(new Date().toISOString()).toBe(own.toISOString())
+  })
 })
