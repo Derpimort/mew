@@ -62,7 +62,6 @@ vi.mock('../../adapters/desktop', () => ({
   hasBackup: async () => h.backup !== null,
   keepBackup: async () => 'Documents/MEW/mew-backup-kept-2026-06-10.json',
   backupPath: (file = 'mew-backup.json') => `Documents/MEW/${file}`,
-  setCaptureHotkey: async () => true,
 }))
 vi.mock('../../adapters/notify', () => notifyMock())
 vi.mock('../../adapters/brain/gbrainHttp', () => ({

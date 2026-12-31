@@ -449,3 +449,43 @@ describe('MemoryConsole — rules let go, kept for 30 days (MEMORY S6)', () => {
     expect(html).not.toContain('kept for 30 days')
   })
 })
+
+describe('MemoryConsole — task 86 (round 2): a note kept in your words says them once', () => {
+  const NOTE = 'I always review the week on friday afternoons'
+  const note: PrefPayload = { kind: 'fact', match: NOTE, value: NOTE, stated: NOTE }
+  const html = renderToStaticMarkup(
+    <MemoryConsole
+      data={{
+        ...DATA,
+        standingRules: [{ match: NOTE, value: NOTE, stated: NOTE, pref: note }],
+      }}
+      onConfirm={noop}
+      onForget={noop}
+      onReEnable={noop}
+      onSavePref={noop}
+      onForgetPref={noop}
+    />
+  )
+
+  it('its row shows the words once, and where they came from', () => {
+    expect(html.split(`>${NOTE}<`).length - 1, 'the words, shown once').toBe(1)
+    expect(html).not.toContain(`&quot;${NOTE}&quot;`)
+    expect(html).toContain('margin-top:2px">you told me</div>')
+  })
+
+  it('a rule whose name and value differ keeps both, and the words it came from', () => {
+    const gym = renderToStaticMarkup(
+      <MemoryConsole
+        data={DATA}
+        onConfirm={noop}
+        onForget={noop}
+        onReEnable={noop}
+        onSavePref={noop}
+        onForgetPref={noop}
+      />
+    )
+    expect(gym).toContain('>gym<')
+    expect(gym).toContain('>starts 07:00<')
+    expect(gym).toContain('you told me: &quot;gym at 7am&quot;')
+  })
+})

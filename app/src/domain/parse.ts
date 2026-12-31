@@ -15,6 +15,7 @@ import {
 } from './time'
 import { parseClockRange } from './split'
 import { parseBudget, parseFlex, parsePlannerPref, parsePriorityList } from './planPrefs'
+import { plainRule } from './plainRules'
 import { inferTag } from './parseWords'
 
 /* PERF 8 (task 119): the root tag and the onboarding box's ask stay in the
@@ -732,6 +733,19 @@ const ruleSubject = (raw: string): string =>
     .replace(/^(?:my|the)\s+/i, '')
     .trim()
 const ASK_VERB = /^(?:block|schedule|add|plan|put|find|move|hold|book|make|set|keep|free)\b/i
+/* task 161's series chip verb: a line led by "repeat" reads as it did
+   before task 86 (a series MEW makes, or the inbox), never as a rule */
+const REPEAT_LEAD = /^repeat\b/i
+/* task 86 (g): a note kept in the owner's words is named by all of them, so
+   two notes alike in their first words stay two notes, and the to-do tap on
+   one lets that one go (a fact's name is its words before "is", cut to 40) */
+function noteOf(raw: string): NonNullable<ScheduleIntent['pref']> {
+  const said = raw.trim().replace(/\.+$/, '')
+  return { kind: 'fact', match: said, value: said, stated: said }
+}
+/* task 86 (g): the words that make a line read as a standing rule */
+const RULE_SHAPED =
+  /\b(?:every|always|each\s+(?:week|day|morning|evening|night|month)|(?:\d+|once|twice|one|two|three|four|five|six|seven)\s*(?:times?|x)?\s+(?:a|per|each)\s+week|comes?\s+(?:before|after)|priority|priorities)\b|^i\s+(?:stop|start)\b/i
 
 /** "today" / "tomorrow" / "tonight" / a weekday → days from today */
 function dayWordOffset(word: string, now: Date): number | null {
@@ -958,6 +972,18 @@ function parsePlannerAsk(text: string, now: Date): ScheduleIntent | null {
      most", "work comes first" (task 73) */
   const said =
     /^(?!(?:wh\w*|how|(?:every|some|no|any)(?:one|body|thing)|it|this|that|s?he|they|we|i|you|do|does|did|is|are|should|must|can|could|will|would)\b)/i
+  /* task 86 (a): "fitness is my top priority, then paperwork, then work"
+     ranks the whole list, as "priorities: fitness, paperwork, work" does */
+  const chainM = said.test(t)
+    ? t.match(
+        /^(.+?)\s+(?:is|are)\s+my\s+(?:top|first|number\s+one)\s+priority\s*,\s*((?:and\s+)?then\s+[^,]+?(?:\s*,\s*(?:and\s+)?then\s+[^,]+?)*)$/i
+      )
+    : null
+  if (chainM) {
+    const rest = chainM[2].split(/\s*,\s*/).map((x) => x.replace(/^(?:and\s+)?then\s+/i, ''))
+    const chain = parsePriorityList(`priorities: ${[chainM[1], ...rest].join(', ')}`)
+    if (chain) return { kind: 'priorities', priorities: { op: 'set', order: chain }, plain: true }
+  }
   const saidM = said.test(t)
     ? (t.match(/^(.+?)\s+(?:is|are)\s+my\s+(?:top|first|number\s+one)\s+priority$/i) ??
       t.match(/^(.+?)\s+(?:matters?\s+most|comes?\s+first)$/i))
@@ -1015,8 +1041,37 @@ function parsePlannerAsk(text: string, now: Date): ScheduleIntent | null {
   if (!ASK_VERB.test(t)) {
     const pref = parseBudget(t) ?? parseFlex(t, t, true)
     if (pref) return { kind: 'remember', pref }
+    /* task 86: a rule said in plain talk writes its documented form's records */
+    const plain = plainRule(t)
+    if (plain) return { kind: 'remember', ...plain, plain: true }
+    const weekly = weeklySaid(t, now)
+    if (weekly) return weekly
   }
   return null
+}
+
+/* task 86 (e): a weekly time said as a standing fact, "team sync tuesdays
+   10:00" or "team sync every tuesday at 10:00", is the documented weekly form
+   "add team sync every tuesday at 10:00": the series itself. A bare weekday
+   ("team sync tuesday 10:00") stays the one day it names. */
+const WD_FULL = '(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)'
+const WD_ANY = `(?:${WD_FULL.slice(3, -1)}|mon|tues?|wed|thu(?:rs?)?|fri|sat|sun)`
+const WD_LIST = (d: string) => `${d}(?:\\s*(?:,|and|&)\\s*${d})*`
+const WEEKLY_SAID = new RegExp(
+  `^(.+?)\\s+(?:(?:every|each)\\s+(${WD_LIST(WD_ANY)})|(?:on\\s+)?(${WD_LIST(`${WD_FULL}s`)}))\\s+(?:at\\s+)?(\\d{1,2}:\\d{2}\\s*(?:am|pm)?|\\d{1,2}\\s*(?:am|pm))$`,
+  'i'
+)
+function weeklySaid(t: string, now: Date): ScheduleIntent | null {
+  const m = t.match(WEEKLY_SAID)
+  if (!m || REPEAT_LEAD.test(t) || /\d/.test(m[1]) || m[1].split(/\s+/).length > 5) return null
+  const days = (m[2] ?? m[3]).replace(/(day)s\b/gi, '$1')
+  const ask = parseCommandInner(`add ${m[1]} every ${days} at ${m[4]}`, now)
+  const place = ask.kind === 'plan' && ask.places?.length === 1 ? ask.places[0] : null
+  if (!place?.rrule) return null
+  const standing = { ...place, standing: true as const }
+  /* the owner said it weekly: no one-day reading to offer */
+  delete standing.oneDay
+  return { ...ask, places: [standing] }
 }
 
 /* ── conversational referents (#320) ──────────────────────────────────────
@@ -1818,6 +1873,28 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
      move and "undo the laundry" stays whatever it was. */
   if (UNDO_ASK.test(lower)) return { kind: 'undo' }
 
+  /* task 86: "make it a to-do: <words>", the one tap on a note or an order
+     said bare: the words go to the inbox, and the record their line wrote
+     goes. The words are read as that line was, by this same grammar, so the
+     record named is exactly the one it wrote (round 2, n1); words that read
+     as no such rule go to the inbox alone */
+  const todoM = trimmed.match(/^make\s+(?:it|that|this)\s+a\s+to-?do:\s*(.+)$/i)
+  if (todoM) {
+    const line = parseCommand(todoM[1], now)
+    const kept =
+      line.kind === 'remember' &&
+      line.pref &&
+      !line.more?.length &&
+      (line.note || (line.plain && line.pref.kind === 'ordering'))
+        ? line.pref
+        : null
+    return {
+      kind: 'capture',
+      title: cleanTitle(kept?.stated ?? todoM[1]),
+      ...(kept ? { letGo: kept } : {}),
+    }
+  }
+
   const plannerAsk = parsePlannerAsk(trimmed, now)
   if (plannerAsk) return plannerAsk
 
@@ -1827,7 +1904,12 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
   const lead = captureLeadIn(trimmed)
   if (lead) return { kind: 'capture', title: cleanTitle(lead) }
   const remM = trimmed.match(/^remember\s+(?:that\s+)?(.+)$/i)
-  if (remM) return { kind: 'remember', pref: parsePref(remM[1]) }
+  if (remM) {
+    /* task 86: "remember that I stop work at 16:45" is the work stop too */
+    const plain = plainRule(remM[1], true)
+    if (plain) return { kind: 'remember', ...plain, plain: true }
+    return { kind: 'remember', pref: parsePref(remM[1]) }
+  }
 
   /* "show insights" — a read-only ask: surface what the local memory already
      computed (#287). The adapter renders the reply from the shared presenter;
@@ -2417,6 +2499,15 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
     /^(hi|hey|hello|yo|thanks?|thank you|ok(ay)?|cool|nice|great|good( morning| afternoon| evening| night)?|how|what|when|where|why|who|can you|could you|are you|is |do |does )/i
   if (conversational.test(trimmed) || /\?$/.test(trimmed)) {
     return { kind: 'chat' }
+  }
+
+  /* task 86 (g): a line that reads as a standing rule is kept as one: the
+     kind it fits, or in the owner's words, never a to-do */
+  if (RULE_SHAPED.test(trimmed) && !REPEAT_LEAD.test(trimmed)) {
+    const pref = parsePref(trimmed)
+    return pref.kind === 'fact'
+      ? { kind: 'remember', pref: noteOf(trimmed), note: true }
+      : { kind: 'remember', pref, plain: true }
   }
 
   /* task 90: the lists typed in chat ("tomorrow: paperwork 1h, fitness 40
