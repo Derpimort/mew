@@ -110,7 +110,7 @@ describe('disconnect ledger safety (task 244)', () => {
     expect(offered).toEqual([
       {
         calId: CAL_ID,
-        body: '1 event stays on the calendar while sign-in cannot be checked. The record is kept on this device — "try again" removes it.',
+        body: '1 event stays on the calendar because sign-in cannot be checked. The record is kept on this device — "try again" removes it.',
       },
     ])
   })
@@ -122,7 +122,7 @@ describe('disconnect ledger safety (task 244)', () => {
     expect(ledger).toHaveLength(1)
     expect(offered).toHaveLength(1)
     expect(offered[0].body).toContain('1 event stays on the calendar')
-    expect(offered[0].body).toContain('removal could not finish')
+    expect(offered[0].body).toContain('removal did not finish')
   })
 
   it('losing the writer seat keeps every row and offers the retry', async () => {
@@ -131,7 +131,7 @@ describe('disconnect ledger safety (task 244)', () => {
     await settle()
     expect(ledger).toHaveLength(1)
     expect(offered).toHaveLength(1)
-    expect(offered[0].body).toContain('another MEW window holds the writer seat')
+    expect(offered[0].body).toContain('MEW is open in another tab')
     expect(account.deleted).toEqual([])
   })
 

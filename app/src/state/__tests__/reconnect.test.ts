@@ -252,6 +252,33 @@ describe('the reconnect pause (#25)', () => {
     expect(fakeDb.sync).toHaveLength(0)
   })
 
+  it('an interactive retry that meets ReauthRequiredError keeps the record and offers again', async () => {
+    fakeDb.sync.set('block:work@acme', {
+      id: 'block:work@acme',
+      blockId: 'block',
+      calId: CAL,
+      eventId: 'stand-in-event',
+      hash: `Deep work|${dayKey(new Date(st().nowMs))}|540|600`,
+    })
+    account.deleteError = new TypeError('fetch failed')
+    await st().disconnectCalendar(CAL)
+    await settle()
+    expect(fakeDb.sync).toHaveLength(1)
+
+    account.deleteError = new ReauthRequiredError()
+    await st().nudgeAction(
+      st().chat.findLast((m) => m.nudgeType === 'storage')!.id,
+      'retry-disconnect'
+    )
+    await settle()
+    expect(fakeDb.sync).toHaveLength(1)
+    const offers = st().chat.filter(
+      (m) => m.nudgeType === 'storage' && m.actions?.some((a) => a.id === 'retry-disconnect')
+    )
+    expect(offers.length).toBeGreaterThan(0)
+    expect(st().chat.some((m) => /^Signed out/.test(m.body))).toBe(false)
+  })
+
   it('an old retry chip does not disconnect a calendar connected again', async () => {
     fakeDb.sync.set('block:work@acme', {
       id: 'block:work@acme',
