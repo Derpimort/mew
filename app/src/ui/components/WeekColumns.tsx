@@ -4,7 +4,8 @@
    pending-nudge teaser. */
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { livedMemory, useMew, useLive } from '../../state/store'
+import { livedMemory, sampleShown, useMew, useLive } from '../../state/store'
+import { SampleMark } from '../primitives'
 import type { Block } from '../../domain/types'
 import {
   dayKey,
@@ -93,6 +94,9 @@ export function WeekColumns() {
   const blocks = useMemo(() => allBlocks.filter((b) => !isAllDay(b)), [allBlocks])
   /* task 103: the history read through the owner's rules (the usual, the best) */
   const memory = useMew(livedMemory)
+  /* task 87: the sample week is here, untouched, and what the summary reads
+     from history is its own */
+  const sample = useMew(sampleShown)
   const noteReferent = useMew((s) => s.noteReferent)
   const nowMs = useMew((s) => s.nowMs)
   const focusedDayKey = useMew((s) => s.focusedDayKey)
@@ -520,7 +524,8 @@ export function WeekColumns() {
                       (b.optional ? ' optional' : '') +
                       (twoLine ? '' : ' thin') +
                       (isDragSrc ? ' drag-src' : '') +
-                      (isNoted ? ' noted' : '')
+                      (isNoted ? ' noted' : '') +
+                      (b.sample ? ' sample' : '') // task 87: a block of the sample week
                     }
                     style={{
                       top: nxwY(sH, H) + 1.5,
@@ -704,6 +709,7 @@ export function WeekColumns() {
 
       <div className="week-summary">
         {plannedH}h planned
+        {sample && <SampleMark label="sample week" />}
         {restKept && (
           <>
             {' '}

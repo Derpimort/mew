@@ -3,6 +3,13 @@ import { SwitchLabelContext } from './switchLabel'
 
 export { Button, type ButtonProps } from './Button'
 
+/** Task 87: the mark on anything of the sample week: a sample block's card,
+    every line said about the sample, and every surface that reads its
+    history while it is here. A tinted rounded chip that says so. */
+export function SampleMark({ label = 'sample' }: { label?: string }) {
+  return <span className="sample-mark">{label}</span>
+}
+
 export function Tgl({
   on,
   lock,

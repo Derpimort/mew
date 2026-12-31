@@ -176,6 +176,7 @@ import {
   LINE_REST,
   listShort,
   livedMemory,
+  ownHistory,
   loadDayPlanner,
   log,
   mewMsg,
@@ -627,7 +628,7 @@ export function createExecutors(ctx: ExecCtx) {
     const s = get()
     const lastFired = { ...s.engine.lastFired }
     if (lastFired[ESTIMATE_FIRED_KEY]?.key === todayKey) return // once per calendar day
-    const factors = estimateFactorByTag(s.memory, new Date(s.nowMs))
+    const factors = estimateFactorByTag(ownHistory(s), new Date(s.nowMs)) // task 87
     /* group the just-placed, non-stated blocks by kind, keep only kinds whose
        demonstrated factor clears the pad floor — this is where admin (factor ≈ 1)
        drops out and deep (factor > 1.1) stays */
@@ -1071,7 +1072,7 @@ export function createExecutors(ctx: ExecCtx) {
       let ordered: AskOrder | null = null
       /* task 73: the hour the owner's finished history keeps for this title
          (the day planner's chunk reads it) */
-      const habit = dayPlanner?.usualStart(s.memory, p.title, s.nowMs)
+      const habit = dayPlanner?.usualStart(ownHistory(s), p.title, s.nowMs) // task 87
       let atHabit = false
       if (start == null && !bg) {
         const occupied = existing ? blocks.filter((b) => b.id !== existing.id) : blocks
@@ -3804,7 +3805,7 @@ export function createExecutors(ctx: ExecCtx) {
        ⇒ scenarios are byte-identical to today. */
     const estimateFactor =
       s.settings.estimateAutosize === 'always' && !requote // #81: never pre-size a quote twice
-        ? estimateFactorByTag(s.memory, now)
+        ? estimateFactorByTag(ownHistory(s), now) // task 87
         : undefined
     const all = generateScenarios(s.blocks, tasks, {
       nowMin: minOfDay(now),

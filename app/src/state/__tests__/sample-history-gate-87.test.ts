@@ -142,7 +142,7 @@ function reads(files: string[]): Read[] {
     }
     bind(sf)
     const walk = (n: ts.Node): void => {
-      if (ts.isCallExpression(n) && calleeName(n) in READERS) {
+      if (ts.isCallExpression(n) && Object.prototype.hasOwnProperty.call(READERS, calleeName(n))) {
         const reader = calleeName(n)
         const arg = historyArg(n, READERS[reader])
         if (arg) {

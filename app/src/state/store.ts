@@ -432,10 +432,37 @@ export const sampleShown = (
 ) =>
   untouchedSeed(s.settings.seedPrint, s) &&
   (s.blocks.some((b) => b.sample) || s.memory.some(isSeedRow))
-/** Task 87: the history MEW draws on (stub: the raw list, until the gate) */
-export const ownHistory = (
+/** Task 87: the history MEW draws on. The sample's rows (the demo's, and the
+    sample history an earlier MEW's seed wrote) count only while the sample
+    week is shown and untouched: then post() marks every line MEW says, and
+    each view that reads them shows the sample's mark. Once the profile holds
+    anything of the owner's own, no nudge, brief or Settings line reads
+    them, though they stay in memory until "clear the sample", the horizon
+    or a join lets them go. One array per memory list and per shown state,
+    so a view's memo and livedMemory's cache hold across a drag. */
+let historyCache: {
+  memory: MemoryEvent[]
+  sampled: boolean
+  shown: boolean | null
+  out: MemoryEvent[]
+} | null = null
+export function ownHistory(
   s: Pick<MewState, 'settings' | 'blocks' | 'captures' | 'chat' | 'memory'>
-): MemoryEvent[] => s.memory
+): MemoryEvent[] {
+  let c = historyCache
+  if (!c || c.memory !== s.memory) {
+    c = { memory: s.memory, sampled: s.memory.some(onNoPage), shown: null, out: s.memory }
+    historyCache = c
+  }
+  /* a profile with no row of a sample's reads its memory as it is */
+  if (!c.sampled) return s.memory
+  const shown = sampleShown(s)
+  if (c.shown !== shown) {
+    c.shown = shown
+    c.out = shown ? s.memory : s.memory.filter((e) => !onNoPage(e))
+  }
+  return c.out
+}
 
 /** The settings an owner moved off their defaults: a late seed fills only the
     rest, so a choice made on a start without the seed is kept. */
@@ -1813,6 +1840,7 @@ export function standingRulebook(s: Pick<MewState, 'memory' | 'settings' | 'brai
     work. One selector for the store and the views; it reads again only when
     memory, the week or the brain's rules change. */
 let livedCache: {
+  /** the history it read: ownHistory's array (task 87) */
   memory: MemoryEvent[]
   blocks: Block[]
   /** what the week gives the reading: its blocks tagged work by hand */
@@ -1827,16 +1855,18 @@ const ownedWork = (blocks: Block[]) =>
     .map((b) => `${b.dayKey}|${b.title}`)
     .join('\n')
 export function livedMemory(
-  s: Pick<MewState, 'memory' | 'blocks' | 'settings' | 'brainPrefs'>
+  s: Pick<MewState, 'memory' | 'blocks' | 'settings' | 'brainPrefs' | 'captures' | 'chat'>
 ): MemoryEvent[] {
   const fromBrain = brainIsOn(s.settings) ? s.brainPrefs : null
   const records = brainRecordsOn()
+  /* task 87: the owner's history; the sample's only while it is shown */
+  const history = ownHistory(s)
   const c = livedCache
   /* a drag changes the week and not its hand tags: the same history, the
      same array (reviewer-gate's yellow on #299) */
   const owned = c?.blocks === s.blocks ? c.owned : ownedWork(s.blocks)
   if (
-    c?.memory === s.memory &&
+    c?.memory === history &&
     c.owned === owned &&
     c.fromBrain === fromBrain &&
     c.records === records
@@ -1844,8 +1874,8 @@ export function livedMemory(
     c.blocks = s.blocks
     return c.out
   }
-  const out = livedEvents(s.memory, activePrefsFrom(s.memory, fromBrain), s.blocks)
-  livedCache = { memory: s.memory, blocks: s.blocks, owned, fromBrain, records, out }
+  const out = livedEvents(history, activePrefsFrom(s.memory, fromBrain), s.blocks)
+  livedCache = { memory: history, blocks: s.blocks, owned, fromBrain, records, out }
   return out
 }
 
@@ -3406,7 +3436,7 @@ function weekContext(
        summary. Computed here so runIntent stays a pure render of ctx. */
     knownLines: consoleSummary(
       memoryConsole({
-        events: s.memory,
+        events: ownHistory(s), // task 87: the sample's only while it is shown
         ...standingRulebook(s), // #71: the card's rulebook, brain rows only once it answered
         insights,
         energy: energyProfile(lived, agg, now), // #15: rhythm rows, parity with the card
@@ -7362,7 +7392,9 @@ export const useMew = create<MewState>((set, get) => {
         (m) =>
           m.nudgeType === 'learn-offer' && m.payload?.match === match && m.payload.relearn == null
       )
-    const candidate = detectTaskRules(s.memory, covered, dismissed).find((c) => !offered(c.match))
+    /* task 87: what the owner did, and the sample's only while it is shown */
+    const history = ownHistory(s)
+    const candidate = detectTaskRules(history, covered, dismissed).find((c) => !offered(c.match))
     if (candidate) {
       post([learnOfferMsg(candidate)])
       burnLearnKey(todayKey, s.nowMs)
@@ -7370,7 +7402,7 @@ export const useMew = create<MewState>((set, get) => {
     }
     /* PLANNER slice 8: with no task rule to offer, a priority or an "X after
        Y" from the last four weeks, one at a time, on the same one-a-day key */
-    const plan = detectPlanPrefs(s.memory, todayKey, rulebook, dismissed).find(
+    const plan = detectPlanPrefs(history, todayKey, rulebook, dismissed).find(
       (c) => !offered(c.key)
     )
     if (!plan) return
@@ -7492,7 +7524,7 @@ export const useMew = create<MewState>((set, get) => {
       return
     }
     const prefs = activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
-    const review = weeklyReview(s.blocks, s.memory, wk, prefs)
+    const review = weeklyReview(s.blocks, ownHistory(s), wk, prefs) // task 87
     /* burn whether or not the week had anything — once per week either way;
        the held mark, if any, goes with it */
     markReview(s.nowMs, wk, null)
@@ -7577,7 +7609,7 @@ export const useMew = create<MewState>((set, get) => {
         events: lived,
         captures: s.captures,
         idleMin: (s.nowMs - s.lastActivityMs) / 60000,
-        interruptionsLastHour: interruptionsLastHour(s.memory, s.nowMs),
+        interruptionsLastHour: interruptionsLastHour(ownHistory(s), s.nowMs),
         guardUntilMin: s.guardDayKey === todayKey ? s.guardUntilMin : null,
         quietStartMin: s.settings.quietHours.startMin,
         briefMin: s.settings.briefMin,
@@ -7766,8 +7798,9 @@ export const useMew = create<MewState>((set, get) => {
      (array identity flips on every write) — cheap, and always tick-fresh */
   let histCache: { mem: unknown; map: Map<string, TaskDuration> } | null = null
   function histDurations(s: MewState): Map<string, TaskDuration> {
-    if (histCache?.mem !== s.memory) {
-      histCache = { mem: s.memory, map: taskDurations(s.memory, s.nowMs) }
+    const history = ownHistory(s) // task 87: the sample's only while it is shown
+    if (histCache?.mem !== history) {
+      histCache = { mem: history, map: taskDurations(history, s.nowMs) }
     }
     return histCache.map
   }
@@ -12642,7 +12675,7 @@ export const useMew = create<MewState>((set, get) => {
     openWeeklyReview() {
       const s = get()
       const prefs = activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
-      const review = weeklyReview(s.blocks, s.memory, weekKey(new Date(s.nowMs)), prefs)
+      const review = weeklyReview(s.blocks, ownHistory(s), weekKey(new Date(s.nowMs)), prefs)
       set({ weeklyReviewOpen: true })
       return review
     },

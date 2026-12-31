@@ -14,7 +14,7 @@ import type { MemoryConsoleData, StandingRuleView, TaskRuleView } from '../../do
 import { ruleSource } from '../../domain/console'
 import type { LearnedRule } from '../../domain/prefs'
 import type { PrefPayload, TimeWindow } from '../../domain/types'
-import { Tgl } from '../primitives'
+import { SampleMark, Tgl } from '../primitives'
 import { focusAfterBringBack, type KeptRuleView, type RecordsView } from './memoryRecords'
 
 const LABEL: CSSProperties = {
@@ -72,7 +72,8 @@ export interface MemoryConsoleProps {
   /** a rule's text that carries a key is held, and its line comes back (task 234) */
   onSavePref: (pref: PrefPayload) => unknown
   onForgetPref: (pref: PrefPayload) => void
-  /** task 87: the console reads the sample week's history (stub) */
+  /** task 87: the sample week is shown, so the rhythm and the offers read
+      its history: each is marked and says whose it is */
   sample?: boolean
 }
 
@@ -86,6 +87,7 @@ export function MemoryConsole({
   onReEnable,
   onSavePref,
   onForgetPref,
+  sample = false,
 }: MemoryConsoleProps) {
   /* a bring-back takes its row away: focus moves on once the card shows it */
   const card = useRef<HTMLDivElement>(null)
@@ -148,7 +150,8 @@ export function MemoryConsole({
           {data.rhythm.length > 0 && (
             <>
               <div className="mono" style={LABEL}>
-                your rhythm
+                {sample ? "the sample week's rhythm" : 'your rhythm'}
+                {sample && <SampleMark />}
               </div>
               {data.rhythm.map((r) => (
                 <div key={`${r.claim}:${r.label}`} data-claim={r.claim} className="set-row">
@@ -158,7 +161,11 @@ export function MemoryConsole({
                   </div>
                 </div>
               ))}
-              <div style={SRC}>from what you finished in the last four weeks, on this device.</div>
+              <div style={SRC}>
+                {sample
+                  ? 'from what the sample week finished in its last four weeks, on this device.'
+                  : 'from what you finished in the last four weeks, on this device.'}
+              </div>
             </>
           )}
 
@@ -182,6 +189,7 @@ export function MemoryConsole({
             <>
               <div className="mono" style={LABEL}>
                 about to ask
+                {sample && <SampleMark label="from the sample" />}
               </div>
               {data.pending.map((p) => (
                 <div key={p.match} data-claim="support" className="set-row">

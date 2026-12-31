@@ -3221,3 +3221,21 @@
   font-size: 13px;
   text-align: center;
 }
+
+/* task 87: a sample block in the Week grid says so in its corner, a tinted
+   rounded chip drawn over the block (no word added to its text or its name) */
+.nxb-blk.sample:not(.thin)::after {
+  content: 'sample';
+  position: absolute;
+  right: 4px;
+  bottom: 3px;
+  padding: 0 5px;
+  border-radius: 6px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.5;
+  background: color-mix(in srgb, var(--panel) 85%, transparent);
+  color: var(--ink);
+  pointer-events: none;
+}

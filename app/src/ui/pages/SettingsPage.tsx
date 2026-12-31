@@ -14,6 +14,8 @@ import {
 import {
   brainIsOn,
   livedMemory,
+  ownHistory,
+  sampleShown,
   mewBrain,
   mewBrainMissed,
   RESTORE_WAITS,
@@ -33,7 +35,7 @@ import { dayKey, fmtTime, minOfDay } from '../../domain/time'
 import { aggregates } from '../../domain/memory'
 import { computeInsights, insightsCard } from '../../domain/insights'
 import { energyProfile } from '../../domain/energy'
-import { Button, Segc, Tgl } from '../primitives'
+import { Button, SampleMark, Segc, Tgl } from '../primitives'
 import { SwitchLabelContext } from '../primitives/switchLabel'
 import { PETS, petById } from '../primitives/pets'
 import { backupPath, isTauri, openBackupFolder } from '../../adapters/desktop'
@@ -235,6 +237,7 @@ export function SettingsPage() {
    something honest to show. */
 function PatternsCard() {
   const memory = useMew(livedMemory) // task 103: the history read through the rules
+  const sample = useMew(sampleShown) // task 87: the history is the sample week's
   const nowMs = useMew((s) => s.nowMs)
   const pal = usePetPalette()
   const insights = useMemo(() => {
@@ -247,8 +250,15 @@ function PatternsCard() {
 
   return (
     <div className="set-card">
-      <h2>Your patterns</h2>
-      <div className="sub">Planned hours by weekday — trailing four weeks, MEW's own numbers.</div>
+      <h2>
+        Your patterns
+        {sample && <SampleMark />}
+      </h2>
+      <div className="sub">
+        {sample
+          ? "Planned hours by weekday in the sample week's last four weeks, MEW's own numbers."
+          : "Planned hours by weekday — trailing four weeks, MEW's own numbers."}
+      </div>
       <div style={{ padding: '10px 4px 2px' }}>
         <SimpleGraph
           data={insights.weekdayLoad.map((w) => ({
@@ -279,12 +289,13 @@ function PatternsCard() {
    is pure and headless-testable; this only feeds it the presenter output. */
 function NoticedFromStore() {
   const memory = useMew(livedMemory) // task 103: the history read through the rules
+  const sample = useMew(sampleShown) // task 87: the history is the sample week's
   const nowMs = useMew((s) => s.nowMs)
   const card = useMemo(() => {
     const now = new Date(nowMs)
     return insightsCard(computeInsights(memory, aggregates(memory, now), now))
   }, [memory, nowMs])
-  return <NoticedCard card={card} />
+  return <NoticedCard card={card} sample={sample} />
 }
 
 /* store → presenter wiring for the memory console (#330): "what I've picked up
@@ -295,6 +306,9 @@ function NoticedFromStore() {
 function MemoryConsoleFromStore() {
   const memory = useMew((s) => s.memory)
   const lived = useMew(livedMemory) // task 103: insights and energy read through the rules
+  /* task 87: what the offers count from; the sample's only while it is shown */
+  const history = useMew(ownHistory)
+  const sample = useMew(sampleShown)
   const nowMs = useMew((s) => s.nowMs)
   /* #71: the applied rulebook — brain-only rules join (marked) once a brain answers */
   const settings = useMew((s) => s.settings)
@@ -324,12 +338,12 @@ function MemoryConsoleFromStore() {
     const agg = aggregates(lived, now)
     const insights = computeInsights(lived, agg, now)
     return memoryConsole({
-      events: memory,
+      events: history,
       ...standingRulebook({ memory, settings, brainPrefs }),
       insights,
       energy: energyProfile(lived, agg, now), // #15: the band × task-type rows
     })
-  }, [memory, lived, nowMs, settings, brainPrefs])
+  }, [memory, history, lived, nowMs, settings, brainPrefs])
   /* MEMORY S6: rules a delete in the brain let go in the last 30 days,
      offered back; read again whenever memory changes (a sync can add one) */
   const loadKept = useMew((s) => s.keptRules)
@@ -384,6 +398,7 @@ function MemoryConsoleFromStore() {
         onReEnable={reEnableRule}
         onSavePref={saveStandingPref}
         onForgetPref={forgetStandingPref}
+        sample={sample}
       />
     </div>
   )

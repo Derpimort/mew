@@ -10,6 +10,7 @@ import type { Block } from '../../domain/types'
 import { fmtDow, fmtTime } from '../../domain/time'
 import { duration, isAllDay } from '../../domain/week'
 import { carriedBy } from '../../domain/calendarLinks'
+import { SampleMark } from '../primitives'
 
 export function BlockCard({
   block,
@@ -98,7 +99,10 @@ export function BlockCard({
         </button>
       )}
       <div className="cbody">
-        <div className="ct">{block.title}</div>
+        <div className="ct">
+          {block.title}
+          {block.sample && <SampleMark />}
+        </div>
         {/* the calendars' full names are the line's title: a long pair ends in
             an ellipsis on the narrow card (#80) */}
         <div className="cm" title={carried ?? undefined}>
