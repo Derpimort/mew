@@ -262,11 +262,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 ### Fixed
 
 - Day-one questions get real answers before you add a model key. "What's next?" and "am I free at
-  3pm?" name the block and the free time around it; "help" offers five working asks, one tap each;
-  "that's wrong" and "wrong day" keep your words out of the inbox and offer "undo that" first, with
-  tomorrow and a day pick for the wrong day. "Split deep work in half", "clear my afternoon" and
-  "swap fitness and paperwork" act in one undoable step, and the day readout counts mews and what's
-  left. "Stop suggesting that" quiets the last nudge's kind until "undo that" opens it again.
+  3pm?" name the block and the free time around it; "help" offers four working asks, one tap each,
+  plus "undo that" when a change can be taken back. "That's wrong" and "wrong day" keep your words
+  out of the inbox and offer undo only when it can act, with tomorrow and a day pick for the wrong
+  day. "Split deep work in half", "clear my afternoon" and "swap fitness and paperwork" act in one
+  undoable step, and the day readout names what is done and counts what's left. "Stop suggesting
+  that" quiets the last suggestion's kind; "undo that" on the next message opens it again.
 - A rule you say in plain words, before you connect a model, is kept as a rule. "Fitness is my top
   priority, then paperwork, then work", "lunch is 45 minutes, any time between 11:00 and 13:30", "I
   stop work at 16:45", "fitness 3 times a week, 40 min" and "paperwork after partner time" each set
@@ -808,7 +809,7 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   folds only its own blocks, so the week's totals hold on both, also when one folds while its brain is away.
 - The docs now state the brain law as MEW works: it works keyless and while the brain is away,
   keeps a complete copy of its memory on the device and plans from it, and on desktop the brain is
-  where memory is kept. ARCHITECTURE.md gains a short *Where memory lives* section with the data
+  where memory is kept. ARCHITECTURE.md gains a short _Where memory lives_ section with the data
   flow, and the README shows how to read and edit MEW's pages in gbrain.
 - The app's animation runtime is now Motion 15.0.3, and its layout and drag code loads only when needed,
   making the first download smaller.
