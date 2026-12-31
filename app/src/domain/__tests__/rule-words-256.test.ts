@@ -121,6 +121,20 @@ describe('task 256 (8c): a priority with no number reads its words: first words 
   it('(guard) a number in the words is its rank, as before', () => {
     expect(rankFor(GYM, [words('priority', 'gym', 'priority 2')])).toBe(2)
   })
+
+  /* review G2: a negation before the first words puts it first no more */
+  it.each(['is not my top priority', 'no longer matters most', "isn't the most important"])(
+    '"gym %s", after the numbered ones, takes the next rank',
+    (value) => {
+      expect(rankFor(GYM, beside(words('priority', 'gym', value)))).toBe(3)
+    }
+  )
+
+  it('(guard) a negation in an earlier part of the words leaves the first words first', () => {
+    expect(rankFor(GYM, beside(words('priority', 'gym', 'is not optional, it comes first')))).toBe(
+      1
+    )
+  })
 })
 
 /* 8c, the lists (ruling): a priority kept with words only is in the ranked
@@ -170,6 +184,20 @@ describe('task 256 (8c): the ranked lists hold a priority kept with words only',
   it('(guard) numbered priorities list as before', () => {
     expect(priorityLine(beside(MOST).slice(1))).toBe('1 paperwork · 2 reading')
   })
+
+  /* review G2: negated first words lead neither list */
+  it.each(['is not my top priority', 'no longer matters most', "isn't the most important"])(
+    '"gym %s" comes after the numbered ones, in the line and the console',
+    (value) => {
+      const prefs = beside(words('priority', 'gym', value))
+      expect(priorityLine(prefs)).toBe('1 paperwork · 2 reading · 3 gym')
+      expect(ranks(prefs)).toEqual([
+        [1, 'paperwork'],
+        [2, 'reading'],
+        [3, 'gym'],
+      ])
+    }
+  )
 })
 
 describe('task 256 (8d): an anchor standing time is a habit for "plan my week"', () => {
