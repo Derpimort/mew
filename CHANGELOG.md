@@ -285,6 +285,13 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   tapping it does. "Undo the restore" still reaches a restore's way back. Typed words also reach a
   chip that is still live under newer ones, so "send them too" or "end it where it was" typed does
   what its chip does.
+- Day-one questions get real answers before you add a model key. "What's next?" and "am I free at
+  3pm?" name the block and the free time around it; "help" offers four working asks, one tap each,
+  plus "undo that" when a change can be taken back. "That's wrong" and "wrong day" keep your words
+  out of the inbox and offer undo only when it can act, with tomorrow and a day pick for the wrong
+  day. "Split deep work in half", "clear my afternoon" and "swap fitness and paperwork" act in one
+  undoable step, and the day readout names what is done and counts what's left. "Stop suggesting
+  that" quiets the last suggestion's kind; "undo that" on the next message opens it again.
 - A work stop you say in plain words ("I stop work at 16:45") holds wherever MEW moves work for
   you, as the same stop taught through a model does: a move to another day, a block moved aside to
   make room, and the plans MEW offers end your work by it, and a drop past it asks before it stays
@@ -880,7 +887,7 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   folds only its own blocks, so the week's totals hold on both, also when one folds while its brain is away.
 - The docs now state the brain law as MEW works: it works keyless and while the brain is away,
   keeps a complete copy of its memory on the device and plans from it, and on desktop the brain is
-  where memory is kept. ARCHITECTURE.md gains a short *Where memory lives* section with the data
+  where memory is kept. ARCHITECTURE.md gains a short _Where memory lives_ section with the data
   flow, and the README shows how to read and edit MEW's pages in gbrain.
 - The app's animation runtime is now Motion 15.0.3, and its layout and drag code loads only when needed,
   making the first download smaller.

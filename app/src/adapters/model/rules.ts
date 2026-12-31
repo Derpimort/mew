@@ -10,7 +10,7 @@ import { normalizeRrule } from '../../domain/recurrence'
 import { parseSplitAsk, type SplitAsk } from '../../domain/rescue'
 import { planGoesToPicker } from '../../domain/scenarios'
 import { RITUAL_ASK } from '../../domain/chipEffect' // #94: one home with the chip resolver
-import { weekdayOffset } from '../../domain/time'
+import { addDaysKey, fmtDowLong, weekdayOffset } from '../../domain/time'
 import {
   CLEAR_SCOPES,
   PREF_KINDS,
@@ -204,6 +204,16 @@ export function runIntent(
       return exec.undoLast()
     case 'clear':
       return exec.clear(intent.scope ?? 'upcoming')
+    case 'swap':
+      return quietIfChoices(
+        exec.swap({
+          ...(intent.swap ?? { first: '', second: '' }),
+          ...(intent.seriesScope === 'this' ? { scope: 'this' } : {}),
+          ...(intent.orCapture ? { orCapture: intent.orCapture } : {}),
+        })
+      )
+    case 'silence':
+      return exec.silence()
     case 'edit':
       // #343: a scope word ("just this one", "from now on") the parser lifted off
       // rides through; absent on a series block, the executor asks with chips.
@@ -238,18 +248,22 @@ export function runIntent(
          executor the rescue chip's split runs, so an ambiguous name or a series
          block asks with chips (CHOICES_POSTED) exactly as edit does. */
       const sp = intent.split ?? {}
-      const around =
-        sp.gapStartMin != null && sp.gapEndMin != null
+      const around = sp.pieces
+        ? undefined
+        : sp.gapStartMin != null && sp.gapEndMin != null
           ? { startMin: sp.gapStartMin, endMin: sp.gapEndMin }
           : { query: sp.aroundQuery ?? '', ...(sp.aroundAt ? { at: sp.aroundAt } : {}) }
       return quietIfChoices(
         exec.split({
           query: intent.query ?? '',
-          around,
+          ...(around ? { around } : {}),
           at: intent.at,
+          pieces: sp.pieces,
+          eachMin: sp.eachMin,
           tailMin: sp.tailMin,
           dayOffset: sp.dayOffset,
           scope: intent.seriesScope,
+          ...(intent.orCapture ? { orCapture: intent.orCapture } : {}),
         })
       )
     }
@@ -440,6 +454,61 @@ export function runIntent(
         })
       )
     case 'chat': {
+      /* task 94: day-one help and corrections are working choices, not inbox
+         items. Each help chip is an ask that already works keyless */
+      if (intent.help) {
+        const options = [
+          { label: 'plan my day', reply: 'plan my day' },
+          { label: "what's on today?", reply: "what's on today?" },
+          { label: 'what are my rules?', reply: 'what are my rules?' },
+          { label: 'keep a rule', reply: 'show me how to keep a rule' },
+        ]
+        if (ctx.undoOpen) options.push({ label: 'undo that', reply: 'undo that' })
+        return quietIfChoices(
+          exec.offerChoices({
+            prompt:
+              'I can plan your day, show today, read your rules, and keep a rule. Pick one to try it.',
+            options,
+          })
+        )
+      }
+      if (intent.helpRule)
+        return 'Tell me a rule like "remember that fitness takes 40 min" and I\'ll keep it.'
+      if (intent.correction) {
+        if (!ctx.undoOpen)
+          return quietIfChoices(
+            exec.offerChoices({
+              prompt: 'Your week is as it stands. I can read today, or plan it with you.',
+              options: [
+                { label: "what's on today?", reply: "what's on today?" },
+                { label: 'plan my day', reply: 'plan my day' },
+              ],
+            })
+          )
+        const options = [{ label: 'undo that', reply: 'undo that' }]
+        if (intent.correction === 'day')
+          options.push(
+            { label: 'move it to tomorrow', reply: 'move it to tomorrow' },
+            { label: 'pick a day', reply: 'pick a day' }
+          )
+        return quietIfChoices(
+          exec.offerChoices({
+            prompt:
+              intent.correction === 'day'
+                ? 'I can take back the last change, or move it to tomorrow.'
+                : 'I can take back the last change.',
+            options,
+          })
+        )
+      }
+      if (intent.pickDay) {
+        const options = [1, 2, 3].map((offset) => {
+          const key = addDaysKey(ctx.todayKey, offset)
+          const label = offset === 1 ? 'tomorrow' : fmtDowLong(key).toLowerCase()
+          return { label, reply: `move it to ${label}` }
+        })
+        return quietIfChoices(exec.offerChoices({ prompt: 'Which day should it be?', options }))
+      }
       if (intent.reply) return intent.reply
       const hit = CHAT_REPLIES.find(([re]) => re.test(rawText))
       return hit
@@ -460,7 +529,13 @@ export function runIntent(
          returns — one executor path, so keyless and keyed can't drift. The
          executor's listBlocks never mutates and never snapshots; the readout
          string is the reply the floor yields verbatim. */
-      return exec.listBlocks({ day: intent.list?.day ?? 0, tag: intent.list?.tag })
+      return exec.listBlocks({
+        day: intent.list?.day ?? 0,
+        tag: intent.list?.tag,
+        ...(intent.list?.next ? { next: true } : {}),
+        ...(intent.list?.at != null ? { at: intent.list.at } : {}),
+        ...(intent.list?.progress ? { progress: true } : {}),
+      })
   }
 }
 
