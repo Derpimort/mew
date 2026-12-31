@@ -465,17 +465,12 @@ describe("dockStep — the dock's 'longer' and 'shorter' step the end as a one-l
     }
   })
 
-  it("'longer' holds against the block right after and names the taken room; a tap never lays a block over another", () => {
+  it("'longer' lands against the block right after, exactly as the drag and Alt+Down do", () => {
     const b = mk({ title: 'Deck outline', startMin: H(15), endMin: H(16) })
     const next = mk({ title: 'Budget notes', startMin: H(16), endMin: H(17) })
-    expect(dockStep(b, 1, [b, next])).toEqual({
-      kind: 'hold',
-      why: 'the room past 16:00 is taken',
-      line: commitAnnouncement(b, { kind: 'resize', toDurationMin: 65 }, 'conflict'),
-    })
-    /* a block already running across the end holds it too */
+    expect(dockStep(b, 1, [b, next])).toEqual({ kind: 'resize', toDurationMin: 65 })
     const across = mk({ startMin: H(15, 30), endMin: H(16, 30) })
-    expect(dockStep(b, 1, [b, across]).kind).toBe('hold')
+    expect(dockStep(b, 1, [b, across])).toEqual({ kind: 'resize', toDurationMin: 65 })
     /* 'shorter' never meets a neighbour */
     expect(dockStep(b, -1, [b, next])).toEqual({ kind: 'resize', toDurationMin: 55 })
   })

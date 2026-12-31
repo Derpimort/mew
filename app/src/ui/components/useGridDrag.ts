@@ -129,7 +129,10 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
     })
     pressRef.current = { startX: e.clientX, startY: e.clientY, armed: false }
     captureColumns()
-    pressSeedRef.current = startResize(b, edge)
+    const gridTop = gridRef.current?.getBoundingClientRect().top
+    const edgeMin = edge === 'top' ? b.startMin : b.endMin
+    const grabOffsetPx = gridTop === undefined ? 0 : e.clientY - gridTop - (edgeMin / (24 * 60)) * H
+    pressSeedRef.current = startResize(b, edge, grabOffsetPx)
   }
 
   useEffect(() => {

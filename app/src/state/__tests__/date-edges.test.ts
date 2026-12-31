@@ -160,7 +160,13 @@ describe.each(['America/New_York', 'America/Los_Angeles'])('date edges in the st
   it('the coming week from Sun 2027-03-07 23:30 is 2027-03-08: the offer and its draft name the week ahead', async () => {
     const sunday = new Date(2027, 2, 7, 23, 30)
     vi.setSystemTime(sunday)
-    await freshStore(useMew, { at: sunday, pristine })
+    /* quiet hours that begin after 23:31: inside them the offer waits for the
+       morning (task 221), and this row reads the week's edge itself */
+    await freshStore(useMew, {
+      at: sunday,
+      pristine,
+      settings: { quietHours: { startMin: 23 * 60 + 45, endMin: 7 * 60 } },
+    })
     st().confirmTaskRule({
       match: 'weekly review',
       tag: 'work',

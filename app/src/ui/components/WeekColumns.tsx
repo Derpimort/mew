@@ -41,6 +41,7 @@ import {
   weekKeyIntent,
 } from './weekKeys'
 import { BlockCard } from './BlockCard'
+import { WEEK_W } from './weekWidth'
 import { WeekGhosts } from '../focus/WeekGhosts'
 import {
   LANE_LINE_PX,
@@ -378,7 +379,7 @@ export function WeekColumns() {
     <div
       ref={wrapRef}
       className="nxs1"
-      style={{ width: 730, position: 'relative' }}
+      style={{ width: WEEK_W, position: 'relative' }}
       onClick={() => {
         setPinnedId(null)
         setCard(null)
@@ -534,6 +535,54 @@ export function WeekColumns() {
                 }
               }}
             >
+              {/* every outer grip precedes every tile: tree order, not a column
+                  stacking context, keeps the tiles and the drag ghost above them */}
+              {day.map((b) => {
+                const done = b.status === 'done'
+                const blkH = Math.max(10, nxwY(b.endMin / 60, H) - nxwY(b.startMin / 60, H) - 4)
+                if (b.external || done || blkH < GRIP_TILE_MIN) return null
+                const { lane, lanes } = slots.get(b.id) ?? { lane: 0, lanes: 1 }
+                const tileTop = nxwY(b.startMin / 60, H) + 1.5
+                const outTop = Math.min(GRIP_OUT_PX, tileTop)
+                const outBottom = Math.max(0, Math.min(GRIP_OUT_PX, H - tileTop - blkH))
+                const gripBox = {
+                  left: `calc(${(lane / lanes) * 100}% + 4px)`,
+                  width: `calc(${100 / lanes}% - ${lanes > 1 ? 6 : 8}px)`,
+                }
+                const gripClick = (e: React.MouseEvent) => {
+                  e.stopPropagation()
+                  if (consumeSuppressedClick()) return
+                  openCard(b)
+                }
+                return (
+                  <Fragment key={`${b.id}:grips`}>
+                    <div
+                      className="nxb-grip-out top"
+                      data-grip={`${b.id}:top`}
+                      aria-hidden="true"
+                      style={{ ...gripBox, top: tileTop - outTop, height: outTop }}
+                      onMouseDown={(e) => {
+                        if (e.button !== 0) return
+                        focusTileNow(b.id)
+                        beginResize(b, 'top', e)
+                      }}
+                      onClick={gripClick}
+                    />
+                    <div
+                      className="nxb-grip-out bottom"
+                      data-grip={`${b.id}:bottom`}
+                      aria-hidden="true"
+                      style={{ ...gripBox, top: tileTop + blkH, height: outBottom }}
+                      onMouseDown={(e) => {
+                        if (e.button !== 0) return
+                        focusTileNow(b.id)
+                        beginResize(b, 'bottom', e)
+                      }}
+                      onClick={gripClick}
+                    />
+                  </Fragment>
+                )
+              })}
               {day.map((b) => {
                 const sH = b.startMin / 60
                 const eH = Math.min(b.endMin / 60, 24)
@@ -556,18 +605,6 @@ export function WeekColumns() {
                 const resizable = !b.external && !done && blkH >= GRIP_TILE_MIN
                 const openBlock = () => openCard(b)
                 const tileTop = nxwY(sH, H) + 1.5
-                /* the outer parts stay inside the day's 24 hours */
-                const outTop = Math.min(GRIP_OUT_PX, tileTop)
-                const outBottom = Math.max(0, Math.min(GRIP_OUT_PX, H - tileTop - blkH))
-                const gripBox = {
-                  left: `calc(${(lane / lanes) * 100}% + 4px)`,
-                  width: `calc(${100 / lanes}% - ${lanes > 1 ? 6 : 8}px)`,
-                }
-                const gripClick = (e: React.MouseEvent) => {
-                  e.stopPropagation()
-                  if (consumeSuppressedClick()) return
-                  openBlock()
-                }
                 return (
                   <Fragment key={b.id}>
                     <div
@@ -629,7 +666,7 @@ export function WeekColumns() {
                         keyboard alternative owns a11y, so these add no tab stop
                         and no text for the overlap gate to see. Each grip is one
                         target straddling its edge (task 89): this inner part, and
-                        an outer part beside the tile (below). A click on either
+                        an outer part rendered before every tile. A click on either
                         without a drag opens the block, as a click on it does. */}
                       {resizable && (
                         <>
@@ -681,37 +718,6 @@ export function WeekColumns() {
                         </div>
                       )}
                     </div>
-                    {/* each grip's outer part, beyond its edge: it sits under every tile
-                      (.nxb-grip-out), so it reaches only free space and a neighbour's
-                      tile keeps its own pixels (task 89) */}
-                    {resizable && (
-                      <>
-                        <div
-                          className="nxb-grip-out top"
-                          data-grip={`${b.id}:top`}
-                          aria-hidden="true"
-                          style={{ ...gripBox, top: tileTop - outTop, height: outTop }}
-                          onMouseDown={(e) => {
-                            if (e.button !== 0) return
-                            focusTileNow(b.id)
-                            beginResize(b, 'top', e)
-                          }}
-                          onClick={gripClick}
-                        />
-                        <div
-                          className="nxb-grip-out bottom"
-                          data-grip={`${b.id}:bottom`}
-                          aria-hidden="true"
-                          style={{ ...gripBox, top: tileTop + blkH, height: outBottom }}
-                          onMouseDown={(e) => {
-                            if (e.button !== 0) return
-                            focusTileNow(b.id)
-                            beginResize(b, 'bottom', e)
-                          }}
-                          onClick={gripClick}
-                        />
-                      </>
-                    )}
                   </Fragment>
                 )
               })}
@@ -885,7 +891,7 @@ function WeekHoverCard({
   const place = sidePlacement(
     preview.rect,
     { width: PREVIEW_W, height: PREVIEW_H },
-    { width: 730, height: H }
+    { width: WEEK_W, height: H }
   )
   const life = b.tag !== 'work'
   const stroke = life ? 'var(--teal)' : 'var(--ice)'
