@@ -7665,7 +7665,7 @@ export const useMew = create<MewState>((set, get) => {
     if (!s.hydrated) return
     const todayKey = dayKey(new Date(s.nowMs))
     if (s.engine.lastFired['learn-offer']?.key === todayKey) return // one offer/day
-    const reads = [...rulebookReads(s), s.chat, todayKey]
+    const reads = [...rulebookReads(s), s.chat, todayKey].slice(0, 1) // SCRATCH: memory alone
     if (sameReads(looked.learn, reads)) return
     const rulebook = activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
     const covered = taskRuleCovered(confirmedRulesFrom(s.memory), rulebook)
@@ -7734,7 +7734,7 @@ export const useMew = create<MewState>((set, get) => {
         dayPlanner?.asPlannerPrefs,
         dayKey(now),
         minOfDay(now),
-      ],
+      ].slice(0, 1), // SCRATCH: the items alone
       () => computeInboxOffers(s)
     )
   }
@@ -7922,7 +7922,7 @@ export const useMew = create<MewState>((set, get) => {
        the day's) */
     const lived = livedMemory(s)
     const hours = plannableOf(s.settings)
-    const reads = [lived, s.blocks, hours, dayKey(now)]
+    const reads = [lived, s.blocks, hours, dayKey(now)].slice(0, 1) // SCRATCH: the history alone
     if (sameReads(looked.scaffold, reads)) return
     if (!weekScaffold(lived, s.blocks, target, now, hours).length) {
       looked.scaffold = reads
@@ -7962,7 +7962,7 @@ export const useMew = create<MewState>((set, get) => {
         wrapMin: s.settings.wrapMin,
         weeklyRitualMin: s.settings.weeklyRitualMin,
         prefs,
-        drifts: driftsKept([...rulebookReads(s), lived, dayKey(now)], () =>
+        drifts: driftsKept([...rulebookReads(s), lived, dayKey(now)].slice(0, 1), () =>
           prefContradictions(prefs, lived, now)
         ),
         brainLinks: brainOn() ? brainLinks?.pairs : undefined,
