@@ -505,26 +505,50 @@ describe('task 273: writes that work keep no held copy', () => {
     expect(heldFiles()).toEqual([])
   })
 
-  it('(5) writes come back after the leave line: its copy is ended under a kept name, the line is settled, a reload keeps no copy, and the next start offers none', async () => {
+  /* the keeper says "Saved" only after its trouble line (writeKeeper.ts):
+     rows that land within the first rounds end the copy at the next backup
+     or, as here, at the window's close */
+  it('(5) writes come back after the leave line, then the window closes: its copy is ended under a kept name, the line is settled, a reload keeps no copy, and the next start offers none', async () => {
     const a = await held()
     const line = await leaveLine(a)
-    const saved = new Promise<void>((r) => {
-      const off = a.subscribe((s) => {
-        if (s.chat.some((m) => m.body === SAVED)) {
-          off()
-          r()
-        }
-      })
-    })
     io.refuse = false // the keeper's next round lands everything
-    await saved
+    await vi.waitFor(
+      () => {
+        expect(stored('walk'), 'SPEC: the moves land').toMatchObject({ startMin: 15 * 60 })
+        expect(fakeDb.settings?.mewName, 'SPEC: the name lands').toBe('Pixie Two')
+      },
+      { timeout: 3_000 }
+    )
+    await settle()
+    sh.close()
     await settle()
     bothMoved(sh.disk.get(`MEW/mew-backup-kept-${TODAY}.json`))
+    expect(heldFiles()).toEqual([])
     expect(a.getState().chat.find((m) => m.id === line.id)?.resolved, 'the line is settled').toBe(
       'saved on this device'
     )
     expect(await after(a, chipOn('palette'))).toBe('reload')
     expect(heldFiles()).toEqual([])
+    expect(offersIn(await start())).toEqual([])
+  })
+
+  it('(5) writes come back after the trouble line: "Saved", its copy is ended under a kept name, the line is settled, and the next start offers none', async () => {
+    const a = await start()
+    clockMoves()
+    moveRefused(a)
+    const line = await troubleLine(a)
+    io.refuse = false
+    await vi.advanceTimersByTimeAsync(30_000) // the keeper's next round
+    await vi.waitFor(() => expect(a.getState().chat.some((m) => m.body === SAVED)).toBe(true))
+    await vi.waitFor(() =>
+      expect(sh.disk.has(`MEW/mew-backup-kept-${TODAY}.json`), 'the copy is kept').toBe(true)
+    )
+    bothMoved(sh.disk.get(`MEW/mew-backup-kept-${TODAY}.json`))
+    expect(heldFiles()).toEqual([])
+    expect(a.getState().chat.find((m) => m.id === line.id)?.resolved, 'the line is settled').toBe(
+      'saved on this device'
+    )
+    clockRuns()
     expect(offersIn(await start())).toEqual([])
   })
 })
