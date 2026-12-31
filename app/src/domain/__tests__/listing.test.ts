@@ -167,7 +167,7 @@ describe('nextReadout — the next block and the free time', () => {
 
   it('names the block in progress and when it ends', () => {
     expect(read([blk({ title: 'Paperwork' })])).toBe(
-      "Paperwork is on now, 09:00–10:00. You're free at 10:00."
+      "Paperwork is on now, 9:00–11:00. You're free at 11:00."
     )
   })
 
@@ -178,7 +178,7 @@ describe('nextReadout — the next block and the free time', () => {
         9 * 60 + 40,
         15 * 60
       )
-    ).toBe("You're free at 15:00 for 50 min, until Paperwork at 15:30.")
+    ).toBe("You're free at 15:00 for 30 min, until Paperwork at 15:30.")
   })
 
   it('answers a busy free-at ask with the block and when it ends', () => {

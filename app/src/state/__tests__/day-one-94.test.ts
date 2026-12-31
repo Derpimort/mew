@@ -86,16 +86,16 @@ describe('task 94 B1: the next block and the free time around it', () => {
   })
 
   it('"what now?" names the block in progress and when it ends', async () => {
-    await boot()
+    await boot([block()])
     await say('what now?')
-    expect(lastMew()).toBe("Paperwork is on now, 09:00–10:00. You're free at 10:00.")
+    expect(lastMew()).toBe("Paperwork is on now, 9:00–10:00. You're free at 10:00.")
     expect(inbox()).toEqual([])
   })
 
   it('"am I free at 3pm?" answers with the free time before the next block', async () => {
     await boot([block({ startMin: 15 * 60 + 30, endMin: 16 * 60 })])
     await say('am I free at 3pm?')
-    expect(lastMew()).toBe("You're free at 15:00 for 50 min, until Paperwork at 15:30.")
+    expect(lastMew()).toBe("You're free at 15:00 for 30 min, until Paperwork at 15:30.")
     expect(inbox()).toEqual([])
   })
 })
