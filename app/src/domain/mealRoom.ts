@@ -6,11 +6,17 @@
    out. */
 
 import { proposalDay } from './plannerTerms'
-import { matchesPref, parseDurationValue } from './prefs'
+import { matchesPref, parseDurationValue, type LearnedRule } from './prefs'
 import type { PlacementNote } from './preview'
 import { mealClassOf, mealWindowFor, taughtMealRule } from './sustenance'
 import { fmtTime } from './time'
-import { DEFAULT_SUSTENANCE_MEALS, type Block, type PrefPayload } from './types'
+import {
+  DEFAULT_SUSTENANCE_MEALS,
+  type Block,
+  type PrefPayload,
+  type ScaffoldMealId,
+  type ScaffoldMealPlan,
+} from './types'
 
 /** What a meal's taught rule gives the note: where the meal may start
     (`lo`–`hi`), its shortest and longest length, the span a placed block
@@ -68,6 +74,12 @@ function roomOf(p: PrefPayload, prefs: readonly PrefPayload[]): Room | null {
   }
 }
 
+/** What sizes a said time's meal (stub, review M1). */
+export type MealSizes = {
+  meals?: Record<ScaffoldMealId, ScaffoldMealPlan>
+  learned?: LearnedRule[]
+}
+
 /** One note for each meal rule the owner taught (the meal's taught rule, in
     any of its shapes) that a placed block sits in, while the day has yet to
     hold that meal: the rule, and the room in it where the meal runs its
@@ -79,7 +91,8 @@ export function mealRoomNotes(
   placed: Block,
   blocks: readonly Block[],
   prefs: readonly PrefPayload[],
-  fromMin = 0
+  fromMin = 0,
+  _sizes: MealSizes = {}
 ): PlacementNote[] {
   const day = proposalDay(blocks, placed.dayKey)
   return prefs.flatMap((p): PlacementNote[] => {

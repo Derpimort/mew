@@ -16,7 +16,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_SUSTENANCE_MEALS, type Block, type PrefPayload, type PrefSpec } from '../types'
-import { mealRoomNotes } from '../mealRoom'
+import { mealRoomNotes, type MealSizes } from '../mealRoom'
 import { taughtMeal, taughtMealNext, taughtMealText } from '../mealRule'
 import { ownStarts } from '../mover'
 import { parseFlex, specValueText } from '../planPrefs'
@@ -273,5 +273,48 @@ describe('task 255 (review F1): a meal’s older rule steers nothing once a newe
 
   it('drift: an older anchor no longer holds the lunch where it sits', () => {
     expect(ownStarts(lunch, [LATE, ANCHOR])).toEqual([{ from: h(12, 30), to: h(13, 45) }])
+  })
+})
+
+describe('task 255 (review M1, M2): a said time’s room is the morning pass’s, nearest it', () => {
+  const room = (
+    prefs: PrefPayload[],
+    blocks: Block[],
+    placed: Block,
+    fromMin = h(8),
+    sizes: MealSizes = {}
+  ) => mealRoomNotes(placed, blocks, prefs, fromMin, sizes).map((n) => n.text)
+
+  it('M1: lunch at the owner’s Settings length, 60 minutes: no room near 11:00 around a report at 10:45', () => {
+    const report = block('report', h(10, 45), h(11, 15))
+    const meals = {
+      ...DEFAULT_SUSTENANCE_MEALS,
+      lunch: { ...DEFAULT_SUSTENANCE_MEALS.lunch, durationMin: 60 },
+    }
+    expect(room([TIME], [report], report, h(8), { meals })).toEqual([
+      'it sits near your usual 11:00 for lunch, and there is no room near it that day',
+    ])
+  })
+
+  it('M2: the room nearest the time may end as a block begins', () => {
+    const call = block('call', h(9, 30), h(10, 20))
+    const report = block('report', h(11, 30), h(12))
+    expect(room([TIME], [report, call], report)).toEqual([
+      'it sits near your usual 11:00 for lunch, and lunch still fits at 10:45–11:30',
+    ])
+  })
+
+  it('(guard) the time has passed for today', () => {
+    const report = block('report', h(11, 30), h(12))
+    expect(room([TIME], [report], report, h(11, 30))).toEqual([
+      'it sits near your usual 11:00 for lunch, and that time has passed for today',
+    ])
+  })
+
+  it('(guard) the room near it is taken for the rest of today', () => {
+    const report = block('report', h(11), h(11, 30))
+    expect(room([TIME], [report], report, h(11))).toEqual([
+      'it sits near your usual 11:00 for lunch, and the room near it is taken for the rest of today',
+    ])
   })
 })
