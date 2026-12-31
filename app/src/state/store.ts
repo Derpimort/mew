@@ -7204,10 +7204,23 @@ export const useMew = create<MewState>((set, get) => {
             /* a length coming back: the span returns as it stood, nothing else moves */
             if (g.kind === 'resize') {
               setBlocks(week.move(get().blocks, b.id, g.dayKey, g.startMin, g.endMin - g.startMin))
+              if (g.setBy)
+                setBlocks(get().blocks.map((x) => (x.id === b.id ? { ...x, setBy: g.setBy } : x)))
               return `Back as it was — ${b.title.split('—')[0].trim()} runs ${fmtTime(g.startMin)}–${fmtTime(g.endMin)} again.`
             }
             /* the way back is the owner's own earlier time: it offers no way back of its own */
-            return moveResolved(b, g.dayKey, g.startMin, undefined, false, 'none', bendsOf(p, lead))
+            const out = moveResolved(
+              b,
+              g.dayKey,
+              g.startMin,
+              undefined,
+              false,
+              'none',
+              bendsOf(p, lead)
+            )
+            if (g.setBy)
+              setBlocks(get().blocks.map((x) => (x.id === b.id ? { ...x, setBy: g.setBy } : x)))
+            return out
           })
           .filter(Boolean)
           .join(' ')
