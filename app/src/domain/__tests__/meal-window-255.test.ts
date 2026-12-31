@@ -24,6 +24,7 @@ import {
 } from '../types'
 import { isReal } from '../askOrder'
 import { fitCheck } from '../fit'
+import { ruleMisfits } from '../ruleFit'
 import { mealRoomNotes, type MealSizes } from '../mealRoom'
 import { taughtMeal, taughtMealNext, taughtMealText } from '../mealRule'
 import { ownStarts } from '../mover'
@@ -302,6 +303,15 @@ describe('task 255 (review F1): a meal’s older rule steers nothing once a newe
     expect(isReal(report, { title: 'report' }, ctx([LATE, ANCHOR]))).toBe(true)
     /* (guard) the anchor alone is lunch's rule, and holds its time */
     expect(isReal(report, { title: 'report' }, ctx([ANCHOR]))).toBe(false)
+  })
+
+  /* "plan thursday" and Settings' meal row offer to fit the blocks outside
+     a rule ("fit it to the rule"): the tap moves them */
+  it('an offer to fit lunch reads its taught time, not an older window', () => {
+    const at = { todayKey: TODAY, nowMin: h(8) }
+    expect(ruleMisfits([lunch], [LATE, WINDOW], at)).toEqual([])
+    /* (guard) the window alone is lunch's rule, and the lunch sits outside it */
+    expect(ruleMisfits([lunch], [WINDOW], at).map((m) => m.match)).toEqual(['lunch'])
   })
 })
 
