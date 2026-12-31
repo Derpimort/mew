@@ -356,6 +356,9 @@ export function scoreSlots(
           dayKey: todayKey,
           nowMin,
           dayStartMin: hours.startMin,
+          dayEndMin: hours.endMin,
+          bufferMin,
+          ...(q.due != null ? { due: q.due } : {}),
         })
       : scored
   ).sort(

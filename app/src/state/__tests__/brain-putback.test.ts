@@ -1372,13 +1372,78 @@ describe('MEMORY S6b — the round after the browser check', () => {
     await run(60_000)
     await say('hello there')
     expect(choicesActive(chat(), line)).toBe(true)
+    /* task 97 (N6): your message and MEW's answer came after the put-back,
+       so the tap names them and asks once more, as a put-back asks */
     await tap(line, bring.id)
+    expect(useMew.getState().captures).toEqual([])
+    const again = chat().at(-1)!
+    expect(again.body).toBe(
+      'Bringing it back sets aside what changed here since the put-back: 2 chat messages. I keep a copy of that first in Documents/MEW/mew-backup-before-restore.json, and one tap puts it back.'
+    )
+    await tap(again, again.choices![0].id)
     expect(useMew.getState().captures.map((c) => c.title)).toEqual(['Call the dentist'])
     const said = chat().at(-1)!
     expect(said.body).toBe(
       "Brought back what the put-back set aside: 1 capture. Your brain's pages for these records now match this backup."
     )
     expect(said.choices!.map((c) => [c.label, c.lasting])).toEqual([['put it back', true]])
+  })
+})
+
+/* task 97: a bring-back sets aside what changed since the put-back, as a
+   put-back sets aside what changed since the restore (N6), and a chat line
+   counts by its id, never by its clock (N2) */
+describe('task 97 — the ask before a bring-back, and chat counted by id', () => {
+  it('bring it back after a change made since the put-back asks first', async () => {
+    await restored()
+    useMew.getState().capture('Call the dentist')
+    await putBack()
+    const ask = chat().at(-1)!
+    await tap(ask, ask.choices![0].id)
+    const line = chat().findLast((m) => /^Put back:/.test(m.body))!
+    const bring = line.choices!.find((c) => c.id.startsWith('bring-back-'))!
+    /* since the put-back: a capture */
+    useMew.getState().capture('Buy milk')
+    await run(5_000)
+    const imports = h.imports
+
+    /* the tap names what it would set aside and waits for one more */
+    await tap(line, bring.id)
+    expect(useMew.getState().captures.map((c) => c.title)).toEqual(['Buy milk'])
+    expect(h.imports).toBe(imports)
+    const again = chat().at(-1)!
+    expect(again.body).toBe(
+      'Bringing it back sets aside what changed here since the put-back: 1 capture. I keep a copy of that first in Documents/MEW/mew-backup-before-restore.json, and one tap puts it back.'
+    )
+    expect(again.choices!.map((c) => [c.id.startsWith('bring-back-'), c.label])).toEqual([
+      [true, 'bring it back'],
+    ])
+
+    /* the confirming tap brings it back, and its own way back holds the
+       capture made since */
+    await tap(again, again.choices![0].id)
+    expect(useMew.getState().captures.map((c) => c.title)).toEqual(['Call the dentist'])
+    const said = chat().at(-1)!
+    expect(said.body).toMatch(/^Brought back what the put-back set aside: 1 capture\. /)
+    expect(said.choices!.map((c) => c.label)).toEqual(['put it back'])
+    await tap(said, said.choices![0].id)
+    expect(useMew.getState().captures.map((c) => c.title)).toEqual(['Buy milk'])
+  })
+
+  it('a backup line stamped later than this restore is no change since: the tap puts back at once', async () => {
+    await boot()
+    const ahead = JSON.stringify({
+      ...(JSON.parse(BACKUP) as Record<string, unknown>),
+      chat: [
+        { id: 'c-ahead', role: 'user', body: 'said on a clock ahead', ts: WED.getTime() + DAY },
+      ],
+    })
+    await useMew.getState().importData(ahead)
+    await run(5_000)
+    expect(chat().some((m) => m.id === 'c-ahead')).toBe(true)
+    await putBack()
+    expect(chat().some((m) => /^Putting it back/.test(m.body))).toBe(false)
+    expect(mewSaid(/^Put back:/)).toHaveLength(1)
   })
 })
 
@@ -1813,6 +1878,15 @@ describe('PERF 6 — without the desktop side, every way back is kept', () => {
     h.shellOut = false
     await relaunch()
     await tap(bringMsg()!, bring.id)
+    /* task 97 (N6): what changed since the put-back is counted from its
+       line, in the session that said it; after a reload the tap asks,
+       naming nothing, and the ask's chip brings it back */
+    expect(useMew.getState().captures).toEqual([])
+    const again = chat().at(-1)!
+    expect(again.body).toBe(
+      'Bringing it back sets aside what changed here since the put-back. I keep a copy of that first in Documents/MEW/mew-backup-before-restore.json, and one tap puts it back.'
+    )
+    await tap(again, bring.id)
     expect(useMew.getState().captures.map((c) => c.title)).toEqual(['Call the dentist'])
   })
 
@@ -2054,7 +2128,15 @@ describe('a put-back cut off partway keeps the copy its first tap wrote', () => 
     expect([...fakeDb.captures.values()].map((c) => (c as { title: string }).title)).toContain(
       'Water the plants'
     )
-    await tap(line[0], line[0].choices!.find((c) => c.id.startsWith('bring-back-'))!.id)
+    /* task 97 (N6): that capture came after the put-back's line, so the
+       tap names it and asks once more; the ask's chip brings it back */
+    const bring = line[0].choices!.find((c) => c.id.startsWith('bring-back-'))!
+    await tap(line[0], bring.id)
+    const again = chat().at(-1)!
+    expect(again.body).toMatch(
+      /^Bringing it back sets aside what changed here since the put-back: 1 capture\. /
+    )
+    await tap(again, bring.id)
     expect(useMew.getState().captures.map((c) => c.title)).toEqual(['Call the dentist'])
   })
 
@@ -2977,6 +3059,13 @@ describe('task 141 — a way back that does not open stays, and the minute retry
     h.unreadable = []
     await relaunch()
     await tap(bringMsg()!, bring.id)
+    /* task 97 (N6): after a reload the tap asks, naming nothing, and the
+       ask's chip brings it back */
+    const again = chat().at(-1)!
+    expect(again.body).toMatch(
+      /^Bringing it back sets aside what changed here since the put-back\. /
+    )
+    await tap(again, bring.id)
     expect(useMew.getState().captures.map((c) => c.title)).toEqual(['Call the dentist'])
   })
 

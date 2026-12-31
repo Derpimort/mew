@@ -85,7 +85,7 @@ describe("task 184: a restore keeps this device's own switches", { timeout: 20_0
       .chat.filter((m) => m.body.startsWith('Restored'))
       .at(-1)!
     expect(line.body).toContain(
-      'This device keeps its own model access, web research setting, tool server and keys.'
+      'This device keeps its own model access, web research setting and tool server.'
     )
   })
 

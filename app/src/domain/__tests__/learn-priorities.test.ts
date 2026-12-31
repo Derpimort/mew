@@ -322,13 +322,15 @@ describe('PLANNER 8 round 3 — a kept "X after Y" in placement (pure)', () => {
   })
 
   it('with no room after Y inside the owner’s hours, X goes where it fits and says the order gives way', () => {
+    /* partner time ends as the owner's hours end, 22:30: there are no hours
+       after it, and the line says so (task 237) */
     const blocks = [block(SUN, 'partner time', 'private', 21 * 60 + 30, 60)]
     const pick = pickOn(SUN, blocks, [ORDER_OBSERVED])!
     expect(pick.startMin).toBeLessThan(21 * 60 + 30)
     expect(pick.after).toBeUndefined()
     expect(pick.notes).toContainEqual({
       kind: 'order',
-      text: 'before partner time, since your hours after it are full',
+      text: 'before partner time, since partner time closes your hours',
     })
   })
 
@@ -669,12 +671,13 @@ describe('PLANNER 8 round 3 — the kept order when MEW plans, keyless (real sto
     )
   })
 
-  it('with the hours after Y full, X goes where it fits and the line says the order gives way', async () => {
+  it('with Y closing the owner’s hours, X goes where it fits and the line says so', async () => {
+    /* partner time to 22:30, as the owner's hours end (task 237) */
     await keepOrder([block(THU, 'partner time', 'private', 21 * 60 + 30, 60)])
     await say('plan paperwork on thursday')
     expect(on(THU, 'paperwork')!.startMin).toBeLessThan(21 * 60 + 30)
     expect(mewBodies().find((m) => m.startsWith('Done — Thursday'))).toContain(
-      '— before partner time, since your hours after it are full'
+      '— before partner time, since partner time closes your hours'
     )
   })
 
