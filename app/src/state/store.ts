@@ -305,6 +305,7 @@ import { lazyBrain, type BrainStack } from './lazyBrain'
 import {
   beforeLeave,
   checkBeforeLeave,
+  outboxChangeOnItsWay,
   outboxCopyReplaced,
   outboxWritesSettled,
   trackWrites,
@@ -5228,7 +5229,8 @@ export const useMew = create<MewState>((set, get) => {
     try {
       /* task 137: a row saved just before, still on its way through the brain
          outbox, is waited for (3 s at most), so the copy holds it */
-      const late = await outboxWritesSettled()
+      await outboxWritesSettled()
+      const late = outboxChangeOnItsWay()
       const asideId = uid()
       const asideJson = JSON.stringify({
         ...(JSON.parse(await storage.exportJson()) as Record<string, unknown>),
@@ -5561,12 +5563,15 @@ export const useMew = create<MewState>((set, get) => {
   ): Promise<RestoreTo> {
     /* task 137: a row saved just before, still on its way through the brain
        outbox, is waited for (3 s at most), so the copy holds it */
-    const late = await outboxWritesSettled()
+    await outboxWritesSettled()
     /* MEMORY S6b: the way back, kept before the import: the local copy as
        it is now, with the brain ledger's times */
     const kept = brainRecordsOn()
     const id = uid()
     const times = kept ? await records.times().catch(() => null) : null
+    /* review m1: what is still on its way as the copy is taken is what it
+       lacks; a save that went on while the times were read is in it */
+    const late = outboxChangeOnItsWay()
     const before = JSON.parse(await storage.exportJson()) as Record<string, unknown>
     const snapshot = JSON.stringify({ ...before, restoreSnapshot: { id, times } })
     /* on the desktop the copy is a file every window reads: only the tab

@@ -86,20 +86,22 @@ export function trackOutboxWrite<T>(write: Promise<T>, change: boolean): Promise
 const IMPORT_WAIT_MS = 3_000
 
 /** Task 137: resolves once the outbox's writes on their way have settled,
-    with any begun meanwhile, or once IMPORT_WAIT_MS has passed: true when
-    an owner's change is on its way still. An idle outbox adds no wait. */
-export async function outboxWritesSettled(): Promise<boolean> {
+    with any begun meanwhile, or once IMPORT_WAIT_MS has passed. An idle
+    outbox adds no wait. */
+export async function outboxWritesSettled(): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const bound = new Promise<void>((resolve) => (timer = setTimeout(resolve, IMPORT_WAIT_MS)))
   try {
     while (outboxWrites.size)
-      if (!(await Promise.race([Promise.allSettled(outboxWrites.keys()), bound])))
-        return [...outboxWrites.values()].some(Boolean)
-    return false
+      if (!(await Promise.race([Promise.allSettled(outboxWrites.keys()), bound]))) return
   } finally {
     clearTimeout(timer)
   }
 }
+
+/** Task 137 (review m1): an owner's change (a save or a remove) is on its
+    way still. Read as an import takes its copy: that copy lacks it. */
+export const outboxChangeOnItsWay = (): boolean => [...outboxWrites.values()].some(Boolean)
 
 /** Task 137: an import or a wipe replaced the copy. Every outbox write on
     its way belongs to the copy before, and task 111's check drops each
