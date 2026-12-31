@@ -25,7 +25,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { perfYear, YEAR_CALENDARS, YEAR_NOW, type PerfYear } from '../../domain/__tests__/perfYear'
 import { prefContradictions } from '../../domain/insights'
-import { addDaysKey, dayKey, fromDayKey } from '../../domain/time'
+import { plannableOf } from '../../domain/plannable'
+import { addDaysKey, dayKey, fromDayKey, minOfDay } from '../../domain/time'
 import type { Block, Capture, MemoryEvent } from '../../domain/types'
 import {
   aiAdapterMock,
@@ -483,16 +484,31 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
       }
       useMew.setState({ memory: [...st().memory, stop] })
       const before = st().inboxOffers()
-      const reads = () => [st().captures, st().blocks, st().memory, st().settings, st().nowMs]
+      /* what the list reads, the reader aside */
+      const reads = () => {
+        const s = st()
+        const now = new Date(s.nowMs)
+        return {
+          'the items': s.captures,
+          'the week': s.blocks,
+          memory: s.memory,
+          'the energy gear': s.settings.energyFit,
+          'the owner’s hours': plannableOf(s.settings),
+          'the meeting buffer': s.settings.meetingBufferMin,
+          'the brain’s rules': store.brainOn() ? store.brainPrefs : null,
+          'the records switch': s.settings.brainRecords,
+          'the day': dayKey(now),
+          'the minute': minOfDay(now),
+        }
+      }
       const was = reads()
       release()
       await started
       await flush()
       expect(store.dayPlanner !== null, 'the planner’s chunk is in').toBe(true)
-      expect(
-        reads().every((v, k) => v === was[k]),
-        'the premise: only the reader came in (the items, the week, memory, settings and the clock as they were)'
-      ).toBe(true)
+      /* the premise: only the reader came in */
+      for (const [what, read] of Object.entries(reads()))
+        expect.soft(read === was[what as keyof typeof was], `${what} as it was`).toBe(true)
       const after = st().inboxOffers()
       expect(JSON.stringify(after) === JSON.stringify(before), 'the reader moves the list').toBe(
         false
