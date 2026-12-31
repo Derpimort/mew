@@ -9400,10 +9400,11 @@ export const useMew = create<MewState>((set, get) => {
     order: string[],
     stated: string,
     tags: Record<string, Tag> = {},
-    named?: readonly string[]
+    named?: readonly string[],
+    wholeList = false
   ): { sets: PrefPayload[]; gone: PrefPayload[] } {
     const live = rulebookNow()
-    const { set, forget: gone } = priorityChanges(live, order, stated, tags, named)
+    const { set, forget: gone } = priorityChanges(live, order, stated, tags, named, wholeList)
     /* SEC 5b: a priority keeps the mark it had, or takes one from the outside text its
        name repeats */
     const sets = set.map((p) => {
