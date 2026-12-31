@@ -272,7 +272,8 @@ describe('the reconnect pause (#25)', () => {
     useMew.setState((s) => ({ chat: [...s.chat, standInDisconnectOffer()] }))
     account.expired = true
     await st().disconnectCalendar(CAL)
-    await st().nudgeAction('stand-in-disconnect-offer', 'retry-disconnect')
+    const offer = st().chat.findLast((m) => m.nudgeType === 'storage')
+    await st().nudgeAction(offer?.id ?? 'stand-in-disconnect-offer', 'retry-disconnect')
     await settle()
     expect(account.authCalls.at(-1)).toBe(true)
     expect(account.deleted).toEqual(['stand-in-one', 'stand-in-two'])
@@ -281,7 +282,10 @@ describe('the reconnect pause (#25)', () => {
 
   it('leave them forgets the record and says the events stay', async () => {
     seedSent('first', 'stand-in-one')
-    useMew.setState((s) => ({ chat: [...s.chat, standInDisconnectOffer()] }))
+    useMew.setState((s) => ({
+      chat: [...s.chat, standInDisconnectOffer()],
+      settings: { ...s.settings, calendars: s.settings.calendars.filter((c) => c.id !== CAL) },
+    }))
     await st().nudgeAction('stand-in-disconnect-offer', 'leave-disconnect')
     await settle()
     expect(fakeDb.sync).toHaveLength(0)
