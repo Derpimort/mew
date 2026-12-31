@@ -195,7 +195,17 @@ describe('placing past the throughput line (#301)', () => {
       { id: 'trim', label: 'trim to my usual' },
     ])
     /* the trim reply is a plain ask the rules floor executes (parse.ts move) */
-    expect(chips[1].reply).toBe('move the budget model to thursday')
+    expect(chips[1].reply).toBe('move the budget model to thursday at 9:00')
+    expect(chips[1].preview?.ghosts).toEqual([
+      expect.objectContaining({
+        kind: 'move',
+        title: 'budget model',
+        dayKey: addDaysKey(TODAY, 2),
+        startMin: 9 * 60,
+        endMin: 12 * 60,
+        from: expect.objectContaining({ dayKey: TOMORROW, startMin: 14 * 60, endMin: 17 * 60 }),
+      }),
+    ])
     /* the meter line lands AFTER the plan's own reply — reflection, not interrupt */
     const bodies = chat().map((m) => m.body)
     expect(bodies.findIndex((b) => /against your usual/.test(b))).toBeGreaterThan(
@@ -204,6 +214,129 @@ describe('placing past the throughput line (#301)', () => {
     /* the same-turn right-size aside stays quiet — the chips carry the offer
        (the aside rides the plan reply's body when it speaks) */
     expect(chat().some((m) => /right-size it if you want/.test(m.body))).toBe(false)
+  })
+
+  it('the trim tap lands as named and offers one put-back and one undo', async () => {
+    await fresh([block({ id: 'spec' })], livedMemory())
+    await useMew.getState().speak('block 3h for the budget model tomorrow at 14')
+    await settle()
+    const offer = meterMsgs()[0]
+    await useMew.getState().pickChoice(offer.id, 'trim')
+    await settle()
+    const moved = blocks().find((b) => b.title === 'budget model')!
+    expect([moved.dayKey, moved.startMin, moved.endMin]).toEqual([
+      addDaysKey(TODAY, 2),
+      9 * 60,
+      12 * 60,
+    ])
+    const receipt = chipMsgs().findLast((m) => m.choices?.some((c) => c.label === 'put it back'))
+    expect(receipt).toBeDefined()
+    await useMew
+      .getState()
+      .pickChoice(receipt!.id, receipt!.choices!.find((c) => c.label === 'put it back')!.id)
+    await settle()
+    const restored = blocks().find((b) => b.title === 'budget model')!
+    expect([restored.dayKey, restored.startMin, restored.endMin]).toEqual([
+      TOMORROW,
+      14 * 60,
+      17 * 60,
+    ])
+    await useMew.getState().speak('undo that')
+    await settle()
+    const redone = blocks().find((b) => b.title === 'budget model')!
+    expect([redone.dayKey, redone.startMin, redone.endMin]).toEqual([
+      addDaysKey(TODAY, 2),
+      9 * 60,
+      12 * 60,
+    ])
+  })
+
+  it('a stays-put block is never the trim and the line names its overlap', async () => {
+    await fresh(
+      [
+        block({ id: 'fitness', title: 'fitness', startMin: 9 * 60, endMin: 13 * 60 }),
+        block({
+          id: 'workshop',
+          title: 'Workshop',
+          startMin: 14 * 60,
+          endMin: 18 * 60,
+          external: { calId: 'stand-in-calendar', eventId: 'stand-in-event' },
+        }),
+      ],
+      [
+        ...livedMemory(),
+        {
+          id: 'stays',
+          ts: new Date('2026-06-08T18:00:00').getTime(),
+          kind: 'flexibility',
+          match: 'fitness',
+          value: 'stays where it is',
+          stated: 'fitness stays put',
+        },
+      ]
+    )
+    await useMew.getState().speak('block 30m for follow-ups tomorrow at 18')
+    await settle()
+    const offers = meterMsgs()
+    expect(offers).toHaveLength(1)
+    expect(offers[0].choices?.some((c) => c.id === 'trim') ?? false).toBe(false)
+    expect(offers[0].body).toContain('fitness')
+    expect(blocks().find((b) => b.id === 'workshop')?.dayKey).toBe(TOMORROW)
+  })
+
+  it('an anchored block is never the trim and the line names its overlap', async () => {
+    await fresh(
+      [
+        block({ id: 'reading', title: 'reading', startMin: 9 * 60, endMin: 13 * 60 }),
+        block({
+          id: 'workshop',
+          title: 'Workshop',
+          startMin: 14 * 60,
+          endMin: 18 * 60,
+          external: { calId: 'stand-in-calendar', eventId: 'stand-in-event' },
+        }),
+      ],
+      [
+        ...livedMemory(),
+        {
+          id: 'anchor',
+          ts: new Date('2026-06-08T18:00:00').getTime(),
+          kind: 'anchor',
+          match: 'reading',
+          value: '20:30',
+          stated: 'reading at 20:30',
+          spec: { t: 'anchor', atMin: 20 * 60 + 30, toleranceMin: 15 },
+        },
+      ]
+    )
+    await useMew.getState().speak('block 30m for follow-ups tomorrow at 18')
+    await settle()
+    const offers = meterMsgs()
+    expect(offers).toHaveLength(1)
+    expect(offers[0].choices?.some((c) => c.id === 'trim') ?? false).toBe(false)
+    expect(offers[0].body).toContain('reading')
+  })
+
+  it('a calendar event is never the trim and the line names its overlap', async () => {
+    await fresh(
+      [
+        block({
+          id: 'workshop',
+          title: 'Workshop',
+          startMin: 9 * 60,
+          endMin: 18 * 60,
+          external: { calId: 'stand-in-calendar', eventId: 'stand-in-event' },
+        }),
+      ],
+      livedMemory()
+    )
+    await useMew.getState().speak('block 30m for follow-ups tomorrow at 18')
+    await settle()
+    const offers = meterMsgs()
+    expect(offers).toHaveLength(1)
+    expect(offers[0].choices?.some((c) => c.id === 'trim') ?? false).toBe(false)
+    expect(offers[0].body).toContain('Workshop')
+    expect(blocks().find((b) => b.id === 'workshop')?.dayKey).toBe(TOMORROW)
   })
 
   it('once per day per day-key: a second over-line placement on the same day re-nudges nothing', async () => {

@@ -292,13 +292,15 @@ describe('#94 — a chip that still means what it offered acts as before', () =>
     await settle()
     const offer = loadOffer()
     expect(offer.choices!.find((c) => c.id === 'trim')!.reply).toBe(
-      'move the budget model to thursday'
+      'move the budget model to thursday at 9:00'
     )
     rollTo(WED_0005)
     await useMew.getState().pickChoice(offer.id, 'trim')
     await settle()
     expect(
-      chat().some((m) => m.role === 'user' && m.body === 'move the budget model to thursday')
+      chat().some(
+        (m) => m.role === 'user' && m.body === 'move the budget model to thursday at 9:00'
+      )
     ).toBe(true)
     expect(blocks().find((b) => b.title === 'budget model')!.dayKey).toBe(THU)
   })
