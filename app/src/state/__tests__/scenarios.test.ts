@@ -2114,6 +2114,9 @@ describe('brain backfill on connect (#249 fix 4)', () => {
   it('events that land while the brain is down are replayed on the next connect — never twice', async () => {
     desktopFake.tauri = true
     await fresh(TUE(9, 40))
+    /* task 87: the lived weeks are the owner's history, so they go at the
+       first connect, as its siblings' do; only the missed event is left */
+    ownersWeek(useMew, fakeDb) // task 108: the history is the owner's
     desktopFake.brainReady?.({ url: 'http://127.0.0.1:43217', token: 'gbrain_x' })
     await settle()
     const afterConnect = brainFake.ingests.length
