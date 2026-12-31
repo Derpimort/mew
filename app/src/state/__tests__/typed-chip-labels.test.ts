@@ -59,8 +59,22 @@ vi.mock('../../adapters/storage', () => ({
     loadSyncMap: async () => [],
     saveSyncMap: async () => {},
     deleteSyncForCalendar: async () => {},
-    exportJson: async () => '{}',
-    importJson: async () => {},
+    /* task 257: a restore's way back is a copy of the tables, and an import
+       lays the tables it brings (the restore and put-back rows below) */
+    exportJson: async () =>
+      JSON.stringify({
+        blocks: [...fakeDb.blocks.values()],
+        captures: [...fakeDb.captures.values()],
+        chat: fakeDb.chatAsc(),
+        memory: [...fakeDb.memory.values()],
+      }),
+    importJson: async (json: string) => {
+      const state = JSON.parse(json) as Record<string, { id: string }[] | undefined>
+      for (const t of ['blocks', 'captures', 'chat', 'memory'] as const) {
+        fakeDb[t].clear()
+        for (const row of state[t] ?? []) fakeDb[t].set(row.id, row)
+      }
+    },
     getAuditLog: async () => [],
     wipe: async () => fakeDb.reset(),
   }),
@@ -73,6 +87,10 @@ vi.mock('../../adapters/desktop', () => ({
   writeBackup: async () => {},
   registerCloseFlush: () => {},
   backupPath: () => '',
+  /* task 257: a plain browser keeps a restore's way back in the tab */
+  restoreSnapshotPath: () => '',
+  writeRestoreSnapshot: async () => null,
+  readRestoreSnapshot: async () => null,
   openBackupFolder: async () => {},
   onUpdateReady: () => {},
   applyUpdate: async () => {},
@@ -609,5 +627,115 @@ describe('#139 — and only while the words really are a live chip', () => {
     expect(lastBody()).toContain('offered on Tuesday')
     expect(at('deck')![0]).toBe(TODAY)
     expect(captures()).toEqual([])
+  })
+})
+
+/* ── task 257: the newest way back on screen ──────────────────────── */
+
+const MEETING = () =>
+  block({ id: 'standup', title: 'Team standup', startMin: 11 * 60 + 30, endMin: 12 * 60 })
+const SAM = () =>
+  block({
+    id: 'sam',
+    title: 'Reply to Sam',
+    startMin: 14 * 60 + 30,
+    endMin: 15 * 60,
+    protected: false,
+  })
+const ARCHIVE = () =>
+  block({
+    id: 'archive',
+    title: 'Archive sort',
+    startMin: 15 * 60,
+    endMin: 16 * 60,
+    protected: false,
+  })
+/** a few rounds, for a tap that imports (the put-back) */
+const flush = async () => {
+  for (let i = 0; i < 10; i++) await settle()
+}
+const restoreLine = () => chat().findLast((m) => m.body.startsWith('Restored'))!
+
+/** this device's week, restored from a backup that adds Archive sort, as
+    Settings restores a picked file: its line keeps a lasting "put it back" */
+async function restoredWeek() {
+  await fresh([MEETING(), SAM()])
+  const backup = JSON.stringify({
+    blocks: [MEETING(), SAM(), ARCHIVE()],
+    captures: [],
+    chat: [],
+    memory: [],
+  })
+  expect(await useMew.getState().importData(backup), '(premise) the restore lands').toBe('restored')
+  await flush()
+  const snap = useMew.getState().restoreSnapshot?.id
+  expect(
+    restoreLine().choices!.map((c) => [c.id, c.label, c.lasting]),
+    "(premise) the restore's lasting way back"
+  ).toEqual([[`put-back-${snap}`, 'put it back', true]])
+  expect(at('archive'), "(premise) the restore's own block").toEqual([TODAY, 15 * 60, 16 * 60])
+  return { lineId: restoreLine().id, snap }
+}
+
+describe('task 257 — typed "put it back" takes the newest way back on screen', () => {
+  it("after a restore, a drag over a meeting, then 'put it back': the block is back, the restored week stays", async () => {
+    const { lineId, snap } = await restoredWeek()
+    /* the drag, over the meeting: its line offers its own way back */
+    expect(useMew.getState().dragMove('sam', TODAY, 11 * 60 + 30)).toBe('moved')
+    await flush()
+    expect(at('sam'), '(premise) the drop shares time with Team standup').toEqual([
+      TODAY,
+      11 * 60 + 30,
+      12 * 60,
+    ])
+    const dragWay = chat().filter((m) =>
+      m.choices?.some((c) => c.id === 'back' && c.label === 'put it back')
+    )
+    expect(dragWay, "(premise) one line offers the drag's way back").toHaveLength(1)
+    expect(choicesActive(chat(), dragWay[0]), "(premise) the drag's way back is live").toBe(true)
+    const restored = () => chat().find((m) => m.id === lineId)!
+    expect(choicesActive(chat(), restored()), "(premise) the restore's is live too").toBe(true)
+
+    await say('put it back')
+    await flush()
+    expect(at('sam'), 'CLAIM 1: Reply to Sam is back at 14:30').toEqual([
+      TODAY,
+      14 * 60 + 30,
+      15 * 60,
+    ])
+    expect(at('archive'), "CLAIM 2: the restore's own block stays").toEqual([
+      TODAY,
+      15 * 60,
+      16 * 60,
+    ])
+    expect(useMew.getState().restoreSnapshot?.id, "CLAIM 2: the restore's copy is still held").toBe(
+      snap
+    )
+    expect(
+      chat().filter((m) => /^(Putting it back|Put back:)/.test(m.body)),
+      "CLAIM 2: the restore's way back did not run (no ask, no Put back line)"
+    ).toEqual([])
+    expect(choicesActive(chat(), restored()), "CLAIM 3: the restore's way back is still live").toBe(
+      true
+    )
+  })
+
+  it("GUARD (MEMORY S6b): with the restore's way back the newest on screen, 'put it back' typed is its tap, also after other words", async () => {
+    await restoredWeek()
+    await say('hello there')
+    await flush()
+    /* the words since the restore are what it sets aside, so it asks first */
+    await say('put it back')
+    await flush()
+    expect(chat().at(-1)!.body).toMatch(
+      /^Putting it back sets aside what changed here since the restore: /
+    )
+    expect(at('archive'), 'the ask changes nothing yet').toEqual([TODAY, 15 * 60, 16 * 60])
+    /* and the same words again answer the ask, as its chip does */
+    await say('put it back')
+    await flush()
+    expect(chat().filter((m) => /^Put back:/.test(m.body))).toHaveLength(1)
+    expect(at('archive'), 'the week from before the restore').toBeNull()
+    expect(at('sam')).toEqual([TODAY, 14 * 60 + 30, 15 * 60])
   })
 })
