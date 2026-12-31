@@ -1156,14 +1156,6 @@
   row-gap: 0;
   min-height: min(12px, calc(100% / 48 - 1px));
 }
-/* a focusable time block (tabbable in WeekColumns; Enter/Space opens its card).
-   Blocks pack tightly in a lane, so the ring is a crisp 2px inset outline:
-   visible against the solid S1 fill on either theme, and a neighbour cannot
-   paint over it. (overflow:hidden clips the block's own text, not this ring.) */
-.nxb-blk:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: -2px;
-}
 .nxb-blk .t {
   font-family: 'Hanken Grotesk', sans-serif;
   font-size: 10.5px;
@@ -1424,6 +1416,16 @@
   pointer-events: none;
   border-radius: inherit;
   border: 1.5px dashed var(--gold);
+}
+/* a focusable time block (tabbable in WeekColumns; Enter/Space opens its card).
+   Blocks pack tightly and clip their own text, so the ring is two inset shadows:
+   the accent and the page surface stay visible on a solid or transparent tile,
+   and neither a neighbour nor the tile's own overflow can paint over them. */
+.nxs1 .nxb-blk:focus-visible {
+  outline: none;
+  box-shadow:
+    inset 0 0 0 2px var(--bg),
+    inset 0 0 0 4px var(--ice);
 }
 
 .wk-ghost {
