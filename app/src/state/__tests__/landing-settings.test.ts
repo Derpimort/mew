@@ -28,7 +28,9 @@ import {
   fenceLost,
   fencePerTest,
   notifyMock,
+  suiteClockPerTest,
 } from './storeHarness'
+import { TEST_NOW } from './testClock'
 
 /* the desktop side's answer to the way back's write: null in a plain
    browser (the store keeps the copy), false for a disk that took none */
@@ -71,7 +73,7 @@ vi.mock('../../adapters/calendar/google', () => ({
   }),
 }))
 
-const TODAY = dayKey(new Date())
+const TODAY = dayKey(TEST_NOW)
 const block = (id: string, title: string, startMin: number): Block => ({
   id,
   title,
@@ -190,6 +192,8 @@ async function stored(): Promise<{ settings: Settings; blocks: Block[] }> {
 const ids = (blocks: Block[]) => blocks.map((b) => b.id).sort()
 
 fencePerTest()
+/* task 134: real timers and the real database, Date from the suite clock */
+suiteClockPerTest()
 beforeEach(async () => {
   disk.wrote = null
   hook.at = null

@@ -27,7 +27,9 @@ import {
   fencePerTest,
   fenceStorage,
   notifyMock,
+  suiteClockPerTest,
 } from './storeHarness'
+import { TEST_NOW } from './testClock'
 
 vi.mock('../../adapters/desktop', () => desktopMock())
 vi.mock('../../adapters/notify', () => notifyMock())
@@ -53,7 +55,7 @@ vi.mock('../../adapters/calendar/google', () => ({
   }),
 }))
 
-const TODAY = dayKey(new Date())
+const TODAY = dayKey(TEST_NOW)
 const block = (id: string, title: string, startMin: number): Block => ({
   id,
   title,
@@ -116,6 +118,8 @@ async function launch() {
 }
 
 fencePerTest()
+/* task 134: real timers and the real database, Date from the suite clock */
+suiteClockPerTest()
 beforeEach(async () => {
   remote.listed = []
   remote.created = []

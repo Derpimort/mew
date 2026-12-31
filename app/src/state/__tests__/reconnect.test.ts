@@ -11,6 +11,7 @@ import { chatOrder } from '../../adapters/storage-port'
 import { dayKey } from '../../domain/time'
 import type { SyncEntry } from '../../adapters/calendar/types'
 import { ReauthRequiredError } from '../../adapters/calendar/types'
+import { suiteClockPerTest } from './storeHarness'
 
 /* ── fakes ────────────────────────────────────────────────────────── */
 
@@ -150,6 +151,9 @@ import { useMew } from '../store'
 
 const pristine = useMew.getState()
 const CAL = 'work@acme'
+
+/* task 134: real timers (its settle waits on them), Date from the suite clock */
+suiteClockPerTest()
 
 async function boot() {
   fakeDb.reset()
