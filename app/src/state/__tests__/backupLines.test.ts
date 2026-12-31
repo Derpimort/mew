@@ -42,6 +42,9 @@ const forms: Record<keyof typeof backupLines | keyof typeof heldLines, () => str
   saved: () => [heldLines.saved],
   /* task 109: the reload's line while the close journal is refused too */
   leave: () => [heldLines.leave(PATH), heldLines.leave(null)],
+  heldOffer: () => [backupLines.heldOffer(PATH)],
+  heldKept: () => [backupLines.heldKept(KEPT)],
+  heldStays: () => [backupLines.heldStays(PATH)],
   openFailed: () => [heldLines.openFailed],
   cleared: () => [backupLines.cleared('Documents/MEW'), backupLines.cleared(null)],
   restoreUnread: () => [backupLines.restoreUnread],

@@ -19,6 +19,7 @@
 
 import {
   backupPath,
+  endHeldCopy,
   hasBackup,
   isTauri,
   keepBackup,
@@ -262,6 +263,52 @@ async function decline(door: OfferDoor): Promise<void> {
     door.queueBackup()
     door.say(backupLines.freshKeptAs(where))
   } else door.say(backupLines.freshCopyNext(backupPath()))
+}
+
+/** What the held copy's answers use of the store (store.ts, heldDoor). */
+export interface HeldDoor {
+  /** a line in chat */
+  say(body: string): void
+  /** the store's restore of a backup, with its way back */
+  restore(json: string): Promise<ImportOutcome>
+  /** G1: the restore waits for its way back, and says why */
+  waits(outcome: ImportOutcome): void
+}
+
+/** Task 109 (review M1): the answer to a start's offer of a copy a reload's
+    line kept (`file`, in Documents/MEW): `accept` ("bring them back")
+    restores it, and once that lands the copy takes a kept name; `keep`
+    ("keep it in the folder") gives it a kept name now. A kept name is one
+    no start offers. A restore that does not land, or a rename that does
+    not, leaves the copy as it is, and the next start offers it again. */
+export async function answerHeld(action: string, file: string, door: HeldDoor): Promise<void> {
+  const path = backupPath(file)
+  if (action === 'keep') {
+    const kept = await endHeldCopy(file)
+    door.say(kept ? backupLines.heldKept(backupPath(kept)) : backupLines.heldStays(path))
+    return
+  }
+  const json = await readBackup(file)
+  if (json === null) {
+    door.say((await hasBackup(file)) ? backupLines.heldStays(path) : backupLines.gone(path))
+    return
+  }
+  let outcome: ImportOutcome
+  try {
+    outcome = await door.restore(json)
+  } catch (err) {
+    log.warn('backup/held', { note: 'the copy stays, offered again at the next start' }, err)
+    door.say(backupLines.heldStays(path))
+    return
+  }
+  /* another tab writes now (task 77): the copy is its to bring back */
+  if (outcome === 'not-here') return
+  if (outcome === 'restored') {
+    await endHeldCopy(file)
+    return
+  }
+  if (outcome === 'copy-waits' || outcome === 'needs-reload') door.waits(outcome)
+  door.say(backupLines.heldStays(path))
 }
 
 /* DS-1: "try again now" on a backup that did not open */

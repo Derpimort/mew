@@ -211,6 +211,11 @@ export const readRestoreSnapshot = call('readRestoreSnapshot', null, RELOAD)
 export const keepBackup = call('keepBackup', null, null)
 export const hasBackup = call('hasBackup', false, true)
 export const readBackup = call('readBackup', null, null)
+/* task 109: the copy a reload's line keeps; a desktop side that is out
+   keeps none and lists none, and the next start lists them again */
+export const keepHeldCopy = call('keepHeldCopy', null, null)
+export const heldCopies = call('heldCopies', [], [])
+export const endHeldCopy = call('endHeldCopy', null, null)
 export const latestBackupDate = call('latestBackupDate', null, null)
 export const openBackupFolder = call('openBackupFolder', undefined, undefined)
 export const registerCloseFlush = hook('registerCloseFlush')

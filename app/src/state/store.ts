@@ -211,7 +211,9 @@ import {
   readBackup,
   readRestoreSnapshot,
   hasBackup,
+  heldCopies,
   keepBackup,
+  keepHeldCopy,
   openBackupFolder,
   registerCloseFlush,
   restoreSnapshotPath,
@@ -321,7 +323,7 @@ import {
 } from './closeJournal'
 import { heldLines } from './heldLines'
 import { downloadJson } from '../adapters/download'
-import type { OfferDoor } from './backupCare'
+import type { HeldDoor, OfferDoor } from './backupCare'
 import { executorsChunk, loadAtIdle } from './executorsChunk'
 import type { ExecCtx, Executors } from './executors'
 
@@ -391,6 +393,7 @@ export const WEEK_OPEN_LINE =
 const deviceLine = (m: ChatMessage) =>
   m.nudgeType === 'update' ||
   m.nudgeType === 'restore' ||
+  m.nudgeType === 'held-copy' ||
   m.nudgeType === 'reload' ||
   m.nudgeType === 'storage'
 /** a standing rule of the owner's: a profile that holds one is theirs */
@@ -696,6 +699,17 @@ const leave = () => {
 }
 /* false when localStorage refused the journal (task 109) */
 const closeJournal = () => following || writeJournal(storage.keeper.pending(), closeAsk, seatNo)
+/* task 109: the open line a reload's tap said while the journal is refused,
+   and the name of the copy it kept on the desktop (review n1, M1) */
+let leaveOpen: { id: string; held: string | null } | null = null
+/** Task 109 (review M1): the window as it is now, with what the keeper
+    holds, in a copy of its own on the desktop (`own`: the name the open
+    line's copy has). Its name, or null when none was written. */
+const keepHeldWindow = (own?: string | null) =>
+  storage
+    .exportJson()
+    .then((json) => keepHeldCopy(json, own ?? undefined))
+    .catch(() => null)
 const heardJournal = (e: StorageEvent) => e.key === JOURNAL_KEY && journalWaits()
 const notifier = createNotifier() // native on the desktop shell, browser API on web (#168)
 export const log = logger.withContext('store')
@@ -895,9 +909,28 @@ function storageNudge(written: string | null): ChatMessage {
   }
 }
 
+/** Task 109 (review M1): the start's offer of a copy a reload's line kept
+    on the desktop (`file`, in Documents/MEW), with its two answers. */
+function heldNudge(body: string, file: string): ChatMessage {
+  return {
+    id: uid(),
+    role: 'nudge',
+    body,
+    ts: nowFn(),
+    nudgeType: 'held-copy',
+    nudgeLabel: 'changes kept',
+    payload: { file },
+    actions: [
+      { id: 'accept', label: 'bring them back', kind: 'primary' },
+      { id: 'keep', label: 'keep it in the folder', kind: 'secondary' },
+    ],
+  }
+}
+
 /** Task 109: "reload MEW" waits while rows are held and this device refuses
     the close journal too: where the changes are, a copy first (on the
-    desktop the backup, written just now), then this line's own reload. */
+    desktop a copy of its own, written just now), then this line's own
+    reload. */
 function leaveNudge(written: string | null): ChatMessage {
   return {
     id: uid(),
@@ -3755,12 +3788,45 @@ export const useMew = create<MewState>((set, get) => {
      "reload MEW" after it. An open one is said once */
   checkBeforeLeave(async () => {
     if (!storage.keeper.held() || closeJournal()) return true
-    const written = isTauri() ? await backupToDisk().catch(() => null) : null
-    const last = get().chat.at(-1)
-    if (!last?.payload?.leave || last.resolved) post([leaveNudge(written)])
+    /* review n1: the open line, found by its id wherever it sits */
+    const open =
+      leaveOpen && get().chat.some((m) => m.id === leaveOpen!.id && !m.resolved) ? leaveOpen : null
+    /* review M1: on the desktop a copy of its own, which no backup writes
+       over and the next start offers back; the open line's copy is written
+       over with what the window holds now */
+    const held = isTauri() ? await keepHeldWindow(open?.held) : null
+    if (!open || open.held !== held) {
+      const line = leaveNudge(held && backupPath(held))
+      leaveOpen = { id: line.id, held }
+      post([line])
+    }
     if (get().page !== 'week') set({ page: 'week' })
     return false
   })
+  /* Task 109 (review M1): a copy a reload's line kept on the desktop. Each
+     start offers the newest back in one line, until it is answered:
+     "bring them back" restores it through the restore door, with its way
+     back, and "keep it in the folder" renames it to a kept name; either
+     ends the offer, and a restore that does not land leaves it for the next
+     start (backupCare.answerHeld) */
+  const offerHeldCopy = async () => {
+    try {
+      const file = (await heldCopies()).at(-1)
+      if (!file) return
+      const care = await backupCareOrSay()
+      if (care) post([heldNudge(care.backupLines.heldOffer(backupPath(file)), file)])
+    } catch (err) {
+      log.warn('backup/held', { note: 'offered again at the next start' }, err)
+    }
+  }
+  const heldDoor: HeldDoor = {
+    say: (body) => post([mewMsg(body)]),
+    restore: (json) => restoreBackup(json),
+    waits: (outcome) => {
+      if (outcome === 'needs-reload') get().noteNotLoaded(NOT_LOADED.desktop)
+      post([mewMsg(RESTORE_WAITS)])
+    },
+  }
   /* DATA-SAFETY M6: this device's copy was cleared while MEW ran (deleted,
      evicted). Everything the screen holds goes back into it, and one line
      says so; the chat older than the screen's window lives on in the backups
@@ -10334,6 +10400,9 @@ export const useMew = create<MewState>((set, get) => {
          118): the start's may have been posted while this one read the chat
          back from disk, and then it is not on screen */
       const landing = importing
+      /* task 109: a copy a reload's line kept on this desktop is offered
+         back, at a start (an import's hydrate is no start) */
+      const heldSaid = isTauri() && !landing ? offerHeldCopy() : null
       const shellCalls = isTauri()
         ? desktopShellReady().then((ok) => {
             const open = get().chat.some(
@@ -10378,6 +10447,7 @@ export const useMew = create<MewState>((set, get) => {
         floor,
         care,
         backupSaid,
+        heldSaid,
         shellCalls,
         brainStack,
         executorsIn,
@@ -11828,7 +11898,8 @@ export const useMew = create<MewState>((set, get) => {
          the offer stays open as it is and the reload line says what brings
          it. "start fresh" keeps the file whatever the disk answers, and its
          line says so, so it goes ahead */
-      if (msg.nudgeType === 'restore' && actionId !== 'decline' && !desktopShellLoaded())
+      const fromDisk = msg.nudgeType === 'restore' || msg.nudgeType === 'held-copy'
+      if (fromDisk && actionId !== 'decline' && !desktopShellLoaded())
         return desktopShellReady().then((ok) =>
           ok ? get().nudgeAction(msgId, actionId) : get().noteNotLoaded(NOT_LOADED.desktop)
         )
@@ -11838,7 +11909,7 @@ export const useMew = create<MewState>((set, get) => {
          offer, and the rest find it answered. When it does not arrive,
          nothing is tried: the offer stays open as it is, and the reload line
          says what brings it */
-      if (msg.nudgeType === 'restore' && !backupCare.ready())
+      if (fromDisk && !backupCare.ready())
         return backupCare
           .load()
           .then((care) =>
@@ -12527,6 +12598,11 @@ export const useMew = create<MewState>((set, get) => {
         case 'restore:retry':
           answered = backupCare.ready()?.answerOffer(actionId, offerDoor)
           break
+        /* task 109 (review M1): the start's offer of a held copy */
+        case 'held-copy:accept':
+        case 'held-copy:keep':
+          answered = backupCare.ready()?.answerHeld(actionId, String(payload.file), heldDoor)
+          break
         /* start-by proposes the latest start; only an accept starts anything */
         case 'start-by:start': {
           get().startNow(String(payload.blockId))
@@ -12620,11 +12696,19 @@ export const useMew = create<MewState>((set, get) => {
           void openBackupFolder()
           if (payload.leave) return
           break
-        /* task 109: the reload line's own "reload MEW", after its copy: it
-           goes while this device refuses the journal too */
-        case 'storage:reload':
-          void reloadMew(writesSettled, undefined, true)
+        /* task 109: the reload line's own "reload MEW": it goes while this
+           device refuses the journal too, the owner's call, with or without a
+           copy taken (review n2). On the desktop the line's copy is written
+           over first with what the window holds then (review M1) */
+        case 'storage:reload': {
+          const held = leaveOpen?.id === msgId ? leaveOpen.held : null
+          const settled = async () => {
+            await writesSettled()
+            if (held && isTauri()) await keepHeldWindow(held)
+          }
+          void reloadMew(settled, undefined, true)
           break
+        }
         case 'storage:retry-disconnect': {
           const calId = String(payload.calId)
           if (calId)
