@@ -285,9 +285,9 @@ const restoreLine = () => chip()?.msg
 /** the put-back's line */
 const putBackSaid = () => chat().findLast((m) => m.id.startsWith('putback-said-'))
 /* an import's line once it stopped waiting for a save: the words, as said */
-const SAVING = /still saving/
+const SAVING = /still being saved/
 const late = (chip: string) =>
-  ` Your last change was still saving after 3 seconds, so the copy for "${chip}" and your data here lack it.`
+  ` A change you made just before this was still being saved after 3 seconds, so the copy kept for "${chip}" lacks it, and so does your data here.`
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -525,5 +525,30 @@ describe('task 137: an import waits 3 s at most, and its line names the copy tha
     )
     expect(h.imported[2], 'SPEC: and so does what is brought back').not.toContain(row.id)
     await letGoAndCheck(open, row.id)
+  })
+
+  /* a save that outlasts the wait belongs to the copy the import replaced,
+     and task 111 drops it once it goes on: the next import waits for none
+     of it, and says nothing of it */
+  it('a second file after one that went on past 3 s: it waits for nothing, and its line says nothing of a save', async () => {
+    await boot(true)
+    const { open } = await heldTick('b1')
+    const first = settled(useMew.getState().importData(BACKUP))
+    await landAll()
+    expect(first, 'SPEC: the first restore went on').toEqual({ done: true, value: 'restored' })
+    expect(restoreLine()?.body, 'SPEC: and said so').toContain(late('put it back'))
+    expect(h.waiting, 'SPEC: the save waits still').toBe(1)
+
+    const second = settled(useMew.getState().importData(BACKUP))
+    await run(100)
+    await loaded()
+    await run(2_800)
+    expect(second.done, 'the second restore waits for nothing').toBe(true)
+    await landAll()
+    expect(second, 'SPEC: it came in').toEqual({ done: true, value: 'restored' })
+    expect(h.imported, 'SPEC: two imports').toHaveLength(2)
+    expect(restoreLine()?.body, 'and its line says nothing of a save').not.toMatch(SAVING)
+    open()
+    await run(5_000)
   })
 })

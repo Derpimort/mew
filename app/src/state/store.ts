@@ -1354,7 +1354,7 @@ const putBackLineId = (which: 'said' | 'wait' | 'again' | 'unread' | 'bring', id
     copy kept first (brought back by the `chip`) lacks it, and so does the
     import's data, as the late save is let go then (task 111) */
 const lateLine = (chip: string) =>
-  ` Your last change was still saving after 3 seconds, so the copy for "${chip}" and your data here lack it.`
+  ` A change you made just before this was still being saved after 3 seconds, so the copy kept for "${chip}" lacks it, and so does your data here.`
 /** task 132: the tap that moves a series off what it shares time with */
 export const SERIES_CLASH = 'series-clash-'
 /* task 161 (round 5): the chip under a series the owner typed that keeps its
