@@ -147,6 +147,8 @@ export interface FreeSpec {
   dayOffset: number
   startMin: number
   endMin: number
+  /** the part of the day the owner named, for the receipt (task 93) */
+  part?: TimeWindow
 }
 
 /** One tappable option for offerChoices (#254). `reply` is the complete user

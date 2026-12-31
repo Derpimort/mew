@@ -41,7 +41,10 @@ export const DAY_END = 18 * 60 + 30
 /** task 93: the span a place said with a part of the day lands inside ("add
     paperwork this afternoon"): the morning until 12:00, the afternoon 13:00
     to 17:00, as "block this afternoon" holds it. The evening starts where
-    the owner's day says (#117). */
+    the owner's day says (#117). The parser's parts of the day (parse.ts
+    PARTS) read the afternoon and the morning's end from here; its morning
+    starts at 9:00, where a block said for "the morning" is laid, and this
+    one at 0:00, since a placement inside the morning may start earlier. */
 export const PART_SPAN = {
   morning: { from: 0, until: 12 * 60 },
   afternoon: { from: 13 * 60, until: 17 * 60 },

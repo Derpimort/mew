@@ -1481,6 +1481,18 @@ export function createExecutors(ctx: ExecCtx) {
     }
     for (const f of frees) {
       const key = addDaysKey(todayKey, f.dayOffset)
+      /* task 93 (review round 1): the receipt names the part, and what still
+         sits inside it; a free moves nothing */
+      const part = f.part ?? (f.startMin === 13 * 60 ? 'afternoon' : undefined)
+      const inside = week
+        .blocksForDay(blocks, key)
+        .filter(
+          (b) =>
+            b.status === 'open' &&
+            b.title !== 'Kept free' &&
+            b.startMin < f.endMin &&
+            f.startMin < b.endMin
+        )
       const guard: Block = {
         id: uid(),
         title: 'Kept free',
@@ -1494,7 +1506,9 @@ export function createExecutors(ctx: ExecCtx) {
         estimateSource: 'user',
       }
       blocks = [...blocks, guard]
-      lines.push(`${fmtDowLong(key)} ${f.startMin === 13 * 60 ? 'afternoon ' : ''}kept free`)
+      lines.push(
+        `${fmtDowLong(key)} ${part ? `${part} ` : ''}kept free${inside.length ? ` — ${andList(inside.map((b) => `${b.title} at ${fmtTime(b.startMin)}`))} still ${inside.length > 1 ? 'sit' : 'sits'} in it` : ''}`
+      )
     }
     if (!lines.length) return 'the plan arrived empty, so the week stays as it is'
 

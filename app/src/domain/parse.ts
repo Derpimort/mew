@@ -18,15 +18,20 @@ import { parseClockRange } from './split'
 import { parseBudget, parseFlex, parsePlannerPref, parsePriorityList } from './planPrefs'
 import { plainRule, TODO_VERB } from './plainRules'
 import { inferTag } from './parseWords'
+import { PART_SPAN } from './week'
 
 /* PERF 8 (task 119): the root tag and the onboarding box's ask stay in the
    first load (parseWords.ts); the parser itself rides the keyless floor's
    chunk. Re-exported here, so a reader of the parser finds them where they were. */
 export { asDayDump, inferTag, ownTag, workThing } from './parseWords'
 
+/* the parts of the day a line names. The afternoon, and the morning's end,
+   are the placement's (week.PART_SPAN). A morning said here starts at 9:00,
+   where a block said for "the morning" is laid; a placement inside the
+   morning may start earlier (PART_SPAN.morning starts at 0:00) */
 const PARTS: Record<string, { start: number; end: number }> = {
-  morning: { start: 9 * 60, end: 12 * 60 },
-  afternoon: { start: 13 * 60, end: 17 * 60 },
+  morning: { start: 9 * 60, end: PART_SPAN.morning.until },
+  afternoon: { start: PART_SPAN.afternoon.from, end: PART_SPAN.afternoon.until },
   evening: { start: 18 * 60, end: 21 * 60 },
 }
 
@@ -1353,7 +1358,11 @@ function parseBatch(text: string, now: Date): ScheduleIntent | null {
       kind: 'batch',
       batch: {
         ...(dayOffset != null ? { dayOffset } : {}),
-        ...(late && !dayOffset && !after ? { afterMin: minOfDay(now) } : {}),
+        /* the task's check: a shift that names nothing moves what is still
+           to come today, whatever leads it (review round 1) */
+        ...((late || (!tag && quoted == null && before == null)) && !dayOffset && !after
+          ? { afterMin: minOfDay(now) }
+          : {}),
         ...win.window,
         ...(tag ? { tag: tag as Tag } : {}),
         ...(quoted?.trim() ? { titleQuery: quoted.trim() } : {}),
@@ -2384,7 +2393,13 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
   }
 
   const places: NonNullable<ScheduleIntent['places']> = []
-  const frees: { dayOffset: number; startMin: number; endMin: number; label: string }[] = []
+  const frees: {
+    dayOffset: number
+    startMin: number
+    endMin: number
+    label: string
+    part: TimeWindow
+  }[] = []
   /* task 73: what a line says past its blocks, and the ask of the block before */
   const left: NonNullable<ScheduleIntent['left']> = []
   let ask = ''
@@ -2415,13 +2430,18 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
     if (freeM) {
       const span = freeM[1] ?? freeM[2]
       const day = parseDayOffset(span, now)
-      const part = parsePart(span) ?? PARTS.afternoon
-      if (day) {
+      /* "keep friday free" is its afternoon; "free up" names its part
+         ("free up tomorrow morning"), and "free up 2 hours tomorrow" reads
+         as before (task 93, review round 1) */
+      const part =
+        parsePart(span) ?? (freeM[1] != null ? { ...PARTS.afternoon, matched: 'afternoon' } : null)
+      if (day && part) {
         frees.push({
           dayOffset: day.offset,
           startMin: part.start,
           endMin: part.end,
           label: clause,
+          part: part.matched as TimeWindow,
         })
         continue
       }
@@ -2585,6 +2605,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
         startMin: f.startMin,
         endMin: f.endMin,
         label: f.label,
+        part: f.part,
       })),
       ...(left.length ? { left } : {}),
     }
