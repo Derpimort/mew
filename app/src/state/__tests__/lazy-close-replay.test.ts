@@ -278,7 +278,7 @@ describe('task 239: a journal waiting for its chunk keeps what a later write lef
     expect((fakeDb.blocks.get('deck') as Block).status).toBe('done')
   })
 
-  it('guard (4): a key set while the journal waits never reaches the journal', async () => {
+  it('guard (4): a key set while the journal waits never reaches the journal, and the reload keeps it', async () => {
     ls.setItem(JOURNAL, settingsJournal({ showReasoning: true }))
     chunk.failNext = true
     const cold = await start()
@@ -289,5 +289,58 @@ describe('task 239: a journal waiting for its chunk keeps what a later write lef
     const text = ls.getItem(JOURNAL) ?? ''
     expect(text).not.toContain('sk-ant-test-0000')
     expect(text).not.toContain('tok-test-0000')
+    /* review n1: the journal's settings row outlived that write, and the reload lays it */
+    const next = await start()
+    const s = next.getState().settings
+    expect(s.showReasoning, "(precondition) the journal's change is laid").toBe(true)
+    expect(s.anthropicKey, 'the key set while the journal waited stays').toBe('sk-ant-test-0000')
+    expect(s.brainToken, 'the token set while the journal waited stays').toBe('tok-test-0000')
+  })
+
+  /* review m1: the store fills in the defaults of a setting the stored copy
+     lacks (a key newer than the copy), so every settings write carries them */
+  it('(5) a setting the stored copy lacks, set in the journal: a write before the reload leaves it, and the reload brings it back', async () => {
+    const { showReasoning: _older, ...copy } = fakeDb.settings!
+    fakeDb.settings = copy as typeof fakeDb.settings
+    expect('showReasoning' in stored(), '(precondition) the stored copy lacks the key').toBe(false)
+    expect(DEFAULT_SETTINGS.showReasoning, '(precondition) its default').toBe(false)
+    ls.setItem(JOURNAL, settingsJournal({ showReasoning: true }))
+    chunk.failNext = true
+    const cold = await start()
+    expect(cold.getState().chat.some((m) => m.body === NOT_LOADED.closeEdits)).toBe(true)
+    cold.getState().updateSettings({ mewName: 'Kit' })
+    await settled()
+    expect(stored().mewName, '(precondition) the write is on disk').toBe('Kit')
+    const next = await start()
+    const s = next.getState().settings
+    expect(s.showReasoning, "the journal's setting is back").toBe(true)
+    expect(s.mewName, "the owner's newer field wins").toBe('Kit')
+  })
+
+  /* review m2: a setting that is a map keeps each entry the write left as it was */
+  it('(6) a meal plan the journal edited, and another the owner edits before the reload: both are back', async () => {
+    const meals = DEFAULT_SETTINGS.sustenanceMeals
+    const lunch = { ...meals.lunch, durationMin: 30 }
+    const dinner = { ...meals.dinner, durationMin: 90 }
+    ls.setItem(JOURNAL, settingsJournal({ sustenanceMeals: { ...meals, lunch } }))
+    chunk.failNext = true
+    const cold = await start()
+    expect(cold.getState().chat.some((m) => m.body === NOT_LOADED.closeEdits)).toBe(true)
+    expect(
+      cold.getState().settings.sustenanceMeals.lunch,
+      '(precondition) the week as stored meanwhile'
+    ).toEqual(meals.lunch)
+    cold.getState().updateSettings({
+      sustenanceMeals: { ...cold.getState().settings.sustenanceMeals, dinner },
+    })
+    await settled()
+    expect(
+      (stored().sustenanceMeals as typeof meals).dinner,
+      "(precondition) the owner's edit is on disk"
+    ).toEqual(dinner)
+    const next = await start()
+    const s = next.getState().settings.sustenanceMeals
+    expect(s.lunch, "the journal's lunch plan is back").toEqual(lunch)
+    expect(s.dinner, "the owner's dinner plan stays").toEqual(dinner)
   })
 })
