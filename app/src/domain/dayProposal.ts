@@ -303,6 +303,39 @@ function resolve(
       })
     }
   }
+  /* task 102 (review): a float is titled with its uses, and the ledger counts
+     it toward each. A use whose session budget the float would take past its
+     cap (the week as it stands, with this day's other pieces) leaves it, and
+     the title follows: the float's own name once none is left */
+  const capped = prefs.flatMap((b) =>
+    b.spec?.t === 'budget' && b.spec.unit === 'count' && b.spec.cap != null
+      ? [{ match: b.match, spec: b.spec, cap: b.spec.cap }]
+      : []
+  )
+  const week = capped.length ? weekKeys(fromDayKey(dayKey)) : []
+  const pastCap = (use: string, i: number) =>
+    capped.some(({ match, spec, cap }) => {
+      const counts = countsFor(match)
+      if (!counts({ title: titleOf(use), tag: tagOf(use, prefs) })) return false
+      const onDay = pieces.filter((y, j) => j !== i && counts(y)).length
+      return ledgerLine(blocks, match, spec, week, dayKey).planned + onDay + 1 > cap
+    })
+  pieces.forEach((x, i) => {
+    if (!capped.length || x.from !== 'float' || !x.match) return
+    const spec = rules.find((r) => r.p.match === x.match)?.spec
+    if (spec?.t !== 'float') return
+    const given = spec.useByDay?.[dowOf(dayKey)]
+    if (given ? !pastCap(given, i) : !x.float?.uses.some((u) => pastCap(u, i))) return
+    const uses = spec.uses.filter((u) => !pastCap(u, i))
+    const title = uses.length ? titleOf(uses.join(' or ')) : titleOf(x.match)
+    pieces[i] = { ...x, title, tag: tagOf(x.match, prefs), float: { uses } }
+    /* the day's working copy, and the line that names its room, follow */
+    working[blocks.length + i] = { ...working[blocks.length + i], title }
+    notes.forEach((n, k) => {
+      if (n.text.startsWith(`${x.title} holds `))
+        notes[k] = { ...n, text: title + n.text.slice(x.title.length) }
+    })
+  })
   if (withMeals && ctx.meals) {
     const meals = scaffoldDay(working, dayKey, {
       prefs: [...prefs],
