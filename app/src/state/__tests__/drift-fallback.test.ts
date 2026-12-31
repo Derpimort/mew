@@ -160,6 +160,7 @@ const week0 = (): Block[] => [
   }),
   block({ id: 'wall-am', title: 'Offsite', startMin: 8 * 60, endMin: 14 * 60 }),
   block({ id: 'wall-pm', title: 'Offsite', startMin: 15.5 * 60, endMin: 22.5 * 60 }),
+  block({ id: 'wed-early', title: 'Offsite', dayKey: WED, startMin: 8 * 60, endMin: 9 * 60 }),
   block({ id: 'wed-wall', title: 'Workshop', dayKey: WED, startMin: 10 * 60, endMin: 22.5 * 60 }),
 ]
 
@@ -415,6 +416,7 @@ describe('#12 — never a chip that could touch a block it did not name', () => 
       }),
       wall('wed-am', WED, 8 * 60, 14 * 60),
       wall('wed-pm', WED, 15.5 * 60, 22.5 * 60),
+      wall('thu-early', THU, 8 * 60, 9 * 60),
       wall('thu-wall', THU, 10 * 60, 22.5 * 60), // Thursday keeps one free hour, at 9:00
     ])
     await say('block 1h for the release review tomorrow at 14')
@@ -435,7 +437,7 @@ describe('#12 — never a chip that could touch a block it did not name', () => 
       flexible('laundry', 'Laundry', 13 * 60),
       flexible('groceries', 'Groceries', 14.5 * 60),
       block({ id: 'wall-pm', title: 'Offsite', startMin: 16 * 60, endMin: 22.5 * 60 }),
-      ...week0().filter((b) => b.id === 'wed-wall'),
+      ...week0().filter((b) => b.dayKey === WED),
     ])
     await say(PLACE)
     await settle()
@@ -448,7 +450,7 @@ describe('#12 — never a chip that could touch a block it did not name', () => 
        which never gets a drop chip (a series asks this / following / series first) */
     await fresh([
       ...week0()
-        .filter((b) => b.id !== 'wed-wall')
+        .filter((b) => b.dayKey !== WED)
         .map((b) => (b.id === 'groceries' ? { ...b, recurringBlockId: 'groceries-weekly' } : b)),
       block({
         id: 'wed-full',
