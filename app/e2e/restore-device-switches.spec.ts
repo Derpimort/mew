@@ -18,9 +18,8 @@ import { boot } from './helpers'
 
 /* the words, exact (store.ts at 9fb661d: restoreBackup, restoreAsideLine; the put-back's line) */
 const RESTORED = 'Restored — the week, captures, chat, and memory are back.'
-const KEEPS_ALL =
-  'This device keeps its own model access, web research setting, tool server and keys.'
-const KEEPS_ACCESS_AND_TOOLS = 'This device keeps its own model access, tool server and keys.'
+const KEEPS_ALL = 'This device keeps its own model access, web research setting and tool server.'
+const KEEPS_ACCESS_AND_TOOLS = 'This device keeps its own model access and tool server.'
 const PUT_BACK = 'Put back: your data is as it was before the restore.'
 
 /** this device: on its Claude plan with a plan model of its own, web research and the tool server off */

@@ -270,8 +270,17 @@ for (const locks of [true, false]) {
         "B's line only"
       ).toHaveLength(1)
 
-      /* "use MEW here" in A, then the same words: A's copy comes back, once */
+      /* "use MEW here" in A, then the same words. B's lines and their answers came after the
+         put-back, so A names what it would set aside and asks once more (task 97); the same words
+         again are the ask's chip, and A's copy comes back, once */
       await takeSeat(page, b)
+      await say(page, 'bring it back')
+      const ASK = /^Bringing it back sets aside what changed here since the put-back: /
+      await expect.poll(async () => (await said(page, ASK)).length, { message: 'A asks' }).toBe(1)
+      const asked = (await said(page, ASK))[0].body ?? ''
+      test.info().annotations.push({ type: "A's ask", description: asked })
+      expect(await said(page, /^Brought back/), 'the first words only ask').toHaveLength(0)
+      expect(await paperwork(page), 'nothing came back yet').toBe(0)
       await say(page, 'bring it back')
       const broughtRows = async () => (await said(page, /^Brought back what the put-back/)).length
       await expect.poll(broughtRows, { message: 'brought back once' }).toBe(1)
