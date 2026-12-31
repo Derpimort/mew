@@ -702,4 +702,72 @@ describe('task 273: writes that work keep no held copy', () => {
     bothMoved(sh.disk.get(HELD_PATH))
     expect(offersIn(await start()).map((m) => m.body)).toEqual([OFFER(HELD, 'today 9:00')])
   })
+
+  it("(5, review m2, round 2) the rows land while the way out writes its backup, after the leave line: the line's reload goes once, and the copy ends", async () => {
+    const a = await held()
+    const line = await leaveLine(a)
+    a.getState().dragMove('deck', NEXT, 13 * 60) // the way out has a backup to write
+    const hold = sh.hold(`${LATEST}.tmp`)
+    const reloaded = new Promise<void>((r) => (onReload = r))
+    void a.getState().nudgeAction(line.id, idOf(line, 'reload MEW'))
+    await hold.asked
+    io.refuse = false // the keeper's next round lands everything meanwhile
+    await landed()
+    hold.release()
+    await reloaded
+    expect(reloads, 'one reload').toBe(1)
+    expect(heldFiles(), 'the copy ends on the way out').toEqual([])
+    expect(offersIn(await start())).toEqual([])
+  })
+
+  it('(5, review m2, round 2) the same with a reload chip: the page goes, and the copy ends', async () => {
+    const a = await held()
+    await leaveLine(a)
+    a.getState().dragMove('deck', NEXT, 13 * 60)
+    const hold = sh.hold(`${LATEST}.tmp`)
+    const out = after(a, chipOn('palette'))
+    await hold.asked
+    io.refuse = false
+    await landed()
+    hold.release()
+    expect(await out, 'the page goes').toBe('reload')
+    expect(heldFiles(), 'the copy ends on the way out').toEqual([])
+  })
+
+  it("(5, review m2, round 2) the rows land while the window's close writes its backup: the copy ends, and the next start offers none", async () => {
+    const a = await held()
+    await leaveLine(a)
+    a.getState().dragMove('deck', NEXT, 13 * 60)
+    const hold = sh.hold(`${LATEST}.tmp`)
+    sh.close()
+    await hold.asked
+    io.refuse = false
+    await landed()
+    hold.release()
+    await settle()
+    expect(heldFiles(), 'the copy ends on the way out').toEqual([])
+    expect(offersIn(await start())).toEqual([])
+  })
+
+  it('(5, review m4) after a read-back lets go of the held rows, a new trouble line lands to "Saved": the first line keeps words that hold, and the next start offers its copy', async () => {
+    const a = await held()
+    const first = await leaveLine(a)
+    io.refuse = false
+    await a.getState().hydrate() // the read-back: the keeper lets go
+    expect(stored('deck')?.dayKey, 'SPEC: the moves never landed').toBe(TODAY)
+    clockMoves()
+    io.refuse = true
+    a.getState().dragMove('walk', NEXT, 16 * 60) // refused: a new trouble line, a new copy
+    await troubleLine(a)
+    io.refuse = false
+    await vi.advanceTimersByTimeAsync(30_000) // the keeper's next round
+    await vi.waitFor(() => expect(a.getState().chat.some((m) => m.body === SAVED)).toBe(true))
+    expect(stored('walk'), 'SPEC: the new change lands').toMatchObject({ startMin: 16 * 60 })
+    expect(
+      a.getState().chat.find((m) => m.id === first.id)?.resolved,
+      'the first line, whose rows never landed'
+    ).not.toBe('saved on this device')
+    clockRuns()
+    expect(offersIn(await start()).map((m) => m.body)).toEqual([OFFER(HELD, 'today 9:00')])
+  })
 })
