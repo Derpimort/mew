@@ -286,6 +286,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- A meeting in two calendar files you import (.ics) is one block that names both, as it is for two
+  Google calendars, and so is a meeting in a file and on a Google calendar you connect. Two blocks
+  a week already holds for one such meeting become one on the next import or pull, the one you
+  marked done kept. A meeting moved on both calendars is one block again once both say so, and
+  meanwhile the import says where the other copy stays. It also says when one of its events joins
+  a meeting already in the week, and a calendar you remove leaves the meeting on the other one.
 - A time or a length you said for something ("gym is always at 9am", "deck review takes 90 min")
   holds when you capture it for later, as it does when you add it by name. The Inbox offers it at
   that time, on the first day it is free, for that length, and says it is your standing rule; "place
