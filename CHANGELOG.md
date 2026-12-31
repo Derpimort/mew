@@ -321,6 +321,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- On the desktop, two copies MEW keeps at the same moment each get their own file in Documents/MEW:
+  an earlier backup kept as you start fresh and your changes kept in the folder from the "changes
+  kept" card, or two such copies of your changes kept at once. Before, the second could take the
+  first one's name and replace it.
 - A priority that ranks nothing says so in the memory console: "I read no priority rank in these
   words, so I keep them as a note." Negated last-place phrases keep their ordinary rank, a later
   unnegated first-place phrase counts, and a keyless typed replacement list lets go of every
