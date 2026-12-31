@@ -53,7 +53,7 @@ export function halvesGeometry(
   into: 'halves' | { headMin: number } = 'halves'
 ): SplitGeometry {
   const length = block.endMin - block.startMin
-  const headMin = into === 'halves' ? Math.floor(length / 2) : into.headMin
+  const headMin = into === 'halves' ? Math.floor(length / 2 / 5) * 5 : into.headMin
   const tailMin = length - headMin
   if (!Number.isInteger(headMin) || headMin < SPLIT_MIN_PIECE)
     return { ok: false, reason: 'short-head' }
