@@ -65,6 +65,9 @@ function laterEmptyWeek() {
   st().endOnboardingEmpty()
 }
 const bodies = () => st().chat.map((m) => m.body)
+/* what the seed's history has MEW say: a realistic best, a block that keeps
+   rolling, a count of times seen (the e2e spec reads the same) */
+const HISTORY = /realistic best|rolled forward|finished there|times? (now|running)|seen \d+ times/i
 /* the seed's blocks still to come today, the owner's to move */
 const ahead = (): Block[] =>
   st().blocks.filter((b) => b.dayKey === dayKey(WED) && b.status === 'open' && !b.placedBy)
@@ -105,7 +108,20 @@ describe('task 87: "later — an empty week" gives one', () => {
     await relaunch()
     expect(st().blocks, 'the seed does not come back at the next start').toEqual([])
     expect(st().memory).toEqual([])
-    expect(bodies()).toEqual([WEEK_OPEN_LINE])
+    expect(bodies()[0], 'the open week’s line stays first').toBe(WEEK_OPEN_LINE)
+    /* the next start's morning brief reads the empty week: what follows the
+       line is the brief, and none of it is the sample's or claims a past */
+    expect(
+      st()
+        .chat.slice(1)
+        .map((m) => m.nudgeType),
+      'then the morning brief, alone'
+    ).toEqual(['morning-brief'])
+    expect(
+      st().chat.filter((m) => m.sample),
+      'no line of the sample’s'
+    ).toEqual([])
+    expect(bodies().join('\n'), 'no past claimed').not.toMatch(HISTORY)
   })
 
   it.each([
