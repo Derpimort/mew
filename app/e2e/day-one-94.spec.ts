@@ -85,6 +85,16 @@ test('task 94: each keyless help chip runs and lands, and help itself captures n
 
   /* undo appears only with a change to name, and takes that change back */
   await say(page, 'fitness at 6pm')
+  await expect
+    .poll(
+      async () =>
+        (await table<{ title: string }>(page, 'blocks')).filter((b) => b.title === 'fitness')
+          .length,
+      {
+        message: 'the placement is on the week before help opens',
+      }
+    )
+    .toBe(1)
   await say(page, 'help')
   const undo = page.getByRole('button', { name: 'undo that', exact: true }).last()
   await expect(undo).toBeVisible()
