@@ -317,6 +317,7 @@ export interface ExecCtx {
     notes: PlacementNote[],
     link?: Block['external'],
     bent?: string,
+    setBy?: Block['setBy'],
     /* task 107 (review Y2): the reason the block had where it stood */
     whyThere?: Block['why'] | null
   ) => boolean
