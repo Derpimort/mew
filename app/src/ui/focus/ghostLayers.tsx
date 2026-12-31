@@ -2,7 +2,7 @@ import { rArc, rPolar } from '../components/dialGeometry'
 import { OG } from '../components/orbitGeometry'
 import type { DialTextMode } from './focusLayout'
 import type { DialGhost, PreviewItem } from './ghostModel'
-import { numeralBoxes, placeReveal } from './revealPlacement'
+import { numeralBoxes, placeReveal, REVEAL_TITLE_PX } from './revealPlacement'
 
 /* VIEW 5's drawing: the dial's ghost arcs and the panel's line. They ride the
    ghost chunk (ghostDrawing.ts). */
@@ -57,7 +57,7 @@ export function DialGhostLayer({
                 key={`label:${ghost.key}`}
                 className="focus-ghost-label"
                 data-ghost-label={ghost.label}
-                fontSize={10 / scale}
+                fontSize={REVEAL_TITLE_PX / scale}
                 x={x}
                 y={y}
                 textAnchor={x < OG.cx ? 'end' : 'start'}

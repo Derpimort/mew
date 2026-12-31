@@ -181,8 +181,9 @@
     height: 210px;
   }
   .stage-pet {
-    width: 140px;
-    height: 140px;
+    width: 112px;
+    height: 112px;
+    bottom: 54px;
     border-radius: 24px;
   }
   .stage-pet img {
