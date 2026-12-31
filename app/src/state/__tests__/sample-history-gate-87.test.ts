@@ -227,11 +227,25 @@ describe('task 87: the sample’s history reaches no line as the owner’s', () 
    the sample's blocks stay on the week, marked, until "clear the sample";
    neither story tells them as the owner's. So each is fed the owner's week
    (`ownWeek`, or the engine's `ownBlocks`, which the store fills from it),
-   positively, by name; and every engine input the store builds carries it. */
+   positively, by name; and every engine input the store builds carries it.
+   Review M1: so are the counts of the week's planned and done time, which
+   the time answer and the budget ledger say as the owner's. */
 
 /** what tells a story from the week's blocks, with where the week goes in */
-const STORY_READERS: Record<string, number> = { weeklyReview: 0, dayDebrief: 0 }
+const STORY_READERS: Record<string, number> = {
+  weeklyReview: 0,
+  dayDebrief: 0,
+  /* review M1: what counts the week's planned and done time as the owner's:
+     the time answer's rollup and the budget ledger's readers */
+  rollup: 0,
+  budgetLedger: 0,
+  ledgerLine: 0,
+  standingText: 0,
+}
 const ENGINE = 'domain/nudges/engine.ts'
+/* review M1: the ledger's readers outside the store: the budgets reply and
+   the model's context, the week's fit, and the planner's budget term */
+const LEDGER_READS = ['domain/planningContext.ts', 'domain/weekFit.ts', 'domain/plannerTerms.ts']
 const OWN_WEEK = /\bown(Week|Blocks)\b/
 
 /** every story reader's call, with whether its week is the owner's: named
@@ -334,13 +348,20 @@ function engineInputs(): { line: number; ownBlocks: string | null }[] {
 }
 
 describe('task 87: the sample’s blocks reach no story of the week as the owner’s', () => {
-  const files = [...STATE, ...views(), ENGINE]
+  const files = [...STATE, ...views(), ENGINE, ...LEDGER_READS]
 
-  it('the story readers are found, by name: the review in the store and its view, the debrief in the engine', () => {
+  it('the story readers are found, by name: the review in the store and its view, the debrief in the engine, the time answer and the ledger’s readers', () => {
     const found = storyReads(files).map((r) => `${r.reader} in ${r.file}`)
     expect(found).toContain('weeklyReview in state/store.ts')
     expect(found).toContain('weeklyReview in ui/components/WeeklyReview.tsx')
     expect(found).toContain(`dayDebrief in ${ENGINE}`)
+    /* review M1 */
+    expect(found).toContain('rollup in state/executors.ts')
+    expect(found).toContain('budgetLedger in domain/planningContext.ts')
+    expect(found).toContain('ledgerLine in domain/planningContext.ts')
+    expect(found).toContain('standingText in domain/planningContext.ts')
+    expect(found).toContain('budgetLedger in domain/weekFit.ts')
+    expect(found).toContain('ledgerLine in domain/plannerTerms.ts')
     expect(engineInputs().length, 'the store builds the engine’s inputs').toBeGreaterThan(0)
   })
 
