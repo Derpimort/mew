@@ -472,7 +472,7 @@ describe("dockStep — the dock's 'longer' and 'shorter' step the end as a one-l
     const across = mk({ startMin: H(15, 30), endMin: H(16, 30) })
     expect(dockStep(b, 1, [b, across])).toEqual({ kind: 'resize', toDurationMin: 75 })
     /* 'shorter' never meets a neighbour */
-    expect(dockStep(b, -1, [b, next])).toEqual({ kind: 'resize', toDurationMin: 55 })
+    expect(dockStep(b, -1, [b, next])).toEqual({ kind: 'resize', toDurationMin: 45 })
   })
 
   it('only what holds the next minutes on that day stops it: a gap of one step, another day, an all-day label and a rolled block do not', () => {
