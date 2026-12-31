@@ -210,6 +210,7 @@ const driftWeek = (): Block[] => [
   }),
   block({ id: 'wall-am', title: 'Offsite', startMin: 8 * 60, endMin: 14 * 60 }),
   block({ id: 'wall-pm', title: 'Offsite', startMin: 15.5 * 60, endMin: 22.5 * 60 }),
+  block({ id: 'wed-early', title: 'Offsite', dayKey: WED, startMin: 8 * 60, endMin: 9 * 60 }),
   block({ id: 'wed-wall', title: 'Workshop', dayKey: WED, startMin: 10 * 60, endMin: 22.5 * 60 }),
 ]
 
