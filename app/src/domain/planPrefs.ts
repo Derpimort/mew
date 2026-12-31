@@ -96,11 +96,42 @@ export function rankOf(p: PrefPayload): number | null {
   return n ? Number(n[0]) : null
 }
 
-/** The priority rules in rank order. `prefs` comes newest first (the merged
-    rulebook), so of two rules on one rank the newer one leads. */
+/** words that put a priority first: "matters most", "my top priority",
+    "comes first", "my number one", "above all", "nothing matters more" */
+const FIRST_WORDS = /\b(?:most|top|first|number one|above all|nothing (?:else )?matters more)\b/i
+/** words that take it back: "not", "no longer", "never", "cannot", "isn't" */
+const NOT_WORDS = /(?:\b(?:not|no longer|never|cannot)\b|n['’]t\b)/i
+
+/** The words put it first (review G2): first words, with no negation before
+    them in their own part of the words ("is not my top priority" is no
+    first; "is not optional, it comes first" is). */
+function saysFirst(value: string): boolean {
+  const first = FIRST_WORDS.exec(value)
+  if (!first) return false
+  const before = value.slice(0, first.index)
+  const part = before.split(/[,;:.!?—–]|\bbut\b/i).at(-1) ?? ''
+  return !NOT_WORDS.test(part)
+}
+
+/** A priority rule's rank in its rulebook (task 256): its own; else, when
+    its words hold no number, 1 for words that put it first ("matters
+    most"), or the next rank, one past the highest numbered one ("is a
+    priority", "no longer matters most"). On rank 1 beside a numbered 1 it
+    ties, as two numbered 1s do. */
+export function rankIn(p: PrefPayload, prefs: readonly PrefPayload[]): number | null {
+  const own = rankOf(p)
+  if (own != null || p.kind !== 'priority') return own
+  if (saysFirst(p.value)) return 1
+  return 1 + Math.max(0, ...prefs.map((x) => (x.kind === 'priority' ? (rankOf(x) ?? 0) : 0)))
+}
+
+/** The priority rules in rank order, each at the rank the planner reads
+    (rankIn: a rule kept with words only too, task 256). `prefs` comes newest
+    first (the merged rulebook), so of two rules on one rank the newer one
+    leads. */
 export function prioritiesFrom(prefs: readonly PrefPayload[]): PrefPayload[] {
   return prefs
-    .map((p, i) => ({ p, i, rank: p.kind === 'priority' ? rankOf(p) : null }))
+    .map((p, i) => ({ p, i, rank: p.kind === 'priority' ? rankIn(p, prefs) : null }))
     .filter((x): x is { p: PrefPayload; i: number; rank: number } => x.rank != null)
     .sort((a, b) => a.rank - b.rank || a.i - b.i)
     .map((x) => x.p)
@@ -478,3 +509,100 @@ export function normalizeSpec(kind: PrefKind, raw: unknown, value: string): Pref
       return undefined
   }
 }
+
+/* ── a rule kept with words only (task 256) ────────────────────────────── */
+
+const countUnit = (unit: string): boolean => /^(?:sessions?|times)$/i.test(unit)
+
+/** a length range's two ends in minutes, low first ("45-60 min", "1 to 2h") */
+export function rangeMinutes(aRaw: string, aUnit: string | undefined, bRaw: string, bUnit: string) {
+  const a = UNIT_MIN(Number(aRaw), aUnit ?? bUnit)
+  const b = UNIT_MIN(Number(bRaw), bUnit)
+  return a <= b ? ([a, b] as const) : ([b, a] as const)
+}
+
+/** A weekly budget read from its words ("3 sessions a week", "at least 4h a
+    week", "2–3 sessions a week, at least 30 min each weekday"): the console's
+    edit reader (task 253), and the planner's read of a budget kept with words
+    only (task 256). Undefined when the words hold none. */
+export function budgetFromWords(value: string): Extract<PrefSpec, { t: 'budget' }> | undefined {
+  let unit: 'min' | 'count' = 'min'
+  const raw: {
+    unit: 'min' | 'count'
+    floor?: number
+    target?: number
+    cap?: number
+    dailyFloorMin?: number
+    days?: Dow[]
+  } = { unit }
+  const amount = (n: string, rawUnit: string) =>
+    unit === 'count' ? Math.round(Number(n)) : UNIT_MIN(Number(n), rawUnit)
+  const readUnit = (rawUnit: string) => {
+    unit = countUnit(rawUnit) ? 'count' : 'min'
+    raw.unit = unit
+  }
+  const range = value.match(
+    /(\d+(?:\.\d+)?)(?:\s*(h|hrs?|hours?|m|mins?|minutes?|sessions?|times))?\s*(?:-|–|to)\s*(\d+(?:\.\d+)?)\s*(h|hrs?|hours?|m|mins?|minutes?|sessions?|times)\s+(?:a|per|each|every)\s+week\b/i
+  )
+  if (range) {
+    readUnit(range[4])
+    const [floor, cap] = rangeMinutes(range[1], range[2], range[3], range[4])
+    raw.floor = floor
+    raw.cap = cap
+  }
+  const floor = value.match(
+    /\bat least\s+(\d+(?:\.\d+)?)\s*(h|hrs?|hours?|m|mins?|minutes?|sessions?|times)\s+(?:a|per|each|every)\s+week\b/i
+  )
+  if (floor) {
+    readUnit(floor[2])
+    raw.floor = amount(floor[1], floor[2])
+  }
+  const cap = value.match(
+    /\bat most\s+(\d+(?:\.\d+)?)\s*(h|hrs?|hours?|m|mins?|minutes?|sessions?|times)\s+(?:a|per|each|every)\s+week\b/i
+  )
+  if (cap) {
+    readUnit(cap[2])
+    raw.cap = amount(cap[1], cap[2])
+  }
+  const target = value.match(
+    /\b(?:about|around)\s+(\d+(?:\.\d+)?)\s*(h|hrs?|hours?|m|mins?|minutes?|sessions?|times)\s+(?:a|per|each|every)\s+week\b/i
+  )
+  const bare = value.match(
+    /^\s*(\d+(?:\.\d+)?)\s*(h|hrs?|hours?|m|mins?|minutes?|sessions?|times)\s+(?:a|per|each|every)\s+week\b/i
+  )
+  const aiming = value.match(
+    /\baiming for\s+(\d+(?:\.\d+)?)\s*(h|hrs?|hours?|m|mins?|minutes?|sessions?|times)/i
+  )
+  const weeklyTarget = target ?? bare
+  if (weeklyTarget) {
+    readUnit(weeklyTarget[2])
+    raw.target = amount(weeklyTarget[1], weeklyTarget[2])
+  }
+  if (aiming) {
+    readUnit(aiming[2])
+    raw.target = amount(aiming[1], aiming[2])
+  }
+  const daily = value.match(
+    /\bat least\s+(\d+(?:\.\d+)?)\s*(h|hrs?|hours?|m|mins?|minutes?)\s+each\s+(weekday|(?:mon|tue|wed|thu|fri|sat|sun)(?:\s*,\s*(?:mon|tue|wed|thu|fri|sat|sun))*)\b/i
+  )
+  if (daily) {
+    raw.dailyFloorMin = UNIT_MIN(Number(daily[1]), daily[2])
+    if (daily[3].toLowerCase() !== 'weekday') {
+      raw.days = daily[3]
+        .split(',')
+        .map((d) => d.trim().toLowerCase())
+        .filter((d): d is Dow => DOWS.includes(d as Dow))
+    }
+  }
+  const spec = normalizeSpec('budget', raw, value)
+  return spec?.t === 'budget' ? spec : undefined
+}
+
+/** A budget rule's spec: the one it carries, else the one its words hold
+    (task 256: the remember tool can keep a budget with words only). */
+export const budgetSpecOf = (p: PrefPayload): Extract<PrefSpec, { t: 'budget' }> | undefined =>
+  p.spec?.t === 'budget'
+    ? p.spec
+    : p.kind === 'budget' && !p.spec
+      ? budgetFromWords(p.value)
+      : undefined

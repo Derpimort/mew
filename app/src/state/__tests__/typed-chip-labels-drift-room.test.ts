@@ -241,8 +241,8 @@ const driftWeek = (): Block[] => [
     startMin: 15.5 * 60,
     endMin: 22.5 * 60,
   }),
-  /* tomorrow is full too, so the offer is the drift choices rather than "how
-     about tomorrow?" — the ask under test only exists when nothing else fits */
+  /* tomorrow leaves one free hour at 9:00, so the offer is the drift choices */
+  block({ id: 'wed-early', title: 'Offsite', dayKey: WED, startMin: 8 * 60, endMin: 9 * 60 }),
   block({
     id: 'wed-wall',
     title: 'Workshop',

@@ -2,6 +2,7 @@
    still works through the grammar in domain/parse.ts; replies are templated.
    Ollama shares runIntent() so a weak local model gets the same composer. */
 
+import { consoleSummary } from '../../domain/console'
 import { evidenceAnswer } from '../../domain/evidence'
 import { insightsCard } from '../../domain/insights'
 import { ritualTasks } from '../../domain/nudges/weekly'
@@ -21,8 +22,9 @@ import {
   type ScheduleIntent,
   type Tag,
 } from '../../domain/types'
-import { movedOrder, priorityOrder } from '../../domain/planPrefs'
+import { budgetSpecOf, movedOrder, priorityOrder } from '../../domain/planPrefs'
 import { rulesLines } from '../../domain/rulesSummary'
+import { seriesNamed } from '../../domain/seriesNamed'
 import { CHOICES_POSTED } from './choicesPosted'
 import { CONNECT_TAIL, after as readAfter, readLine } from './lineReads'
 import { ownerView } from './modelNotes'
@@ -31,17 +33,29 @@ import type { ChatTurn, ModelPort, ProposeWeekArgs, ToolExecutor, WeekContext } 
 
 /* "what do you know about me?" (#330) — the memory console, spoken. The
    SAME domain presenter the Settings console renders (store threads it in as
-   knownLines), so keyless the reply and the card are one summary. */
-const knownReply = (ctx: WeekContext) =>
-  ctx.knownLines?.length
-    ? ctx.knownLines.join('\n')
+   knownLines), so keyless the reply and the card are one summary. Task 256:
+   the series the owner made join it here, one line of blocks that repeat
+   (the card shows none), so a series alone is known too */
+const knownReply = (ctx: WeekContext) => {
+  const series = seriesNamed(ctx.blocks ?? [], ctx.todayKey)
+  const lines =
+    ctx.knownConsole && series.length
+      ? consoleSummary({ ...ctx.knownConsole, series, empty: false })
+      : ctx.knownLines
+  return lines?.length
+    ? lines.join('\n')
     : `still getting to know you — I'll pick things up as we go.`
+}
 
 /* task 107: "what are my rules" — the standing rules by kind, each as the
-   memory console words it, then the rules MEW learned and the owner
-   confirmed */
+   memory console words it, then the series the owner made (task 256),
+   then the rules MEW learned and the owner confirmed */
 const rulesReply = (ctx: WeekContext) => {
-  const lines = rulesLines(ctx.prefs ?? [], ctx.learnedRules ?? [])
+  const lines = rulesLines(
+    ctx.prefs ?? [],
+    ctx.learnedRules ?? [],
+    seriesNamed(ctx.blocks ?? [], ctx.todayKey)
+  )
   return lines.length
     ? lines.join('\n')
     : `Your rulebook is ready for its first rule. Tell me one like "remember that paperwork is always at 20:30" and I'll keep it.`
@@ -636,7 +650,8 @@ const shapesTheWeek = (prefs: WeekContext['prefs']) =>
       (p.spec?.t === 'anchor' && !!p.spec.durationMin) ||
       p.spec?.t === 'flex' ||
       p.spec?.t === 'float' ||
-      p.spec?.t === 'budget'
+      /* a budget kept with words only places by its words (task 256) */
+      !!budgetSpecOf(p)
   )
 
 export function createRulesAdapter(now: () => Date, planMode: PlanMode = 'auto'): ModelPort {

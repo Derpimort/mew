@@ -563,11 +563,12 @@ await detect('settings')
    measured, since a squeezed line collides with nothing: a button beside the
    line once pressed it into a 40 px column, one word to a line. The button
    sits under the line, and the line keeps a reading width. The brain's
-   address is a placeholder: with its chunk cut off, the brain calls answer
-   on the device. Silence is failure: the button must show. */
+   address is on the app origin, which the web policy offers; with its chunk
+   cut off, the brain calls answer on the device. Silence is failure: the
+   button must show. */
 const brainChunk = (url) => /\/brainStack-[^/]*\.js$/.test(url.pathname)
 await page.route(brainChunk, (route) => route.abort())
-await configure(page, { brainEnabled: true, brainUrl: 'http://127.0.0.1:9' })
+await configure(page, { brainEnabled: true, brainUrl: new URL('/brainstub', page.url()).href })
 const reloadShown = await page
   .waitForSelector('.set-row button:has-text("reload MEW")', { timeout: 15000 })
   .then(
