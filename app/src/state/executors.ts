@@ -1115,6 +1115,11 @@ export function createExecutors(ctx: ExecCtx) {
                 .map((b) => b.endMin)
             : [])
         )
+      /* task 93: "add paperwork this afternoon" lands inside the afternoon,
+         and "this morning" inside the morning */
+      const span = p.window && p.window !== 'evening' ? week.PART_SPAN[p.window] : undefined
+      const partFrom = (k: string) => (p.window === 'evening' ? eveningFrom(k) : (span?.from ?? 0))
+      const partUntil = span?.until
       let q: SlotQuery | null = null // the slot query, kept for the placement fallback
       /* PLANNER 5: what the owner's planner rules say about the slot MEW
          picked, and the best slot they say nothing about, as the one tap */
@@ -1158,7 +1163,10 @@ export function createExecutors(ctx: ExecCtx) {
           plannableOf(s.settings) // #22: the owner's plannable day
         )
         const pick = slots.find(
-          (c) => c.dayKey === key && (p.window == null || c.startMin >= eveningFrom(key))
+          (c) =>
+            c.dayKey === key &&
+            (p.window == null ||
+              (c.startMin >= partFrom(key) && (partUntil == null || c.endMin <= partUntil)))
         )
         /* with no time asked for, and no planner rule shaping the pick or
            saying when this title goes, that hour, when its span is free that
@@ -1320,8 +1328,9 @@ export function createExecutors(ctx: ExecCtx) {
                     startMin: Math.max(
                       planHours.startMin,
                       key === todayKey ? minOfDay(now) : 0,
-                      p.window != null ? eveningFrom(key) : 0
+                      p.window != null ? partFrom(key) : 0
                     ),
+                    ...(partUntil != null ? { endMin: Math.min(planHours.endMin, partUntil) } : {}),
                   }
                 : planHours
             )
@@ -1333,14 +1342,19 @@ export function createExecutors(ctx: ExecCtx) {
       let alternative: Placement | null = ordered ? ordered.alternative : pickAlt
       if (pick) pickKept = keptOrderText(pick)
       if (!placed && auto && q) {
-        const evening = p.window != null // #117: an evening ask is bound to its own day
+        const part = p.window // #117: an evening ask is bound to its own day (an afternoon too)
         const found = placementsFor(
           blocks,
           q,
           {
             dayKey: key,
-            ...(evening
-              ? { fromMin: eveningFrom(key), dayBound: true, partOfDay: 'evening' as const }
+            ...(part
+              ? {
+                  fromMin: partFrom(key),
+                  ...(partUntil != null ? { untilMin: partUntil } : {}),
+                  dayBound: true,
+                  partOfDay: part,
+                }
               : {}),
           },
           { todayKey, nowMin: minOfDay(now), hours: planHours, prefs, bufferMin }
@@ -1491,6 +1505,18 @@ export function createExecutors(ctx: ExecCtx) {
     }
     for (const f of frees) {
       const key = addDaysKey(todayKey, f.dayOffset)
+      /* task 93 (review round 1): the receipt names the part, and what still
+         sits inside it; a free moves nothing */
+      const part = f.part ?? (f.startMin === 13 * 60 ? 'afternoon' : undefined)
+      const inside = week
+        .blocksForDay(blocks, key)
+        .filter(
+          (b) =>
+            b.status === 'open' &&
+            b.title !== 'Kept free' &&
+            b.startMin < f.endMin &&
+            f.startMin < b.endMin
+        )
       const guard: Block = {
         id: uid(),
         title: 'Kept free',
@@ -1504,7 +1530,9 @@ export function createExecutors(ctx: ExecCtx) {
         estimateSource: 'user',
       }
       blocks = [...blocks, guard]
-      lines.push(`${fmtDowLong(key)} ${f.startMin === 13 * 60 ? 'afternoon ' : ''}kept free`)
+      lines.push(
+        `${fmtDowLong(key)} ${part ? `${part} ` : ''}kept free${inside.length ? ` — ${andList(inside.map((b) => `${b.title} at ${fmtTime(b.startMin)}`))} still ${inside.length > 1 ? 'sit' : 'sits'} in it` : ''}`
+      )
     }
     if (!lines.length) return 'the plan arrived empty, so the week stays as it is'
 

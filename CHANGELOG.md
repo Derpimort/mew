@@ -333,6 +333,15 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   were just talking about, once it has started), and "fitness at 6pm", "team sync tomorrow at 10"
   and "I have a dentist appointment on friday at 10am" place the block at that time, as "block
   fitness at 6pm" does.
+- More of your first sentences work before you add a model key. "make it 4pm", "push paperwork to
+  tomorrow", "reschedule the dentist to next monday" and "I'll do fitness tomorrow instead" move the
+  block; "add paperwork this afternoon" places it inside the afternoon at its usual length, and so
+  does a morning or an evening said with its day ("add reading tomorrow evening"); "skip fitness
+  today" takes it off the day; "what should I do today?" offers a plan for the day and "help me
+  plan my day" plans it; "what fits today?" checks the day; "I'm running late, push everything by
+  30 minutes" and "push everything back 30 min" move what is still to come today and leave what has
+  started where it is; "free up tomorrow morning" keeps it free and names what still sits in it;
+  and "plan this week" opens the week's plan.
 - The events MEW puts on your calendar stay there once their week has passed, as a record of
   your weeks. A block you remove takes its event with it, and a block you move further out than the
   three weeks MEW syncs gets its event on its new day once that day is within them. A block you
