@@ -33,6 +33,15 @@ const BTN: CSSProperties = { fontSize: 10.5, color: 'var(--muted)' }
 const PRIMARY: CSSProperties = { fontSize: 10.5, color: 'var(--gold)' }
 
 const WINDOWS: (TimeWindow | 'any')[] = ['morning', 'afternoon', 'evening', 'any']
+const NO_SPEC: Partial<Record<PrefPayload['kind'], string>> = {
+  priority: 'I read no priority rank in these words, so I keep them as a note.',
+  budget: 'I read no weekly budget in these words, so I keep them as a note.',
+  anchor: 'I read no anchor time in these words, so I keep them as a note.',
+  flex: 'I read no flexible window in these words, so I keep them as a note.',
+  float: 'I read no held time in these words, so I keep them as a note.',
+  'if-then': 'I read no if-then rule in these words, so I keep them as a note.',
+  ordering: 'I read no ordering in these words, so I keep them as a note.',
+}
 
 /* the words on a tint read 4.5:1 in both themes (--mem-*, components.css) */
 const TINT: Record<'teal' | 'ice' | 'gold', CSSProperties> = {
@@ -414,6 +423,7 @@ function StandingRuleRow({
     r.stated && !(once && r.stated.trim().toLowerCase() === r.match.trim().toLowerCase())
       ? `: "${r.stated}"`
       : ''
+  const spoken = held || (r.pref.spec ? '' : (NO_SPEC[r.pref.kind] ?? ''))
 
   const save = () => {
     const v = value.trim()
@@ -481,10 +491,10 @@ function StandingRuleRow({
             </div>
           </>
         )}
-        {/* the held line's live region stands from the first paint, empty
-            until it speaks, so a screen reader is listening before it does */}
-        <div role="status" style={held ? SRC : undefined}>
-          {held}
+        {/* one live region per row: a held key's line takes precedence; a planner
+            rule whose words give no spec says it stays as a note */}
+        <div role="status" style={spoken ? SRC : undefined}>
+          {spoken}
         </div>
       </div>
       {!editing && (

@@ -7,6 +7,12 @@ import type { Dow, PrefPayload, PrefSpec } from './types'
 const DOWS: readonly Dow[] = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']
 const countUnit = (unit: string): boolean => /^(?:sessions?|times)$/i.test(unit)
 
+function rangeMinutes(aRaw: string, aUnit: string | undefined, bRaw: string, bUnit: string) {
+  const a = UNIT_MIN(Number(aRaw), aUnit ?? bUnit)
+  const b = UNIT_MIN(Number(bRaw), bUnit)
+  return a <= b ? ([a, b] as const) : ([b, a] as const)
+}
+
 function budgetFromWords(value: string): PrefSpec | undefined {
   let unit: 'min' | 'count' = 'min'
   const raw: {
@@ -24,29 +30,30 @@ function budgetFromWords(value: string): PrefSpec | undefined {
     raw.unit = unit
   }
   const range = value.match(
-    /(\d+(?:\.\d+)?)(?:\s*(?:h|hrs?|hours?|m|mins?|minutes?|sessions?|times))?\s*(?:-|–|to)\s*(\d+(?:\.\d+)?)\s*(h|hrs?|hours?|m|mins?|minutes?|sessions?|times)\s+(?:a|per|each|every)\s+week/i
+    /(\d+(?:\.\d+)?)(?:\s*(h|hrs?|hours?|m|mins?|minutes?|sessions?|times))?\s*(?:-|–|to)\s*(\d+(?:\.\d+)?)\s*(h|hrs?|hours?|m|mins?|minutes?|sessions?|times)\s+(?:a|per|each|every)\s+week\b/i
   )
   if (range) {
-    readUnit(range[3])
-    raw.floor = amount(range[1], range[3])
-    raw.cap = amount(range[2], range[3])
+    readUnit(range[4])
+    const [floor, cap] = rangeMinutes(range[1], range[2], range[3], range[4])
+    raw.floor = floor
+    raw.cap = cap
   }
   const floor = value.match(
-    /\bat least\s+(\d+(?:\.\d+)?)\s*(h|hrs?|hours?|m|mins?|minutes?|sessions?|times)\s+(?:a|per|each|every)\s+week/i
+    /\bat least\s+(\d+(?:\.\d+)?)\s*(h|hrs?|hours?|m|mins?|minutes?|sessions?|times)\s+(?:a|per|each|every)\s+week\b/i
   )
   if (floor) {
     readUnit(floor[2])
     raw.floor = amount(floor[1], floor[2])
   }
   const cap = value.match(
-    /\bat most\s+(\d+(?:\.\d+)?)\s*(h|hrs?|hours?|m|mins?|minutes?|sessions?|times)\s+(?:a|per|each|every)\s+week/i
+    /\bat most\s+(\d+(?:\.\d+)?)\s*(h|hrs?|hours?|m|mins?|minutes?|sessions?|times)\s+(?:a|per|each|every)\s+week\b/i
   )
   if (cap) {
     readUnit(cap[2])
     raw.cap = amount(cap[1], cap[2])
   }
   const target = value.match(
-    /\b(?:about|around)\s+(\d+(?:\.\d+)?)\s*(h|hrs?|hours?|m|mins?|minutes?|sessions?|times)\s+(?:a|per|each|every)\s+week/i
+    /\b(?:about|around)\s+(\d+(?:\.\d+)?)\s*(h|hrs?|hours?|m|mins?|minutes?|sessions?|times)\s+(?:a|per|each|every)\s+week\b/i
   )
   const bare = value.match(
     /^\s*(\d+(?:\.\d+)?)\s*(h|hrs?|hours?|m|mins?|minutes?|sessions?|times)\s+(?:a|per|each|every)\s+week\b/i
@@ -80,13 +87,16 @@ function budgetFromWords(value: string): PrefSpec | undefined {
 
 function flexLength(raw: string): { minMin: number; maxMin: number } | null {
   const range = raw.match(
-    /^(\d+(?:\.\d+)?)(?:\s*(?:h|hrs?|hours?|m|mins?|minutes?))?\s*(?:-|–|to)\s*(\d+(?:\.\d+)?)\s*(h|hrs?|hours?|m|mins?|minutes?)$/i
+    /^(\d+(?:\.\d+)?)(?:\s*(h|hrs?|hours?|m|mins?|minutes?))?\s*(?:-|–|to)\s*(\d+(?:\.\d+)?)\s*(h|hrs?|hours?|m|mins?|minutes?)$/i
   )
   const one = raw.match(/^(\d+(?:\.\d+)?)\s*(h|hrs?|hours?|m|mins?|minutes?)$/i)
   if (!range && !one) return null
-  const a = range ? UNIT_MIN(Number(range[1]), range[3]) : UNIT_MIN(Number(one![1]), one![2])
-  const b = range ? UNIT_MIN(Number(range[2]), range[3]) : a
-  return { minMin: Math.min(a, b), maxMin: Math.max(a, b) }
+  if (range) {
+    const [minMin, maxMin] = rangeMinutes(range[1], range[2], range[3], range[4])
+    return { minMin, maxMin }
+  }
+  const minMin = UNIT_MIN(Number(one![1]), one![2])
+  return { minMin, maxMin: minMin }
 }
 
 function flexFromWords(pref: PrefPayload): PrefSpec | undefined {
