@@ -375,6 +375,11 @@ const SAMPLE_CHOICE: ChatChoice = {
   lasting: true,
 }
 
+/* Task 87 (the owner's decision): "later — an empty week" gives one. On the
+   untouched seed the demo goes, and MEW says the week is the owner's */
+export const WEEK_OPEN_LINE =
+  "This week is all yours, and it's open. Tell me what's on your mind and I'll place it."
+
 /** The settings an owner moved off their defaults: a late seed fills only the
     rest, so a choice made on a start without the seed is kept. */
 function ownSettings(saved: Settings | null | undefined): Partial<Settings> {
@@ -2157,6 +2162,10 @@ export interface MewState {
       setting, so skipping forward always leaves clean defaults (the keyless
       floor, local-only calendar, an empty planned week). */
   advanceOnboarding(): void
+  /** Task 87: the plan step's "later — an empty week". Onboarding ends; on a
+      profile that still holds only the untouched seed, the demo week goes
+      and the week is the owner's, open. */
+  endOnboardingEmpty(): void
   setPromptDraft(text: string): void
   /** Set the live working label for the current turn (null clears it). The
       executors call this; the thinking row reads it. Non-persisted. */
@@ -11967,6 +11976,9 @@ export const useMew = create<MewState>((set, get) => {
       set({ onboardingStep: 'tour' }) // non-persisted cursor back to the start
       if (get().settings.hasSeenOnboarding) return // idempotent — never re-persist
       get().updateSettings({ hasSeenOnboarding: true })
+    },
+    endOnboardingEmpty() {
+      get().dismissOnboarding()
     },
     advanceOnboarding() {
       const next = { tour: 'keys', keys: 'calendar', calendar: 'plan' } as const
