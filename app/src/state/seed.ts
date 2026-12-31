@@ -9,68 +9,13 @@ import type {
   MemoryEvent,
   RoutingMatrix,
   Settings,
-  Tag,
 } from '../domain/types'
 import { DEFAULT_SETTINGS } from '../domain/types'
 import { addDaysKey, dayKey, fromDayKey, minOfDay, uid, weekKeys } from '../domain/time'
 import { SEED_ROW } from '../domain/seedRow'
-
-interface DayPlan {
-  title: string
-  tag: Tag
-  start: number // hours
-  end: number
-  protected?: boolean
-}
-
-const H = (h: number) => Math.round(h * 60)
-
-function planFor(offsetFromToday: number): DayPlan[] {
-  switch (offsetFromToday) {
-    case 0:
-      return [
-        { title: 'Q3 deck — deep work', tag: 'work', start: 9, end: 11.5, protected: true },
-        { title: 'Team standup', tag: 'work', start: 11.5, end: 12 },
-        { title: 'Lunch, away from screen', tag: 'private', start: 13, end: 13.75 },
-        { title: 'Reply to Sam', tag: 'work', start: 14.5, end: 15 },
-        { title: 'Walk', tag: 'private', start: 16, end: 17, protected: true },
-        { title: 'Rest — earned', tag: 'rest', start: 18, end: 19, protected: true },
-      ]
-    case 1: // tomorrow looks heavy on purpose — the right-size teaser has something true to say
-      return [
-        { title: 'Spec review — deep work', tag: 'work', start: 8, end: 12, protected: true },
-        { title: 'Q3 deck v2 — deep work', tag: 'work', start: 13, end: 17, protected: true },
-        { title: 'Stretch', tag: 'private', start: 17.5, end: 18 },
-      ]
-    case 2:
-      return [
-        { title: 'Roadmap draft — deep work', tag: 'work', start: 9, end: 12, protected: true },
-        { title: '1:1 with Dana', tag: 'work', start: 13, end: 13.5 },
-        { title: 'Gym', tag: 'private', start: 17, end: 18.5, protected: true },
-      ]
-    case 3:
-      return [
-        { title: 'Inbox sweep', tag: 'work', start: 9, end: 10 },
-        { title: 'Q3 deck — polish', tag: 'work', start: 10, end: 12, protected: true },
-        { title: 'Walk', tag: 'private', start: 16, end: 17.5, protected: true },
-      ]
-    case 4:
-      return [
-        { title: 'Groceries', tag: 'private', start: 10, end: 11.5 },
-        { title: 'Reading', tag: 'private', start: 15, end: 16 },
-      ]
-    case 5:
-      return [{ title: 'Rest — a whole one', tag: 'rest', start: 10, end: 12, protected: true }]
-    default:
-      // past days this week — a believable mix, mostly finished
-      return [
-        { title: 'Sprint planning', tag: 'work', start: 9, end: 10 },
-        { title: 'Feature work — deep work', tag: 'work', start: 10, end: 13, protected: true },
-        { title: 'Code review', tag: 'work', start: 14, end: 16 },
-        { title: 'Run', tag: 'private', start: 17, end: 18, protected: true },
-      ]
-  }
-}
+/* task 233: the week's plans, and the mark each block carries, are shared
+   with the calendar's push, which keeps the sample off a real calendar */
+import { H, sampleWeek, samplePrint, slotBlock, tsAt } from '../domain/sampleWeek'
 
 /** DS-1: the seed's demo history is marked as the demo's (domain/seedRow). */
 const seedRowId = () => `${SEED_ROW}${uid()}`
@@ -89,72 +34,30 @@ export function seed(now: Date): SeedResult {
   const blocks: Block[] = []
   const memory: MemoryEvent[] = []
 
-  const mkBlock = (
-    key: string,
-    p: DayPlan,
-    status: Block['status'],
-    completedAt?: number
-  ): Block => ({
+  /* task 233: each block carries its own print as seeded, the sample's
+     mark (domain/sampleWeek) */
+  const mkBlock = (fields: Omit<Block, 'id'>): Block => ({
     id: uid(),
-    title: p.title,
-    tag: p.tag,
-    dayKey: key,
-    startMin: H(p.start),
-    endMin: H(p.end),
-    protected: p.protected ?? false,
-    status,
-    calendarRefs: [],
-    estimateSource: 'user',
-    sample: true, // task 87: the demo week is a marked sample
-    ...(completedAt != null ? { completedAt } : {}),
+    ...fields,
+    sample: samplePrint(fields),
   })
 
-  const tsAt = (key: string, hour: number) => {
-    const d = fromDayKey(key)
-    d.setHours(hour, 0, 0, 0)
-    return d.getTime()
-  }
-
   /* this week */
-  for (const key of week) {
-    const offset = Math.round(
-      (fromDayKey(key).getTime() - fromDayKey(todayKey).getTime()) / 86400000
-    )
-    if (offset < 0) {
-      for (const p of planFor(99)) {
-        const done = !(p.tag === 'work' && p.start >= 14) // afternoons sometimes slipped
-        const b = mkBlock(key, p, done ? 'done' : 'rolled', done ? tsAt(key, p.end) : undefined)
-        blocks.push(b)
-        memory.push({
-          id: seedRowId(),
-          ts: tsAt(key, p.end),
-          kind: done ? 'completed' : 'rolled',
-          dayKey: key,
-          tag: p.tag,
-          plannedMin: H(p.end - p.start),
-          deep: p.tag === 'work' && p.end - p.start >= 1,
-        })
-        if (p.tag === 'private' || p.tag === 'rest') {
-          memory.push({ id: seedRowId(), ts: tsAt(key, 21), kind: 'rest_kept', dayKey: key })
-        }
-      }
-    } else {
-      for (const p of planFor(offset)) {
-        const past = offset === 0 && H(p.end) <= nowMin
-        const b = mkBlock(key, p, past ? 'done' : 'open', past ? tsAt(key, p.end) : undefined)
-        blocks.push(b)
-        if (past) {
-          memory.push({
-            id: seedRowId(),
-            ts: tsAt(key, p.end),
-            kind: 'completed',
-            dayKey: key,
-            tag: p.tag,
-            plannedMin: H(p.end - p.start),
-            deep: p.tag === 'work' && p.end - p.start >= 1,
-          })
-        }
-      }
+  for (const slot of sampleWeek(todayKey, nowMin)) {
+    const { key, plan: p, status } = slot
+    blocks.push(mkBlock(slotBlock(slot)))
+    if (status === 'open') continue
+    memory.push({
+      id: seedRowId(),
+      ts: tsAt(key, p.end),
+      kind: status === 'done' ? 'completed' : 'rolled',
+      dayKey: key,
+      tag: p.tag,
+      plannedMin: H(p.end - p.start),
+      deep: p.tag === 'work' && p.end - p.start >= 1,
+    })
+    if (slot.before && (p.tag === 'private' || p.tag === 'rest')) {
+      memory.push({ id: seedRowId(), ts: tsAt(key, 21), kind: 'rest_kept', dayKey: key })
     }
   }
 

@@ -41,16 +41,21 @@ export interface Block {
       so the weekly review never offers it to roll into next week. Unset for
       every block the owner asked for, including meals and rest they named. */
   placedBy?: 'pacing' | 'sustenance'
-  /** Task 87: a block of the sample week (state/seed.ts), shown marked as a
-      sample. "clear the sample" takes every one of them away in one tap. */
-  sample?: true
   /** Task 84: a day's shape laid this block (the store's setDay, on every
       piece it adds). "propose today again" reads the day's pieces from it:
       the ones a new shape may take back. A block the owner placed carries
-      none, also once MEW has rolled it to another day. */
+      none, also once MEW has rolled it to another day. The mark holds for
+      the day the shape laid the piece on: a piece that changes day (a roll,
+      a move, a batch move) leaves it behind and is the owner's on its new
+      day, and a move inside the day keeps it (week.onDay, task 245). */
   setBy?: 'shape'
   rolledToId?: string
   completedAt?: number
+  /** Task 233: a block of the sample week a first run seeds carries its own
+      print as seeded (domain/sampleWeek's samplePrint). While its print is
+      still that one it is the sample's, and no calendar is sent it; a change
+      of the owner's makes it theirs. Task 87 shares this mark. */
+  sample?: string
   /** Set by "Start now" — a started block completes or gets interrupted; it
       never silently re-starts. */
   startedAt?: number

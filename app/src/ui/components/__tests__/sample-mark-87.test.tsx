@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url'
 import { dirname, resolve } from 'node:path'
 import { LogLine } from '../SessionLog'
 import { blockAriaLabel } from '../weekKeys'
+import { samplePrint } from '../../../domain/sampleWeek'
 import { BlockCard } from '../BlockCard'
 import { NoticedCard } from '../NoticedCard'
 import { MemoryConsole } from '../MemoryConsole'
@@ -50,6 +51,13 @@ const block = (over: Partial<Block>): Block => ({
   estimateSource: 'user',
   ...over,
 })
+
+/* a block of the sample week, as the seed writes it: its own print as seeded
+   is its mark (task 233) */
+const sampleBlock = (over: Partial<Block>): Block => {
+  const b = block(over)
+  return { ...b, sample: samplePrint(b) }
+}
 
 const CARD: InsightsCardData = {
   title: INSIGHTS_CARD_TITLE,
@@ -104,13 +112,13 @@ describe('task 87: the sample is marked where it shows', () => {
   it('a sample block’s card shows the mark; the owner’s block’s card does not', () => {
     const card = (b: Block) =>
       renderToStaticMarkup(<BlockCard block={b} isNow={false} onClose={noop} />)
-    expect(card(block({ sample: true }))).toContain(MARK)
+    expect(card(sampleBlock({}))).toContain(MARK)
     expect(card(block({}))).not.toContain(MARK)
   })
 
   it('a sample tile in the Week says "sample" in its name, as it says done or held; the owner’s tile does not', () => {
-    expect(blockAriaLabel(block({ sample: true }))).toBe('Planning review, 10:00 to 11:00, sample')
-    expect(blockAriaLabel(block({ sample: true, status: 'done', protected: true }))).toBe(
+    expect(blockAriaLabel(sampleBlock({}))).toBe('Planning review, 10:00 to 11:00, sample')
+    expect(blockAriaLabel(sampleBlock({ status: 'done', protected: true }))).toBe(
       'Planning review, 10:00 to 11:00, done, held, sample'
     )
     expect(blockAriaLabel(block({}))).toBe('Planning review, 10:00 to 11:00')

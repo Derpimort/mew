@@ -136,7 +136,7 @@ import {
 import { budgetsReply, fitReply, planningContextText } from '../domain/planningContext'
 import { REMOVE_NAMED, choicePicked } from '../domain/choices'
 import type { DayCtx, DayProposal } from '../domain/dayProposal'
-import { orderKeptText, piecesLine, plainWorkStop } from '../domain/plannerTerms'
+import { keptOrderText, piecesLine, plainWorkStop } from '../domain/plannerTerms'
 import {
   type PlacementNote,
   editedSpan,
@@ -1098,7 +1098,7 @@ export function createExecutors(ctx: ExecCtx) {
       let pickNotes: PlacementNote[] = []
       let pickAlt: Placement | null = null
       /* PLANNER 8: the block MEW's pick follows by the owner's "X after Y" */
-      let pickAfter: string | undefined
+      let pickKept: string | undefined // the kept order's words, either side (task 83)
       /* a time the owner named (in this message, or by a standing time rule) */
       const named = start != null && !bg
       let ordered: AskOrder | null = null
@@ -1144,7 +1144,7 @@ export function createExecutors(ctx: ExecCtx) {
           habit != null &&
           !existing &&
           p.window == null &&
-          !pick?.after &&
+          !keptOrderText(pick) &&
           !pick?.notes?.length &&
           !!dayPlanner?.habitFree(habit, {
             title: p.title,
@@ -1159,7 +1159,7 @@ export function createExecutors(ctx: ExecCtx) {
           ? { dayKey: key, startMin: habit!, after: undefined, notes: undefined }
           : pick
         if (best) start = best.startMin
-        pickAfter = best?.after
+        pickKept = keptOrderText(best)
         if (best?.notes?.length) {
           pickNotes = best.notes
           const clean = slots.find((c) => !c.notes?.length)
@@ -1253,7 +1253,7 @@ export function createExecutors(ctx: ExecCtx) {
           })
         const back = putBacks.at(-1)?.id === moved.id && dayWord(existing.dayKey, todayKey)
         lines.push(
-          `moved ${p.title.split('—')[0].trim()} to ${dayInWords(key, todayKey)} ${fmtTime(moved.startMin)}–${fmtTime(moved.endMin)}${pickAfter && !named ? ` — ${orderKeptText(pickAfter)}` : ''}${orderAlt ? ` — ${orderAlt.note.text}` : ''}${clashPart}${mealAlt ? `; the other option is ${dayWord(mealAlt.alternative.dayKey, todayKey) ? 'one tap away on screen' : placementLabel(mealAlt.alternative, todayKey)}` : ''}${orderAlt?.alternative ? `; the other option is ${dayWord(orderAlt.alternative.dayKey, todayKey) ? 'one tap away on screen' : placementLabel(orderAlt.alternative, todayKey)}` : ''}${back ? `; putting it back at ${fmtTime(existing.startMin)} is one tap away on screen` : ''}`
+          `moved ${p.title.split('—')[0].trim()} to ${dayInWords(key, todayKey)} ${fmtTime(moved.startMin)}–${fmtTime(moved.endMin)}${pickKept && !named ? ` — ${pickKept}` : ''}${orderAlt ? ` — ${orderAlt.note.text}` : ''}${clashPart}${mealAlt ? `; the other option is ${dayWord(mealAlt.alternative.dayKey, todayKey) ? 'one tap away on screen' : placementLabel(mealAlt.alternative, todayKey)}` : ''}${orderAlt?.alternative ? `; the other option is ${dayWord(orderAlt.alternative.dayKey, todayKey) ? 'one tap away on screen' : placementLabel(orderAlt.alternative, todayKey)}` : ''}${back ? `; putting it back at ${fmtTime(existing.startMin)} is one tap away on screen` : ''}`
         )
         continue
       }
@@ -1308,7 +1308,7 @@ export function createExecutors(ctx: ExecCtx) {
          costs, and the runner-up waits as a one-tap alternative */
       let landNotes: PlacementNote[] = pick ? pick.notes : pickNotes
       let alternative: Placement | null = ordered ? ordered.alternative : pickAlt
-      if (pick) pickAfter = pick.after
+      if (pick) pickKept = keptOrderText(pick)
       if (!placed && auto && q) {
         const evening = p.window != null // #117: an evening ask is bound to its own day
         const found = placementsFor(
@@ -1339,7 +1339,7 @@ export function createExecutors(ctx: ExecCtx) {
               : []),
             ...found.best.notes,
           ]
-          pickAfter = found.best.after
+          pickKept = keptOrderText(found.best)
           alternative = found.alternative
         }
       }
@@ -1422,6 +1422,18 @@ export function createExecutors(ctx: ExecCtx) {
             ? dayPlanner.bendsFor(bent, tag, planHours, prefs, landNotes)
             : bendNotes(bent, planHours, tag === 'work' ? plainWorkStop(prefs) : null, landNotes)
       if (bends.length) landNotes = [...landNotes, ...bends]
+      /* task 90: inside a meal window the owner taught, the line says so and
+         where the meal still fits (the planner chunk says it) */
+      const mealRoom =
+        bg || p.continues
+          ? []
+          : (dayPlanner?.mealRoomNotes(
+              placed,
+              blocks,
+              prefs,
+              landKey === todayKey ? minOfDay(now) : 0
+            ) ?? [])
+      if (mealRoom.length) landNotes = [...landNotes, ...mealRoom]
       /* a stated time's turns and their one tap: gone by today, "next friday"
          on a Friday, a bare "at 7" read as 19:00 (the planner chunk says them) */
       const turns = dayPlanner?.statedTimeTurns(placed, {
@@ -1450,7 +1462,7 @@ export function createExecutors(ctx: ExecCtx) {
         })
       if (twin) twins.push([placed.id, twin.id])
       lines.push(
-        `${dayInWords(landKey, todayKey, p.dated)} ${fmtTime(placed.startMin)}–${fmtTime(placed.endMin)} is held for ${p.title}${week.isBackground(placed) ? ' (running in the background)' : ''}${credit ? ` — ${credit}` : applied.length ? ' (your standing rule)' : atHabit || (usual && habit == null) ? ' (your usual)' : usual ? ' (your usual length)' : ''}${placed.due != null ? ` · due ${fmtTime(placed.due)}` : ''}${pickAfter && !named ? ` — ${orderKeptText(pickAfter)}` : ''}${landNotes.length ? ` — ${notesText(landNotes)}` : ''}${twin ? ` — ${p.title} already sits ${placementLabel(twin, todayKey)}` : ''}${clashPart}`
+        `${dayInWords(landKey, todayKey, p.dated)} ${fmtTime(placed.startMin)}–${fmtTime(placed.endMin)} is held for ${p.title}${week.isBackground(placed) ? ' (running in the background)' : ''}${credit ? ` — ${credit}` : applied.length ? ' (your standing rule)' : atHabit || (usual && habit == null) ? ' (your usual)' : usual ? ' (your usual length)' : ''}${placed.due != null ? ` · due ${fmtTime(placed.due)}` : ''}${pickKept && !named ? ` — ${pickKept}` : ''}${landNotes.length ? ` — ${notesText(landNotes)}` : ''}${twin ? ` — ${p.title} already sits ${placementLabel(twin, todayKey)}` : ''}${clashPart}`
       )
       altLines.push({ at: lines.length - 1, placedId: placed.id })
     }
@@ -2621,7 +2633,12 @@ export function createExecutors(ctx: ExecCtx) {
       if (!m) return ownerMarked(b)
       return m.tag
         ? { ...b, tag: m.tag, tagBy: 'owner' as const }
-        : ownCopy({ ...b, dayKey: m.dayKey, startMin: m.startMin, endMin: m.endMin })
+        : ownCopy({
+            ...week.onDay(b, m.dayKey), // task 245: a shape's mark stays on its day
+            dayKey: m.dayKey,
+            startMin: m.startMin,
+            endMin: m.endMin,
+          })
     })
     /* the blocks that stay put which each move would share time with (a retag
        moves nothing, so it shares nothing new) */
