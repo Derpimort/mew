@@ -321,7 +321,7 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 - The day-load "move <block> to <day> <time>" chip names its exact move, shows it before the tap,
   and offers put-back and undo. The landing follows your plannable hours and meeting buffer. It
-  never trims a block the owner said stays put, an anchored block or a calendar event; when nothing
+  never trims a block you said stays put, an anchored block or a calendar event; when nothing
   on that day can move, the line names what stays.
 - A rule MEW keeps in your own words now shapes your plans: a weekly budget in words ("fitness 3
   sessions a week"), an ordering with a verb ("paperwork comes after the walk"), and a priority in
