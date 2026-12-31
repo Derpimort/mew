@@ -30,6 +30,9 @@ describe('task 93 guards: what the day-one reads leave alone', () => {
     ['what about lunch at 12:30', 'plan'],
     ['we meet at 3', 'plan'],
     ['is fitness at 6pm?', 'plan'],
+    /* a standing rule's words are the rule readers' (#406's RULE_SHAPED) */
+    ['paperwork every day at 9', 'plan'],
+    ['fitness always at 7am', 'plan'],
   ] as const)('"%s" is no %s', (text, kind) => {
     expect(read(text).kind).not.toBe(kind)
   })
