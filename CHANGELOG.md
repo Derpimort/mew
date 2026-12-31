@@ -268,6 +268,18 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- The chat stays at its newest line through a whole reply. When lines landed within a moment of each
+  other (your line, a step's card, a long reply and an offer after it), the chat could stop
+  following and leave the newest lines below the view, with the "↓ new" button up. While you point
+  at or focus an option, a line MEW posts by itself waits below it, so the option and its picture
+  stay where they are; once you move away, the chat goes to its newest line. Your own line and MEW's
+  answer to it still come into view while you point at an option.
+- The sample week MEW starts you with stays on this device. Connecting a calendar no longer sends
+  its blocks there as Busy: the calendar gets what you add, and any sample block you move, resize,
+  rename or mark done, which makes it yours. A sample week an earlier MEW started you with is told
+  apart the same way, block by block. A sample block an earlier version already sent keeps its
+  event until you change or remove the block, and one you take off your calendar stays off. When
+  you add a calendar while the sample is there, MEW says so in one line.
 - A rule you say in plain words, before you connect a model, is kept as a rule. "Fitness is my top
   priority, then paperwork, then work", "lunch is 45 minutes, any time between 11:00 and 13:30", "I
   stop work at 16:45", "fitness 3 times a week, 40 min" and "paperwork after partner time" each set
@@ -670,6 +682,13 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   week on screen yet, shows the line a week out of reach shows, in place of the loading screen
   ("Your week on this device is out of reach just now"), and its "try again now" reads your week in
   that window, which then writes it.
+- The Focus dial's hover look follows the pointer all the way off the dial. Close a card and move
+  away in the same moment, and the dial's callouts and focus chip settle back as the pointer
+  leaves, just as they do when you move off the dial any other way.
+- Your last edits before MEW closed come back whole with the reload MEW offers to lay them in. A
+  setting or a block you change in the meantime keeps your newer change, and each edit you left as
+  it was comes back beside it, down to a single meal plan among your meals. A list you change in the
+  meantime, such as your connected calendars, keeps your newer list.
 - MEW keeps the theme you chose for its next start, so a new window or a reload paints it from the
   very first frame, the opening curtain included: white opens in white, and carbon in carbon.
 
