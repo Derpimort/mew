@@ -6,14 +6,16 @@
 
 import type { Block, ChatChoice, ChatMessage, PrefPayload } from './types'
 import { DEFAULT_PLANNABLE_HOURS, type PlannableHours } from './types'
-import { addDaysKey, fmtTime } from './time'
+import { addDaysKey, dayWord, fmtTime, fromDayKey } from './time'
 import { outranks, plannerTermsFor, rankFor } from './plannerTerms'
 import { mealClassOf, mealWindowFor } from './sustenance'
 import { flexOverride, matchesPref, parseTimeValue } from './prefs'
 import {
+  blocksForDay,
   conflictsWith,
   duration,
   findFreeSlot,
+  isAllDay,
   isBackground,
   isFixedTime,
   move,
@@ -22,6 +24,7 @@ import {
 } from './week'
 import { DEFAULT_WEIGHTS, scoreSlots, type SlotQuery } from './scheduler'
 import { asPlannerPrefs } from './standing'
+import { DAY_LOAD_GIVE, plannedWorkMin } from './insights'
 import {
   ghostOf,
   previewOf,
@@ -731,4 +734,99 @@ export function dragMessage(d: {
   /* an order's or a held day's runner-up: its swap chip joins the row */
   for (const m of offers.alt ?? []) chips.push(...(m.choices ?? []).filter((c) => c.id === 'alt'))
   return { tail, chips }
+}
+
+export interface TrimMove {
+  blockId: string
+  /** base title, exactly as the reply speaks it */
+  title: string
+  toDayKey: string
+  toStartMin: number
+  toEndMin: number
+  /** a plain ask ruleParse executes verbatim (parse.ts `move` intent),
+      with the exact landing found below, so the tap works keylessly */
+  reply: string
+}
+
+/** The one honest keyless trim for an over-line day: move ONE work block to
+    a lighter weekday the floor can name. Preference order: the smallest
+    block that covers the whole excess (least disruption, lands the day at
+    its usual), else the largest that fits anywhere (closest to it). A
+    candidate must be MEW's to move (open, not external/fixed/anchored/background,
+    still ahead of the clock today) and addressable by words alone — a base
+    title that repeats on another non-rolled block, or one carrying " to "
+    (the move grammar's own separator), can't be targeted unambiguously and
+    is skipped. Targets keep the kinder-plan rules: weekdays only (weekend
+    moves are louder, not kinder), lightest first, never pushed over their
+    own line, with clear air inside the owner's hours and meeting buffer. Null =
+    nothing honest to offer — the tint still tells the density; no fake taps. */
+export function trimMove(
+  blocks: Block[],
+  overDayKey: string,
+  todayKey: string,
+  nowMin: number,
+  throughputMin: number,
+  prefs: readonly PrefPayload[] = [],
+  hours: PlannableHours = DEFAULT_PLANNABLE_HOURS,
+  bufferMin = 0
+): TrimMove | null {
+  const base = (b: Block) => b.title.split('—')[0].trim()
+  const excess = plannedWorkMin(blocks, overDayKey) - throughputMin
+
+  const movable = blocksForDay(blocks, overDayKey).filter(
+    (b) =>
+      b.tag === 'work' &&
+      b.status === 'open' &&
+      !b.external &&
+      !b.optional &&
+      !isBackground(b) &&
+      !isAllDay(b) &&
+      !isFixedTime(b, [...prefs]) &&
+      ownStarts(b, prefs, DEFAULT_PLANNABLE_HOURS, { dayKey: overDayKey, blocks }) !== 'held' &&
+      (overDayKey !== todayKey || b.startMin >= nowMin) &&
+      base(b).length > 0 &&
+      !/\bto\b/i.test(base(b)) &&
+      !blocks.some(
+        (o) =>
+          o.id !== b.id && o.status !== 'rolled' && base(o).toLowerCase() === base(b).toLowerCase()
+      )
+  )
+  const covering = movable
+    .filter((b) => duration(b) >= excess)
+    .sort((a, z) => duration(a) - duration(z))
+  const partial = movable
+    .filter((b) => duration(b) < excess)
+    .sort((a, z) => duration(z) - duration(a))
+
+  const isWeekday = (k: string) => (fromDayKey(k).getDay() + 6) % 7 < 5
+  const targets = Array.from({ length: 6 }, (_, i) => addDaysKey(todayKey, i + 1))
+    .filter((k) => k !== overDayKey && isWeekday(k))
+    .map((k) => ({ k, load: plannedWorkMin(blocks, k) }))
+    .sort((a, z) => a.load - z.load)
+
+  for (const cand of [...covering, ...partial]) {
+    for (const t of targets) {
+      if (t.load + duration(cand) > throughputMin * DAY_LOAD_GIVE) continue
+      const slot = findFreeSlot(
+        blocks.filter((b) => b.id !== cand.id),
+        t.k,
+        duration(cand),
+        hours.startMin,
+        hours.endMin,
+        bufferMin
+      )
+      if (!slot) continue
+      const word = dayWord(t.k, todayKey)
+      if (!word || word === 'today') continue
+      return {
+        blockId: cand.id,
+        title: base(cand),
+        toDayKey: t.k,
+        toStartMin: slot.startMin,
+        toEndMin: slot.endMin,
+        reply: `move the ${base(cand)} to ${word} at ${fmtTime(slot.startMin)}`,
+      }
+    }
+  }
+  return null
 }
