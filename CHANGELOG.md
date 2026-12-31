@@ -321,6 +321,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- The day-load "move <block> to <day> <time>" chip names its exact move, shows it before the tap,
+  and offers put-back and undo. The landing follows your plannable hours and meeting buffer. It
+  never trims a block you said stays put, an anchored block or a calendar event; when nothing
+  on that day can move, the line names what stays.
 - Quitting MEW from the tray or the app menu, or installing an update on Windows, waits for a
   change still on its way to the device's copy, so the backup it writes holds that change. On the
   web, a browser that keeps MEW's copy only as space allows is named on Settings' Backup & restore

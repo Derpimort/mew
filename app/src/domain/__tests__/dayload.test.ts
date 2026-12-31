@@ -16,8 +16,8 @@ import {
   dayLoadFiredKey,
   dayLoadLevel,
   dayThroughputMin,
-  trimMove,
 } from '../insights'
+import { trimMove } from '../mover'
 
 const TODAY = '2026-06-09' // a Tuesday
 const NOW = new Date('2026-06-09T08:00:00')
@@ -202,13 +202,13 @@ describe('trimMove — the one honest keyless trim', () => {
     const t = trimMove(overDay, tomorrow, TODAY, 8 * 60, 300)! // excess 120
     expect(t.blockId).toBe('budget')
     expect(t.toDayKey).toBe(addDaysKey(TODAY, 2)) // Thursday, empty
-    expect(t.reply).toBe('move the Budget model to thursday')
+    expect(t.reply).toBe('move the Budget model to thursday at 8:00')
   })
 
   it('…and that reply IS the floor grammar: ruleParse executes it verbatim', () => {
-    const intent = parseCommand('move the Budget model to thursday', NOW)
+    const intent = parseCommand('move the Budget model to thursday at 8:00', NOW)
     expect(intent).toMatchObject({ kind: 'move', query: 'budget model', toDayKey: '2' })
-    expect(intent.toStartMin).toBeUndefined() // the executor finds clear air
+    expect(intent.toStartMin).toBe(8 * 60) // the chip names the landing it found
   })
 
   it("the keep chip's reply parses as plain chat — inert on the floor by construction", () => {
@@ -258,7 +258,7 @@ describe('trimMove — the one honest keyless trim', () => {
     ]
     const t = trimMove(blocks, tomorrow, TODAY, 8 * 60, 300)!
     expect(t.blockId).toBe('notes')
-    expect(t.reply).toBe('move the Board notes to thursday')
+    expect(t.reply).toBe('move the Board notes to thursday at 8:00')
   })
 
   it('never lands on a weekend — moving work there is louder, not kinder', () => {
@@ -278,7 +278,7 @@ describe('trimMove — the one honest keyless trim', () => {
     ]
     const t = trimMove(blocks, fri, thu, 8 * 60, 300)!
     expect(t.toDayKey).toBe('2026-06-15') // Monday
-    expect(t.reply).toBe('move the Budget model to monday')
+    expect(t.reply).toBe('move the Budget model to monday at 8:00')
   })
 
   it('never pushes the target past its own line, and needs real clear air', () => {
