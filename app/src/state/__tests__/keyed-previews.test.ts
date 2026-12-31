@@ -227,6 +227,7 @@ describe('keyed, a chip’s tap makes the week its picture drew', () => {
       block({ id: 'groceries', title: 'Groceries', tag: 'private', endMin: 15.5 * 60 }),
       wall('wall-am', TODAY, 8 * 60, 14 * 60),
       wall('wall-pm', TODAY, 15.5 * 60, 22.5 * 60),
+      wall('wed-early', addDaysKey(TODAY, 1), 8 * 60, 9 * 60),
       wall('thu-wall', addDaysKey(TODAY, 1), 10 * 60, 22.5 * 60),
     ])
     await onTheFloor('block 1h for the release review today at 14')

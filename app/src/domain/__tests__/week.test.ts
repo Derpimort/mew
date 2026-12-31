@@ -481,9 +481,37 @@ describe('week model', () => {
         startMin: 22 * 60 + 20,
         endMin: 23 * 60 + 30,
       })
-      const next = nextSlotAfter([late, wall], late, 22 * 60 + 10)
+      const early = mk({
+        id: 'early',
+        dayKey: '2026-06-10',
+        startMin: 8 * 60,
+        endMin: 9 * 60,
+      })
+      const nextWall = mk({
+        id: 'next-wall',
+        dayKey: '2026-06-10',
+        startMin: 10 * 60,
+        endMin: 22 * 60 + 30,
+      })
+      const next = nextSlotAfter([late, wall, early, nextWall], late, 22 * 60 + 10)
       expect(next?.dayKey).toBe('2026-06-10')
       expect(next?.startMin).toBe(9 * 60)
+    })
+
+    it('hours from 08:00, tomorrow free only 08:00-09:00: the shift chip moves to 08:00', () => {
+      const late = mk({ id: 'late', title: 'Wrap-up', startMin: 22 * 60, endMin: 22 * 60 + 20 })
+      const wall = mk({ id: 'wall', startMin: 22 * 60 + 20, endMin: 23 * 60 + 30 })
+      const nextWall = mk({
+        id: 'next-wall',
+        dayKey: '2026-06-10',
+        startMin: 9 * 60,
+        endMin: 22 * 60 + 30,
+      })
+      const next = nextSlotAfter([late, wall, nextWall], late, 22 * 60 + 10, {
+        startMin: 8 * 60,
+        endMin: 22 * 60 + 30,
+      })
+      expect(next).toEqual({ dayKey: '2026-06-10', startMin: 8 * 60 })
     })
   })
 
