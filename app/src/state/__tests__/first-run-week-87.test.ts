@@ -38,7 +38,7 @@ vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 import {
   SAMPLE_CLEARED_LINE,
   SAMPLE_KEPT_LINE,
-  SAMPLE_OWN_LINE,
+  SAMPLE_NONE_LINE,
   SAMPLE_SHOWN_LINE,
   WEEK_OPEN_LINE,
   livedMemory,
@@ -351,7 +351,33 @@ describe('task 87: the sample week, a tap away and gone in one', () => {
     await tap('show a sample week')
     expect(st().blocks, 'no sample block').toEqual([])
     expect(st().memory.filter(isSeedRow), 'no sample row').toEqual([])
-    expect(st().chat.at(-1)?.body).toBe(SAMPLE_OWN_LINE)
+    /* review B3: MEW names what the owner holds, an inbox item, not plans */
+    expect(st().chat.at(-1)?.body).toBe(
+      "You've made this week yours with an inbox item, so it stays just as it is."
+    )
+  })
+
+  it('review B3: "clear the sample" once the owner has an inbox item alone says that everything of theirs stays, not their plans', async () => {
+    await seeded()
+    st().dismissOnboarding()
+    await flush()
+    await tap('show a sample week')
+    st().capture('Water the plants')
+    await flush()
+    expect(
+      st().blocks.filter((b) => !isSampleBlock(b)),
+      '(premise) no plan of theirs'
+    ).toEqual([])
+
+    await tap('clear the sample')
+    expect(st().blocks, 'the sample’s blocks go').toEqual([])
+    expect(
+      st().captures.map((c) => c.title),
+      'their inbox item stays'
+    ).toEqual(['Water the plants'])
+    expect(st().chat.at(-1)?.body).toBe(
+      'The sample is cleared, and everything of yours stays just as it is.'
+    )
   })
 
   it('"clear the sample" in a week the owner has planned in takes the sample and keeps theirs', async () => {
@@ -388,7 +414,9 @@ describe('task 87: the sample week, a tap away and gone in one', () => {
     expect(own.length, 'the owner’s block').toBe(1)
 
     await say('show a sample week')
-    expect(st().chat.at(-1)?.body, 'MEW answers as the chip does').toBe(SAMPLE_OWN_LINE)
+    expect(st().chat.at(-1)?.body, 'MEW answers as the chip does, naming their plan').toBe(
+      "You've made this week yours with a plan, so it stays just as it is."
+    )
     expect(
       st().blocks.map((b) => b.id),
       'no sample block'
@@ -409,13 +437,31 @@ describe('task 87: the sample week, a tap away and gone in one', () => {
     expect(st().blocks, 'the open week').toEqual([])
 
     await say('clear the sample')
-    expect(st().chat.at(-1)?.body, 'MEW answers as the chip does').toBe(SAMPLE_CLEARED_LINE)
+    /* review B3: no sample was shown, so MEW says there is none to clear */
+    expect(st().chat.at(-1)?.body, 'MEW answers as the chip does').toBe(SAMPLE_NONE_LINE)
     expect(chips(), 'the sample a tap away').toEqual(['show a sample week'])
     expect(
       st().chat.some((m) => m.role === 'user'),
       'no line of the owner’s, as after a tap'
     ).toBe(false)
     expect(st().blocks, 'the week stays open').toEqual([])
+  })
+
+  it('typed on a week with a plan of the owner’s and no sample, "clear the sample" says there is none, and the plan stays', async () => {
+    await seeded()
+    st().dismissOnboarding()
+    await flush()
+    await say('block 1h for the dentist tomorrow at 15')
+    const own = st().blocks.map((b) => b.id)
+    expect(own.length, '(premise) the owner’s block, and no sample').toBe(1)
+
+    await say('clear the sample')
+    expect(st().chat.at(-1)?.body, 'nothing of a sample is here to clear').toBe(SAMPLE_NONE_LINE)
+    expect(chips(), 'no chip: the sample is not shown over a week of theirs').toBeUndefined()
+    expect(
+      st().blocks.map((b) => b.id),
+      'their plan stays'
+    ).toEqual(own)
   })
 })
 
@@ -575,6 +621,23 @@ describe('task 87: the sample shown on a Friday evening offers its week’s revi
 
     await tap('clear the sample')
     expect(reviewOffers(), 'it goes with the sample').toEqual([])
+  })
+
+  it('review B3: the sample’s review offer says whose week it is: the sample week’s, its blocks finished there', async () => {
+    vi.setSystemTime(FRI_EVE)
+    await freshStore(useMew, { at: FRI_EVE, settings: { sustenance: 'off' }, pristine })
+    await flush()
+    st().dismissOnboarding()
+    await flush()
+    await tap('show a sample week')
+    const offers = reviewOffers()
+    expect(offers, '(premise) the sample’s week offers its review').toHaveLength(1)
+    expect(offers[0].body, 'the sample week’s review').toMatch(
+      /^friday — want the sample week's review\? \w+ blocks finished there/
+    )
+    expect(offers[0].body, 'no mew and no “your week”: neither is the owner’s').not.toMatch(
+      /\bmews?\b|\byour\b/
+    )
   })
 
   it('guard: on a Wednesday morning no review is due, and the sample offers none', async () => {

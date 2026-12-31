@@ -66,3 +66,33 @@ describe('composeReviewOffer — positive voice, keyless-templated', () => {
     }
   })
 })
+
+/* Task 87 (review B3): the sample week's review is the sample's: its offer
+   says so, counts the blocks finished there, and says neither "mew" (a
+   completion of the owner's) nor "your week" */
+describe('composeReviewOffer — the sample week’s (task 87)', () => {
+  it('names the sample week, and the blocks finished there and what it could carry', () => {
+    expect(composeReviewOffer(review(3, 2), true).body).toBe(
+      "friday — want the sample week's review? three blocks finished there, and two it could carry into next week."
+    )
+    expect(composeReviewOffer(review(1, 1), true).body).toBe(
+      "friday — want the sample week's review? one block finished there, and one it could carry into next week."
+    )
+    expect(composeReviewOffer(review(0, 2), true).body).toBe(
+      "friday — want the sample week's review? a whole week to look back on, and two it could carry into next week."
+    )
+    expect(composeReviewOffer(review(2, 0), true).body).toBe(
+      "friday — want the sample week's review? two blocks finished there."
+    )
+  })
+
+  it('never says mew or your week, at any count', () => {
+    for (const [m, c] of [
+      [0, 0],
+      [1, 0],
+      [3, 2],
+      [0, 4],
+    ])
+      expect(composeReviewOffer(review(m, c), true).body).not.toMatch(/\bmews?\b|\byour\b/)
+  })
+})

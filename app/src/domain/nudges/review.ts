@@ -25,7 +25,11 @@ export function shouldOfferReview(dowMon0: number, nowMin: number, wrapMin: numb
     mews it leads on the celebration; a week that carried work without a logged
     completion still gets a kind look-back. Never names anything as missed,
     behind, or a broken streak. */
-export function composeReviewOffer(review: WeeklyReview): { body: string } {
+export function composeReviewOffer(
+  review: WeeklyReview,
+  /* task 87 (review B3): the sample week's review */
+  _sample = false
+): { body: string } {
   const m = review.mews.length
   const c = review.carried.length
   const mewPart =

@@ -388,6 +388,8 @@ export const SAMPLE_SHOWN_LINE =
 export const SAMPLE_CLEARED_LINE = 'The sample is cleared, and this week is all yours again.'
 export const SAMPLE_KEPT_LINE = 'The sample is cleared, and your own plans stay just as they are.'
 export const SAMPLE_OWN_LINE = 'Your week holds your own plans now, so it stays just as it is.'
+/** review B3: "clear the sample" with nothing of a sample here */
+export const SAMPLE_NONE_LINE = "There's no sample here to clear, so your week stays just as it is."
 const SAMPLE_WEEK = 'sample-week'
 const SAMPLE_CLEAR = 'sample-clear'
 const SHOW_SAMPLE: ChatChoice = {
