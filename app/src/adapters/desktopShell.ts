@@ -582,11 +582,13 @@ export function onShellTick(cb: () => void): void {
 }
 
 /** Register the OS-global quick-capture hotkey, or release it (null) — #284.
-    The shell validates by registering: false means the OS refused (the
-    binding is owned elsewhere, or the accelerator didn't parse) and the
-    previous binding kept working. Off the shell this resolves true without
-    doing anything — the in-app ⌘/Ctrl+Shift+C carries quick capture there. */
-export async function setCaptureHotkey(accel: string | null): Promise<boolean> {
+    The shell validates by registering: true when the OS took it, else the
+    step it refused (task 117 review, m2): 'taken', a registration the OS
+    refused (the binding is owned elsewhere, or the accelerator didn't
+    parse), and the previous binding kept working. Off the shell this
+    resolves true without doing anything — the in-app ⌘/Ctrl+Shift+C carries
+    quick capture there. */
+export async function setCaptureHotkey(accel: string | null): Promise<true | 'held' | 'taken'> {
   const t = api()
   if (!t) return true
   try {
@@ -594,7 +596,7 @@ export async function setCaptureHotkey(accel: string | null): Promise<boolean> {
     return true
   } catch (err) {
     log.warn('hotkey/refused', { accel }, err)
-    return false
+    return 'taken'
   }
 }
 

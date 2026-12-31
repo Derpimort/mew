@@ -340,7 +340,7 @@ fn set_capture_hotkey(
     mew_agent::rebind(
         &mut *current,
         next,
-        |p| app.global_shortcut().unregister(p).map_err(|e| e.to_string()),
+        |p| app.global_shortcut().unregister(p).map_err(mew_agent::release_refused),
         |s| register_capture(&app, s),
     )
 }

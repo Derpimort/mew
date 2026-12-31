@@ -1,6 +1,12 @@
 //! The OS-wide capture hotkey's rebind (#284), kept free of the shell so its order can be
 //! tested: the shell hands in how to unregister and register a shortcut.
 
+/// The error the shell answers for a release the OS refused, so the webview can tell it
+/// from a registration the OS refused (another app holds that key): the OS's own words.
+pub fn release_refused(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
 /// Moves the binding in `current` to `next`, or releases it (`next` is None).
 ///
 /// A release the OS refuses returns its error and leaves the old binding in `current`,

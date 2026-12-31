@@ -318,7 +318,7 @@ vi.mock('../../adapters/desktop', () => ({
   },
   setCaptureHotkey: async (accel: string | null) => {
     desktopFake.hotkeyCalls.push(accel)
-    return !desktopFake.hotkeyRefuse
+    return desktopFake.hotkeyRefuse ? ('taken' as const) : (true as const)
   },
 }))
 

@@ -41,7 +41,10 @@ vi.mock('../../../adapters/desktop', async (importOriginal) => {
 
 const KEEP_LINE =
   "This browser keeps MEW's copy as space allows. A copy you download keeps your week, memory, and chat safe either way."
-const HELD_LINE = 'The OS kept this key with MEW. Tap the switch to release it again.'
+/* review m2: the line names the key, since after a refused rebind the
+   field still shows the key the owner typed */
+const KEY = 'CmdOrCtrl+Shift+C'
+const HELD_LINE = `The OS kept ${KEY} with MEW. Tap the switch to release it again.`
 const TAKEN_LINE = "that key's taken elsewhere — pick another and it's yours"
 
 const text = (html: string) =>
@@ -98,6 +101,15 @@ describe('task 117 (4): a release of the capture key the OS refused', () => {
     expect(row).toContain(HELD_LINE)
     expect(row).not.toContain(TAKEN_LINE)
     expect(HELD_LINE).not.toMatch(NEGATION)
+  })
+
+  /* review m1: the setting stays on the key MEW holds, so the switch is on
+     and its tap is a release */
+  it('(guard) with the key held, the switch is on, and its tap releases the key', () => {
+    shell.desktop = true
+    useMew.setState({ hotkeyHeld: true } as never)
+    const html = renderToStaticMarkup(<SettingsPage />)
+    expect(html).toMatch(/class="tg on"[^>]*title="Release the OS-wide key"/)
   })
 
   it('(guard) a rebind the OS refused says another app holds that key, as before', () => {

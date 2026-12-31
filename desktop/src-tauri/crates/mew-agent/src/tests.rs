@@ -901,3 +901,35 @@ fn a_refused_registration_puts_the_old_binding_back() {
     assert_eq!(current, Some(1));
     assert_eq!(registered, vec![2, 1]);
 }
+
+/* task 117 review (m2): the shell says which step the OS refused. A release it refused
+   answers "release refused: " and the OS's words (the webview reads that prefix as the key
+   still held, desktopShell.setCaptureHotkey); a registration it refused answers the OS's
+   words alone (another app holds that key). */
+#[test]
+fn a_release_the_os_refuses_is_named_as_one() {
+    assert_eq!(release_refused("busy"), "release refused: busy");
+    let mut current = Some(1u32);
+    let out = rebind(&mut current, Some(2), |_| Err(release_refused("busy")), |_| Ok(()));
+    assert_eq!(out, Err("release refused: busy".to_string()));
+    assert_eq!(current, Some(1));
+}
+
+#[test]
+fn a_registration_the_os_refuses_keeps_its_own_words() {
+    let mut current = Some(1u32);
+    let out = rebind(
+        &mut current,
+        Some(2),
+        |_| Ok::<(), String>(()),
+        |s| {
+            if s == 2 {
+                Err("taken".to_string())
+            } else {
+                Ok(())
+            }
+        },
+    );
+    assert_eq!(out, Err("taken".to_string()));
+    assert_eq!(current, Some(1), "the old binding is put back");
+}

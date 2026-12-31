@@ -12,14 +12,17 @@ import {
   aiAdapterMock,
   brainMock,
   desktopMock,
+  fakeDb,
   freshStore,
   notifyMock,
   storageMock,
 } from './storeHarness'
+import type { Settings } from '../../domain/types'
 
-/* the desktop shell: off unless `shell.tauri`. Its capture key answers false
-   for a release while `shell.keepsRelease`, and for a rebind while
-   `shell.refusesBind` */
+/* the desktop shell: off unless `shell.tauri`. Its capture key answers
+   'held' while `shell.keepsRelease` (the OS refused to release the key it
+   holds, on a release or the first step of a rebind), and 'taken' for a
+   rebind while `shell.refusesBind` (review m2: the shell names the step) */
 const shell = vi.hoisted(() => ({ tauri: false, keepsRelease: false, refusesBind: false }))
 /* the browser's answer to "keep MEW's copy" */
 const keep = vi.hoisted(() => ({ answer: null as boolean | null }))
@@ -29,7 +32,11 @@ vi.mock('../../adapters/desktop', () => ({
   ...desktopMock(),
   isTauri: () => shell.tauri,
   setCaptureHotkey: async (accel: string | null) =>
-    accel === null ? !shell.keepsRelease : !shell.refusesBind,
+    shell.keepsRelease
+      ? ('held' as const)
+      : accel !== null && shell.refusesBind
+        ? ('taken' as const)
+        : (true as const),
 }))
 vi.mock('../../adapters/persistAnswer', () => ({
   askToKeep: () => {},
@@ -112,6 +119,34 @@ describe('task 117 (4): a release of the capture key the OS refused', () => {
     expect(st().settings.globalCaptureHotkey).toBe(KEY)
     expect(st().hotkeyCollision).toBe(true)
     expect(said().hotkeyHeld).toBeFalsy()
+  })
+
+  /* review m2: a rebind first releases the key MEW holds; the OS refused
+     that step, so the old key is still MEW's, and no other app holds the
+     new one */
+  it('a rebind whose release the OS refused keeps the old key with MEW, apart from a key another app holds', async () => {
+    shell.tauri = true
+    await start()
+    shell.keepsRelease = true
+    expect(await st().applyCaptureHotkey('CmdOrCtrl+Shift+K')).toBe(false)
+    expect(st().settings.globalCaptureHotkey).toBe(KEY)
+    expect(st().hotkeyCollision).toBe(false)
+    expect(said().hotkeyHeld).toBe(true)
+  })
+
+  /* review m1: a restore re-hydrates, and a backup whose key is off asks the
+     shell to release the key it holds; the OS refused, so the setting stays
+     on that key: the switch is on, and a tap on it releases */
+  it('a restore whose settings turn the key off, with the release refused, keeps the setting on the key MEW holds', async () => {
+    shell.tauri = true
+    await start()
+    shell.keepsRelease = true
+    fakeDb.settings = { ...(fakeDb.settings as Settings), globalCaptureHotkey: null }
+    await st().hydrate()
+    await vi.dynamicImportSettled()
+    expect(said().hotkeyHeld, 'SPEC: the release was refused').toBe(true)
+    expect(st().settings.globalCaptureHotkey).toBe(KEY)
+    expect((fakeDb.settings as Settings).globalCaptureHotkey).toBe(KEY)
   })
 
   it('(guard) a release the OS took leaves no key, and no line', async () => {

@@ -4391,7 +4391,7 @@ export const useMew = create<MewState>((set, get) => {
      The trigger needs no wiring of its own: the shell emits the tray's
      quick-capture route, which onTrayAction above already owns. */
   async function syncCaptureHotkey(accel: string | null): Promise<boolean> {
-    const ok = await setCaptureHotkey(accel)
+    const ok = (await setCaptureHotkey(accel)) === true
     /* task 117: a refused release keeps the key with MEW; a refused bind is
        a key another app holds */
     set({ hotkeyCollision: !ok && accel !== null, hotkeyHeld: !ok && accel === null })
