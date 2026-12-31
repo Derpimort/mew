@@ -289,7 +289,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - When new work lands on a block MEW never moves to make room (a standing time such as "gym is
   always at 9am"), the block stays where it is and MEW's reply says where it sits. At 9:00 the reply
   says "gym keeps its usual time". Anywhere else it says "gym stays at 10:00 (off its usual 9:00)",
-  as a moved block's reply names the usual time it leaves.
+  as a moved block's reply names the usual time it leaves. A block whose rule gives it room either
+  side, sitting inside that room, gets "fitness stays at 17:50, near its usual 17:45".
 - A meeting in two calendar files you import (.ics) is one block that names both, as it is for two
   Google calendars, and so is a meeting in a file and on a Google calendar you connect. Two blocks
   a week already holds for one such meeting become one on the next import or pull, the one you

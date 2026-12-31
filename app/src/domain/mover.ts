@@ -342,21 +342,37 @@ const baseOf = (b: Pick<Block, 'title'>) => b.title.split('—')[0].trim()
 /** driftReply's part for blocks an anchor holds (a block with a usual time
     is never moved to clear anything), each said as it sits (task 262): at its
     rule's time " — Lunch keeps its usual time, so it shares that time";
-    anywhere else " — gym stays at 10:00 (off its usual 9:00), so it shares
-    that time", as a move's receipt names the usual time it leaves. The
-    usual time is the anchor that held it, read as ownStarts reads it. */
+    anywhere else where it stays. Past the rule's room it is " — gym stays at
+    10:00 (off its usual 9:00)", where and as a move's receipt says it (the
+    receipt's own test, ruleBentBy, review Y1); inside that room " — fitness
+    stays at 17:50, near its usual 17:45". The usual time is the anchor that
+    held it, read as ownStarts reads it. */
 export function heldNote(held: readonly Block[], prefs: readonly PrefPayload[]): string {
   if (!held.length) return ''
   const planner = asPlannerPrefs(prefs)
   const atUsual: string[] = []
   const elsewhere: string[] = []
   for (const b of held) {
-    const usual = plannerTermsFor({ title: b.title, tag: b.tag }, planner)?.anchor?.spec.atMin
-    if (usual === b.startMin) atUsual.push(baseOf(b))
-    else
-      elsewhere.push(
-        `${baseOf(b)} stays at ${fmtTime(b.startMin)}${usual != null ? ` (off its usual ${fmtTime(usual)})` : ''}`
-      )
+    const anchor = plannerTermsFor({ title: b.title, tag: b.tag }, planner)?.anchor?.spec
+    if (anchor?.atMin === b.startMin) {
+      atUsual.push(baseOf(b))
+      continue
+    }
+    const stays = `${baseOf(b)} stays at ${fmtTime(b.startMin)}`
+    if (!anchor) {
+      elsewhere.push(stays)
+      continue
+    }
+    /* the receipt's test leaves a meal to its window's note, so a held meal
+       is read against its anchor's room */
+    const off = mealClassOf(b.title)
+      ? Math.abs(b.startMin - anchor.atMin) > anchor.toleranceMin
+      : ruleBentBy(b, b.startMin, prefs) != null
+    elsewhere.push(
+      off
+        ? `${stays} (off its usual ${fmtTime(anchor.atMin)})`
+        : `${stays}, near its usual ${fmtTime(anchor.atMin)}`
+    )
   }
   const parts = [
     ...(atUsual.length
