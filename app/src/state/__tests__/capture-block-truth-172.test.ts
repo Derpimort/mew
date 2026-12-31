@@ -2,8 +2,9 @@
    Through the real store; storeHarness fakes the adapters. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { parseCommand } from '../../domain/parse'
 import { fmtTime } from '../../domain/time'
-import type { MemoryEvent, Tag } from '../../domain/types'
+import type { Block, MemoryEvent, Tag } from '../../domain/types'
 import {
   aiAdapterMock,
   brainMock,
@@ -24,7 +25,20 @@ import { useMew } from '../store'
 
 const pristine = useMew.getState()
 const NOW = new Date(2026, 5, 9, 9, 40)
+const TODAY = '2026-06-09'
 const TOMORROW = '2026-06-10'
+const EXISTING_GYM: Block = {
+  id: 'gym-existing',
+  title: 'gym',
+  tag: 'health',
+  dayKey: TOMORROW,
+  startMin: 420,
+  endMin: 480,
+  protected: false,
+  status: 'open',
+  calendarRefs: [],
+  estimateSource: 'user',
+}
 const TEAM_RULE: MemoryEvent = {
   id: 'team-review-rule',
   ts: NOW.getTime() - 86_400_000,
@@ -39,9 +53,9 @@ const TEAM_RULE: MemoryEvent = {
   },
 }
 
-async function boot(memory: MemoryEvent[] = []) {
+async function boot(memory: MemoryEvent[] = [], blocks: Block[] = []) {
   vi.setSystemTime(NOW)
-  await freshStore(useMew, { at: NOW, settings: { sustenance: 'off' }, pristine })
+  await freshStore(useMew, { at: NOW, blocks, settings: { sustenance: 'off' }, pristine })
   for (let i = 0; i < 3; i++) useMew.getState().advanceOnboarding()
   useMew.getState().endOnboardingEmpty()
   for (const event of memory) await useMew.getState().saveStandingPref(event.pref!)
@@ -92,6 +106,16 @@ describe('a keyless block keeps its title as typed', () => {
     ['block "Morning run" at 7:00 tomorrow', 'Morning run', 'health', 420, 480],
     ['add “Evening walk” at 18:00 tomorrow', 'Evening walk', 'private', 1080, 1140],
     ['block reading tomorrow morning', 'reading', 'private', 540, 720],
+    ['block 1h for "Morning run" tomorrow at 7:00', 'Morning run', 'health', 420, 480],
+    ['block 1h for “Evening walk” tomorrow at 18:00', 'Evening walk', 'private', 1080, 1140],
+    ['block tomorrow "Morning run" at 7:00', 'Morning run', 'health', 420, 480],
+    ['block tomorrow “Evening walk” at 18:00', 'Evening walk', 'private', 1080, 1140],
+    ['block some time for taxes tomorrow at 9', 'taxes', 'work', 540, 600],
+    ['block time for reading tomorrow at 9', 'reading', 'private', 540, 600],
+    ['block two hours for reading tomorrow', 'reading', 'private', 540, 660],
+    ['block my morning for writing tomorrow', 'writing', 'work', 540, 600],
+    ['block "The Deck" tomorrow at 9', 'The Deck', 'work', 540, 600],
+    ['block "For Mom" tomorrow at 9', 'For Mom', 'work', 540, 600],
   ])('%s', async (text, title, tag, startMin, endMin) => {
     await boot()
     await say(text)
@@ -108,5 +132,51 @@ describe('a keyless block keeps its title as typed', () => {
       .chat.filter((m) => m.role === 'mew')
       .find((m) => m.body.startsWith('Done —'))
     expect(receipt?.body).toContain(`held for ${title}`)
+  })
+})
+
+describe('the verb keeps its meaning in either case', () => {
+  it.each(['add', 'Add'])('%s gym makes a second block beside the existing one', async (verb) => {
+    await boot([], [EXISTING_GYM])
+    await say(`${verb} gym at 18:00 tomorrow`)
+    expect(useMew.getState().blocks.filter((b) => b.title === 'gym')).toHaveLength(2)
+    expect(useMew.getState().blocks.find((b) => b.id === 'gym-existing')).toMatchObject({
+      dayKey: TOMORROW,
+      startMin: 420,
+      endMin: 480,
+    })
+    const receipt = useMew
+      .getState()
+      .chat.filter((m) => m.role === 'mew')
+      .find((m) => m.body.startsWith('Done —'))
+    expect(receipt?.body).toContain('gym already sits tomorrow at 7:00')
+  })
+
+  it.each(['add', 'Add'])('%s paperwork this afternoon keeps its usual length', async (verb) => {
+    await boot()
+    await say(`${verb} paperwork this afternoon`)
+    expect(
+      useMew.getState().blocks.map((b) => ({
+        title: b.title,
+        dayKey: b.dayKey,
+        startMin: b.startMin,
+        endMin: b.endMin,
+      }))
+    ).toEqual([{ title: 'paperwork', dayKey: TODAY, startMin: 780, endMin: 840 }])
+  })
+})
+
+describe('a part of the day without a title places no block', () => {
+  it('block morning tomorrow reads as the release did', async () => {
+    await boot()
+    await say('block morning tomorrow')
+    expect(useMew.getState().blocks).toEqual([])
+    expect(useMew.getState().captures.map((c) => c.title)).toEqual(['morning'])
+  })
+
+  it('the second clause is left, not made into a block called morning', () => {
+    const out = parseCommand('block gym at 7 tomorrow, block morning tomorrow', NOW)
+    expect(out.places?.map((p) => p.title)).toEqual(['gym'])
+    expect(out.left?.map((p) => p.said)).toEqual(['block morning tomorrow'])
   })
 })
