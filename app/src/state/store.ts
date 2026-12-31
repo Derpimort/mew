@@ -77,7 +77,6 @@ import {
   normTitle,
   proposeKinderPlan,
   taskDurations,
-  trimMove,
   type TaskDuration,
 } from '../domain/insights'
 import { consoleSummary, memoryConsole } from '../domain/console'
@@ -6186,12 +6185,37 @@ export const useMew = create<MewState>((set, get) => {
       if (!a?.over) continue // zero nagging under the line
       const slot = dayLoadFiredKey(k)
       if (lastFired[slot]?.key === todayKey) continue // once per day per day-key
-      const trim = trimMove(s.blocks, k, todayKey, minOfDay(now), throughput, prefs)
-      /* no honest keyless trim → no chip faked; the line still names the
-         external, stays-put or anchored work that shares the time */
+      const trim =
+        dayPlanner?.trimMove(s.blocks, k, todayKey, minOfDay(now), throughput, prefs) ?? null
+      /* no honest keyless trim → no chip faked. The line belongs only to a
+         day whose every candidate is held, and it burns the same once-a-day key */
       if (!trim) {
-        const held = heldOverlapNotes(s.blocks, k, 0, 24 * 60, '', prefs, true)
-        if (held.length) msgs.push(mewMsg(`${a.line} ${notesText(held)}.`))
+        const held = (b: Block) =>
+          !!b.external ||
+          isFixedTime(b, prefs) ||
+          dayPlanner?.ownStarts(b, prefs, plannableOf(s.settings), {
+            dayKey: k,
+            blocks: s.blocks,
+          }) === 'held'
+        const openWork = (b: Block) =>
+          b.tag === 'work' &&
+          b.status === 'open' &&
+          !b.optional &&
+          !isBackground(b) &&
+          !isAllDay(b) &&
+          (k !== todayKey || b.startMin >= minOfDay(now))
+        const names = s.blocks
+          .filter((b) => openWork(b) && held(b))
+          .map((b) => b.title.split('—')[0].trim())
+        if (names.length && !s.blocks.some((b) => openWork(b) && !held(b))) {
+          msgs.push(
+            mewMsg(
+              `${a.line.replace(' — want me to keep it kind?', '')}; ${andList(names)} stays as it is.`
+            )
+          )
+          lastFired[slot] = { ts: s.nowMs, key: todayKey }
+          spoke.add(k)
+        }
         continue
       }
       const block = s.blocks.find((b) => b.id === trim.blockId)
@@ -6201,7 +6225,7 @@ export const useMew = create<MewState>((set, get) => {
           { id: 'keep', label: 'keep it as planned', reply: 'ok, keep it as planned' },
           {
             id: 'trim',
-            label: 'trim to my usual',
+            label: `move ${trim.title.toLowerCase()} to ${dayWord(trim.toDayKey, todayKey)} ${fmtTime(trim.toStartMin)}`,
             reply: trim.reply,
             preview: previewOf(todayKey, [
               ghostOf('move', block, {
@@ -11467,7 +11491,13 @@ export const useMew = create<MewState>((set, get) => {
         await get().speak(choice.reply, { tap: true })
         const g = choice.preview.ghosts[0]
         const b = g.blockId ? get().blocks.find((x) => x.id === g.blockId) : undefined
-        if (b && g.from) {
+        if (
+          b &&
+          g.from &&
+          b.dayKey === g.dayKey &&
+          b.startMin === g.startMin &&
+          b.endMin === g.endMin
+        ) {
           offerPutBack(
             b.id,
             { dayKey: g.from.dayKey, startMin: g.from.startMin, endMin: g.from.endMin },

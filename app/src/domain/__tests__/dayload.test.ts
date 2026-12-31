@@ -16,8 +16,8 @@ import {
   dayLoadFiredKey,
   dayLoadLevel,
   dayThroughputMin,
-  trimMove,
 } from '../insights'
+import { trimMove } from '../mover'
 
 const TODAY = '2026-06-09' // a Tuesday
 const NOW = new Date('2026-06-09T08:00:00')
