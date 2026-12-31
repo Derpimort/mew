@@ -12243,7 +12243,7 @@ export const useMew = create<MewState>((set, get) => {
           if (intruder) {
             const fromMin =
               intruder.dayKey === dayKey(new Date(s.nowMs)) ? minOfDay(new Date(s.nowMs)) : 0
-            const next = week.nextSlotAfter(s.blocks, intruder, fromMin)
+            const next = week.nextSlotAfter(s.blocks, intruder, fromMin, plannableOf(s.settings))
             if (next) {
               setBlocks(week.move(s.blocks, intruder.id, next.dayKey, next.startMin))
               const dayLabel = next.dayKey === intruder.dayKey ? '' : ' tomorrow'
