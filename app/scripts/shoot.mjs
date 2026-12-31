@@ -390,7 +390,7 @@ phase = 'day-load'
   assert(
     meter.chips.length === 2 &&
       meter.chips[0] === 'keep it as planned' &&
-      meter.chips[1] === 'move board notes to monday 9:00',
+      meter.chips[1] === 'move board notes to monday 8:00',
     `meter chips wrong: ${JSON.stringify(meter.chips)}`
   )
   assert(meter.live, 'the meter chips are not tappable while the offer is live')

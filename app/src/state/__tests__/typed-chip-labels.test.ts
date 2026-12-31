@@ -416,12 +416,12 @@ describe("#139 — a typed chip label is that chip's pick, in every family", () 
     expect(load).toBeDefined()
     expect(load!.choices!.map((c) => c.label)).toEqual([
       'keep it as planned',
-      'move Board notes to thursday 9:00',
+      'move Board notes to thursday 8:00',
     ])
     const label = load!.choices!.find((c) => c.id === 'trim')!.label
     await say(label)
     await settle()
-    expect(at('budget')).toEqual([THU, 9 * 60, 12 * 60])
+    expect(at('budget')).toEqual([THU, 8 * 60, 11 * 60])
     expect(captures()).toEqual([])
     expect(lastBody()).toMatch(/^(Moved|Done)/)
   })

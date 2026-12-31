@@ -221,17 +221,17 @@ describe('placing past the throughput line (#301)', () => {
     const chips = offers[0].choices!
     expect(chips.map((c) => ({ id: c.id, label: c.label }))).toEqual([
       { id: 'keep', label: 'keep it as planned' },
-      { id: 'trim', label: 'move budget model to thursday 9:00' },
+      { id: 'trim', label: 'move budget model to thursday 8:00' },
     ])
     /* the trim reply is a plain ask the rules floor executes (parse.ts move) */
-    expect(chips[1].reply).toBe('move the budget model to thursday at 9:00')
+    expect(chips[1].reply).toBe('move the budget model to thursday at 8:00')
     expect(chips[1].preview?.ghosts).toEqual([
       expect.objectContaining({
         kind: 'move',
         title: 'budget model',
         dayKey: addDaysKey(TODAY, 2),
-        startMin: 9 * 60,
-        endMin: 12 * 60,
+        startMin: 8 * 60,
+        endMin: 11 * 60,
         from: expect.objectContaining({ dayKey: TOMORROW, startMin: 14 * 60, endMin: 17 * 60 }),
       }),
     ])
@@ -255,8 +255,8 @@ describe('placing past the throughput line (#301)', () => {
     const moved = blocks().find((b) => b.title === 'budget model')!
     expect([moved.dayKey, moved.startMin, moved.endMin]).toEqual([
       addDaysKey(TODAY, 2),
-      9 * 60,
-      12 * 60,
+      8 * 60,
+      11 * 60,
     ])
     const receipt = chipMsgs().findLast((m) => m.choices?.some((c) => c.label === 'put it back'))
     expect(receipt).toBeDefined()
@@ -275,8 +275,76 @@ describe('placing past the throughput line (#301)', () => {
     const redone = blocks().find((b) => b.title === 'budget model')!
     expect([redone.dayKey, redone.startMin, redone.endMin]).toEqual([
       addDaysKey(TODAY, 2),
-      9 * 60,
-      12 * 60,
+      8 * 60,
+      11 * 60,
+    ])
+  })
+
+  it("the named landing starts inside the owner's plannable hours", async () => {
+    await fresh([block({ id: 'spec' })], livedMemory(), TUE(8), {
+      plannableHours: { startMin: 10 * 60, endMin: 18 * 60 },
+    })
+    await useMew.getState().speak('block 3h for the budget model tomorrow at 14')
+    await settle()
+    const offer = meterMsgs()[0]
+    const trim = offer.choices!.find((c) => c.id === 'trim')!
+    expect(trim.label).toBe('move budget model to thursday 10:00')
+    expect(trim.reply).toBe('move the budget model to thursday at 10:00')
+    expect(trim.preview?.ghosts).toEqual([
+      expect.objectContaining({
+        dayKey: addDaysKey(TODAY, 2),
+        startMin: 10 * 60,
+        endMin: 13 * 60,
+      }),
+    ])
+    await useMew.getState().pickChoice(offer.id, 'trim')
+    await settle()
+    const moved = blocks().find((b) => b.title === 'budget model')!
+    expect([moved.dayKey, moved.startMin, moved.endMin]).toEqual([
+      addDaysKey(TODAY, 2),
+      10 * 60,
+      13 * 60,
+    ])
+  })
+
+  it("the named landing keeps the owner's meeting buffer", async () => {
+    await fresh(
+      [
+        block({ id: 'spec' }),
+        block({
+          id: 'thursday-meeting',
+          title: 'Personal appointment',
+          tag: 'private',
+          dayKey: addDaysKey(TODAY, 2),
+          startMin: 11 * 60,
+          endMin: 12 * 60,
+          external: { calId: 'stand-in-calendar', eventId: 'stand-in-buffer' },
+        }),
+      ],
+      livedMemory(),
+      TUE(8),
+      { calendars: [linkedCalendar], meetingBufferMin: 15 }
+    )
+    await useMew.getState().speak('block 3h for the budget model tomorrow at 14')
+    await settle()
+    const offer = meterMsgs()[0]
+    const trim = offer.choices!.find((c) => c.id === 'trim')!
+    expect(trim.label).toBe('move budget model to thursday 12:15')
+    expect(trim.reply).toBe('move the budget model to thursday at 12:15')
+    expect(trim.preview?.ghosts).toEqual([
+      expect.objectContaining({
+        dayKey: addDaysKey(TODAY, 2),
+        startMin: 12 * 60 + 15,
+        endMin: 15 * 60 + 15,
+      }),
+    ])
+    await useMew.getState().pickChoice(offer.id, 'trim')
+    await settle()
+    const moved = blocks().find((b) => b.title === 'budget model')!
+    expect([moved.dayKey, moved.startMin, moved.endMin]).toEqual([
+      addDaysKey(TODAY, 2),
+      12 * 60 + 15,
+      15 * 60 + 15,
     ])
   })
 
@@ -603,7 +671,7 @@ describe('the chips (#296 shape — a pick is a user turn)', () => {
     /* the pick posted the reply as an ordinary user turn */
     expect(
       chat().some(
-        (m) => m.role === 'user' && m.body === 'move the budget model to thursday at 9:00'
+        (m) => m.role === 'user' && m.body === 'move the budget model to thursday at 8:00'
       )
     ).toBe(true)
     /* the executor moved the block — tools stay the only mutation path */
