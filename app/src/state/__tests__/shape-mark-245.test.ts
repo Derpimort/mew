@@ -106,6 +106,39 @@ describe("task 245: a shape's mark stays on the day the shape laid it", () => {
     expect(byId('p')?.setBy).toBeUndefined()
   })
 
+  it('a named-time ask over held time puts the piece back with its mark', async () => {
+    await boot([
+      piece('p', 'Paperwork', 14 * 60, 15 * 60),
+      { ...piece('meeting', 'Team sync', 14 * 60, 15 * 60), dayKey: FRI, protected: true },
+    ])
+    await say('move paperwork to friday')
+    expect(at('p')).toEqual([FRI, 14 * 60, undefined])
+    await pick('put it back')
+    expect(at('p')).toEqual([TODAY, 14 * 60, 'shape'])
+  })
+
+  it('a drag to another day puts the piece back with its mark', async () => {
+    await boot([
+      piece('p', 'Paperwork', 14 * 60, 15 * 60),
+      { ...piece('meeting', 'Team sync', 14 * 60, 15 * 60), dayKey: FRI, protected: true },
+    ])
+    await useMew.getState().dragMove('p', FRI, 14 * 60)
+    await flush()
+    expect(at('p')).toEqual([FRI, 14 * 60, undefined])
+    await pick('put it back')
+    expect(at('p')).toEqual([TODAY, 14 * 60, 'shape'])
+  })
+
+  it('the chip adds no mark to a piece that never had one', async () => {
+    await boot([
+      { ...piece('p', 'Paperwork', 14 * 60, 15 * 60), setBy: undefined },
+      { ...piece('meeting', 'Team sync', 14 * 60, 15 * 60), dayKey: FRI, protected: true },
+    ])
+    await say('move paperwork to friday')
+    await pick('put it back')
+    expect(at('p')).toEqual([TODAY, 14 * 60, undefined])
+  })
+
   it('"undo that" after a move to Friday puts the piece back with its mark', async () => {
     await boot([piece('p', 'Paperwork', 14 * 60, 15 * 60)])
     await say('move paperwork to friday')
