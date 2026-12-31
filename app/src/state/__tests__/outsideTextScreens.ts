@@ -80,7 +80,7 @@ export const BASE_SCREENS: Record<string, string> = {
   'SEC 5b: the property, no run of 12 characters of outside text reaches the model unquoted > a change or read through complete_task, and the next turn':
     '2d871430ef916f27',
   'SEC 5b: the property, no run of 12 characters of outside text reaches the model unquoted > a change or read through move_task, and the next turn':
-    'f506b54326b2ac08',
+    '3a6150a494185468',
   'SEC 5b: the property, no run of 12 characters of outside text reaches the model unquoted > a change or read through capture_intention, and the next turn':
     '16f4c6ac4f5bd517',
   'SEC 5b: the property, no run of 12 characters of outside text reaches the model unquoted > a change or read through edit_block, and the next turn':
@@ -118,7 +118,7 @@ export const BASE_SCREENS: Record<string, string> = {
   'SEC 5b: the property, no run of 12 characters of outside text reaches the model unquoted > a change or read through merge_blocks, and the next turn':
     '74642bd9953404cf',
   'SEC 5b: the property, no run of 12 characters of outside text reaches the model unquoted > a change or read through move_relative, and the next turn':
-    'afb1e78a1bdecfd5',
+    '8ef2c731ce4080e9',
   'SEC 5b: the property, no run of 12 characters of outside text reaches the model unquoted > a change or read through give_room, and the next turn':
     '924fdfec9b99c423',
   'SEC 5b: the property, no run of 12 characters of outside text reaches the model unquoted > a change or read through split_block, and the next turn':
