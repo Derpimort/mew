@@ -94,13 +94,13 @@ export function BlockCard({
   }
   const copyControl =
     variant === 'dock' && block.external && !done ? (
-      <button type="button" className="ca sec" onClick={act(() => makeOwnCopy(block.id))}>
+      <button type="button" className="ca sec" onClick={act(() => makeOwnCopy(block.id), 'copy')}>
         make it my own copy
       </button>
     ) : null
   const splitControl =
     variant === 'dock' && !done && !allDay ? (
-      <button type="button" className="ca sec" onClick={act(() => splitInTwo(block.id))}>
+      <button type="button" className="ca sec" onClick={act(() => splitInTwo(block.id), 'split')}>
         split in two
       </button>
     ) : null

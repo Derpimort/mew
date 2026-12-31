@@ -243,12 +243,12 @@ test('the dock takes over an imported block in place, with the drag receipt and 
   await expect(
     page
       .getByText(
-        'Imported review is your own copy now, still today at 10:00; your calendar keeps the original. Handing it back to your calendar is one tap away.'
+        'Imported review is your own copy now, still tomorrow at 10:00; your calendar keeps the original. Handing it back to your calendar is one tap away.'
       )
       .last()
   ).toBeVisible()
   await expect(
-    page.getByText('Imported review stood today at 10:00 as a calendar event before.').last()
+    page.getByText('Imported review stood tomorrow at 10:00 as a calendar event before.').last()
   ).toBeVisible()
 
   await page
