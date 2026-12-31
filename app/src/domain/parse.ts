@@ -1596,9 +1596,9 @@ function parseTimeShift(text: string): { minutes: number; text: string; index: n
   const words = num ? null : t.match(/\b(?:half an hour|an hour)\b/i)
   let amount: number | null = null
   if (num) {
-    const unit = num[2] ?? 'm'
+    const unit = (num[2] ?? 'm').toLowerCase()
     amount = /^h/.test(unit) ? Math.round(parseFloat(num[1]) * 60) : Math.round(parseFloat(num[1]))
-  } else if (words?.[0] === 'half an hour') amount = 30
+  } else if (words?.[0].toLowerCase() === 'half an hour') amount = 30
   else if (words) amount = 60
   const read = num ?? words
   if (amount == null || amount <= 0 || !read) return null
