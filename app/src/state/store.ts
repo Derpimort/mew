@@ -78,7 +78,6 @@ import {
   proposeKinderPlan,
   taskDurations,
   trimMove,
-  trimOverlap,
   type TaskDuration,
 } from '../domain/insights'
 import { consoleSummary, memoryConsole } from '../domain/console'
@@ -6191,9 +6190,8 @@ export const useMew = create<MewState>((set, get) => {
       /* no honest keyless trim → no chip faked; the line still names the
          external, stays-put or anchored work that shares the time */
       if (!trim) {
-        const held = trimOverlap(s.blocks, k, todayKey, minOfDay(now), prefs)
-        if (held.length)
-          msgs.push(mewMsg(`${a.line} The overlap stays as it is: ${andList(held)}.`))
+        const held = heldOverlapNotes(s.blocks, k, 0, 24 * 60, '', prefs)
+        if (held.length) msgs.push(mewMsg(`${a.line} ${notesText(held)}.`))
         continue
       }
       const block = s.blocks.find((b) => b.id === trim.blockId)

@@ -899,30 +899,6 @@ export function trimMove(
   return null
 }
 
-/** The protected work an over-line day must keep: external, fixed by words or
-    by the owner's rule, or anchored. A day with only these gets no trim chip,
-    but the guard still names what shares the time. */
-export function trimOverlap(
-  blocks: Block[],
-  overDayKey: string,
-  todayKey: string,
-  nowMin: number,
-  prefs: readonly PrefPayload[] = []
-): string[] {
-  return blocksForDay(blocks, overDayKey)
-    .filter(
-      (b) =>
-        b.tag === 'work' &&
-        b.status === 'open' &&
-        !b.optional &&
-        !isBackground(b) &&
-        !isAllDay(b) &&
-        (overDayKey !== todayKey || b.startMin >= nowMin) &&
-        trimHeld(b, prefs)
-    )
-    .map((b) => b.title.split('—')[0].trim())
-}
-
 /* ── preference validation: rules that reality has outgrown ──────────── */
 
 export interface PrefContradiction {
