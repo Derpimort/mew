@@ -534,7 +534,13 @@ import { mealClassOf } from '../../domain/sustenance'
 import { TOOL_ERROR_NOTE } from '../../domain/toolCard'
 import { scenariosActive } from '../../domain/choices'
 import { validateScenario } from '../../domain/scenarios'
-import { activePrefsFrom, isAcknowledgmentOnly, runToolWithCard, useMew } from '../store'
+import {
+  activePrefsFrom,
+  isAcknowledgmentOnly,
+  loadDayPlanner,
+  runToolWithCard,
+  useMew,
+} from '../store'
 import { ownersWeek } from './storeHarness'
 import { confirmedRulesFrom, dismissedMatchesFrom } from '../../domain/learn'
 import type { LearnedRule } from '../../domain/prefs'
@@ -1058,6 +1064,7 @@ describe('a seeded Tuesday morning', () => {
         external: { calId: 'cal-a', eventId: 'evt-own' },
       }
       useMew.setState({ blocks: [...useMew.getState().blocks, ext] })
+      await loadDayPlanner()
       useMew.getState().makeOwnCopy('ext-own')
       expect(useMew.getState().blocks.find((b) => b.id === ext.id)).toMatchObject({
         dayKey: tue,
