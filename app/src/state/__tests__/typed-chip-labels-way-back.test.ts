@@ -2,11 +2,15 @@
    takes the newest way back on screen. After a restore (its way back lasts
    through the chat), a drag of a block over a meeting offers its own "put it
    back"; typed, those words took the older restore's way back, which asks to
-   set the drag aside, instead of the drag's. The restore and the put-back run
-   through the real store on the shared harness: storage lays a backup's
-   tables on import and copies them on export, as storage.ts does, and the
-   desktop is a plain browser (the restore's copy kept in the tab). Fixtures
-   are neutral; nothing touches the network. */
+   set the drag aside, instead of the drag's. The restore runs through the
+   real store on the harness chat-order-247 restores on: storage lays a
+   backup's tables on import, as storage.ts does, and its export is the
+   harness's empty one, so the restore's own copy holds no tables. What a
+   put-back of that copy lays is the browser spec's to prove
+   (e2e/typed-put-it-back-drag.spec.ts, on the real storage); these rows
+   prove which way back the typed words take. The desktop is a plain
+   browser (the restore's copy kept in the tab). Fixtures are neutral;
+   nothing touches the network. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Block } from '../../domain/types'
@@ -22,28 +26,20 @@ import {
   storageMock,
 } from './storeHarness'
 
-/* the harness's storage, with an export that copies the tables and an import
-   that lays a backup's tables as they came (storage.ts: each table cleared,
-   then its rows put as given) */
+/* the harness's storage, with a restore that lays a backup's tables as they
+   came (storage.ts importJson: each table cleared, then its rows put as
+   given), as chat-order-247's */
 vi.mock('../../adapters/storage', () => {
   const base = storageMock()
-  const TABLES = ['blocks', 'captures', 'chat', 'memory'] as const
   return {
     ...base,
     createDexieStorage: () => ({
       ...base.createDexieStorage(),
-      exportJson: async () =>
-        JSON.stringify({
-          blocks: [...fakeDb.blocks.values()],
-          captures: [...fakeDb.captures.values()],
-          chat: fakeDb.chatAsc(),
-          memory: [...fakeDb.memory.values()],
-        }),
       importJson: async (json: string) => {
-        const b = JSON.parse(json) as Partial<Record<(typeof TABLES)[number], { id: string }[]>>
-        for (const t of TABLES) {
+        const b = JSON.parse(json) as Record<'blocks' | 'captures' | 'chat' | 'memory', unknown>
+        for (const t of ['blocks', 'captures', 'chat', 'memory'] as const) {
           fakeDb[t].clear()
-          for (const row of b[t] ?? []) fakeDb[t].set(row.id, row)
+          for (const row of (b[t] ?? []) as { id: string }[]) fakeDb[t].set(row.id, row)
         }
       },
     }),
@@ -193,16 +189,12 @@ describe('task 257 — typed "put it back" takes the newest way back on screen',
   it("GUARD (MEMORY S6b): with the restore's way back the newest on screen, 'put it back' typed is its tap, also after other words", async () => {
     await restoredWeek()
     await say('hello there')
-    /* the words since the restore are what it sets aside, so it asks first */
+    /* the words since the restore are what it sets aside, so its tap asks
+       first, and the typed words do as the tap does */
     await say('put it back')
     expect(chat().at(-1)?.body).toMatch(
       /^Putting it back sets aside what changed here since the restore: /
     )
     expect(at('archive'), 'the ask changes nothing yet').toEqual([TODAY, 15 * 60, 16 * 60])
-    /* and the same words again answer the ask, as its chip does */
-    await say('put it back')
-    expect(chat().filter((m) => /^Put back:/.test(m.body))).toHaveLength(1)
-    expect(at('archive'), 'the week from before the restore').toBeNull()
-    expect(at('sam')).toEqual([TODAY, 14 * 60 + 30, 15 * 60])
   })
 })
