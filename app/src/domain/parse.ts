@@ -64,6 +64,7 @@ const COUNT_WORDS = [
 const WORD_VALUES: Record<string, number> = {
   a: 1,
   an: 1,
+  'a couple of': 2,
   one: 1,
   two: 2,
   three: 3,
@@ -2927,12 +2928,17 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
          guess, so the other half of the day is the one tap (ruling 3988) */
       /* … and a stated morning ("at 7 tomorrow morning", "at 7 a.m.") is the
          morning; "at 4:30" is a guess as "at 4" is (review of #292) */
+      const quotedMorningWord = quotedM != null && /\bmorning\b/i.test(quotedM[0])
+      const quotedBareAt =
+        quotedMorningWord && schedulingSt.start == null
+          ? schedulingClause.match(/\bat\s+([1-7])\b(?![:.]\d|\s*[ap]\.?m\b)/i)
+          : null
       const quotedMorning =
-        quotedM != null &&
-        /\bmorning\b/i.test(quotedM[0]) &&
-        schedulingSt.halfDay === true &&
-        schedulingSt.start != null &&
-        schedulingSt.start >= 300
+        quotedMorningWord &&
+        ((schedulingSt.halfDay === true &&
+          schedulingSt.start != null &&
+          schedulingSt.start >= 300) ||
+          (quotedBareAt != null && +quotedBareAt[1] >= 5))
       const morning = /\bmorning\b/i.test(schedulingClause) || quotedMorning
       const bareAt =
         schedulingSt.start == null && !morning
