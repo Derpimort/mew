@@ -11166,7 +11166,12 @@ export const useMew = create<MewState>((set, get) => {
       if (!importing && !following && !relaunching) {
         const offers = closedCarryOffers([...get().chat, ...get().queuedNudges], nudgeCtxNow())
         if (offers.length)
-          set((s) => ({ queuedNudges: [...s.queuedNudges, ...offers.map(nudgeMsg)] }))
+          set((s) => ({
+            queuedNudges: [
+              ...s.queuedNudges,
+              ...offers.map((n) => ({ ...nudgeMsg(n), ts: fromDayKey(n.key!).getTime() })),
+            ],
+          }))
       }
       runTickEngine({ skipLearn: true })
       /* an update announced during boot waits for chat to exist */

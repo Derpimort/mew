@@ -218,7 +218,13 @@ export function closedCarryOffers(chat: ChatMessage[], ctx: NudgeCtx): NudgeInst
     .map((b) => ({
       type: def.id,
       label: def.label,
-      ...closeLoopOffer(b, { toDayKey: ctx.todayKey, toStartMin: ctx.nowMin }, ctx.todayKey, false),
+      ...closeLoopOffer(
+        b,
+        { toDayKey: ctx.todayKey, toStartMin: Math.max(ctx.nowMin + 15, 9 * 60) },
+        ctx.todayKey,
+        false
+      ),
+      key: b.dayKey,
     }))
 }
 
