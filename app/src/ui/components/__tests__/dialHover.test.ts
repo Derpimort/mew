@@ -3,8 +3,12 @@
    is that node: React's leave comes from the node the pointer leaves, so a move off the dial in
    one step brought no leave, and the look (the callouts and the focus chip shown) stayed until
    the pointer next crossed the dial. Node's own EventTarget stands in for the document, and each
-   move names the element the pointer is over. The browser row is the task 248 case of
-   e2e/motion-features-after-lift.spec.ts. */
+   move names the element the pointer is over.
+   A browser case was tried: it closed the card under a resting pointer with the page held busy,
+   then moved the pointer off the dial in one step. In both of its runs (e2e 52873949208 without
+   the fix, 52872195596 with it), it stopped at its precondition: Chromium looked under the resting
+   pointer again by itself before it read the move, so the race could not be made. These rows,
+   red first on their claims, are the proof. */
 
 import { describe, expect, it, vi } from 'vitest'
 import { dialHoverOff, dialHoverOn, dialStage } from '../dialHover'
