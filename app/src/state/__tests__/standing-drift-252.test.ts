@@ -1,14 +1,21 @@
-/* Task 252, review m2, through the REAL store, keyless: a standing time weighted by a weekly
-   count alone ("gym is always at 9am", "gym 3 times a week, 60 min"), as the keyless floor
-   keeps it, is held by a real drift on a day it stands on, as the day proposal holds it; and on
-   a day it does not stand on (the week's other days already hold its three sessions), it drifts.
-   No priority and no "stays put": those are read before the standing time (mover.ts, the drift's
-   order), so the weight here is the count alone. Tuesday 2026-06-09 at 8:31; neutral fixtures. */
+/* Task 252, review m2, through the REAL store, keyless: the cases of a weighted standing time
+   that this change moves. The drift reads "stays put" (fixed) and a block ranked above the new
+   work (kept) before the standing time (mover.ts, the drift's order), so those kept their place
+   already; these did not:
+   - a standing time weighted by a weekly count alone ("gym is always at 9am", "gym 3 times a
+     week, 60 min"), as the keyless floor keeps it, is held on a day it stands on, as the day
+     proposal holds it;
+   - a standing time weighted by a priority, under new work ranked above it, is held too: the
+     standing time is kept over the rank, as an anchor is;
+   - on a day it does not stand on (the week's other days already hold its three sessions), it
+     drifts (the day gate, a guard).
+   Tuesday 2026-06-09 at 8:31; neutral fixtures. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Block, MemoryEvent, PrefPayload } from '../../domain/types'
 import { parseCommand } from '../../domain/parse'
 import { parseWeeklyCount } from '../../domain/plainRules'
+import { priorityPref } from '../../domain/planPrefs'
 import {
   aiAdapterMock,
   brainMock,
@@ -42,13 +49,6 @@ const AT_NINE = (() => {
 })()
 const COUNT = parseWeeklyCount('gym 3 times a week, 60 min')!
 const RULES: PrefPayload[] = [AT_NINE, COUNT.pref, ...(COUNT.more ?? [])]
-const memory: MemoryEvent[] = RULES.map((pref, n) => ({
-  id: `pref-${n}`,
-  ts: AT.getTime() - 60_000 + n,
-  kind: 'preference',
-  dayKey: TODAY,
-  pref: { source: 'stated', ...pref },
-}))
 
 const gym = (id: string, dayKey: string, status: Block['status'] = 'open'): Block => ({
   id,
@@ -63,13 +63,22 @@ const gym = (id: string, dayKey: string, status: Block['status'] = 'open'): Bloc
   estimateSource: 'user',
 })
 
-const boot = async (blocks: Block[]) => {
+const told = (prefs: PrefPayload[]): MemoryEvent[] =>
+  prefs.map((pref, n) => ({
+    id: `pref-${n}`,
+    ts: AT.getTime() - 60_000 + n,
+    kind: 'preference',
+    dayKey: TODAY,
+    pref: { source: 'stated', ...pref },
+  }))
+
+const boot = async (blocks: Block[], prefs = RULES) => {
   clearTimersKeepClock()
   vi.setSystemTime(AT)
   await freshStore(useMew, {
     at: AT,
     blocks,
-    memory,
+    memory: told(prefs),
     settings: { sustenance: 'off', energyFit: 'off' },
     pristine,
   })
@@ -110,6 +119,29 @@ describe('task 252, review m2: a drift holds a standing time weighted by a weekl
 
   it('on a day it stands on, new work at 9:00 leaves gym at 9:00, and the reply names it', async () => {
     await boot([gym('gym', TODAY)])
+    const said = await putReport()
+    expect(at(byTitle('report')), '(precondition) report lands at 9:00').toEqual({
+      dayKey: TODAY,
+      startMin: h(9),
+      endMin: h(10),
+    })
+    expect(at(byId('gym')), 'gym keeps its standing time').toEqual({
+      dayKey: TODAY,
+      startMin: h(9),
+      endMin: h(10),
+    })
+    expect(said, 'the reply says it stays').toContain('gym keeps its usual time')
+  })
+
+  it('under new work ranked above it, gym keeps its standing time, and the reply names it', async () => {
+    /* "report, then gym" as priorities, with gym's time and length: no count */
+    const RANKED = [
+      AT_NINE,
+      ...(COUNT.more ?? []),
+      priorityPref('report', 1, 'report is my top priority, then gym'),
+      priorityPref('gym', 2, 'report is my top priority, then gym'),
+    ]
+    await boot([gym('gym', TODAY)], RANKED)
     const said = await putReport()
     expect(at(byTitle('report')), '(precondition) report lands at 9:00').toEqual({
       dayKey: TODAY,
