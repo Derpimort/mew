@@ -54,7 +54,6 @@ vi.mock('../../adapters/desktop', async () => {
   return {
     ...desktopMock(),
     isTauri: () => true,
-    setCaptureHotkey: async () => true,
     readBackup: async () => disk.backup,
     hasBackup: async () => disk.backup !== null,
     latestBackupDate: async () => 'Tuesday',
@@ -167,7 +166,7 @@ describe('#291 J7 — the backup chunk, cold', () => {
     })
     const putBackRow = {
       ...row,
-      body: 'Put back: your data is as it was before the restore. What changed since is kept while this tab stays open, and one tap brings it back.',
+      body: 'Put back: your data is as it was before the restore. What changed since is kept until this tab is reloaded or closed, and one tap brings it back.',
       choices: [{ id: 'bring-back-p1', label: 'bring it back', reply: 'bring it back' }],
     }
     expect(wayBackHere(putBackRow, elsewhere).body).toBe(
@@ -175,13 +174,25 @@ describe('#291 J7 — the backup chunk, cold', () => {
     )
     const askRow = {
       ...row,
-      body: 'Putting it back sets aside what changed here since the restore. I keep a copy of that first, for as long as this tab stays open, and one tap brings it back.',
+      body: 'Putting it back sets aside what changed here since the restore. I keep a copy of that first, until this tab is reloaded or closed, and one tap brings it back.',
       choices: [{ id: 'set-aside-r1', label: 'put it back', reply: 'put it back' }],
     }
     expect(wayBackHere(askRow, elsewhere).body).toBe(
       'Putting it back sets aside what changed here since the restore. I keep a copy of that first.'
     )
-    for (const r of [row, putBackRow, askRow])
+    /* task 97 (written with the fix): the ask before a bring-back keeps
+       its copy in the tab that holds the put-back's */
+    const bringAskRow = {
+      ...row,
+      id: 'putback-bring-p1-x1',
+      body: 'Bringing it back sets aside what changed here since the put-back: 1 capture. I keep a copy of that first, until this tab is reloaded or closed, and one tap puts it back.',
+      choices: [{ id: 'bring-back-p1', label: 'bring it back', reply: 'bring it back' }],
+    }
+    expect(wayBackHere(bringAskRow, elsewhere).body).toBe(
+      'Bringing it back sets aside what changed here since the put-back: 1 capture. I keep a copy of that first.'
+    )
+    expect(wayBackHere(bringAskRow, { ...elsewhere, putBack: 'p1' })).toEqual(bringAskRow)
+    for (const r of [row, putBackRow, askRow, bringAskRow])
       expect(wayBackHere(r, elsewhere).body, 'cold, no word of this tab').not.toMatch(
         /this tab|one tap/i
       )

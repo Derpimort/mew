@@ -11,6 +11,7 @@ import type { Insights } from '../insights'
 import { addDaysKey, spell } from '../time'
 import { blocksForDay, isAllDay, isFixedTime } from '../week'
 import { inferTag } from '../parseWords'
+import { isWorkStop } from '../plannerTerms'
 
 /** One kept invite: the coming week's fixed load + how MEW will plan around
     it. Two lines, inviting — the chip (store-side) does the asking. */
@@ -83,8 +84,9 @@ export function ritualTasks(opts: {
   }
 
   /* a time-default rule names a habit worth a weekly home ("gym starts
-     07:00"); the rule itself then times and sizes it at placement */
-  const habits = opts.prefs.filter((p) => p.kind === 'time-default')
+     07:00"); the rule itself then times and sizes it at placement. The
+     work stop is no habit: it bounds the working day (task 252) */
+  const habits = opts.prefs.filter((p) => p.kind === 'time-default' && !isWorkStop(p.match))
   for (const p of habits.slice(0, 2)) {
     const title = p.match.trim()
     if (title && claim(title)) {

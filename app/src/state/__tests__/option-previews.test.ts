@@ -460,13 +460,18 @@ describe('PLANNER slice 0 — store.ts (and its executors, executors.ts) gives a
            gone gives up its own options and the other's stay: the same
            options, fewer, stored */
         const dropsAGoneWayBack = where === 'dropPutBackChip'
+        /* task 106 (review M2): a count shown in place, under the Settings row
+           or console rule a rule changed from, that a tap answered gives up
+           its taps; its line takes their place: the same options, none */
+        const answersAFitInPlace = where === 'fitAnswered'
         if (
           where !== 'choicesMsg' &&
           where !== 'scenariosMsg' &&
           !marksAPick &&
           !fillsPreviews &&
           !narrowsTheView &&
-          !dropsAGoneWayBack
+          !dropsAGoneWayBack &&
+          !answersAFitInPlace
         )
           stray.push(text)
       }
@@ -479,6 +484,7 @@ describe('PLANNER slice 0 — store.ts (and its executors, executors.ts) gives a
     expect(seen.filter((s) => s.startsWith('refillUnreadPreviews')).length).toBe(1)
     expect(seen.filter((s) => s.startsWith('wayBackHere')).length).toBe(1)
     expect(seen.filter((s) => s.startsWith('dropPutBackChip')).length).toBe(1)
+    expect(seen.filter((s) => s.startsWith('fitAnswered')).length).toBe(1)
     expect(seen.length).toBeGreaterThanOrEqual(4)
     expect(stray).toEqual([])
   })

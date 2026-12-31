@@ -1739,8 +1739,13 @@ const ghostCount = (selector) => ghostPage.locator(selector).count()
    under the pointer, which took the picture away as a real pointer's leave
    does ('a ghost carries text'; 1.01:1). The ghosts must be whole after the
    read as well as before it, or a re-render during the shot is kept. And a
-   picture gone while the chip held still under the pointer and the chat did
-   not move is the app's: that fails at once, with no read again. */
+   picture gone while the chip held still under the pointer is the app's:
+   that fails at once, with no read again.
+
+   Task 220: "held" is the chip's place, still under the pointer. A line MEW
+   posts by itself mid-hover no longer moves the chip (the log holds its view
+   while a preview shows), so a line more in the chat is no reason to read
+   again; the chat's line count is printed apart, beside each read again. */
 const isWhole = ([drawn, said]) => {
   const shown = [...document.querySelectorAll(drawn)]
   const text = said ? [...document.querySelectorAll(said)] : shown
@@ -1757,12 +1762,12 @@ const OFF = 'not under the pointer'
 const chipAt = (chip) =>
   chip.evaluate(
     (element, off) =>
-      element.matches(':hover')
-        ? `${Math.round(element.getBoundingClientRect().top)}px, ` +
-          `${document.querySelectorAll('[data-msg]').length} chat lines`
-        : off,
+      element.matches(':hover') ? `${Math.round(element.getBoundingClientRect().top)}px` : off,
     OFF
   )
+const chatLines = () => ghostPage.evaluate(() => document.querySelectorAll('[data-msg]').length)
+/** every read again, across the proof's ghost reads */
+let readsAgain = 0
 const readWhole = async (chip, ghosts, words, read) => {
   for (let tries = 1; ; tries += 1) {
     await chip.hover()
@@ -1771,6 +1776,7 @@ const readWhole = async (chip, ghosts, words, read) => {
       () => false
     )
     const before = await chipAt(chip)
+    const linesBefore = await chatLines()
     /* a chip still under the pointer whose ghosts never come whole is the app's */
     assert(whole || before === OFF, `the hovered chip's ghosts are whole within 3 s (${ghosts})`)
     let after = before
@@ -1783,10 +1789,15 @@ const readWhole = async (chip, ghosts, words, read) => {
       if (wholeAfter && held) return result
       assert(!held || (await ghostCount(ghosts)) > 0, `a held hover lost its picture (${ghosts})`)
     }
-    assert(tries < 3, `the chat moved under the pointer on ${tries} reads (${before}; ${after})`)
+    const lines = `${linesBefore} chat lines, then ${await chatLines()}`
+    assert(
+      tries < 3,
+      `the chat moved under the pointer on ${tries} reads (${before}; ${after}; ${lines})`
+    )
+    readsAgain += 1
     console.log(
       `ghost read ${tries} did not hold, read again: ${before}; then ${after}` +
-        `${wholeAfter ? '' : ', not whole'} (${ghosts})`
+        `${wholeAfter ? '' : ', not whole'}; ${lines} (${ghosts})`
     )
     await away()
   }
@@ -1866,6 +1877,36 @@ assert(
 console.log(`the read's second control read again once, then passed: ${controlReads} reads`)
 await away()
 
+/* Task 220: a line MEW posts by itself mid-hover leaves the hovered chip
+   where it is, and its picture stays, so the read holds with no read again.
+   The line lands inside the read, as the learn offer does on a tick. */
+const linesFirst = await chatLines()
+const againFirst = readsAgain
+let midHoverReads = 0
+await readWhole(useDay, dialGhosts, null, async () => {
+  midHoverReads += 1
+  if (midHoverReads > 1) return
+  await ghostPage.evaluate(() => window.__mewSay?.('a line of MEW’s own, mid-hover (proof)'))
+  await ghostPage.waitForFunction(
+    (count) => document.querySelectorAll('[data-msg]').length > count,
+    linesFirst,
+    { timeout: 3000 }
+  )
+})
+const linesThen = await chatLines()
+assert(
+  linesThen === linesFirst + 1,
+  `the line landed mid-hover (${linesFirst} chat lines, then ${linesThen})`
+)
+assert(
+  readsAgain === againFirst && midHoverReads === 1,
+  `a line MEW posts mid-hover is read once, with no read again (${readsAgain - againFirst} again, ${midHoverReads} reads)`
+)
+console.log(
+  `a line posted mid-hover: one read, 0 again (${linesFirst} chat lines, then ${linesThen})`
+)
+await away()
+
 /* carbon and white, with the text a ghost carries read from pixels */
 const contrast = {}
 for (const theme of ['carbon', 'white']) {
@@ -1898,7 +1939,9 @@ await ghostPage.getByRole('button', { name: 'panel', exact: true }).click()
 await ghostPage.waitForSelector('.focus-view[data-mode="panel"]')
 await hoverDay(lineAdds)
 assert((await ghostCount(lineAdds)) === adds, 'panel mode: the line names each add')
-await ghostPage.screenshot({ path: path.join(outDir, 'focusview-ghosts-panel.png') })
+await readWhole(useDay, lineAdds, lineAdds, async () => {
+  await ghostPage.screenshot({ path: path.join(outDir, 'focusview-ghosts-panel.png') })
+})
 await away()
 await ghostPage.getByRole('button', { name: 'auto', exact: true }).click()
 await ghostPage.waitForSelector('.focus-view[data-mode="dial"]')
@@ -2055,12 +2098,17 @@ assert(
   drawnBand.words === 'between 12:00 and 18:00',
   `the band names its window ("${drawnBand.words}")`
 )
-const bandWords = await readWhole(rangedChip, band, `${band} .wk-preview-time`, async () => {
-  await ghostPage.screenshot({ path: path.join(outDir, 'weekview-ghost-window.png') })
-  return ghostText(`${band} .wk-preview-time`)
-})
-contrast['window band'] = checkGhostText(bandWords, 'the Week window band')
-await away()
+for (const theme of ['carbon', 'white']) {
+  await configure(ghostPage, { themeMode: theme })
+  const bandWords = await readWhole(rangedChip, band, `${band} .wk-preview-time`, async () => {
+    await ghostPage.screenshot({
+      path: path.join(outDir, `weekview-ghost-window${theme === 'white' ? '-white' : ''}.png`),
+    })
+    return ghostText(`${band} .wk-preview-time`)
+  })
+  contrast[`${theme} window band`] = checkGhostText(bandWords, `the ${theme} Week window band`)
+  await away()
+}
 await ghostPage.getByRole('button', { name: 'Focus', exact: true }).click()
 await ghostPage.waitForSelector('.focus-view[data-mode="dial"]')
 await rangedChip.hover()
@@ -2071,7 +2119,134 @@ assert(
   (await ghostCount('.focus-dial-ghosts [data-ghost-label="between 12:00 and 18:00"]')) === 1,
   'the dial labels the window band with its window'
 )
-await ghostPage.screenshot({ path: path.join(outDir, 'focusview-ghost-window.png') })
+const readDialClear = () =>
+  ghostPage.evaluate(() => {
+    const box = (element) => {
+      const b = element.getBoundingClientRect()
+      return { left: b.left, right: b.right, top: b.top, bottom: b.bottom }
+    }
+    const raw = box(document.querySelector('.focus-ghost-label'))
+    const label = {
+      left: raw.left - 2,
+      right: raw.right + 2,
+      top: raw.top - 2,
+      bottom: raw.bottom + 2,
+    }
+    const overlaps = (a, b) =>
+      a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+    const pane = box(document.querySelector('.focus-view'))
+    return {
+      label,
+      hits: [...document.querySelectorAll('.nx-stage svg .nx-num')]
+        .filter((numeral) => overlaps(label, box(numeral)))
+        .map((numeral) => ({ numeral: numeral.textContent.trim(), box: box(numeral) })),
+      chrome: ['.nx-topbar', '#dial-hint']
+        .filter((selector) => document.querySelector(selector))
+        .filter((selector) => overlaps(label, box(document.querySelector(selector)))),
+      inside:
+        label.left >= pane.left - 0.5 &&
+        label.right <= pane.right + 0.5 &&
+        label.top >= pane.top - 0.5 &&
+        label.bottom <= pane.bottom + 0.5,
+    }
+  })
+for (const theme of ['carbon', 'white']) {
+  await configure(ghostPage, { themeMode: theme })
+  const dialRead = await readWhole(
+    rangedChip,
+    '.focus-dial-ghosts path[data-ghost-shape="range"]',
+    '.focus-ghost-label',
+    async () => {
+      await ghostPage.screenshot({
+        path: path.join(outDir, `focusview-ghost-window${theme === 'white' ? '-white' : ''}.png`),
+      })
+      return { text: await ghostText('.focus-ghost-label'), clear: await readDialClear() }
+    }
+  )
+  contrast[`${theme} dial window band`] = checkGhostText(
+    dialRead.text,
+    `the ${theme} dial window band`
+  )
+  assert(dialRead.clear.inside, `${theme}: the dial's window label stays inside the Focus pane`)
+  assert(
+    dialRead.clear.hits.length === 0,
+    `${theme}: the 12:00–18:00 label clears the face's numerals (${JSON.stringify(dialRead.clear)})`
+  )
+  await away()
+}
+
+/* the label and its 4 px stroke clear every numeral, at each quarter of the face,
+   including the outer PM lane at 12 and 6 and the smallest dial scale */
+for (const scale of [0.62, 0.5]) {
+  await ghostPage.goto(`${clockUrl(base, '9:40')}&dial=${scale}`)
+  await ghostPage.waitForSelector('.focus-view[data-mode="dial"]')
+  await configure(ghostPage, {
+    hasSeenOnboarding: true,
+    themeMode: 'carbon',
+    quietHours: { startMin: 9 * 60, endMin: 23 * 60 },
+  })
+  for (const { start, blockStart, tag } of [
+    { start: 0, blockStart: 0, tag: 'private' },
+    { start: 15, blockStart: 15, tag: 'rest' },
+    { start: 6, blockStart: 6, tag: 'private' },
+    { start: 9, blockStart: 12, tag: 'rest' },
+  ]) {
+    await ghostPage.evaluate(
+      ({ day, startHour, blockHour, tag: blockTag }) =>
+        window.__mewSayChoices?.(
+          [
+            {
+              label: 'paperwork this afternoon',
+              reply: 'add paperwork this afternoon',
+              preview: {
+                v: 1,
+                todayKey: day,
+                ghosts: [
+                  {
+                    kind: 'add',
+                    title: 'Paperwork',
+                    tag: blockTag,
+                    dayKey: day,
+                    startMin: blockHour * 60,
+                    endMin: (blockHour + 1) * 60,
+                    range: {
+                      earliestStartMin: startHour * 60,
+                      latestStartMin: (startHour + 5) * 60,
+                      minMin: 60,
+                      maxMin: 60,
+                    },
+                  },
+                ],
+                notes: [],
+              },
+            },
+          ],
+          'paperwork, some time this afternoon?'
+        ),
+      { day: SHOOT_DATE, startHour: start, blockHour: blockStart, tag }
+    )
+    const chip = ghostPage
+      .locator('.chip-choices button', { hasText: 'paperwork this afternoon' })
+      .last()
+    const read = await readWhole(
+      chip,
+      '.focus-dial-ghosts path[data-ghost-shape="range"]',
+      '.focus-ghost-label',
+      readDialClear
+    )
+    const where = `dial ${scale}, ${start}:00 window (${tag})`
+    assert(read.inside, `${where}: the dial label and its stroke stay inside the Focus pane`)
+    assert(
+      read.hits.length === 0,
+      `${where}: the dial label clears the face's numerals (${JSON.stringify(read)})`
+    )
+    assert(
+      read.chrome.length === 0,
+      `${where}: the dial label clears the top bar and the readout (${JSON.stringify(read)})`
+    )
+    await away()
+  }
+}
 await away()
 await ghostCsp.assertNone('the ghost previews')
 await decoder.close()
