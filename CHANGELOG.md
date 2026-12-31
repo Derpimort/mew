@@ -316,6 +316,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - A key or a Claude sign-in token typed into the command palette's capture, the inbox's box or a
   rule's text in Settings stays out of your inbox, your rules and your backups, as it does in chat:
   the line there says so, and entering the same text again saves it as typed.
+- With a year of history, "plan my week" and the Inbox's offers read each day of the week once
+  as they look for a slot, so they stay quick however long your history grows. A start reads MEW's
+  tables in one round: whether older chat waits comes from the same read as the newest chat.
 
 ### Fixed
 

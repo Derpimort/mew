@@ -13,10 +13,11 @@
 
 import { describe, expect, it, vi } from 'vitest'
 import { planAcross } from '../planAcross'
-import { candidateSlots, scoreSlots, type SlotQuery } from '../scheduler'
+import { candidateSlots, restScore, scoreSlots, type SlotQuery } from '../scheduler'
 import { addDaysKey, dayKey } from '../time'
 import { DEFAULT_PLANNABLE_HOURS } from '../types'
 import type { Block, PrefPayload, Tag } from '../types'
+import { blocksForDay, isAllDay, isBackground } from '../week'
 
 /* the slot search's reads of a day, as it asks for them */
 const reads = vi.hoisted(() => ({ n: 0 }))
@@ -30,6 +31,30 @@ vi.mock('../week', async (importOriginal) => {
     },
   }
 })
+
+/* the slot search's spacing as it was on the merge base, word for word: it
+   read the candidate's day from the whole history, once per candidate */
+function restScoreAsItWas(
+  blocks: Block[],
+  cand: { dayKey: string; startMin: number; endMin: number }
+): number {
+  const work = blocksForDay(blocks, cand.dayKey).filter(
+    (b) => b.status === 'open' && !isBackground(b) && b.tag !== 'rest' && !isAllDay(b)
+  )
+  const before = work
+    .filter((b) => b.endMin <= cand.startMin)
+    .sort((a, b) => b.endMin - a.endMin)[0]
+  const after = work
+    .filter((b) => b.startMin >= cand.endMin)
+    .sort((a, b) => a.startMin - b.startMin)[0]
+  let score = 1
+  if (before && before.endMin === cand.startMin) {
+    const runLen = cand.endMin - before.startMin
+    score -= runLen > 90 ? 0.5 : 0.2
+  }
+  if (after && after.startMin === cand.endMin) score -= 0.2
+  return Math.max(0, score)
+}
 
 const TODAY = new Date(2026, 11, 29, 9, 40)
 const TODAY_KEY = dayKey(TODAY)
@@ -131,6 +156,30 @@ describe('PERF 10: the slot search reads each day once, whatever lies behind it'
     }
   })
 
+  it('the spacing gives what it gave, on every candidate of the week, and the ranking says it', () => {
+    const scores: number[] = []
+    for (const q of QUERIES)
+      for (const c of candidateSlots(ALL, q, TODAY_KEY, NOW_MIN)) {
+        const score = restScore(blocksForDay(ALL, c.dayKey), c)
+        expect(score).toBe(restScoreAsItWas(ALL, c))
+        scores.push(score)
+      }
+    /* the ranking reads it of the candidate's own day: what it says of the
+       spacing is what the function as it was says */
+    for (const q of QUERIES)
+      for (const r of scoreSlots(ALL, q, TODAY_KEY, NOW_MIN, PREFS)) {
+        const was = restScoreAsItWas(ALL, r)
+        expect(r.why.includes('breathing room'), `${q.title} ${r.dayKey} ${r.startMin}`).toBe(
+          was >= 1
+        )
+        expect(r.why.includes('back-to-back')).toBe(was < 0.6)
+      }
+    /* the week reaches every branch: room, a slot against work, a long run */
+    expect(scores).toContain(1)
+    expect(scores.some((x) => x > 0.5 && x < 1)).toBe(true)
+    expect(scores.some((x) => x <= 0.5)).toBe(true)
+  })
+
   it('the search and "plan my week" rank the week the same, with a year behind it or none', () => {
     for (const q of QUERIES) {
       const ranked = scoreSlots(ALL, q, TODAY_KEY, NOW_MIN, PREFS)
@@ -157,8 +206,23 @@ describe('PERF 10: the slot search reads each day once, whatever lies behind it'
     }
     const search = { year: [] as number[], week: [] as number[] }
     const plan = { year: [] as number[], week: [] as number[] }
+    const spacing = { was: [] as number[], is: [] as number[] }
+    const cands = QUERIES.flatMap((q) => candidateSlots(ALL, q, TODAY_KEY, NOW_MIN))
     for (let i = 0; i < 18; i++) {
       const warm = i < 3
+      /* the spacing of every candidate: as it was (the whole history per
+         candidate) and as it is (each day once, as scoreSlots reads it) */
+      const sp = {
+        was: time(() => cands.forEach((c) => restScoreAsItWas(ALL, c))),
+        is: time(() => {
+          const days = new Map<string, Block[]>()
+          for (const c of cands) {
+            let day = days.get(c.dayKey)
+            if (!day) days.set(c.dayKey, (day = blocksForDay(ALL, c.dayKey)))
+            restScore(day, c)
+          }
+        }),
+      }
       const s = {
         year: time(() => QUERIES.forEach((q) => scoreSlots(ALL, q, TODAY_KEY, NOW_MIN, PREFS))),
         week: time(() => QUERIES.forEach((q) => scoreSlots(WEEK, q, TODAY_KEY, NOW_MIN, PREFS))),
@@ -168,13 +232,15 @@ describe('PERF 10: the slot search reads each day once, whatever lies behind it'
         week: time(() => planAcross(WEEK, PLAN_ITEMS, CTX)),
       }
       if (warm) continue
+      spacing.was.push(sp.was)
+      spacing.is.push(sp.is)
       search.year.push(s.year)
       search.week.push(s.week)
       plan.year.push(p.year)
       plan.week.push(p.week)
     }
     console.log(
-      `PERF10 slots (${ALL.length} blocks behind and ahead, the week ${WEEK.length}): the five searches ${median(search.year)} ms with the year behind, ${median(search.week)} ms with the week alone; "plan my week" ${median(plan.year)} ms and ${median(plan.week)} ms (median of 15, in turn, this CI runner)`
+      `PERF10 slots (${ALL.length} blocks behind and ahead, the week ${WEEK.length}): the five searches ${median(search.year)} ms with the year behind, ${median(search.week)} ms with the week alone; "plan my week" ${median(plan.year)} ms and ${median(plan.week)} ms (median of 15, in turn, this CI runner)\nPERF10 spacing of ${cands.length} candidates: as it was ${median(spacing.was)} ms, as it is ${median(spacing.is)} ms (median of 15, in turn, this CI runner)`
     )
     expect(search.year).toHaveLength(15)
   })

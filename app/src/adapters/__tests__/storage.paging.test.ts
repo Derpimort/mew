@@ -116,11 +116,6 @@ describe('export completeness: a backup is never windowed', () => {
   })
 })
 
-/* the load's word on older chat: a field this suite's rows name before the
-   load has it (PERF 10), so it is read the way an absent field reads */
-const saysEarlier = (loaded: object): unknown =>
-  (loaded as { chatHasEarlier?: boolean }).chatHasEarlier
-
 describe('PERF 10 (task 123): a load says whether older chat waits, in its own read', () => {
   it('the flag is what a count after the load says, at every size around the window', async () => {
     for (const n of [
@@ -136,7 +131,9 @@ describe('PERF 10 (task 123): a load says whether older chat waits, in its own r
       const loaded = await store.load()
       expect(loaded.chat, `${n} rows`).toHaveLength(Math.min(n, CHAT_BOOT_PAGE))
       expect(loaded.chat.at(-1)?.id).toBe(n ? mid(n - 1) : undefined)
-      expect(saysEarlier(loaded), `${n} rows`).toBe((await store.countChat()) > loaded.chat.length)
+      expect(loaded.chatHasEarlier, `${n} rows`).toBe(
+        (await store.countChat()) > loaded.chat.length
+      )
     }
   })
 
@@ -151,7 +148,7 @@ describe('PERF 10 (task 123): a load says whether older chat waits, in its own r
       const loaded = await store.load()
       expect(loaded.setAside).toBe(1)
       expect(loaded.chat).toHaveLength(CHAT_BOOT_PAGE - 1)
-      expect(saysEarlier(loaded), `${numeric} readable rows`).toBe(
+      expect(loaded.chatHasEarlier, `${numeric} readable rows`).toBe(
         (await store.countChat()) > loaded.chat.length
       )
     }

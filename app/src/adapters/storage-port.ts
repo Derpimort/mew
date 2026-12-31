@@ -288,6 +288,10 @@ export interface PersistedState {
   /** `load()` only: how many saved rows this load kept aside because they
       miss a field MEW reads (see `usableRow`). Absent when none. */
   setAside?: number
+  /** `load()` only (PERF 10): whether chat rows older than the boot window
+      are stored, from the load's own read. Absent from a load that does not
+      say (the desktop's core store), which the start then counts. */
+  chatHasEarlier?: boolean
   /** `load()` only: this profile has brought something in
       (`BROUGHT_IN_KEY`). Absent when it never has, and in a vehicle that
       keeps no such row. */
