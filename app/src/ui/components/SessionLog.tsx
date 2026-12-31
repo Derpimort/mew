@@ -27,7 +27,7 @@ import { isTauri } from '../../adapters/desktop'
 import { Button } from '../primitives/Button'
 import { Markdown } from './Markdown'
 import type { ChatChoice, ChatMessage } from '../../domain/types'
-import { choicePicked, choicesLast, lastUserIndex } from '../../domain/choices'
+import { choicePicked, choicesLast, lastUserIndex, nudgesAskedAgain } from '../../domain/choices'
 import {
   clearOptionPreview,
   optionKey,
@@ -42,6 +42,8 @@ import { blocksForDay } from '../../domain/week'
 import { safeHref } from './markdownParser'
 import { streamAnnouncement } from './sessionAnnounce'
 import { cardCase } from './cardCase'
+import { nudgeSubject } from './nudgeSubject'
+import { CHAT_INPUT_ID } from './chatInputId'
 import { focusAfterTap } from './focusAfterTap'
 import {
   PAGE,
@@ -56,7 +58,6 @@ import { collapseToolRuns } from './toolSteps'
 /** id the prompt's aria-describedby points at, so a screen reader reads the
     ⌘K / shift+↵ hint line after the textarea's own label. */
 const PROMPT_HINTS_ID = 'prompt-hints'
-
 /* The plan-mode scenario picker is lazy (#340): its cards + strip geometry only
    render when a mew message carries `scenarios` (plan mode), so they stay off
    the entry chunk and out of every keyless/no-plan session. Mounted only inside
@@ -184,13 +185,13 @@ export function SessionLog() {
           <LogList onJump={holdView} />
         </div>
         <TurnAnnouncer />
+        {/* a button that says what it does (task 92): the log itself reads each
+            new line as it lands, so the pill is no status of its own */}
         {!atBottom && (
           <button
             type="button"
             className="scroll-new"
-            role="status"
-            aria-live="polite"
-            aria-label="new messages available"
+            aria-label="show the new messages"
             onClick={() => stickToBottom('smooth')}
           >
             ↓ new
@@ -429,9 +430,13 @@ export function SessionWindow({
   const lastUser = lastUserIndex(chat)
   const hasChoices = (m: ChatMessage) =>
     (m.choices?.length ?? 0) > 0 || (m.scenarios?.length ?? 0) > 0
+  /* task 92: a nudge card a newer card asks again; its actions go inert */
+  const askedAgain = useMemo(() => nudgesAskedAgain(chat), [chat])
   /* a way back that lasts (MEMORY S6b) stays live through newer messages */
   const supersededAt = (m: ChatMessage, globalIdx: number) =>
-    hasChoices(m) && globalIdx < lastUser && !choicesLast(m)
+    m.role === 'nudge'
+      ? askedAgain.has(m.id)
+      : hasChoices(m) && globalIdx < lastUser && !choicesLast(m)
   /* the chat thread as a live log: new lines are announced politely and
      one at a time (aria-atomic=false), each row is its own article so a
      reader can step message-to-message; aria-busy parks those announcements
@@ -677,7 +682,8 @@ export const LogLine = memo(function LogLine({
   /** List-level context from the window (#254): a newer user message landed
       after this row, so any option chips on it are inert. Rendering stays a
       pure function of props — the store's pickChoice re-derives the same law
-      from the live chat, so a stale click can never act. */
+      from the live chat, so a stale click can never act. On a nudge card
+      (task 92): a newer card asks the same, and nudgeAction refuses this one. */
   superseded?: boolean
   /** Turn-level context from the window (#254): a turn is mewing, so chips
       park — what looks clickable must be clickable. Same pure-props seam as
@@ -688,6 +694,13 @@ export const LogLine = memo(function LogLine({
   const showScience = useMew((s) => s.settings.showScience)
   const showReasoning = useMew((s) => s.settings.showReasoning)
   const nudgeAction = useMew((s) => s.nudgeAction)
+  /* task 92: what a nudge card is about, for its actions' names. A string, so
+     a store change re-renders the row only when the subject changes */
+  const subject = useMew((s) =>
+    msg.role === 'nudge' && (msg.actions?.length ?? 0) > 0
+      ? nudgeSubject(msg, s.blocks, s.captures, dayKey(new Date(s.nowMs)))
+      : ''
+  )
 
   /* every line is its own article so a reader can walk message-to-message; the
      label carries who said it and when, which the terminal `you ❯` / timestamps
@@ -816,9 +829,20 @@ export const LogLine = memo(function LogLine({
         ▸ nudge/{msg.nudgeType} — {time}
       </div>
       <Markdown source={cardCase(msg.body)} />
-      {showScience && msg.footnote && <div className="research"># {cardCase(msg.footnote)}</div>}
+      {/* the science line is for the eye (task 92): the log would read it with
+          every nudge it announces */}
+      {showScience && msg.footnote && (
+        <div className="research" aria-hidden="true">
+          # {cardCase(msg.footnote)}
+        </div>
+      )}
       {(msg.actions?.length ?? 0) > 0 && !msg.resolved && (
-        <NudgeActions msg={msg} onAction={(id) => nudgeAction(msg.id, id)} />
+        <NudgeActions
+          msg={msg}
+          subject={subject}
+          superseded={superseded}
+          onAction={(id) => nudgeAction(msg.id, id)}
+        />
       )}
       {msg.resolved && <div className="ok">✓ {cardCase(msg.resolved)}</div>}
     </div>
@@ -826,11 +850,24 @@ export const LogLine = memo(function LogLine({
 })
 
 /* A nudge's actions. VIEW 5: hover or focus on one shows the day it would
-   make, while the nudge is unresolved (a resolved one renders none). */
-function NudgeActions({ msg, onAction }: { msg: ChatMessage; onAction: (id: string) => void }) {
+   make, while the nudge is unresolved (a resolved one renders none). Task 92:
+   each name carries the card's subject, and a card a newer card asks again
+   keeps its words with its actions inert, so it shows no day either. */
+function NudgeActions({
+  msg,
+  subject,
+  superseded,
+  onAction,
+}: {
+  msg: ChatMessage
+  subject: string
+  superseded: boolean
+  onAction: (id: string) => void
+}) {
+  const live = !msg.resolved && !superseded
   useClearSpentPreviews(
     msg.actions!.map((a) => optionKey(msg.id, a.id)),
-    !msg.resolved
+    live
   )
   return (
     <div className="tui-acts">
@@ -839,7 +876,9 @@ function NudgeActions({ msg, onAction }: { msg: ChatMessage; onAction: (id: stri
           key={a.id}
           type="button"
           className={'tui-btn' + (a.kind === 'primary' ? ' pri' : '')}
-          {...optionPreviewHandlers(optionKey(msg.id, a.id), msg.resolved ? undefined : a.preview)}
+          aria-label={`${cardCase(a.label)}: ${subject}${superseded ? ', asked again below' : ''}`}
+          disabled={superseded}
+          {...optionPreviewHandlers(optionKey(msg.id, a.id), live ? a.preview : undefined)}
           onClick={(e) => {
             const tapped = e.currentTarget
             clearOptionPreview(optionKey(msg.id, a.id))
@@ -1125,6 +1164,7 @@ function Prompt({ inputRef }: { inputRef: React.RefObject<HTMLTextAreaElement | 
               stopSpeaking()
             }
           }}
+          id={CHAT_INPUT_ID}
           aria-label="compose message to MEW"
           aria-describedby={PROMPT_HINTS_ID}
           placeholder="talk to MEW…"

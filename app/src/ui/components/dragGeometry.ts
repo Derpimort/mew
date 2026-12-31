@@ -47,8 +47,8 @@ export interface DragState {
   /** live length in minutes — constant across a move; the resized length while
       an edge is dragged */
   durationMin: number
-  /** pointer offset inside the block at grab time (px from the block's top),
-      so the block doesn't jump its top-edge to the cursor on the first move */
+  /** pointer offset from the block's top for a move, or from the grabbed edge
+      for a resize, so neither gesture jumps on its first move */
   grabOffsetPx: number
   /** the live candidate drop, recomputed on every mousemove */
   toDayKey: string
@@ -212,14 +212,14 @@ export function startDrag(b: Block, grabOffsetPx: number): DragState {
 /** Seed a fresh resize from the edge the user grabbed. The candidate span starts
     at the block's real span, so an immediate mouseup is a no-op (the store rules
     an unchanged length a click). Resizes never change the day. */
-export function startResize(b: Block, edge: 'top' | 'bottom'): DragState {
+export function startResize(b: Block, edge: 'top' | 'bottom', grabOffsetPx = 0): DragState {
   return {
     id: b.id,
     fromDayKey: b.dayKey,
     fromStartMin: b.startMin,
     fromEndMin: b.endMin,
     durationMin: duration(b),
-    grabOffsetPx: 0,
+    grabOffsetPx,
     toDayKey: b.dayKey,
     toStartMin: b.startMin,
     mode: 'resize',
@@ -238,7 +238,8 @@ export function resizeTo(
   gridTop: number,
   H: number
 ): { toStartMin: number; durationMin: number } {
-  const edgeMin = Math.round(minFromY(clientY - gridTop, H) / SNAP_MIN) * SNAP_MIN
+  const edgeMin =
+    Math.round(minFromY(clientY - gridTop - drag.grabOffsetPx, H) / SNAP_MIN) * SNAP_MIN
   if (drag.edge === 'top') {
     // the top edge follows the cursor; the block's end stays anchored
     const start = Math.max(0, Math.min(drag.fromEndMin - MIN_RESIZE_MIN, edgeMin))

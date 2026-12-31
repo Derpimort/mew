@@ -115,7 +115,8 @@ test('task 94: each keyless help chip runs and lands, and help itself captures n
     [
       'what are my rules?',
       'what are my rules?',
-      /^(?:still getting to know you|what i've picked up about you)/,
+      /* task 107: the rules by kind, or the way to keep the first */
+      /^(?:Your rules, by kind:|Your rulebook is ready for its first rule\.)/,
     ],
     [
       'keep a rule',

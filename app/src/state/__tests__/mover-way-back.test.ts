@@ -615,7 +615,14 @@ describe('task 170 — the way back puts back the slot; what the owner changed s
   const slotOnly = async (offer: ChatMessage, kept: string, title = 'Lunch') => {
     const live = byId('lunch')
     await pick(offer, 'drift-back')
-    expect(byId('lunch')).toEqual({ ...live, dayKey: TODAY, startMin: h(12), endMin: h(12, 45) })
+    /* task 107: the reason goes back with the place (none before the move) */
+    expect(byId('lunch')).toEqual({
+      ...live,
+      why: undefined,
+      dayKey: TODAY,
+      startMin: h(12),
+      endMin: h(12, 45),
+    })
     receipt(title, kept)
   }
 
@@ -674,7 +681,14 @@ describe('task 170 — the way back puts back the slot; what the owner changed s
     expect(chipMsg('drift-back')).toBe(offer)
     const n = chat().length
     await pick(offer, 'drift-back')
-    expect(byId('gaming')).toEqual({ ...live, dayKey: TODAY, startMin: h(12), endMin: h(12, 45) })
+    /* task 107: the reason goes back with the place (none before the move) */
+    expect(byId('gaming')).toEqual({
+      ...live,
+      why: undefined,
+      dayKey: TODAY,
+      startMin: h(12),
+      endMin: h(12, 45),
+    })
     /* one true receipt; the life line is said once, before the tap */
     const lines = chat()
       .slice(n)
@@ -720,7 +734,14 @@ describe('task 170 — the way back puts back the slot; what the owner changed s
     expect(live.recurringBlockId).not.toBe('lunch-s')
     expect(byId('lunch-0').recurringBlockId).toBe('lunch-s')
     await pick(offer, 'drift-back')
-    expect(byId('lunch-1')).toEqual({ ...live, dayKey: TODAY, startMin: h(12), endMin: h(12, 45) })
+    /* task 107: the reason goes back with the place (none before the move) */
+    expect(byId('lunch-1')).toEqual({
+      ...live,
+      why: undefined,
+      dayKey: TODAY,
+      startMin: h(12),
+      endMin: h(12, 45),
+    })
     expect(byId('lunch-1').recurringBlockId).toBe(live.recurringBlockId)
     receipt('Team lunch', 'its new name and its series')
   })

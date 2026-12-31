@@ -171,9 +171,13 @@ test('task 86: six rules said in plain talk, keyless, are kept as rules and show
     'team sync on Tuesday at 10:00 for 1h'
   ).toEqual([[600, 660]])
 
-  /* "what are my rules" reads them back, as the console does */
+  /* "what are my rules" reads them back by kind, each as the console words
+     it (task 107) */
   await say(page, 'what are my rules')
-  for (const line of ['• you told me: lunch →', '• you told me: work stop →']) {
+  for (const line of [
+    'Flexible pieces: lunch → 45 min, starting between 11:00 and 13:30',
+    'Fixed times: work stop → starts 16:45',
+  ]) {
     await expect
       .poll(async () => (await after(page, 'what are my rules')).some((x) => x.includes(line)), {
         message: `"what are my rules" says ${line}`,

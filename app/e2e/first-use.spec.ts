@@ -462,8 +462,7 @@ test.describe('PERF 7 — the calendar settings with the chunk cold', () => {
   ].join('\r\n')
   const settingsLink = (page: Page) => page.getByRole('button', { name: 'settings', exact: true })
   /* the imported calendar's row is the last one: its first chip is its work cell */
-  const studioWork = (page: Page) =>
-    page.getByTitle('click to cycle details → busy → hidden').nth(-3)
+  const studioWork = (page: Page) => page.getByTitle('cycles details → busy → hidden').nth(-3)
 
   test("a calendar setting tapped with its chunk cut off says on its card that a reload brings it; after the card's chip, the tap acts", async ({
     page,
