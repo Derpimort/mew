@@ -40,7 +40,7 @@ import { backupPath, isTauri, openBackupFolder } from '../../adapters/desktop'
 import { backupDownloadName, downloadJson } from '../../adapters/download'
 import { usePetPalette } from '../components/petPalette'
 import { NoticedCard } from '../components/NoticedCard'
-import { MemoryConsole } from '../components/MemoryConsole'
+import { FitInPlace, MemoryConsole } from '../components/MemoryConsole'
 import {
   keptRules,
   ownDismissals,
@@ -53,9 +53,10 @@ import { keyProvider } from '../../adapters/keyProvider'
 import { reloadMew } from '../../state/reloadMew'
 import { writesSettled } from '../../state/pendingWrites'
 import { memoryConsole } from '../../domain/console'
+import { MEAL_LENGTHS, taughtMeal, taughtMealNext, taughtMealText } from '../../domain/mealRule'
 import { ApiKeySetupFlow } from '../components/ApiKeySetupFlow'
 import { OfferedKeySetup, OfferedServeKey } from '../components/KeyOfferFields'
-import { BRAIN_KEY_WAITS } from '../components/keyOffer'
+import { BRAIN_KEY_WAITS, settleKeyOffer } from '../components/keyOffer'
 import { keySetupView } from '../components/apiKeySetup'
 import SimpleGraph from '../react-bits/simple-graph'
 import { PlannableHoursField } from '../components/PlannableHoursField'
@@ -69,6 +70,7 @@ import {
 import { searchRefusalsVersion, subscribeSearchRefusals } from '../../adapters/model/searchRefusals'
 import { ChatGptPlanAccess } from '../components/PlanAccess'
 import { ClaudePlanAccess } from '../components/ClaudePlanAccess'
+import { useLayer } from '../layers'
 
 const TAGS: VisibleTag[] = ['work', 'private', 'health']
 const VIS_CLASS = { details: 'det', busy: 'busy', hidden: 'hid' } as const
@@ -185,8 +187,27 @@ function ModelPicker({
 
 export function SettingsPage() {
   const setPage = useMew((s) => s.setPage)
+  /* Settings is a page and a layer (task 91): opening it lands focus on its
+     heading; Escape (when no editor or dialog inside it is open) goes back to
+     the week, as "back to your week" does, and focus lands on the "settings"
+     link that opened it */
+  const rootRef = useRef<HTMLDivElement>(null)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  useLayer(true, {
+    root: () => rootRef.current,
+    scope: 'page',
+    close: () => setPage('week'),
+    initial: () => headingRef.current,
+    returnTo: () => document.querySelector('.navlink[data-nav="settings"]'),
+  })
+  /* task 106 (review M2): a count shown in place goes with the page */
+  const pickRuleFitHere = useMew((s) => s.pickRuleFitHere)
+  useEffect(() => () => pickRuleFitHere('keep'), [pickRuleFitHere])
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
+    <div
+      ref={rootRef}
+      style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}
+    >
       <div
         style={{
           display: 'flex',
@@ -198,9 +219,14 @@ export function SettingsPage() {
         }}
       >
         <span className="disp brand">MEW</span>
-        <span className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>
+        <h1
+          ref={headingRef}
+          tabIndex={-1}
+          className="mono"
+          style={{ fontSize: 11, fontWeight: 400, color: 'var(--muted)', margin: 0 }}
+        >
           settings
-        </span>
+        </h1>
         <button
           type="button"
           className="navlink gold"
@@ -304,6 +330,9 @@ function MemoryConsoleFromStore() {
   const reEnableRule = useMew((s) => s.reEnableRule)
   const saveStandingPref = useMew((s) => s.saveStandingPref)
   const forgetStandingPref = useMew((s) => s.forgetStandingPref)
+  /* task 106 (review M2): a rule saved here counts the blocks outside it here */
+  const ruleFitHere = useMew((s) => s.ruleFitHere)
+  const pickRuleFitHere = useMew((s) => s.pickRuleFitHere)
   /* PERF 25 (task 204): a save or a bring-back made while the executors'
      chunk stayed out says so here, where the tap was, with the chip */
   const consoleReload = useMew((s) => s.consoleReload)
@@ -384,6 +413,8 @@ function MemoryConsoleFromStore() {
         onReEnable={reEnableRule}
         onSavePref={saveStandingPref}
         onForgetPref={forgetStandingPref}
+        fitHere={ruleFitHere?.place === 'console' ? ruleFitHere : null}
+        onFitHere={pickRuleFitHere}
       />
     </div>
   )
@@ -1106,10 +1137,7 @@ const MEAL_WINDOW_PRESETS: Record<ScaffoldMealId, { startMin: number; endMin: nu
     { startMin: 19 * 60, endMin: 21 * 60 },
   ],
 }
-const MEAL_DURATION_PRESETS: Record<ScaffoldMealId, number[]> = {
-  lunch: [30, 45, 60],
-  dinner: [45, 60, 90],
-}
+const MEAL_DURATION_PRESETS: Record<ScaffoldMealId, number[]> = MEAL_LENGTHS
 
 /** One meal's scaffold row: window cycles its preset pairs, duration its
     minutes. Unlisted stored values (a future migration, a hand-edited
@@ -1152,6 +1180,70 @@ function MealCycle({ meal }: { meal: ScaffoldMealId }) {
         </button>
       </span>
     </>
+  )
+}
+
+/* Task 106 (item 2, from task 90 item 5): a meal the owner taught is read
+   from that rule, the one the day planner places the meal by: when it starts
+   and how long it holds, said as the owner's, and a tap writes the same rule
+   again (its kind and name kept, so the chat and the planner read the edit).
+   Elsewhere the row's own knobs hold. */
+function MealRow({ meal, t, s }: { meal: ScaffoldMealId; t: string; s: string }) {
+  const memory = useMew((x) => x.memory)
+  const settings = useMew((x) => x.settings)
+  const brainPrefs = useMew((x) => x.brainPrefs)
+  const saveStandingPref = useMew((x) => x.saveStandingPref)
+  const here = useMew((x) => x.ruleFitHere)
+  const pick = useMew((x) => x.pickRuleFitHere)
+  const taught = useMemo(
+    () => taughtMeal(standingRulebook({ memory, settings, brainPrefs }).prefs, meal),
+    [memory, settings, brainPrefs, meal]
+  )
+  if (!taught)
+    return (
+      <SetRow t={t} s={s}>
+        <MealCycle meal={meal} />
+      </SetRow>
+    )
+  const words = taughtMealText(taught)
+  /* the key door's held line is dropped here: the text this tap writes is the
+     taught rule's own name, which went past a door when it was taught, and
+     MEW's own words for its times, so the door has nothing new to read */
+  const tap = (which: 'starts' | 'length') =>
+    void saveStandingPref(taughtMealNext(taught, meal, which), 'meal')
+  return (
+    <SetRow
+      t={t}
+      s="When it starts and how long it holds, as you told me. A tap here changes that rule."
+      /* review M2: the count of the blocks outside the changed rule, here */
+      under={
+        <FitInPlace
+          fit={here?.place === 'meal' && here.match === taught.match ? here : null}
+          onPick={pick}
+        />
+      }
+    >
+      <span className="segc">
+        <button
+          type="button"
+          className="on"
+          title="click to cycle when it starts"
+          onClick={() => tap('starts')}
+        >
+          {words.starts}
+        </button>
+      </span>
+      <span className="segc">
+        <button
+          type="button"
+          className="on"
+          title="click to cycle the length"
+          onClick={() => tap('length')}
+        >
+          {words.length}
+        </button>
+      </span>
+    </SetRow>
   )
 }
 
@@ -1272,15 +1364,12 @@ function NudgesCard() {
       </SetRow>
       {settings.sustenance !== 'off' && (
         <>
-          <SetRow t="Lunch" s="The window it may land in, and how long it holds.">
-            <MealCycle meal="lunch" />
-          </SetRow>
-          <SetRow
+          <MealRow meal="lunch" t="Lunch" s="The window it may land in, and how long it holds." />
+          <MealRow
+            meal="dinner"
             t="Dinner"
             s="Same knobs — a time you say once (“dinner at 19:00”) outranks them."
-          >
-            <MealCycle meal="dinner" />
-          </SetRow>
+          />
         </>
       )}
       <SetRow
@@ -1458,6 +1547,16 @@ export function PrivacyModelCard() {
   useEffect(() => {
     if (brainOffer) waitsRef.current?.scrollIntoView?.({ block: 'center' })
   }, [brainOffer])
+  /* task 91, joined with the keys law: the offered serve key's field is a layer,
+     as a rule's editor is. Escape settles the offer ahead of Settings' own
+     Escape, and focus goes back to the row's stored key */
+  const serveCellRef = useRef<HTMLSpanElement>(null)
+  useLayer(serveRow && !!brainOffer, {
+    root: () => serveCellRef.current,
+    close: settleKeyOffer,
+    initial: () => serveCellRef.current?.querySelector('input') ?? null,
+    returnTo: () => serveCellRef.current?.querySelector('button.keyfield') ?? null,
+  })
   const exportData = useMew((s) => s.exportData)
   const restoreFile = useMew((s) => s.restoreFile)
   /* DATA-SAFETY m2: what the restore picker said, shown where the tap was */
@@ -1816,31 +1915,33 @@ export function PrivacyModelCard() {
           t="Serve key"
           s="Sent only to your gbrain serve (Authorization: Bearer). Stays on this device — backups never carry it. Blank is fine for a local, unauthed serve."
         >
-          {brainOffer ? (
-            <OfferedServeKey offered={brainOffer} />
-          ) : editingBrainToken ? (
-            <span className="keyfield">
-              <input
-                autoFocus
-                type="password"
-                placeholder="serve API key"
-                defaultValue={settings.brainToken}
-                onBlur={(e) => {
-                  updateSettings({ brainToken: e.target.value.trim() })
-                  setEditingBrainToken(false)
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
-                }}
-              />
-            </span>
-          ) : (
-            <button type="button" className="keyfield" onClick={() => setEditingBrainToken(true)}>
-              {settings.brainToken
-                ? `••••••••${settings.brainToken.slice(-4)}`
-                : 'no key (local serve)'}
-            </button>
-          )}
+          <span ref={serveCellRef} style={{ display: 'contents' }}>
+            {brainOffer ? (
+              <OfferedServeKey offered={brainOffer} />
+            ) : editingBrainToken ? (
+              <span className="keyfield">
+                <input
+                  autoFocus
+                  type="password"
+                  placeholder="serve API key"
+                  defaultValue={settings.brainToken}
+                  onBlur={(e) => {
+                    updateSettings({ brainToken: e.target.value.trim() })
+                    setEditingBrainToken(false)
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
+                  }}
+                />
+              </span>
+            ) : (
+              <button type="button" className="keyfield" onClick={() => setEditingBrainToken(true)}>
+                {settings.brainToken
+                  ? `••••••••${settings.brainToken.slice(-4)}`
+                  : 'no key (local serve)'}
+              </button>
+            )}
+          </span>
         </SetRow>
       )}
       {settings.brainEnabled && settings.brainMode === 'supabase' && (

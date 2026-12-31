@@ -153,18 +153,9 @@ export function SessionLog() {
     []
   )
 
-  /* ⌘K / Ctrl+K focuses the prompt */
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        if (useMew.getState().writerSeat === 'follower') return // task 77
-        e.preventDefault()
-        inputRef.current?.focus()
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  /* ⌘K / Ctrl+K is the command palette's (task 91): one handler owns the key.
+     This one used to focus the prompt first, so the palette's Escape "restored"
+     focus to the chat input instead of to where the owner was. */
 
   return (
     <>

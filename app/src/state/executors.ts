@@ -196,6 +196,7 @@ import {
   refreshBrainPrefs,
   replyReader,
   RESTED,
+  RULE_FIT,
   scenariosMsg,
   SERIES_CLASH,
   SERIES_ONE,
@@ -207,6 +208,7 @@ import {
   type EditPatch,
   type MewState,
   type RecurScope,
+  type RuleFitPlace,
   type SidePiece,
   type UndoSnapshot,
   type WeekMark,
@@ -603,6 +605,28 @@ export function createExecutors(ctx: ExecCtx) {
       return `${CHOICES_POSTED}: ${word} is set, and its other shapes are on screen. END your turn here; the owner's tap reshapes the day.`
     }
     if (!pr) {
+      /* task 106: said only when it does; a block outside a rule is named,
+         with the tap that fits it */
+      const fit = dayPlanner.ruleFitOffer(
+        s.blocks,
+        rulebookNow(),
+        { todayKey, nowMin: minOfDay(new Date(s.nowMs)), dayKey: key },
+        `${RULE_FIT}${key}|`
+      )
+      if (fit) {
+        const rest = `The rest of ${word} holds what your rules and meals ask of it.`
+        if (tasks) {
+          /* read once the tasks are in, so the tap's picture is the day's;
+             the offer names the block outside the rule, then the rest of
+             the day (review n2) */
+          const line = withTasks('').trim()
+          offerRuleFit({ dayKey: key }, todayKey, rest)
+          return line
+        }
+        if (!fit.choices.length) return `${fit.body} ${rest}`
+        post([choicesMsg(`${fit.body} ${rest}`, fit.choices)])
+        return `${CHOICES_POSTED}: the blocks outside a rule on ${word} are on screen, with a tap to fit them. END your turn here; the owner's tap moves them.`
+      }
       const holds = `${Cap(word)} already holds what your rules and meals ask of it`
       return tasks ? withTasks(`${holds}.`) : `${holds}, so the day stays as it is.`
     }
@@ -1091,6 +1115,11 @@ export function createExecutors(ctx: ExecCtx) {
                 .map((b) => b.endMin)
             : [])
         )
+      /* task 93: "add paperwork this afternoon" lands inside the afternoon,
+         and "this morning" inside the morning */
+      const span = p.window && p.window !== 'evening' ? week.PART_SPAN[p.window] : undefined
+      const partFrom = (k: string) => (p.window === 'evening' ? eveningFrom(k) : (span?.from ?? 0))
+      const partUntil = span?.until
       let q: SlotQuery | null = null // the slot query, kept for the placement fallback
       /* PLANNER 5: what the owner's planner rules say about the slot MEW
          picked, and the best slot they say nothing about, as the one tap */
@@ -1134,7 +1163,10 @@ export function createExecutors(ctx: ExecCtx) {
           plannableOf(s.settings) // #22: the owner's plannable day
         )
         const pick = slots.find(
-          (c) => c.dayKey === key && (p.window == null || c.startMin >= eveningFrom(key))
+          (c) =>
+            c.dayKey === key &&
+            (p.window == null ||
+              (c.startMin >= partFrom(key) && (partUntil == null || c.endMin <= partUntil)))
         )
         /* with no time asked for, and no planner rule shaping the pick or
            saying when this title goes, that hour, when its span is free that
@@ -1296,8 +1328,9 @@ export function createExecutors(ctx: ExecCtx) {
                     startMin: Math.max(
                       planHours.startMin,
                       key === todayKey ? minOfDay(now) : 0,
-                      p.window != null ? eveningFrom(key) : 0
+                      p.window != null ? partFrom(key) : 0
                     ),
+                    ...(partUntil != null ? { endMin: Math.min(planHours.endMin, partUntil) } : {}),
                   }
                 : planHours
             )
@@ -1309,14 +1342,19 @@ export function createExecutors(ctx: ExecCtx) {
       let alternative: Placement | null = ordered ? ordered.alternative : pickAlt
       if (pick) pickKept = keptOrderText(pick)
       if (!placed && auto && q) {
-        const evening = p.window != null // #117: an evening ask is bound to its own day
+        const part = p.window // #117: an evening ask is bound to its own day (an afternoon too)
         const found = placementsFor(
           blocks,
           q,
           {
             dayKey: key,
-            ...(evening
-              ? { fromMin: eveningFrom(key), dayBound: true, partOfDay: 'evening' as const }
+            ...(part
+              ? {
+                  fromMin: partFrom(key),
+                  ...(partUntil != null ? { untilMin: partUntil } : {}),
+                  dayBound: true,
+                  partOfDay: part,
+                }
               : {}),
           },
           { todayKey, nowMin: minOfDay(now), hours: planHours, prefs, bufferMin }
@@ -1467,6 +1505,18 @@ export function createExecutors(ctx: ExecCtx) {
     }
     for (const f of frees) {
       const key = addDaysKey(todayKey, f.dayOffset)
+      /* task 93 (review round 1): the receipt names the part, and what still
+         sits inside it; a free moves nothing */
+      const part = f.part ?? (f.startMin === 13 * 60 ? 'afternoon' : undefined)
+      const inside = week
+        .blocksForDay(blocks, key)
+        .filter(
+          (b) =>
+            b.status === 'open' &&
+            b.title !== 'Kept free' &&
+            b.startMin < f.endMin &&
+            f.startMin < b.endMin
+        )
       const guard: Block = {
         id: uid(),
         title: 'Kept free',
@@ -1480,7 +1530,9 @@ export function createExecutors(ctx: ExecCtx) {
         estimateSource: 'user',
       }
       blocks = [...blocks, guard]
-      lines.push(`${fmtDowLong(key)} ${f.startMin === 13 * 60 ? 'afternoon ' : ''}kept free`)
+      lines.push(
+        `${fmtDowLong(key)} ${part ? `${part} ` : ''}kept free${inside.length ? ` — ${andList(inside.map((b) => `${b.title} at ${fmtTime(b.startMin)}`))} still ${inside.length > 1 ? 'sit' : 'sits'} in it` : ''}`
+      )
     }
     if (!lines.length) return 'the plan arrived empty, so the week stays as it is'
 
@@ -1887,6 +1939,19 @@ export function createExecutors(ctx: ExecCtx) {
     noteReferentId(target.id) // the turn touched one block — "it" now points here
     const base = target.title.split('—')[0].trim()
     if (target.status === 'done') return `${base} was already done — it counted.`
+    /* task 93: a bare "done" names the block the conversation is about, and
+       Done is for a block that has started (task 88, ruling A) */
+    const nowMin = minOfDay(new Date(s.nowMs))
+    if (
+      query === '@referent' &&
+      (target.dayKey > todayKey || (target.dayKey === todayKey && target.startMin > nowMin))
+    ) {
+      const when =
+        target.dayKey === todayKey
+          ? `starts at ${fmtTime(target.startMin)}`
+          : `is ${fmtDowLong(target.dayKey)} at ${fmtTime(target.startMin)}`
+      return `${base} ${when} — its Done comes once it starts.`
+    }
     ctx.chatCompletion = true
     try {
       get().toggleComplete(target.id)
@@ -3433,7 +3498,55 @@ export function createExecutors(ctx: ExecCtx) {
     return before && after && dayPlanner ? dayPlanner.standingChange(before, after) : ''
   }
 
-  function execRemember(said: PrefPayload, more: readonly PrefPayload[] = []): string {
+  /** Task 106: the blocks a rule names that sit outside it, said under the
+      receipt that changed it (or for the day asked), with the tap that fits
+      them; while the planner chunk is out, it waits for the next load. */
+  function offerRuleFit(
+    scope: { dayKey?: string; match?: string },
+    todayKey: string,
+    after = '',
+    place?: RuleFitPlace
+  ): void {
+    const id = `${RULE_FIT}${scope.dayKey ?? ''}|${scope.match ?? ''}`
+    if (!dayPlanner) {
+      /* the chat's offer and the count in place wait apart: a rule taught in
+         chat and a row tapped in Settings before the chunk is in both answer */
+      const waits = place ? `${id}|${place}` : id
+      afterPlanner.set(waits, () =>
+        offerRuleFit(scope, dayKey(new Date(get().nowMs)), after, place)
+      )
+      void loadDayPlanner()
+      return
+    }
+    const s = get()
+    const o = dayPlanner.ruleFitOffer(
+      s.blocks,
+      rulebookNow(),
+      { todayKey, nowMin: minOfDay(new Date(s.nowMs)), ...scope },
+      id
+    )
+    /* review M2: a rule changed in Settings or the console counts in place,
+       under the row it changed from; chat says nothing */
+    if (place) {
+      if (o) set({ ruleFitHere: { match: scope.match ?? '', place, ...o } })
+      return
+    }
+    if (!o) return
+    const body = after ? `${o.body} ${after}` : o.body
+    const msg = o.choices.length ? choicesMsg(body, o.choices) : mewMsg(body)
+    if (ctx.turnInFlight) ctx.pendingAltMsgs.push(msg)
+    else queueMicrotask(() => post([msg]))
+  }
+
+  /** Task 106: the blocks a flex or anchor rule names that sit outside it
+      are offered the fit under the receipt; with a `place` (a save from
+      Settings' meal row or the memory console, which posts nothing in chat),
+      the count shows in place, under that row (review M2). */
+  function execRemember(
+    said: PrefPayload,
+    more: readonly PrefPayload[] = [],
+    place?: RuleFitPlace
+  ): string {
     /* SEC 5b: a match that repeats outside text keeps where its words came from */
     const marked = (p: PrefPayload): PrefPayload => {
       const marks = marksFor(p.match)
@@ -3468,6 +3581,14 @@ export function createExecutors(ctx: ExecCtx) {
         void mirrorOff([prefRef(p)], (k) => [k.prefPage(p)]).then(() => refreshBrainPrefs())
       }
     }
+    /* task 106: the flex or anchor rule the line kept offers the fit of the
+       blocks outside it. One offer per line is each rule's offer: the only
+       line that keeps several records (task 86, rememberAll, the keyless
+       floor's alone) is a weekly count with its session length, neither flex
+       nor anchor, and the model's remember keeps one rule a call. A line that
+       kept two would want one count over both, made when such a line exists */
+    const fitted = [pref, ...also].find((p) => p.spec?.t === 'flex' || p.spec?.t === 'anchor')
+    if (fitted) offerRuleFit({ match: fitted.match }, dayKey(new Date(get().nowMs)), '', place)
     return `Remembered — ${rememberedText(pref, also)}.${standingSaid(before)}`
   }
 

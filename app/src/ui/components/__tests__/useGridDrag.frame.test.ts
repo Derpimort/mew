@@ -92,12 +92,30 @@ const BLOCK: Block = {
   estimateSource: 'user',
 }
 
-/* the window's listeners and the animation frames, by hand */
-let listeners: Map<string, Set<(e: unknown) => void>>
+/* the window's listeners and the animation frames, by hand. Capture listeners
+   run first, as a browser's do, and stopImmediatePropagation ends the round
+   (the layers' Escape handler listens in the capture phase) */
+type Listener = (e: unknown) => void
+let listeners: Map<string, Set<Listener>>
+let captures: Map<string, Set<Listener>>
 let frames: Map<number, () => void>
 let nextFrame = 0
-const fire = (type: string, e: object = {}) =>
-  [...(listeners.get(type) ?? [])].forEach((fn) => fn({ preventDefault() {}, ...e }))
+const fire = (type: string, e: object = {}) => {
+  let stopped = false
+  const event = {
+    preventDefault() {},
+    stopPropagation: () => void (stopped = true),
+    stopImmediatePropagation: () => void (stopped = true),
+    ...e,
+  }
+  for (const fn of [...(captures.get(type) ?? []), ...(listeners.get(type) ?? [])]) {
+    if (stopped) return
+    fn(event)
+  }
+}
+const onceOf = new WeakMap<Listener, Listener>()
+const capturing = (opts: unknown) =>
+  opts === true || (typeof opts === 'object' && !!(opts as { capture?: boolean })?.capture)
 const runFrame = () => {
   const due = [...frames.values()]
   frames.clear()
@@ -131,14 +149,24 @@ const move = (y: number) => fire('mousemove', { clientX: 50, clientY: y })
 
 beforeEach(() => {
   listeners = new Map()
+  captures = new Map()
   frames = new Map()
   vi.stubGlobal('window', {
-    addEventListener: (type: string, fn: (e: unknown) => void) => {
-      if (!listeners.has(type)) listeners.set(type, new Set())
-      listeners.get(type)!.add(fn)
+    addEventListener: (type: string, fn: Listener, opts?: unknown) => {
+      const on = capturing(opts) ? captures : listeners
+      if (!on.has(type)) on.set(type, new Set())
+      const once = typeof opts === 'object' && !!(opts as { once?: boolean })?.once
+      const run: Listener = once
+        ? (e) => {
+            on.get(type)?.delete(run)
+            fn(e)
+          }
+        : fn
+      if (once) onceOf.set(fn, run)
+      on.get(type)!.add(run)
     },
-    removeEventListener: (type: string, fn: (e: unknown) => void) =>
-      listeners.get(type)?.delete(fn),
+    removeEventListener: (type: string, fn: Listener, opts?: unknown) =>
+      (capturing(opts) ? captures : listeners).get(type)?.delete(onceOf.get(fn) ?? fn),
   })
   vi.stubGlobal('requestAnimationFrame', (fn: () => void) => {
     frames.set(++nextFrame, fn)
@@ -195,5 +223,50 @@ describe('PERF 13: the grid drag works once a frame, on the last pointer positio
     expect(frames.size).toBe(0)
     fire('mouseup')
     expect(store.dragMove).not.toHaveBeenCalled()
+  })
+})
+
+/* Review B1 (task 91): the Week dock is a layer whose scope is the whole week,
+   and a press focuses the pressed block, so Escape mid-drag reached the dock
+   first (the layers' handler runs in the capture phase and ends the round):
+   the dock closed, the drag stayed armed, and the release moved the block. The
+   live gesture is the top layer: from the press to the release, Escape is its
+   own, and the release's click acts on nothing. */
+describe('task 91: a live drag is the top layer for Escape', () => {
+  it('with the dock open over the week, Escape mid-drag cancels the drag and only the drag; the release moves nothing and its click reaches nothing; the next Escape closes the dock', async () => {
+    vi.resetModules()
+    const { openLayer } = await import('../../layers')
+    const fresh = (await import('../useGridDrag')).useGridDrag
+    /* the pressed block has focus, and the dock's scope holds it */
+    const block = { isConnected: true }
+    vi.stubGlobal('document', { activeElement: block, body: {}, addEventListener() {} })
+    const dockClosed = vi.fn()
+    const letGo = openLayer(() => ({
+      root: () => null,
+      close: dockClosed,
+      scope: () => [block as unknown as Element],
+    }))
+    const page = vi.fn()
+    window.addEventListener('click', page)
+
+    const drag = h.render(() => fresh(1440, () => {}))
+    drag.gridRef.current = grid as unknown as HTMLDivElement
+    press(drag)
+    move(10 * 60)
+    runFrame()
+    fire('keydown', { key: 'Escape' })
+    expect(dockClosed, 'the Escape cancelled the drag, not the dock').not.toHaveBeenCalled()
+    move(11 * 60)
+    fire('mouseup')
+    fire('click')
+    expect(store.dragMove, 'the release moved nothing').not.toHaveBeenCalled()
+    expect(page, "the release's click reached nothing").not.toHaveBeenCalled()
+
+    await new Promise((r) => setTimeout(r, 0))
+    fire('keydown', { key: 'Escape' })
+    expect(dockClosed, 'the next Escape closes the dock').toHaveBeenCalledOnce()
+    fire('click')
+    expect(page, 'a later click acts as ever').toHaveBeenCalledOnce()
+    letGo()
   })
 })

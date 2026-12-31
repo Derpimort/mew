@@ -4,7 +4,7 @@
    no clock line, no Done (a holiday isn't a mew), nothing that starts, moves
    or holds it — only Remove, when the label is MEW's own. */
 
-import { useState, type CSSProperties } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { useMew } from '../../state/store'
 import type { Block } from '../../domain/types'
 import { fmtDow, fmtTime } from '../../domain/time'
@@ -62,9 +62,28 @@ export function BlockCard({
      the chat proposal's "remove it" chip runs (store.removeBlock). External
      (calendar) events aren't ours to delete, so they never show it. */
   const [confirming, setConfirming] = useState(false)
+  /* the confirm takes the place of "Remove", so it takes its focus too, and
+     cancel hands focus back (task 91): never to the page's body */
+  const confirmRef = useRef<HTMLButtonElement>(null)
+  const removeRef = useRef<HTMLButtonElement>(null)
+  const asked = useRef(false)
+  useEffect(() => {
+    if (confirming) {
+      asked.current = true
+      confirmRef.current?.focus()
+    } else if (asked.current) {
+      asked.current = false
+      removeRef.current?.focus()
+    }
+  }, [confirming])
   const removeControl = block.external ? null : confirming ? (
     <>
-      <button type="button" className="ca pri" onClick={act(() => removeBlock(block.id))}>
+      <button
+        ref={confirmRef}
+        type="button"
+        className="ca pri"
+        onClick={act(() => removeBlock(block.id))}
+      >
         {done ? 'Remove the mew?' : 'Remove?'}
       </button>
       <button type="button" className="ca sec" onClick={() => setConfirming(false)}>
@@ -73,6 +92,7 @@ export function BlockCard({
     </>
   ) : (
     <button
+      ref={removeRef}
       type="button"
       className="ca sec"
       title={
