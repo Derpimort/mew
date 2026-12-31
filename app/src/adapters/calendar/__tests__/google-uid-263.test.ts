@@ -173,16 +173,26 @@ describe('saved joins whose UIDs disagree', () => {
       alsoOn: [{ calId: WORK.id, eventId: OTHER }],
     },
   })
-  const fileFirst = (suffix: string): Block => ({
-    ...old(),
-    id: 'old-file',
-    calendarRefs: [WORK.id, GOOGLE.id],
-    external: {
-      calId: WORK.id,
-      eventId: `${UID}${suffix}`,
-      alsoOn: [{ calId: GOOGLE.id, eventId: 'g-77', iCalUID: UID }],
-    },
-  })
+  const fileFirst = (suffix: string): Block => {
+    const morning = suffix === '~morning'
+    return {
+      ...old(),
+      id: 'old-file',
+      ...(morning ? { startMin: 0, endMin: 30 } : {}),
+      calendarRefs: [WORK.id, GOOGLE.id],
+      external: {
+        calId: WORK.id,
+        eventId: `${UID}${suffix}`,
+        alsoOn: [
+          {
+            calId: GOOGLE.id,
+            eventId: `g-77${morning ? '~morning' : ''}`,
+            iCalUID: UID,
+          },
+        ],
+      },
+    }
+  }
 
   it('a Google-first join splits on the next Google pull, once, with valid owner fields kept', () => {
     const split = alone([sync(GOOGLE.id)], [GOOGLE], [googleFirst()])
@@ -246,12 +256,18 @@ describe('saved joins whose UIDs disagree', () => {
     ['series instance', '|1781076000000'],
     ['morning piece', '~morning'],
   ])('a file-led %s and its Google copy stay one block through both pulls', (_kind, suffix) => {
+    const morning = suffix === '~morning'
+    const span = morning ? { startMin: 0, endMin: 30 } : {}
     const pair = fileFirst(suffix)
-    const fileEvent = sync(WORK.id, { eventId: `${UID}${suffix}` })
+    const fileEvent = sync(WORK.id, { eventId: `${UID}${suffix}`, ...span })
     const imported = alone([fileEvent], [WORK], [pair])
     expect(imported.blocks).toEqual([pair])
     expect(imported.updated).toBe(0)
-    const pulled = alone([sync(GOOGLE.id)], [GOOGLE], imported.blocks)
+    const googleEvent = sync(GOOGLE.id, {
+      eventId: `g-77${morning ? '~morning' : ''}`,
+      ...span,
+    })
+    const pulled = alone([googleEvent], [GOOGLE], imported.blocks)
     expect(pulled.blocks).toEqual(imported.blocks)
     expect(pulled.updated).toBe(0)
   })

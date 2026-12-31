@@ -304,7 +304,8 @@ export function mergePull(
       const uid = linkUid(l)
       return !!uid && !!e.iCalUID && !sameUid(uid, e.iCalUID)
     })
-    const split = others && ((here(own) && spanKey(e) !== spanKey(b)) || different)
+    const moved = here(own) && spanKey(e) !== spanKey(b)
+    const split = others && (moved || different)
     if (split) {
       /* a move or a UID split counts once, as this block's update below */
       const left = {
@@ -313,7 +314,7 @@ export function mergePull(
         status: different && b.status === 'done' ? ('open' as const) : b.status,
       }
       out.push(left)
-      stayed.push({ block: left, movedTo: e.dayKey })
+      if (moved && !different) stayed.push({ block: left, movedTo: e.dayKey })
     }
     const keeps = others && !split
     const external = keeps ? withCopies(own, m, e, here) : linkFor(e, m)
