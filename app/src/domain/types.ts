@@ -943,8 +943,8 @@ export interface ScheduleIntent {
         chip that holds its first day alone */
     offer?: {
       prompt: string
-      series: { label: string; reply: string }
-      once: { label: string; reply: string }
+      series: { label: string; reply: string; family?: 'series' }
+      once: { label: string; reply: string; family?: 'series' }
     }
     /** "every month": the words left the title, and the block is held once */
     repeatOnce?: boolean

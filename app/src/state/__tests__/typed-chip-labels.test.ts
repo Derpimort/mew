@@ -711,11 +711,9 @@ describe('#139 — and only while the words really are a live chip', () => {
     await fresh([])
     await say('add yoga every second monday at 7am')
     await settle()
-    expect(
-      chipMsgs()
-        .at(-1)!
-        .choices!.map((c) => c.label)
-    ).toContain('every other Monday')
+    const offer = chipMsgs().at(-1)!
+    expect(offer.choices!.map((c) => c.label)).toContain('every other Monday')
+    expect(offer.choices!.find((c) => c.label === 'every other Monday')?.family).toBe('series')
     await say('hi')
     await say('every other Monday')
     await settle()
