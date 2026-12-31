@@ -22,7 +22,8 @@ vi.mock('../../adapters/notify', () => notifyMock())
 vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
-import { standingRulebook, useMew } from '../store'
+import { makeExecutor, standingRulebook, useMew } from '../store'
+import { runTool } from '../../adapters/model/tools'
 import { rule } from '../../domain/__tests__/referenceDay'
 import { budgetText, priorityPref } from '../../domain/planPrefs'
 import type { MemoryEvent, PrefPayload, PrefSpec } from '../../domain/types'
@@ -249,5 +250,46 @@ describe('task 256 (8c): "what are my priorities" names a priority kept with wor
     const left = standingRulebook(useMew.getState()).prefs
     expect(left.some((p) => p.kind === 'priority' && p.match === 'gym')).toBe(false)
     expect(left).toContainEqual(other)
+  })
+
+  const worded: PrefPayload = {
+    kind: 'priority',
+    match: 'reading',
+    value: 'matters most',
+    stated: 'reading matters most',
+  }
+  const unranked = said('is not my top priority')
+  const gymStays = () => {
+    const left = standingRulebook(useMew.getState()).prefs
+    expect(left).toContainEqual(unranked)
+  }
+
+  it('a move keeps an unranked priority and does not name it as removed', async () => {
+    await freshStore(useMew, {
+      at: TUE(9),
+      memory: kept(worded, unranked),
+      blocks: [],
+      pristine,
+    })
+    await say('put reading first')
+    gymStays()
+    expect(receipt()).not.toMatch(/gym/i)
+  })
+
+  it('a model reorder also keeps an unranked priority', async () => {
+    await freshStore(useMew, {
+      at: TUE(9),
+      memory: kept(worded, unranked),
+      blocks: [],
+      pristine,
+    })
+    const exec = await makeExecutor()
+    const out = await runTool(
+      'remember',
+      { kind: 'priority', match: 'reading', value: 'priority 1', spec: { rank: 1 } },
+      exec
+    )
+    gymStays()
+    expect(out).not.toMatch(/gym/i)
   })
 })

@@ -223,11 +223,28 @@ describe('priority words read every lead phrase and its own negation', () => {
     expect(rankFor(GYM, [pref])).toBe(1)
   })
 
+  it("a first-word phrase keeps the release's negation list", () => {
+    const pref = words('priority', 'gym', 'there is no question gym is my top priority')
+    expect(rankFor(GYM, [pref])).toBe(1)
+  })
+
+  it('an uncertain last-place phrase keeps its denial', () => {
+    const pref = words('priority', 'gym', 'is no doubt the least of my priorities')
+    expect(rankFor(GYM, [pref])).toBeNull()
+  })
+
   it('memoryConsole marks an unranked priority for its note', () => {
     const prefs = [words('priority', 'gym', 'is not my top priority')]
     expect(memoryConsole({ events: [], prefs, insights: THIN }).standingRules[0]).toMatchObject({
       unranked: true,
     })
+  })
+
+  it.each(['matters most', 'priority 2'])('memoryConsole leaves ranked "%s" unmarked', (value) => {
+    const prefs = [words('priority', 'gym', value)]
+    expect(
+      memoryConsole({ events: [], prefs, insights: THIN }).standingRules[0]
+    ).not.toHaveProperty('unranked')
   })
 })
 
