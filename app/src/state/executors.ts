@@ -69,7 +69,7 @@ import {
 } from '../domain/insights'
 import { dayShape } from '../domain/dayShape'
 import { listReadout, nextReadout, progressReadout } from '../domain/listing'
-import { modelTitle, ownCopy, wordsFrom } from '../domain/outsideText'
+import { keptMarks, modelTitle, ownCopy, wordsMark } from '../domain/outsideText'
 import { titled } from '../domain/modelCopy'
 import { quoted } from '../domain/quoted'
 import { type SlotQuery, type TimeWindow, moveBlockedBy, scoreSlots } from '../domain/scheduler'
@@ -1765,6 +1765,7 @@ export function createExecutors(ctx: ExecCtx) {
       and each chip's line pins its day and time */
   function askWhichReopen(query: string, cands: Block[], todayKey: string): string {
     const base = baseOf(query)
+    set({ lastDoneIds: cands.map((b) => b.id), lastDoneSource: 'chooser' })
     const oneDay = cands.every((b) => b.dayKey === cands[0].dayKey)
     const shown = oneDay ? [...cands].sort((a, b) => a.startMin - b.startMin) : cands
     const dayOf = (b: Block) =>
@@ -2008,6 +2009,11 @@ export function createExecutors(ctx: ExecCtx) {
     } finally {
       ctx.chatCompletion = false
     }
+    const recent =
+      get().lastDoneSource === 'completion'
+        ? get().lastDoneIds.filter((id) => id !== target.id)
+        : []
+    set({ lastDoneIds: [target.id, ...recent], lastDoneSource: 'completion' })
     const after = get()
     const live = liveNow(after.blocks, todayKey, minOfDay(new Date(after.nowMs)))
     const tail =
@@ -2028,7 +2034,8 @@ export function createExecutors(ctx: ExecCtx) {
      name and day. An open block there says so, and otherwise MEW asks */
   function pickDoneByPin(
     args: UncompleteArgs,
-    todayKey: string
+    todayKey: string,
+    alwaysAsk = false
   ): { block: Block } | { reply: string } {
     const s = get()
     const days = weekKeys(new Date(s.nowMs))
@@ -2041,7 +2048,8 @@ export function createExecutors(ctx: ExecCtx) {
     const done = s.blocks
       .filter((b) => b.status === 'done' && fits(b))
       .sort((a, b) => b.dayKey.localeCompare(a.dayKey) || a.startMin - b.startMin)
-    if (done.length === 1) return { block: done[0] }
+    if (done.length === 1 && !alwaysAsk) return { block: done[0] }
+    if (done.length >= 2) set({ lastDoneIds: done.map((b) => b.id), lastDoneSource: 'chooser' })
     const dayName = (k: string) => (k === todayKey ? 'today' : fmtDowLong(k))
     const where =
       (onDay == null ? '' : onDay === todayKey ? ' today' : ` on ${fmtDowLong(onDay)}`) +
@@ -2054,15 +2062,23 @@ export function createExecutors(ctx: ExecCtx) {
           ...(onDay == null ? [dayName(b.dayKey)] : []),
           ...(atMin == null ? [fmtTime(b.startMin)] : []),
         ].join(' ')
-      const names = done.map(name)
+      const names = done.slice(0, 5).map(name)
       const tail =
-        names.length === 2
-          ? `${names[0]} or ${names[1]}`
-          : `${names.slice(0, -1).join(', ')}, or ${names[names.length - 1]}`
+        done.length > 5
+          ? `${names.join(', ')}, and ${spell(done.length - 5)} more`
+          : names.length === 1
+            ? names[0]
+            : names.length === 2
+              ? `${names[0]} or ${names[1]}`
+              : `${names.slice(0, -1).join(', ')}, or ${names[names.length - 1]}`
       const pin = (b: Block) => (b.dayKey === todayKey ? ' today' : ` on ${fmtDowLong(b.dayKey)}`)
+      const question =
+        done.length === 1 || !alwaysAsk
+          ? 'Which one?'
+          : 'Which ones? "reopen all of them" takes every one.'
       return {
         reply: postChoices(
-          `${spell(done.length)} done blocks${where} — ${tail}? Which one?`,
+          `${spell(done.length)} done ${done.length === 1 ? 'block' : 'blocks'}${where} — ${tail}? ${question}`,
           done.slice(0, 5).map((b) => ({
             label: name(b),
             reply: `reopen ${baseOf(b.title)}${pin(b)} at ${fmtTime(b.startMin)}`,
@@ -2076,12 +2092,52 @@ export function createExecutors(ctx: ExecCtx) {
     return { reply: `I'm looking for a done block${where} — name it, and I'll open it again.` }
   }
 
+  function namedDoneBatch(onDay: string | null): Block[] {
+    const s = get()
+    const days = weekKeys(new Date(s.nowMs))
+    return s.lastDoneIds
+      .map((id) => s.blocks.find((b) => b.id === id))
+      .filter(
+        (b): b is Block =>
+          !!b &&
+          b.status === 'done' &&
+          days.includes(b.dayKey) &&
+          (onDay == null || b.dayKey === onDay)
+      )
+  }
+
   /* task 88: "not done with the deck", "reopen the deck": the named done block
      opens again (the same args as complete) */
   function execUncomplete(args: UncompleteArgs): string {
     const { query, at } = args
     const s = get()
     const todayKey = dayKey(new Date(s.nowMs))
+    if (query === '@done-all' || query === '@done-both') {
+      const onDay = args.fromDayOffset != null ? addDaysKey(todayKey, args.fromDayOffset) : null
+      const batch = namedDoneBatch(onDay)
+      const exact = query === '@done-all' ? batch.length >= 2 : batch.length === 2
+      if (exact) {
+        for (const b of batch) {
+          noteReferentId(b.id)
+          reopenDone(b)
+        }
+        set({ lastDoneIds: [], lastDoneSource: null })
+        const named = batch.map(
+          (b) =>
+            `${baseOf(b.title)} (${b.dayKey === todayKey ? 'today' : fmtDowLong(b.dayKey)} ${fmtTime(b.startMin)})`
+        )
+        return `${andList(named)} are open again; say "undo that" and they're done again.`
+      }
+      const days = weekKeys(new Date(s.nowMs))
+      const done = s.blocks
+        .filter((b) => b.status === 'done' && days.includes(b.dayKey))
+        .sort((a, b) => b.dayKey.localeCompare(a.dayKey) || a.startMin - b.startMin)
+      if (done.length) {
+        const pick = pickDoneByPin(args, todayKey, true)
+        if ('reply' in pick) return pick.reply
+      }
+      return "Which done blocks do you mean? Name them, and I'll open them again."
+    }
     /* parse.ts's DONE_PICK: a description by day and time, read before the
        referent resolver, which only knows pointers */
     if (query === '@done') {
@@ -2089,6 +2145,7 @@ export function createExecutors(ctx: ExecCtx) {
       if ('reply' in pick) return pick.reply
       noteReferentId(pick.block.id)
       reopenDone(pick.block)
+      set({ lastDoneIds: [], lastDoneSource: null })
       return reopenedLine(pick.block)
     }
     const res = resolveTarget(query, 'complete')
@@ -2102,20 +2159,30 @@ export function createExecutors(ctx: ExecCtx) {
       const days = weekKeys(new Date(s.nowMs))
       const onDay = args.fromDayOffset != null ? addDaysKey(todayKey, args.fromDayOffset) : null
       const atMin = at ? parseTimeValue(at) : null
-      const named = week
-        .titleMatches(s.blocks, query)
-        .filter(
-          (b) =>
-            b.status === 'done' && days.includes(b.dayKey) && (onDay == null || b.dayKey === onDay)
-        )
-        .sort((a, b) => b.dayKey.localeCompare(a.dayKey) || a.startMin - b.startMin)
-      const pinned = atMin == null ? named : named.filter((b) => b.startMin === atMin)
+      const wholeTitle = query.replace(/^"(.*)"$/, '$1')
+      const courtesyTitle = wholeTitle.replace(/\s+(?:please|pls|thanks)$/i, '')
+      const candidates = (q: string) =>
+        week
+          .titleMatches(s.blocks, q)
+          .filter(
+            (b) =>
+              b.status === 'done' &&
+              days.includes(b.dayKey) &&
+              (onDay == null || b.dayKey === onDay)
+          )
+          .sort((a, b) => b.dayKey.localeCompare(a.dayKey) || a.startMin - b.startMin)
+      let named = candidates(wholeTitle)
+      let pinned = atMin == null ? named : named.filter((b) => b.startMin === atMin)
+      if (!pinned.length && courtesyTitle !== wholeTitle) {
+        named = candidates(courtesyTitle)
+        pinned = atMin == null ? named : named.filter((b) => b.startMin === atMin)
+      }
       if (pinned.length === 1) target = pinned[0]
       else if (pinned.length) return askWhichReopen(query, pinned, todayKey)
       else {
         /* no done block answers: an open one by that name says so */
         const r = resolvePrecise(
-          query,
+          courtesyTitle,
           'complete',
           at,
           true,
@@ -2132,6 +2199,7 @@ export function createExecutors(ctx: ExecCtx) {
     if (target.status !== 'done')
       return `${baseOf(target.title)} is open already, so everything stays as it is.`
     reopenDone(target)
+    set({ lastDoneIds: [], lastDoneSource: null })
     return reopenedLine(target)
   }
 
@@ -2351,7 +2419,7 @@ export function createExecutors(ctx: ExecCtx) {
       for (const occ of occs) {
         const made = week.place(blocks, {
           title: target.title,
-          takenFrom: wordsFrom(target),
+          ...keptMarks(target),
           tag: target.tag,
           dayKey: occ.dayKey,
           startMin: occ.startMin,
@@ -2422,7 +2490,7 @@ export function createExecutors(ctx: ExecCtx) {
     }
     const made = week.place(s.blocks, {
       title: target.title,
-      takenFrom: wordsFrom(target),
+      ...keptMarks(target),
       tag: target.tag,
       dayKey: copyKey,
       startMin,
@@ -3130,7 +3198,7 @@ export function createExecutors(ctx: ExecCtx) {
       endMin: geo.tail.endMin,
       protected: t.protected,
       attention: t.attention,
-      takenFrom: wordsFrom(t),
+      ...keptMarks(t),
     })!
     blocks = [...blocks, tail]
     let driftNote = ''
@@ -3260,6 +3328,7 @@ export function createExecutors(ctx: ExecCtx) {
         endMin: geo.tail.endMin,
         protected: occ.protected,
         attention: occ.attention,
+        ...wordsMark(occ),
       })!
       blocks = [...blocks, tail]
       splitCount++
@@ -3602,7 +3671,7 @@ export function createExecutors(ctx: ExecCtx) {
       ...own,
       startMin,
       endMin,
-      ...(patch.title ? titled(own, patch.title) : {}),
+      ...(patch.title ? titled(own, patch.title, get().blocks) : {}),
       ...(patch.tag ? { tag: patch.tag, tagBy: 'owner' as const } : {}),
       ...(patch.attention ? { attention: patch.attention } : {}),
       ...(patch.due != null ? { due: patch.due } : {}),
@@ -3671,6 +3740,16 @@ export function createExecutors(ctx: ExecCtx) {
     else queueMicrotask(() => post([msg]))
   }
 
+  function sameHeldRule(a: PrefPayload, b: PrefPayload): boolean {
+    const words = (value: string) => value.trim().replace(/\s+/g, ' ').toLowerCase()
+    return (
+      a.kind === b.kind &&
+      words(a.match) === words(b.match) &&
+      words(a.value) === words(b.value) &&
+      JSON.stringify(a.spec ?? null) === JSON.stringify(b.spec ?? null)
+    )
+  }
+
   /** Task 106: the blocks a flex or anchor rule names that sit outside it
       are offered the fit under the receipt; with a `place` (a save from
       Settings' meal row or the memory console, which posts nothing in chat),
@@ -3710,12 +3789,15 @@ export function createExecutors(ctx: ExecCtx) {
       )
     }
     /* the local memory is the always-on home (single-device floor); the
-       brain mirrors it when connected, and a restated rule upserts both
-       sides (slug = kind+match in the brain; newest event wins locally).
-       Task 86: the records one line wrote land in this one call, so one
-       "undo that" takes them all back */
+       brain mirrors it when connected, and a changed rule upserts both
+       sides (slug = kind+match in the brain; newest event wins locally). A
+       rule already held writes nothing. Task 86: the records one line wrote
+       land in this one call, so one "undo that" takes them all back */
     const also = more.map(marked)
-    for (const p of [pref, ...also]) {
+    const all = [pref, ...also]
+    const held = localPrefState(get().memory).live
+    const changed = all.filter((p) => !held.some((current) => sameHeldRule(current, p)))
+    for (const p of changed) {
       logMemory({ kind: 'preference', dayKey: dayKey(new Date(get().nowMs)), pref: p })
       if (brainOn() && !brainRecordsOn()) {
         void mirrorOff([prefRef(p)], (k) => [k.prefPage(p)]).then(() => refreshBrainPrefs())
@@ -3727,9 +3809,10 @@ export function createExecutors(ctx: ExecCtx) {
        floor's alone) is a weekly count with its session length, neither flex
        nor anchor, and the model's remember keeps one rule a call. A line that
        kept two would want one count over both, made when such a line exists */
-    const fitted = [pref, ...also].find((p) => p.spec?.t === 'flex' || p.spec?.t === 'anchor')
+    const fitted = all.find((p) => p.spec?.t === 'flex' || p.spec?.t === 'anchor')
     if (fitted) offerRuleFit({ match: fitted.match }, dayKey(new Date(get().nowMs)), '', place)
-    return `Remembered — ${rememberedText(pref, also)}.${standingSaid(before)}`
+    if (!changed.length) return `I already hold "${rememberedText(pref, also)}". Nothing changed.`
+    return `Remembered — ${rememberedText(changed[0], changed.slice(1))}.${standingSaid(before)}`
   }
 
   /** Task 86 (d): the records one line said, kept in one step; the first

@@ -94,6 +94,7 @@ import {
   brainMarkOf,
   carrying,
   markOf,
+  marksAtStart,
   modelCopy,
   outsideOf,
   ruleRead,
@@ -313,6 +314,9 @@ import { lazyBrain, type BrainStack } from './lazyBrain'
 import {
   beforeLeave,
   checkBeforeLeave,
+  outboxChangeOnItsWay,
+  outboxCopyReplaced,
+  outboxWritesSettled,
   trackWrites,
   writesInFlight,
   writesLanded,
@@ -679,9 +683,11 @@ const writeHooks: WriteHooks = {
   sent: (table, ids, rows) => {
     if (seated() && !journalDoor) journalSent(table, ids, rows)
   },
+  /* task 137: the outbox writes on their way belong to the copy replaced */
   replaced: () => {
     letHeldGo()
     journalReplaced()
+    outboxCopyReplaced()
   },
 }
 const storage: SeatedWrites<StoragePort & BrainSyncStore> & { keeper: WriteKeeper } = keepWrites(
@@ -1418,6 +1424,12 @@ export const takesSeat = (choiceId: string) =>
 const PUT_BACK_LINE = 'putback-'
 const putBackLineId = (which: 'said' | 'wait' | 'again' | 'unread' | 'bring', id: string) =>
   `${PUT_BACK_LINE}${which}-${id}`
+/** Task 137: an import's line, when an owner's change was still on its way
+    through the brain outbox once the import stopped waiting for it: the
+    copy kept first (brought back by the `chip`) lacks it, and so does the
+    import's data, as the late save is let go then (task 111) */
+const lateLine = (chip: string) =>
+  ` A change you made just before this was still being saved after 3 seconds, so the copy kept for "${chip}" lacks it, and so does your data here.`
 /** task 132: the tap that moves a series off what it shares time with */
 export const SERIES_CLASH = 'series-clash-'
 /* task 161 (round 5): the chip under a series the owner typed that keeps its
@@ -2438,6 +2450,10 @@ export interface MewState {
       wrong-block mutation is worse than a kind "which one?", so an absent or
       removed referent asks rather than guesses. */
   lastReferent: { blockId: string; ts: number } | null
+  /** Non-persisted: the consecutive completion run or chooser options a plural
+      reopen names, newest first. An ordinary line or a new day clears the run. */
+  lastDoneIds: string[]
+  lastDoneSource: 'completion' | 'chooser' | null
   /** Non-persisted: the desktop sidecar brain's lifecycle, live from the
       shell's mew://brain-status beats ('off' on the web, or before the first
       beat). Settings renders it so a dead built-in brain is visibly dead —
@@ -5442,7 +5458,7 @@ export const useMew = create<MewState>((set, get) => {
             await landImport('put-back', kept ? () => records.putBackImported() : undefined)
             /* #330: its line is said while it lands, so a copy it keeps is
                offered after that line (5512) */
-            await endPutBack(id, kept, snap.brainSent)
+            await endPutBack(id, kept, snap.brainSent, copy.late)
             return false
           })
           if (cut) {
@@ -5516,6 +5532,10 @@ export const useMew = create<MewState>((set, get) => {
        the import closes it (holdLetGo): here, and in putBack (`mine`) */
     const mine = holdForImport()
     try {
+      /* task 137: a row saved just before, still on its way through the brain
+         outbox, is waited for (3 s at most), so the copy holds it */
+      await outboxWritesSettled()
+      const late = outboxChangeOnItsWay()
       const asideId = uid()
       const asideJson = JSON.stringify({
         ...(JSON.parse(await storage.exportJson()) as Record<string, unknown>),
@@ -5530,7 +5550,7 @@ export const useMew = create<MewState>((set, get) => {
       set({ putBackSnapshot: { id: asideId, json: asideJson } })
       const wrote = await writeRestoreSnapshot(asideJson, 'put-back')
       const at = wrote === null ? 'tab' : wrote ? restoreSnapshotPath('put-back') : 'memory'
-      return { id: asideId, changed, at, mine }
+      return { id: asideId, changed, at, mine, late }
     } catch (err) {
       holdLetGo(mine)
       throw err
@@ -5846,11 +5866,17 @@ export const useMew = create<MewState>((set, get) => {
     say: (brain: string | null) => string,
     step: { atImport: boolean }
   ): Promise<RestoreTo> {
+    /* task 137: a row saved just before, still on its way through the brain
+       outbox, is waited for (3 s at most), so the copy holds it */
+    await outboxWritesSettled()
     /* MEMORY S6b: the way back, kept before the import: the local copy as
        it is now, with the brain ledger's times */
     const kept = brainRecordsOn()
     const id = uid()
     const times = kept ? await records.times().catch(() => null) : null
+    /* review m1: what is still on its way as the copy is taken is what it
+       lacks; a save that went on while the times were read is in it */
+    const late = outboxChangeOnItsWay()
     const before = JSON.parse(await storage.exportJson()) as Record<string, unknown>
     const snapshot = JSON.stringify({ ...before, restoreSnapshot: { id, times } })
     /* on the desktop the copy is a file every window reads: only the tab
@@ -5947,7 +5973,7 @@ export const useMew = create<MewState>((set, get) => {
           : `Your brain's pages for these records follow as soon as it answers, and what it holds beyond them comes back here too.`
     /* task 197: where the copy from before the earlier restore is, and its chip */
     const line = choicesMsg(
-      `${say(brain)}${restoreAsideLine(aside)}${keptAsideLine(landed.report)}${earlier ? earlier.words : ''}`,
+      `${say(brain)}${late ? lateLine('put it back') : ''}${restoreAsideLine(aside)}${keptAsideLine(landed.report)}${earlier ? earlier.words : ''}`,
       [
         { id: `${PUT_BACK}${id}`, label: 'put it back', reply: 'put it back', lasting: true },
         ...(earlier ? earlier.choices : []),
@@ -6043,8 +6069,15 @@ export const useMew = create<MewState>((set, get) => {
       once, with "bring it back" when it set something aside, and then the
       import's mark goes. `kept`: the brain's pages come back with it. The
       writer's (task 77, H8): from a tab whose seat moved, nothing more is
-      done or said, and the new writer finishes it (resumePutBack). */
-  async function endPutBack(id: string, kept: boolean, sent: readonly BrainSent[] = []) {
+      done or said, and the new writer finishes it (resumePutBack). `late`:
+      the copy it set aside was kept with an owner's change still on its
+      way (task 137), and the line says so. */
+  async function endPutBack(
+    id: string,
+    kept: boolean,
+    sent: readonly BrainSent[] = [],
+    late = false
+  ) {
     if (!seated()) return
     const p = brainRecordsOn() ? await records.putBackState() : null
     if (p?.id === id) {
@@ -6085,7 +6118,9 @@ export const useMew = create<MewState>((set, get) => {
               `${putBackLine(kept)}${lines ? ` ${lines.putBackCopyOutOfReach(restoreSnapshotPath('put-back'))}` : ''}`
             )
           : copy?.changed
-            ? choicesMsg(putBackLine(kept, copy.at), [bringBackChoice(copy.id)])
+            ? choicesMsg(`${putBackLine(kept, copy.at)}${late ? lateLine('bring it back') : ''}`, [
+                bringBackChoice(copy.id),
+              ])
             : mewMsg(putBackLine(kept))
       post([{ ...line, id: said }])
       if (copy === 'unread' && !lines) get().noteNotLoaded(NOT_LOADED.backupLines)
@@ -9495,6 +9530,11 @@ export const useMew = create<MewState>((set, get) => {
   }
   function clearReferent() {
     if (get().lastReferent) set({ lastReferent: null })
+    clearDoneBatch()
+  }
+
+  function clearDoneBatch() {
+    if (get().lastDoneSource != null) set({ lastDoneIds: [], lastDoneSource: null })
   }
 
   /* ── precise name+time targeting + done-block confirm (#334) ─────────────
@@ -9899,7 +9939,7 @@ export const useMew = create<MewState>((set, get) => {
       ...own,
       startMin,
       endMin,
-      ...(patch.title ? titled(own, patch.title) : {}),
+      ...(patch.title ? titled(own, patch.title, get().blocks) : {}),
       ...(patch.tag ? { tag: patch.tag, tagBy: 'owner' as const } : {}),
       ...(patch.attention ? { attention: patch.attention } : {}),
       ...(patch.due != null ? { due: patch.due } : {}),
@@ -10804,6 +10844,8 @@ export const useMew = create<MewState>((set, get) => {
     promptDraft: '',
     queuedSpeak: null,
     lastReferent: null,
+    lastDoneIds: [],
+    lastDoneSource: null,
     brainSidecar: 'off',
     restoreSnapshot: null,
     restoreEarlier: null,
@@ -11087,8 +11129,11 @@ export const useMew = create<MewState>((set, get) => {
         /* heal blocks whose source calendar is gone (restored backup, cleared
            connections): adopt them as MEW's own so sync can place them again */
         const swept = adoptOrphanedExternals(healed.blocks, settings.calendars)
+        /* SEC 5d (task 222): a block an earlier build placed under an invite's words
+           takes the invite's mark, as a place gives one now, and keeps it in storage */
+        const marked = marksAtStart(swept.blocks)
         /* task 81: every live series reaches SERIES_AHEAD_WEEKS ahead again */
-        const filled = fillSeries(swept.blocks, settings.seriesFill, bootDay)
+        const filled = fillSeries(marked, settings.seriesFill, bootDay)
         if (filled.changed) settings = { ...settings, seriesFill: filled.fill }
         /* the day-proposal key (PLANNER slice 6) heals by the same chat-as-truth
            rule: today's key with no proposal in today's chat means the pass
@@ -11116,7 +11161,13 @@ export const useMew = create<MewState>((set, get) => {
           hydrated: true,
           nowMs: nowFn(),
         })
-        if (swept.adopted || swept.relinked || healed.healed || filled.added.length)
+        if (
+          swept.adopted ||
+          swept.relinked ||
+          healed.healed ||
+          filled.added.length ||
+          marked !== swept.blocks
+        )
           persistBlocks(filled.blocks)
         if (filled.changed || held?.laid) persistSettings(settings)
         /* task 103: the week as stored meets the rulebook (no undo reaches
@@ -11566,6 +11617,11 @@ export const useMew = create<MewState>((set, get) => {
          loader, which hydrate started, so what reads the grammar in this turn
          (the floor, the drift offer's chips) finds it in or knows it is out */
       await keyless.load()
+      const floorLine = keyless.ready()?.parseCommand(trimmed, new Date(get().nowMs))
+      const pluralReopen =
+        floorLine?.kind === 'uncomplete' &&
+        (floorLine.query === '@done-all' || floorLine.query === '@done-both')
+      if (floorLine && floorLine.kind !== 'complete' && !pluralReopen) clearDoneBatch()
       /* fresh cancel handle for this turn; .signal rides into the adapter so a
          user 'stop' aborts the live stream/fetch (#117) */
       const abort = new AbortController()

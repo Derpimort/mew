@@ -14,7 +14,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatMessage } from '../../domain/types'
 import { DEFAULT_SETTINGS } from '../../domain/types'
 import { dayKey } from '../../domain/time'
-import { aiAdapterMock, brainMock, desktopMock, notifyMock } from './storeHarness'
+import {
+  aiAdapterMock,
+  brainMock,
+  desktopMock,
+  fenceLost,
+  fencePerTest,
+  notifyMock,
+} from './storeHarness'
 
 vi.mock('../../adapters/desktop', () => desktopMock())
 vi.mock('../../adapters/notify', () => notifyMock())
@@ -41,7 +48,7 @@ vi.mock('../../adapters/storage', async (orig) => {
         if (counted.unsaid) delete (loaded as { chatHasEarlier?: boolean }).chatHasEarlier
         return loaded
       }
-      return store
+      return fenceLost(store)
     },
   }
 })
@@ -94,6 +101,7 @@ async function start() {
   return { s: useMew.getState(), page: CHAT_BOOT_PAGE, ms }
 }
 
+fencePerTest()
 beforeEach(async () => {
   counted.unsaid = false
   await new Promise<void>((done) => {

@@ -264,18 +264,38 @@ const pick = async (msgId: string, choiceId: string) => {
   await settle((ms) => vi.advanceTimersByTime(ms))
   await run(5_000)
 }
+/* task 137: an import waits up to 3 s for a save still on its way, then
+   goes on and its line says so. With a save held, the clock goes through
+   that wait (the rows above it hold one) */
+const through = async (going: Promise<unknown>) => {
+  await settle((ms) => vi.advanceTimersByTime(ms))
+  await run(3_000)
+  await going
+  await settle((ms) => vi.advanceTimersByTime(ms))
+  await run(5_000)
+}
+const restoreThrough = () => through(useMew.getState().importData(BACKUP))
 /** the put-back's chip. A change made since the restore first asks to be
     set aside ("put it back"), and that ask's chip runs the import: whether
-    it asked (review M1) */
-const putBack = async () => {
+    it asked (review M1). The clock goes through the import's wait */
+const putBackThrough = async () => {
   const c = chip()
   if (!c) throw new Error('no put-back chip')
   await pick(c.msg.id, c.choice.id)
   const ask = useMew.getState().chat.at(-1)
   const aside = ask?.choices?.find((x) => x.id.startsWith('set-aside-'))
-  if (ask && aside) await pick(ask.id, aside.id)
+  if (ask && aside) await through(useMew.getState().pickChoice(ask.id, aside.id))
   return !!aside
 }
+/** the 3 s line, naming the copy kept first by its chip */
+const lateSaid = (chip: string) =>
+  useMew
+    .getState()
+    .chat.some((m) =>
+      m.body.includes(
+        ` A change you made just before this was still being saved after 3 seconds, so the copy kept for "${chip}" lacks it, and so does your data here.`
+      )
+    )
 /** a gate the next held call waits at, and its key */
 const gate = () => {
   let open!: () => void
@@ -355,7 +375,8 @@ describe('task 111: a save on its way when the copy is replaced lands nothing ov
     await reachHold()
     expect(h.waiting, 'SPEC: the save waits at its read').toBe(1)
 
-    await restore()
+    await restoreThrough()
+    expect(lateSaid('put it back'), 'task 137: it went on after 3 s, and says so').toBe(true)
     expect(onDisk(), "SPEC: the restore landed: the backup's rows").toContain('e-old')
     /* history rows of the copy before come back from the brain's day pages
        (a restore retires none); its week does not */
@@ -380,7 +401,8 @@ describe('task 111: a save on its way when the copy is replaced lands nothing ov
     expect(h.waiting, 'SPEC: the save waits at its write').toBe(1)
     expect(onDisk(), 'SPEC: and its row is not on the device yet').not.toContain(row.id)
 
-    await restore()
+    await restoreThrough()
+    expect(lateSaid('put it back'), 'task 137: it went on after 3 s, and says so').toBe(true)
     expect(onDisk(), "SPEC: the restore landed: the backup's rows").toContain('e-old')
     /* history rows of the copy before come back from the brain's day pages
        (a restore retires none); its week does not */
@@ -406,7 +428,8 @@ describe('task 111: a save on its way when the copy is replaced lands nothing ov
     await reachHold()
     expect(h.waiting, 'SPEC: the save waits at its read').toBe(1)
 
-    expect(await putBack(), 'SPEC: the tick since the restore is set aside first').toBe(true)
+    expect(await putBackThrough(), 'SPEC: the tick since the restore is set aside first').toBe(true)
+    expect(lateSaid('bring it back'), 'task 137: it went on after 3 s, and says so').toBe(true)
     expect(onDisk(), 'SPEC: the put-back landed: the rows from before the restore').toContain(
       'e-mine'
     )
