@@ -437,13 +437,17 @@ export async function openBackupFolder(): Promise<void> {
     sends the one answer, `backup_flushed`, after the last of them settles,
     at once when none has work. The first answer lets the exit go on, so a
     second answerer would cut the slower write (B1). The shell waits 3
-    seconds at most. Task 276: the exit gives each flush the first
-    WRITES_SHARE ms of them for writes still on their way, and the rest for
-    its own backup; the window's close sets no bound (the app lives on). */
+    seconds at most. Task 276: the exit offers each flush WRITES_SHARE ms
+    of them for writes still on their way. The store's takes it, and its
+    held copy and backup have the rest; the brain outbox's flush takes no
+    share, and the answer waits for it. Past the share the 3 s is the
+    shell's cut (the temp file keeps the last backup whole). The window's
+    close sets no bound (the app lives on). */
 type ExitFlush = { isDirty: () => boolean; flush: (writesWithin?: number) => Promise<void> }
 /** Task 276: the first half of the shell's 3 s (FLUSH_WAIT in the shell's
-    lib.rs), for a write still on its way: the backup's export and its
-    write through the temp file have the second half */
+    lib.rs), for a write still on its way: the held copy (rows held or
+    sent), the backup's export and its write through the temp file have
+    the second half */
 const WRITES_SHARE = 1_500
 /* the flushes an exit asks for, kept with the shell they listen on (one
    shell per app; a test's fake shell starts a list of its own) */
