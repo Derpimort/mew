@@ -71,6 +71,10 @@ const h = vi.hoisted(() => ({
      stays loaded) */
   chunkLoading: false,
   chunkIn: false,
+  /* the ledger's change times (the brain's times a restore keeps) wait
+     here while set, and how many reads wait now */
+  holdTimes: null as Promise<void> | null,
+  timesWaiting: 0,
 }))
 
 /* the chunk, as the app loads it: on first use, here held until let go */
@@ -157,6 +161,15 @@ vi.mock('../../adapters/brain/syncStore', async (importOriginal) => {
           h.holdRead = null
           await held(gate)
           return ledger.eventMarks()
+        },
+        async changedAt() {
+          const gate = h.holdTimes
+          if (gate) {
+            h.timesWaiting++
+            await gate
+            h.timesWaiting--
+          }
+          return ledger.changedAt()
         },
       }
     },
@@ -332,6 +345,8 @@ beforeEach(() => {
   h.device = null
   h.holdRead = null
   h.waiting = 0
+  h.holdTimes = null
+  h.timesWaiting = 0
   h.imported = []
   /* the outbox writes on their way are this row's alone */
   outboxCopyReplaced()
@@ -563,6 +578,32 @@ describe('task 137: an import waits 3 s at most, and its line names the copy tha
     )
     expect(h.imported[2], 'SPEC: and so does what is brought back').not.toContain(row.id)
     await letGoAndCheck(open, row.id)
+  })
+
+  /* review m1: with records on, a restore reads the brain's times after the
+     wait and before it takes its copy. A save that goes on in that gap is in
+     the copy, so its line says nothing of a save */
+  it("a file whose save goes on after 3 s, while the restore reads the brain's times: the copy holds the change, and its line says nothing of a save", async () => {
+    await boot(true)
+    const { row, open } = await heldTick('b1')
+    const times = gate()
+    h.holdTimes = times.at
+    const restoring = settled(useMew.getState().importData(BACKUP))
+    await run(3_000)
+    await until(() => h.timesWaiting > 0)
+    expect(h.timesWaiting, "SPEC: past 3 s, the restore reads the brain's times").toBeGreaterThan(0)
+    expect(restoring.done, 'SPEC: and waits there').toBe(false)
+    open()
+    await run(1_000)
+    expect(onDisk(), 'SPEC: the save went on, and its row is on the device').toContain(row.id)
+    times.open()
+    await landAll()
+    expect(restoring, 'SPEC: the file came in').toEqual({ done: true, value: 'restored' })
+    expect(
+      copyRows(useMew.getState().restoreSnapshot),
+      "SPEC: the restore's copy holds the change"
+    ).toContain(row.id)
+    expect(restoreLine()?.body, 'and its line says nothing of a save').not.toMatch(SAVING)
   })
 
   /* a save that outlasts the wait belongs to the copy the import replaced,
