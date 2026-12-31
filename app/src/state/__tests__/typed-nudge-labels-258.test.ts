@@ -241,7 +241,7 @@ describe("task 258: a nudge's button, typed while its card is open, is its tap",
     expect(msg('n-update')?.resolved, 'CLAIM: the newest card is answered').toBe('not now')
     expect(msg(offer.id)?.resolved, 'CLAIM: the earlier card stays open').toBeUndefined()
     expect(mewSaid().at(-1), 'CLAIM: MEW names the card it answered').toBe(
-      '"not now" answered the newest card, update ready; the earlier one stays open for a tap.'
+      '"not now" answers the update ready card, the newest card with that button; the earlier one stays open for a tap.'
     )
     expect(items(), 'no inbox item of the words').toEqual(['Water the plants'])
   })
@@ -275,6 +275,106 @@ describe("task 258: a nudge's button, typed while its card is open, is its tap",
       'the inbox reads them as today'
     ).toEqual(today.items)
     expect(kept().includes('yes, always'), 'a note of them, as today').toBe(today.kept)
+  })
+})
+
+/* the review of #446: a card answers typed words only through a button that
+   acts now, every typed answer leaves a line naming its card, a tap that
+   speaks its own words is that tap alone, and a question is no tap */
+const REMIND = () =>
+  card(
+    'n-remind',
+    'heads-up',
+    'Team standup is on now.',
+    [
+      { id: 'ack', label: 'Got it' },
+      { id: 'done', label: 'Done' },
+    ],
+    { nudgeLabel: 'heads-up', payload: { blockId: 'standup' } }
+  )
+const status = (id: string) => st().blocks.find((b) => b.id === id)?.status
+
+describe('task 258 (review): a typed button answers only a card that acts, and says which', () => {
+  it('(M1 a) a reminder whose block was ticked in the Week: "done" leaves the card open and reads as with no card', async () => {
+    /* the reading today, from a profile with no card */
+    await boot()
+    st().toggleComplete('standup')
+    await flush()
+    await say('done')
+    const today = { lines: ownLines(), said: mewSaid().at(-1), deck: status('deck') }
+    expect(today.lines, '(premise) "done" is a line of the owner’s today').toEqual(['done'])
+
+    await boot()
+    show(REMIND())
+    st().toggleComplete('standup')
+    await flush()
+    expect(msg('n-remind')?.resolved, '(premise) the checkbox settles no card').toBeUndefined()
+    await say('done')
+    expect(msg('n-remind')?.resolved, 'CLAIM: the card is not the one answered').toBeUndefined()
+    expect(ownLines(), 'CLAIM: the words are the owner’s line, as with no card').toEqual(
+      today.lines
+    )
+    expect(mewSaid().at(-1), 'CLAIM: MEW reads them as with no card').toBe(today.said)
+    expect(status('deck'), 'the week reads as with no card').toBe(today.deck)
+  })
+
+  it('(M1 b) an earlier block’s live Done, while the talk is about another block: MEW names the card and its block', async () => {
+    await boot()
+    show(REMIND())
+    await say('move deck polish to 15:00')
+    expect(
+      st().blocks.find((b) => b.id === 'deck')?.startMin,
+      '(premise) the talk is about Deck polish'
+    ).toBe(h(15))
+    await say('done')
+    expect(status('standup'), 'the card’s Done completes its block').toBe('done')
+    expect(mewSaid(), 'CLAIM: MEW names the card and the block it answered').toContain(
+      '"Done" answers the card for Team standup (today 9:30–10:30).'
+    )
+    expect(status('deck'), 'Deck polish stays as it is').toBe('open')
+  })
+
+  it('(M1 c) one typed answer, with no other card sharing it, leaves a line naming its card', async () => {
+    await boot()
+    st().capture('Water the plants')
+    st().offerNextInboxPlacement()
+    const offer = st().chat.findLast((m) => m.nudgeType === 'inbox-offer')
+    expect(offer, '(premise) the inbox offer is open').toBeDefined()
+    await say('not now')
+    expect(msg(offer!.id)?.resolved, 'the offer is answered').toBe('not now')
+    expect(mewSaid(), 'CLAIM: a line names the card the words answered').toContain(
+      '"not now" answers the card for Water the plants.'
+    )
+  })
+
+  it('(M2) the ritual’s "plan my week", tapped: one accepted outcome, one answer, one turn', async () => {
+    await boot()
+    show(
+      card('n-ritual', 'weekly-ritual', 'Time to shape the coming week. Want a plan?', [
+        { id: 'plan', label: 'plan my week' },
+      ])
+    )
+    st().nudgeAction('n-ritual', 'plan')
+    await flush()
+    const accepted = st().memory.filter(
+      (e) =>
+        e.kind === 'nudge_outcome' && e.nudgeType === 'weekly-ritual' && e.outcome === 'accepted'
+    )
+    expect(accepted, 'CLAIM: the tap logs one accepted outcome').toHaveLength(1)
+    expect(msg('n-ritual')?.resolved, 'the card is answered by its tap').toBe('plan my week')
+    expect(
+      ownLines().filter((l) => l === 'plan my week'),
+      'the tap’s words are one turn'
+    ).toHaveLength(1)
+  })
+
+  it('(m3) "done?" with a live Done open is a question, not the tap', async () => {
+    await boot()
+    show(REMIND())
+    await say('done?')
+    expect(msg('n-remind')?.resolved, 'CLAIM: the card stays open').toBeUndefined()
+    expect(status('standup'), 'CLAIM: its block stays open').toBe('open')
+    expect(ownLines(), 'the question is the owner’s line').toEqual(['done?'])
   })
 })
 

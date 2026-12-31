@@ -104,6 +104,28 @@ describe("typedNudgeAction (task 258): an open nudge's button, typed", () => {
   })
 })
 
+describe('typedNudgeAction (review of task 258): a button that acts now, and no question', () => {
+  it('passes over a card whose button would not act now: the open one under it is the one', () => {
+    const chat = [
+      nudge('n1', INBOX, { nudgeType: 'inbox-offer' }),
+      nudge('n2', UPDATE, { nudgeType: 'update' }),
+    ]
+    const acts = (m: ChatMessage) => m.id !== 'n2'
+    expect(typedNudgeAction(chat, 'not now', acts)).toEqual({
+      msgId: 'n1',
+      actionId: 'notnow',
+      others: 0,
+    })
+    expect(typedNudgeAction(chat, 'not now', () => false)).toBeNull()
+  })
+
+  it('a line that asks ("not now?") reads no button', () => {
+    const chat = [nudge('n1', INBOX, { nudgeType: 'inbox-offer' })]
+    expect(typedNudgeAction(chat, 'not now?')).toBeNull()
+    expect(typedNudgeAction(chat, 'place it ? ')).toBeNull()
+  })
+})
+
 const scenario = (id: string, name: string): StoredScenario => ({
   id,
   name,
@@ -148,5 +170,9 @@ describe("typedScenarioName (task 258): a shown scenario's name, typed", () => {
     expect(typedScenarioName([picker('p1'), user('u1')], 'front-loaded')).toBeNull()
     expect(typedScenarioName([picker('p1')], 'front')).toBeNull()
     expect(typedScenarioName([], 'front-loaded')).toBeNull()
+  })
+
+  it('a line that asks ("front-loaded?") names no card (review of task 258)', () => {
+    expect(typedScenarioName([picker('p1')], 'front-loaded?')).toBeNull()
   })
 })

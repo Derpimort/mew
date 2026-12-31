@@ -4,7 +4,7 @@
    DERIVED from the chat itself (a picked flag, a newer user message), never
    stored — the same computed-not-stored law as liveNow. */
 
-import type { ChatChoice, ChatMessage } from './types'
+import type { ChatChoice, ChatMessage, NudgeAction } from './types'
 
 /** The which-block ask's "both" / "all of them" chip: its pick removes exactly
     the blocks the ask named, read from its preview by id (task 138) */
@@ -237,7 +237,9 @@ export function typedRemoveAnswer(
     Pure: the store routes the answer through nudgeAction, the tap's own path. */
 export function typedNudgeAction(
   chat: ChatMessage[],
-  text: string
+  text: string,
+  /* review of task 258: the store's word on whether a button acts now (red stub) */
+  _acts: (m: ChatMessage, a: NudgeAction) => boolean = () => true
 ): { msgId: string; actionId: string; others: number } | null {
   const said = norm(text)
   if (!said) return null
