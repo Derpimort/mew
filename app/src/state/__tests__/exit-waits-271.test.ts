@@ -173,13 +173,11 @@ const tick = (id: string) => {
   if (!row) throw new Error(`no completion for ${id}`)
   return row
 }
-const heldSave = async (chunk = false) => {
+const heldSave = async () => {
   const held = gate()
-  if (chunk) h.chunk = held.at
-  else h.holdRead = held.at
+  h.holdRead = held.at
   const row = tick('b1')
-  if (chunk) await until(() => h.chunkWaiting)
-  else await until(() => h.waiting > 0)
+  await until(() => h.waiting > 0)
   expect(onDisk(), 'SPEC: the save has not landed').not.toContain(row.id)
   return { row, open: held.open }
 }
@@ -281,8 +279,8 @@ afterEach(async () => {
   vi.useRealTimers()
 }, 20_000)
 
-async function exercise(late: boolean, start: () => void | Promise<unknown>, chunk = false) {
-  const held = await heldSave(chunk)
+async function exercise(late: boolean, start: () => void | Promise<unknown>) {
+  const held = await heldSave()
   const result = settled(Promise.resolve(start()))
   await run(late ? 2_900 : 0)
   expect(result.done, late ? 'the door still waits at 2.9 s' : 'the door waits for the save').toBe(
@@ -304,8 +302,21 @@ describe('task 271: each way out waits for the outbox, then says what a wait pas
   for (const late of [false, true]) {
     const suffix = late ? 'past the bound, with a warning' : 'with the save landed first'
     it(`the reload chip: ${suffix}`, async () => {
+      const chunk = late ? null : gate()
+      if (chunk) h.chunk = chunk.at
       await boot()
-      await exercise(late, () => reloadMew(writesSettled), late ? false : true)
+      if (chunk) {
+        const row = tick('b1')
+        await until(() => h.chunkWaiting)
+        expect(onDisk(), 'SPEC: the save has not landed').not.toContain(row.id)
+        const result = settled(reloadMew(writesSettled))
+        await run(0)
+        expect(result.done, 'the door waits for the save').toBe(false)
+        chunk.open()
+        await land()
+        expect(result.done, 'the door finished').toBe(true)
+        expect(onDisk(), 'the memory row landed before the door went on').toContain(row.id)
+      } else await exercise(late, () => reloadMew(writesSettled))
       expect(h.reloads, 'the reload went through').toBe(1)
     })
     it(`the reload offer: ${suffix}`, async () => {
