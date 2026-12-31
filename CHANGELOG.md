@@ -321,6 +321,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- With your memory kept on this device and a brain connected, "put it back" after a restore also
+  takes back from the brain the rules the restore sent it, so a rule only the backup had stops
+  shaping your week. If the brain is away then, the rule stays out here, and the brain lets it go
+  once it answers.
 - On the desktop, two copies MEW keeps at the same moment each get their own file in Documents/MEW:
   an earlier backup kept as you start fresh and your changes kept in the folder from the "changes
   kept" card, or two such copies of your changes kept at once. Before, the second could take the
