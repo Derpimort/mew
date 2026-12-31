@@ -372,16 +372,17 @@ export function WeekColumns() {
     if (!b) return null
     const step = dockStep(b, dir, blocks)
     if (step.kind === 'hold') {
-      setAnnounce(step.line)
+      setAnnounce({ id: b.id, line: step.line })
       return step.why
     }
-    setAnnounce(
-      commitAnnouncement(
+    setAnnounce({
+      id: b.id,
+      line: commitAnnouncement(
         b,
         step,
         dragMove(b.id, b.dayKey, b.startMin, step.toDurationMin, `dock:${b.id}`)
-      )
-    )
+      ),
+    })
     return null
   }
 
