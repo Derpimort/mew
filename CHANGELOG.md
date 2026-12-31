@@ -314,6 +314,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- A shape's piece put back by its chip is a set piece on its own day again, after a drag or a
+  named-time ask over held time. A piece that never had that mark gets none.
 - Editing a standing rule in Settings now changes what MEW plans from it: the new words set the rule's
   shape, or if they give no planner reading the row keeps them as a note and says so ("I read no
   weekly budget in these words, so I keep them as a note."). "Undo that" takes back the change on

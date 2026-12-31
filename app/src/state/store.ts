@@ -6630,6 +6630,7 @@ export const useMew = create<MewState>((set, get) => {
     /* task 105 (rule 5): the block's own rule the drag took it away from,
        in owner words; the one message asks about it, the notes beside it */
     bent?: string,
+    setBy?: Block['setBy'],
     /* task 107 (review Y2): the reason the block had where it stood, which
        the way back brings back with the place (null: it had none) */
     whyThere?: Block['why'] | null
@@ -6644,6 +6645,7 @@ export const useMew = create<MewState>((set, get) => {
     const back = {
       ...ghostOf(resized ? 'resize' : 'move', b, from),
       ...(link ? { relinks: { ...link } } : {}),
+      ...(setBy ? { setBy } : {}),
       ...(whyThere !== undefined && !resized && !link ? { backWhy: whyThere } : {}),
     }
     /* task 105: what the way back would move out of its own way is named */
@@ -7345,7 +7347,7 @@ export const useMew = create<MewState>((set, get) => {
               return `Back as it was — ${b.title.split('—')[0].trim()} runs ${fmtTime(g.startMin)}–${fmtTime(g.endMin)} again.`
             }
             /* the way back is the owner's own earlier time: it offers no way back of its own */
-            const line = moveResolved(
+            const out = moveResolved(
               b,
               g.dayKey,
               g.startMin,
@@ -7354,9 +7356,11 @@ export const useMew = create<MewState>((set, get) => {
               'none',
               bendsOf(p, lead)
             )
+            if (g.setBy)
+              setBlocks(get().blocks.map((x) => (x.id === b.id ? { ...x, setBy: g.setBy } : x)))
             /* task 107 (review Y2): and the block has the reason it had there */
             if (g.backWhy !== undefined) whyBack(b.id, g)
-            return line
+            return out
           })
           .filter(Boolean)
           .join(' ')
@@ -8918,6 +8922,7 @@ export const useMew = create<MewState>((set, get) => {
             backNotes,
             target.external,
             bent ?? undefined,
+            target.setBy,
             target.why ?? null
           )
         : false
@@ -12802,7 +12807,7 @@ export const useMew = create<MewState>((set, get) => {
           held
         )
         const back = shared.length
-          ? offerPutBack(target.id, from, todayKey, shared, target.external)
+          ? offerPutBack(target.id, from, todayKey, shared, target.external, undefined)
           : false
         reply = `Resized — ${target.title.split('—')[0].trim()} now runs ${fmtTime(next.startMin)}–${fmtTime(next.endMin)} (${next.endMin - next.startMin} min)${shared.length ? ` — it ${notesText(shared)}` : ''}.${target.external ? ' It is your own copy now; your calendar keeps the original.' : ''}${back ? ' Putting it back is one tap away on screen.' : ''}`
       } else {
