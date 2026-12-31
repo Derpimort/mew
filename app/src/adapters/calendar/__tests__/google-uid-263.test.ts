@@ -188,6 +188,7 @@ describe('saved joins whose UIDs disagree', () => {
     const split = alone([sync(GOOGLE.id)], [GOOGLE], [googleFirst()])
     expect(split.blocks).toHaveLength(2)
     expect(split.updated).toBe(1)
+    expect(split.stayed).toEqual([])
     const followed = split.blocks.find((b) => b.id === 'old-g')!
     expect(followed).toMatchObject({
       title: 'Team sync',
@@ -223,6 +224,7 @@ describe('saved joins whose UIDs disagree', () => {
     )
     expect(split.blocks).toHaveLength(2)
     expect(split.updated).toBe(1)
+    expect(split.stayed).toEqual([])
     expect(split.blocks.find((b) => b.id === 'old-g')).toMatchObject({
       status: 'done',
       external: { calId: WORK.id, eventId: OTHER },
@@ -231,6 +233,12 @@ describe('saved joins whose UIDs disagree', () => {
       status: 'open',
       external: { calId: GOOGLE.id, eventId: 'g-77', iCalUID: UID },
     })
+  })
+
+  it('CONTROL: a same-meeting moved copy still reports where it stayed', () => {
+    const moved = alone([sync(WORK.id, { dayKey: '2026-06-12' })], [WORK], [fileFirst('')])
+    expect(moved.stayed).toHaveLength(1)
+    expect(moved.stayed[0].movedTo).toBe('2026-06-12')
   })
 
   it.each([

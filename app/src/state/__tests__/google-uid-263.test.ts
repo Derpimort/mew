@@ -363,22 +363,23 @@ describe('task 263 — with Google routed', () => {
 })
 
 describe('saved joins with different UIDs', () => {
+  const joined = (): Block => ({
+    ...old,
+    tag: 'private',
+    protected: true,
+    status: 'done',
+    estimateSource: 'history',
+    calendarRefs: [GCAL, 'ics:Work'],
+    external: {
+      calId: GCAL,
+      eventId: 'g-77',
+      iCalUID: UID,
+      alsoOn: [{ calId: 'ics:Work', eventId: OTHER }],
+    },
+  })
+
   it('syncNow splits a Google-first join once, keeps valid owner fields, and writes nothing', async () => {
-    const joined: Block = {
-      ...old,
-      tag: 'private',
-      protected: true,
-      status: 'done',
-      estimateSource: 'history',
-      calendarRefs: [GCAL, 'ics:Work'],
-      external: {
-        calId: GCAL,
-        eventId: 'g-77',
-        iCalUID: UID,
-        alsoOn: [{ calId: 'ics:Work', eventId: OTHER }],
-      },
-    }
-    await bootWithOld(false, [], joined)
+    await bootWithOld(false, [], joined())
     google.events = [pulled()]
     await st().syncNow()
     expect(syncs()).toHaveLength(2)
@@ -407,5 +408,14 @@ describe('saved joins with different UIDs', () => {
     const week = st().blocks
     await st().syncNow()
     expect(st().blocks).toEqual(week)
+  })
+
+  it('the file import receipt does not call a UID split a moved copy', async () => {
+    await bootWithOld(false, [], joined())
+    await imp('Work', file('Work', OTHER))
+    expect(syncs()).toHaveLength(2)
+    expect(line()).toBe(
+      "Imported Work — 0 events in this window landed in the week, 1 updated. They're calendar facts: I plan around them, never over them."
+    )
   })
 })
