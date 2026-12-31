@@ -4046,6 +4046,19 @@ export const useMew = create<MewState>((set, get) => {
     get,
     set,
     say: (body) => post([mewMsg(body)]),
+    offer: (body, calId) =>
+      post([
+        {
+          id: uid(),
+          role: 'nudge',
+          body,
+          ts: nowFn(),
+          nudgeType: 'storage',
+          nudgeLabel: 'calendar cleanup',
+          actions: [{ id: 'retry-disconnect', label: 'try again', kind: 'primary' }],
+          payload: { calId },
+        },
+      ]),
     persistSettings,
     persistBlocks,
     dismissedSet,
@@ -12270,6 +12283,11 @@ export const useMew = create<MewState>((set, get) => {
         case 'storage:folder':
           void openBackupFolder()
           break
+        case 'storage:retry-disconnect': {
+          const calId = String(payload.calId)
+          if (calId) answered = Promise.resolve(get().disconnectCalendar(calId))
+          break
+        }
         default:
           decline()
       }

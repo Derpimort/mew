@@ -24,6 +24,8 @@ export interface CalendarDeps {
   set: (patch: Partial<MewState>) => void
   /** posts one line of MEW's in the chat */
   say: (body: string) => void
+  /** offers a one-tap retry for a calendar whose events could not be removed */
+  offer: (body: string, calId: string) => void
   persistSettings: (settings: Settings) => void
   persistBlocks: (blocks: Block[]) => void
   dismissedSet: () => Set<string>
@@ -216,7 +218,6 @@ const sampleStaysLine = (name: string) =>
 
 export function disconnectCalendar(d: CalendarDeps, calId: string): void {
   const s = d.get()
-  const wasLiveGoogle = s.settings.calendars.find((c) => c.id === calId)?.kind === 'live'
   const settings: Settings = {
     ...s.settings,
     calendars: s.settings.calendars.filter((c) => c.id !== calId),
@@ -230,7 +231,6 @@ export function disconnectCalendar(d: CalendarDeps, calId: string): void {
   d.set({ settings, blocks, ...(liveLeft ? {} : { needsReconnect: false }) })
   d.persistSettings(settings)
   d.persistBlocks(blocks)
-  if (!wasLiveGoogle) return // .ics imports have nothing remote to clean up
   /* best-effort: remove the events MEW pushed there from the sync window's
      Monday on, then forget the ledger. Earlier ones stay as the calendar's
      history (task 198): a past week's row is in the ledger until the first
@@ -238,24 +238,31 @@ export function disconnectCalendar(d: CalendarDeps, calId: string): void {
   const { startKey } = syncWindow(new Date(s.nowMs))
   void (async () => {
     let failure: unknown = null
+    let count = 0
     try {
       const map = (await d.storage.loadSyncMap()).filter(
         (e) => e.calId === calId && ledgerDay(e.hash) >= startKey
       )
+      count = map.length
+      if (!count) return
       /* task 77 (H5): each delete is made only by the tab that writes */
       const acct = seatedAccount(googleAccount(d.get().settings.googleClientId.trim()), d.seatHeld)
       await acct.authorize(false)
-      for (const e of map) await acct.deleteEvent(e.calId, e.eventId).catch(() => {})
+      for (const e of map)
+        await acct.deleteEvent(e.calId, e.eventId).catch((e) => {
+          failure ??= e
+        })
     } catch (e) {
       failure = e
     }
     if (failure instanceof ReauthRequiredError)
-      d.say("Signed out — MEW's events stay on the calendar.")
+      d.say(`Signed out — ${count} event${count === 1 ? '' : 's'} stay on the calendar.`)
     else if (failure) {
-      /* A failed sign-in check is not a signed-out answer: keep the record so
-         reconnecting and disconnecting again can still remove MEW's events. */
-      d.say(
-        "MEW's events stay on the calendar while sign-in cannot be checked. The record is kept on this device — connect it again and choose disconnect to try again."
+      /* A failed sign-in or delete is not proof that every event is gone: keep
+         every row so the owner's retry can finish the cleanup. */
+      d.offer(
+        `${count ? `${count} event${count === 1 ? '' : 's'}` : "MEW's events"} stay on the calendar while sign-in cannot be checked. The record is kept on this device — "try again" removes it.`,
+        calId
       )
       return
     }

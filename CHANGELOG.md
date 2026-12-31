@@ -281,9 +281,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
-- Disconnecting a calendar whose sign-in cannot be checked keeps MEW's record of the events it sent
-  there and says how to try again after reconnecting. A true sign-out says those events stay on the
-  calendar.
+- Disconnecting a calendar whose sign-in or event deletes fail keeps MEW's record of the events it
+  sent there and offers a one-tap "try again". A true sign-out says how many events stay on the
+  calendar; with no events to remove, disconnect skips the sign-in and its messages.
 - Day-one questions get real answers before you add a model key. "What's next?" and "am I free at
   3pm?" name the block and the free time around it; "help" offers four working asks, one tap each,
   plus "undo that" when a change can be taken back. "That's wrong" and "wrong day" keep your words
