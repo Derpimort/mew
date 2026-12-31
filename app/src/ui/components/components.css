@@ -27,22 +27,33 @@
    rising into it, where the Focus/Week switch and the page links sit over the
    day headers, and the stage scrolls to the rest of the week (auto margins
    centre only while there is room). Across, nothing changes: a narrow
-   window's overflow stays clipped at the stage's edge, as before. */
+   window's overflow stays clipped at the stage's edge, as before. The stage
+   lays out as a column (top to bottom, centred across), so the room line
+   below can ride in its flow after the week block. */
 .left-stage.week-stage {
-  align-items: flex-start;
+  flex-direction: column;
+  justify-content: flex-start;
+  align-items: center;
   padding-block: 24px;
   overflow-y: auto;
   overflow-x: hidden;
 }
 /* the stage's ErrorBoundary wraps the week in a display: contents div, so the
-   week block is the flex item without being a direct child */
+   week block is the flex item without being a direct child. Task 69: the
+   week block is one layer, under the room line (z-index 10). What stacks in
+   it (the dock's card at 20, the ghosts and their chips at 25 to 27, the
+   hover preview at 30) stacks inside it, so none of it paints over the line
+   or its Focus view button when the stage scrolls it to the foot. */
 .left-stage.week-stage .nxs1 {
   margin-block: auto;
+  flex-shrink: 0;
+  isolation: isolate;
 }
 /* PERF 15: the Week that could not load says so in the stage, at its foot,
    over the Focus that stays on screen and usable (its day list scrolls past
    the line); clear of the switch row and the Focus mode switch at the top,
-   which wrap on a narrow window */
+   which wrap on a narrow window. Task 69: a Week on a stage narrower than it
+   was laid out for says Focus fits, in the same place (weekRoom.ts) */
 .stage-reload {
   position: absolute;
   bottom: 20px;
@@ -52,6 +63,31 @@
   display: flex;
   justify-content: center;
   pointer-events: none;
+}
+/* Task 69: in the Week the stage is the scroller, so the room line rides in
+   its flow after the week block and sticks to the stage's visible foot. It
+   takes room of its own: scrolled to the end, every row of the week is above
+   it. Its room below matches its 20 px offset: Chromium measures that offset
+   inside the stage's 24 px padding, so without it the line holds 20 px over
+   the week's last row at the end. The stage's scroll padding keeps what is
+   scrolled into view (a focused tap, a clicked block's details) clear of the
+   line at its tallest: two rows (about 78 px), its 20 px offset, that 24 px
+   padding, and 14 px of air between what comes into view and the line, so
+   136 px in all. */
+.left-stage.week-stage > .stage-reload {
+  position: sticky;
+  left: auto;
+  right: auto;
+  align-self: stretch;
+  flex-shrink: 0;
+  margin-inline: 28px 24px;
+}
+.left-stage.week-stage > .stage-reload:not(:empty) {
+  margin-top: 16px;
+  margin-bottom: 20px;
+}
+.left-stage.week-stage.week-cramped {
+  scroll-padding-bottom: 136px;
 }
 .stage-reload-line {
   pointer-events: auto;
@@ -2117,6 +2153,10 @@
 .ob-card {
   position: relative;
   width: min(420px, 100%);
+  /* task 69: the desktop window goes down to 360 px tall; a card taller than
+     the window scrolls inside itself, as the guided steps' card does */
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
   background: var(--glass);
   border: 1px solid var(--ice-bd);
   border-radius: 18px;

@@ -307,7 +307,12 @@ describe('Claude Code plan selection', () => {
     }
     expect(chunks).toEqual(['done.'])
     /* Web research is on by default: the child gets WebSearch and the research rules */
-    expect(shell.start).toHaveBeenCalledWith('opus', expect.stringContaining('You are MEW'), true)
+    expect(shell.start).toHaveBeenCalledWith(
+      'opus',
+      expect.stringContaining('You are MEW'),
+      true,
+      false
+    )
     /* the webview hands Rust the turn's text; Rust builds the user line (SEC 4) */
     const sent: string = shell.send.mock.calls[0][1]
     expect(sent).toContain('hi')
@@ -365,7 +370,7 @@ describe('Claude Code plan selection', () => {
     answerEveryTurn()
     const chain = selectAdapters(planSettings({ claudePlanModel: '' }), NOW)
     await drain(chain[0].converse([{ role: 'user', text: 'hi' }], ctx, exec))
-    expect(shell.start).toHaveBeenCalledWith('sonnet', expect.any(String), true)
+    expect(shell.start).toHaveBeenCalledWith('sonnet', expect.any(String), true, false)
   })
 
   it('keeps the card’s model list the same as Rust’s allow-list', async () => {
@@ -412,6 +417,20 @@ describe('Claude Code plan selection', () => {
     const off = selectAdapters(planSettings({ webResearch: 'off' }), NOW)
     await drain(off[0].converse([{ role: 'user', text: 'and again' }], ctx, exec))
     expect(shell.start.mock.calls.map((call) => call[2])).toEqual([true, false])
+    expect(shell.stop).toHaveBeenCalledWith(shell.started[0])
+  })
+
+  /* task 195, the ruling on review round 2: the owner's tap in Settings is the one thing that
+     starts Claude Code with the key or token in MEW's environment set aside. The probe and
+     the start both carry the switch, and a change of it starts a fresh child */
+  it('the plan-here switch reaches the probe and the start, and a change starts a fresh child', async () => {
+    answerEveryTurn()
+    const asIs = selectAdapters(planSettings(), NOW)
+    await drain(asIs[0].converse([{ role: 'user', text: 'hi' }], ctx, exec))
+    const aside = selectAdapters(planSettings({ claudeKeysAside: true }), NOW)
+    await drain(aside[0].converse([{ role: 'user', text: 'and again' }], ctx, exec))
+    expect(shell.probe.mock.calls.map((call) => call[0])).toEqual([false, true])
+    expect(shell.start.mock.calls.map((call) => call[3])).toEqual([false, true])
     expect(shell.stop).toHaveBeenCalledWith(shell.started[0])
   })
 

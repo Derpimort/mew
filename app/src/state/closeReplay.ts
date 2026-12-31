@@ -17,13 +17,13 @@
 import {
   SCHEMA_VERSION,
   SECRET_SETTING_KEYS,
-  stripSecrets,
+  blankSecrets,
   usableRow,
   type PersistedState,
   type StoragePort,
 } from '../adapters/storage-port'
 import { DEFAULT_SETTINGS, type ChatChoice, type ChatMessage, type Settings } from '../domain/types'
-import { previewOf } from '../domain/preview'
+import { noChangePreview, previewOf } from '../domain/preview'
 import { dayKey } from '../domain/time'
 import {
   CLOSE_ASIDE,
@@ -149,6 +149,10 @@ export async function lay(
   const lines: ChatMessage[] = []
   /* a journal set aside here, or by a close since the last start, gets its
      line and the print of what its rows hold here now */
+  /* task 228: a chip whose tap changes nothing carries a picture that says
+     so, as a stay reply's does; read as a reply, it would be marked as
+     worked out at the pick, and its hover would say MEW works something out */
+  const stays = noChangePreview(dayKey(new Date(now)))
   const kept = list
     .filter((a) => a.at + ASIDE_KEPT_MS > now)
     .map((a): Aside => {
@@ -167,6 +171,7 @@ export async function lay(
             label: 'let them go',
             reply: 'let them go',
             lasting: true,
+            preview: stays,
           },
         ])
       )
@@ -196,7 +201,7 @@ export async function lay(
               reply: ask.text,
               preview: previewOf(dayKey(new Date(now)), [], [], { unresolved: true }),
             },
-            { id: CLOSE_ASK_GO, label: 'let it go', reply: 'let it go' },
+            { id: CLOSE_ASK_GO, label: 'let it go', reply: 'let it go', preview: stays },
           ])
     )
   return { loaded: laid, lines }
@@ -344,7 +349,7 @@ export async function answerAside(
     else (rows[table as keyof Pending] ??= {})[id] = row as never
   }
   if (Object.keys(keys).length)
-    rows.settings = { settings: { ...stripSecrets(copy.settings), ...keys } }
+    rows.settings = { settings: { ...blankSecrets(copy.settings), ...keys } }
   if (!Object.keys(rows).length)
     return say(changed ? ALL_CHANGED : held ? ASIDE_HELD : ASIDE_UNREAD)
   const [, waiting] = readJournal()

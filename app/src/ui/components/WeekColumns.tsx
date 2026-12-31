@@ -41,6 +41,7 @@ import {
   weekKeyIntent,
 } from './weekKeys'
 import { BlockCard } from './BlockCard'
+import { WEEK_W } from './weekWidth'
 import { WeekGhosts } from '../focus/WeekGhosts'
 import {
   LANE_LINE_PX,
@@ -378,7 +379,7 @@ export function WeekColumns() {
     <div
       ref={wrapRef}
       className="nxs1"
-      style={{ width: 730, position: 'relative' }}
+      style={{ width: WEEK_W, position: 'relative' }}
       onClick={() => {
         setPinnedId(null)
         setCard(null)
@@ -890,7 +891,7 @@ function WeekHoverCard({
   const place = sidePlacement(
     preview.rect,
     { width: PREVIEW_W, height: PREVIEW_H },
-    { width: 730, height: H }
+    { width: WEEK_W, height: H }
   )
   const life = b.tag !== 'work'
   const stroke = life ? 'var(--teal)' : 'var(--ice)'
