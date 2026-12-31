@@ -25,6 +25,7 @@ vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
 import { useMew } from '../store'
 import { mealRoomNotes } from '../../domain/mealRoom'
+import { parseCommand } from '../../domain/parse'
 
 const pristine = useMew.getState()
 const TUE = (h: number, m = 0) => new Date(2026, 5, 9, h, m) // Tuesday, June 9
@@ -171,6 +172,24 @@ describe('task 90 item 1: a list typed in chat is a braindump for the day it nam
       ['fitness', TOMORROW, 40],
       ['paperwork', TOMORROW, 60],
     ])
+  })
+
+  /* "time" alone is a title's word ("partner time"); "times" stays a rule's
+     ("fitness 40 min 3 times"), and the list reads leave that line alone */
+  it('a bare list with a "time" task lands it today', async () => {
+    await boot(TUE(9), HISTORY)
+    await say('paperwork 1h, partner time 30m')
+    expect(tasks()).toEqual([
+      ['paperwork', TODAY, 60],
+      ['partner time', TODAY, 30],
+    ])
+  })
+
+  it.each([
+    ['tomorrow: fitness 40 min 3 times, paperwork 1h'],
+    ['fitness 40 min 3 times, paperwork 1h'],
+  ])('"%s" is no list: "times" is a rule\'s word', (line) => {
+    expect(parseCommand(line, TUE(9)).kind).not.toBe('proposeDay')
   })
 
   it('"I need to do paperwork, fitness and team sync today": each at its usual length', async () => {
