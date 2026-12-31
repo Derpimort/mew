@@ -337,6 +337,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- A restore you start while another one is landing (a second file, the start's offer of your
+  backup, a held copy's "bring them back", or "bring it back") waits for the first. Each restore's
+  "put it back" then brings back the week from before it, and the copy kept from before the earlier
+  restore is the one MEW last wrote.
 - With your memory kept in the brain, a change you make just before a restore, a put-back or
   "bring it back" is in the copy MEW keeps first: the import waits up to 3 seconds for its save.
   If it is still being saved then, the import goes on, and its line says that the copy kept for
