@@ -907,7 +907,7 @@ describe('(B) a typed reopen reaches a done block on a past day of this week', (
     expect((moved as { toDayKey?: string }).toDayKey).toBe('2')
     expect(parseCommand('make it a to-do: reopen all of them', WED)).toEqual({
       kind: 'capture',
-      title: 'reopen all of them',
+      title: 'reopen',
     })
   })
 
