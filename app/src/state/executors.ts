@@ -3671,6 +3671,15 @@ export function createExecutors(ctx: ExecCtx) {
     else queueMicrotask(() => post([msg]))
   }
 
+  function sameHeldRule(a: PrefPayload, b: PrefPayload): boolean {
+    const words = (p: PrefPayload) => p.value.trim().replace(/\s+/g, ' ').toLowerCase()
+    return (
+      prefKey(a) === prefKey(b) &&
+      words(a) === words(b) &&
+      JSON.stringify(a.spec ?? null) === JSON.stringify(b.spec ?? null)
+    )
+  }
+
   /** Task 106: the blocks a flex or anchor rule names that sit outside it
       are offered the fit under the receipt; with a `place` (a save from
       Settings' meal row or the memory console, which posts nothing in chat),
@@ -3710,12 +3719,16 @@ export function createExecutors(ctx: ExecCtx) {
       )
     }
     /* the local memory is the always-on home (single-device floor); the
-       brain mirrors it when connected, and a restated rule upserts both
-       sides (slug = kind+match in the brain; newest event wins locally).
-       Task 86: the records one line wrote land in this one call, so one
-       "undo that" takes them all back */
+       brain mirrors it when connected, and a changed rule upserts both
+       sides (slug = kind+match in the brain; newest event wins locally). A
+       rule already held writes nothing. Task 86: the records one line wrote
+       land in this one call, so one "undo that" takes them all back */
     const also = more.map(marked)
-    for (const p of [pref, ...also]) {
+    const all = [pref, ...also]
+    const held = rulebookNow()
+    const changed = all.filter((p) => !held.some((current) => sameHeldRule(current, p)))
+    if (!changed.length) return `I already hold "${rememberedText(pref, also)}". Nothing changed.`
+    for (const p of changed) {
       logMemory({ kind: 'preference', dayKey: dayKey(new Date(get().nowMs)), pref: p })
       if (brainOn() && !brainRecordsOn()) {
         void mirrorOff([prefRef(p)], (k) => [k.prefPage(p)]).then(() => refreshBrainPrefs())
@@ -3727,9 +3740,9 @@ export function createExecutors(ctx: ExecCtx) {
        floor's alone) is a weekly count with its session length, neither flex
        nor anchor, and the model's remember keeps one rule a call. A line that
        kept two would want one count over both, made when such a line exists */
-    const fitted = [pref, ...also].find((p) => p.spec?.t === 'flex' || p.spec?.t === 'anchor')
+    const fitted = changed.find((p) => p.spec?.t === 'flex' || p.spec?.t === 'anchor')
     if (fitted) offerRuleFit({ match: fitted.match }, dayKey(new Date(get().nowMs)), '', place)
-    return `Remembered — ${rememberedText(pref, also)}.${standingSaid(before)}`
+    return `Remembered — ${rememberedText(changed[0], changed.slice(1))}.${standingSaid(before)}`
   }
 
   /** Task 86 (d): the records one line said, kept in one step; the first
