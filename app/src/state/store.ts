@@ -316,6 +316,7 @@ import {
   checkBeforeLeave,
   outboxChangeOnItsWay,
   outboxCopyReplaced,
+  outboxWritesInFlight,
   outboxWritesSettled,
   trackWrites,
   writesInFlight,
@@ -4158,11 +4159,18 @@ export const useMew = create<MewState>((set, get) => {
      way over this device's copy (the write keeper), so the backup holds all
      the window held when the wait began. A write sent after the last
      backup began asked for this one (backupDirty); one sent before rode
-     that backup. This device's copy has the write only once it lands */
+     that backup. This device's copy has the write only once it lands.
+     Task 271: the brain outbox writes past that tracker. Its save, remove
+     and fold land first too, under the same 3 s bound; a change still on
+     its way then gets one diagnostic before the way out goes on */
   const flushOnTheWayOut = async (writesWithin?: number) => {
     if (writesWithin == null) await writesLanded()
     else if (!(await writesLandedWithin(writesWithin)))
       log.warn('backup/exit-time', { note: 'a write still on its way rides this backup' })
+    if (!(await outboxWritesSettled()) && outboxChangeOnItsWay())
+      log.warn('backup/exit-time', {
+        note: 'a memory change may be lost: it was still being saved after 3 seconds',
+      })
     await (get().settings.backupHold ? backupsLanded() : flushBackup())
     /* task 273 (review m2): rows that landed by now, during the backup's
        write included, end the copy */
@@ -4174,6 +4182,7 @@ export const useMew = create<MewState>((set, get) => {
      nothing held, a copy this window kept is ended */
   registerCloseFlush(
     () =>
+      outboxWritesInFlight() ||
       writesInFlight() ||
       backupsUnderWay > 0 ||
       (backupDirty && !get().settings.backupHold) ||
