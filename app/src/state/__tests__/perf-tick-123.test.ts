@@ -128,7 +128,10 @@ const flush = async () => {
   for (let i = 0; i < 10; i++) await settle((ms) => vi.advanceTimersByTime(ms))
 }
 
-async function boot(year: PerfYear) {
+/** A start on the year. With `chunks` false it returns once the start has
+    read the week, while the start still waits on its chunks (the planner
+    row holds one back): `started` is the rest of it. */
+async function boot(year: PerfYear, chunks = true): Promise<{ started: Promise<void> }> {
   vi.resetModules()
   store = await import('../store')
   ;({ useMew } = store)
@@ -149,8 +152,10 @@ async function boot(year: PerfYear) {
     },
     true
   )
-  await st().hydrate()
+  const started = st().hydrate()
+  if (chunks) await started
   await flush()
+  return { started }
 }
 
 const lastId = () => st().chat.at(-1)?.id
@@ -450,13 +455,16 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
     let release = () => {}
     const held = new Promise<void>((resolve) => (release = resolve))
     /* the planner's chunk, held out at this start: a mock of its own, since
-       a hoisted mock's module outlives the reset of each start */
+       a hoisted mock's module outlives the reset of each start. A start
+       waits on its chunks at its end, so the row reads the list while this
+       start waits */
     vi.doMock('../../domain/dayProposal', async (importOriginal) => {
       await held
       return importOriginal<typeof import('../../domain/dayProposal')>()
     })
     try {
-      await boot(YEARS.folded)
+      const { started } = await boot(YEARS.folded, false)
+      expect(st().hydrated, 'the premise: the start has read the week').toBe(true)
       expect(store.dayPlanner === null, 'the premise: the planner’s chunk is still out').toBe(true)
       /* a work stop taught in plain talk: the planner's reader reads it as
          the end of work (task 251) */
@@ -475,9 +483,16 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
       }
       useMew.setState({ memory: [...st().memory, stop] })
       const before = st().inboxOffers()
+      const reads = () => [st().captures, st().blocks, st().memory, st().settings, st().nowMs]
+      const was = reads()
       release()
-      await store.loadDayPlanner()
+      await started
+      await flush()
       expect(store.dayPlanner !== null, 'the planner’s chunk is in').toBe(true)
+      expect(
+        reads().every((v, k) => v === was[k]),
+        'the premise: only the reader came in (the items, the week, memory, settings and the clock as they were)'
+      ).toBe(true)
       const after = st().inboxOffers()
       expect(JSON.stringify(after) === JSON.stringify(before), 'the reader moves the list').toBe(
         false
