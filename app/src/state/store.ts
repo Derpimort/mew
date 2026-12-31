@@ -6195,7 +6195,7 @@ export const useMew = create<MewState>((set, get) => {
       if (!trim) {
         const held = (b: Block) =>
           !!b.external ||
-          isFixedTime(b, prefs) ||
+          week.isFixedTime(b, prefs) ||
           dayPlanner?.ownStarts(b, prefs, plannableOf(s.settings), {
             dayKey: k,
             blocks: s.blocks,
@@ -6204,8 +6204,8 @@ export const useMew = create<MewState>((set, get) => {
           b.tag === 'work' &&
           b.status === 'open' &&
           !b.optional &&
-          !isBackground(b) &&
-          !isAllDay(b) &&
+          !week.isBackground(b) &&
+          !week.isAllDay(b) &&
           (k !== todayKey || b.startMin >= minOfDay(now))
         const names = s.blocks
           .filter((b) => openWork(b) && held(b))

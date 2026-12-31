@@ -18,7 +18,6 @@ import {
   isAllDay,
   isBackground,
   isFixedTime,
-  plannedWorkMin,
   move,
   nextDayStartMin,
   onDay,
@@ -35,6 +34,12 @@ import {
 } from './preview'
 import { andList, dayLabel, notesText } from './placement'
 import { fmtDowLong } from './time'
+
+const TRIM_LOAD_GIVE = 1.15
+const trimWorkMin = (blocks: Block[], dayKey: string) =>
+  blocksForDay(blocks, dayKey)
+    .filter((b) => b.tag === 'work' && !b.optional && !isBackground(b) && !isAllDay(b))
+    .reduce((total, b) => total + duration(b), 0)
 
 /* ── own-vs-own collision drift (#324) ─────────────────────────────────
    When the user lands new explicit-time work over their OWN FLEXIBLE blocks
@@ -769,7 +774,7 @@ export function trimMove(
   prefs: readonly PrefPayload[] = []
 ): TrimMove | null {
   const base = (b: Block) => b.title.split('—')[0].trim()
-  const excess = plannedWorkMin(blocks, overDayKey) - throughputMin
+  const excess = trimWorkMin(blocks, overDayKey) - throughputMin
 
   const movable = blocksForDay(blocks, overDayKey).filter(
     (b) =>
@@ -799,12 +804,12 @@ export function trimMove(
   const isWeekday = (k: string) => (fromDayKey(k).getDay() + 6) % 7 < 5
   const targets = Array.from({ length: 6 }, (_, i) => addDaysKey(todayKey, i + 1))
     .filter((k) => k !== overDayKey && isWeekday(k))
-    .map((k) => ({ k, load: plannedWorkMin(blocks, k) }))
+    .map((k) => ({ k, load: trimWorkMin(blocks, k) }))
     .sort((a, z) => a.load - z.load)
 
   for (const cand of [...covering, ...partial]) {
     for (const t of targets) {
-      if (t.load + duration(cand) > throughputMin * DAY_LOAD_GIVE) continue
+      if (t.load + duration(cand) > throughputMin * TRIM_LOAD_GIVE) continue
       const slot = findFreeSlot(
         blocks.filter((b) => b.id !== cand.id),
         t.k,
