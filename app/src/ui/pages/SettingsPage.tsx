@@ -1480,6 +1480,7 @@ function NudgesCard() {
 function HotkeyRow() {
   const accel = useMew((s) => s.settings.globalCaptureHotkey)
   const collision = useMew((s) => s.hotkeyCollision)
+  const held = useMew((s) => s.hotkeyHeld)
   const applyCaptureHotkey = useMew((s) => s.applyCaptureHotkey)
   if (!isTauri()) return null
   return (
@@ -1488,7 +1489,9 @@ function HotkeyRow() {
       s={
         collision
           ? "that key's taken elsewhere — pick another and it's yours"
-          : 'The same key, system-wide — even while MEW rests in the tray. In-app it always works.'
+          : held
+            ? `The OS kept ${accel ?? 'this key'} with MEW. Tap the switch to release it again.`
+            : 'The same key, system-wide — even while MEW rests in the tray. In-app it always works.'
       }
     >
       <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
@@ -1583,6 +1586,7 @@ export function PrivacyModelCard() {
   const [restoreNote, setRestoreNote] = useState<string | null>(null)
   /* PERF 6 G1: a restore that waits for its way back says so on its row */
   const restoreWait = useMew((s) => s.restoreWait)
+  const storageKept = useMew((s) => s.storageKept)
   const brainSidecar = useMew((s) => s.brainSidecar)
   /* the EFFECTIVE brain (Settings opt-in OR live sidecar) drives the health
      row — the bare toggle lies on desktop, where a sidecar runs with it off */
@@ -2034,6 +2038,23 @@ export function PrivacyModelCard() {
           />
         </span>
       </SetRow>
+      {!isTauri() && storageKept === false && (
+        /* task 117 (2): this browser may clear MEW's copy when its disk runs
+           short */
+        <div className="set-row fit" data-storage-kept="false">
+          <div className="rx">
+            <div className="rs">
+              This browser keeps MEW's copy as space allows. A copy you download keeps your week,
+              memory, and chat safe either way.
+            </div>
+          </div>
+          <div className="rc">
+            <Button variant="ghost" size="sm" onClick={() => void downloadBackup()}>
+              download a copy
+            </Button>
+          </div>
+        </div>
+      )}
       {restoreNote && (
         <p className="restore-note" role="status">
           {restoreNote}

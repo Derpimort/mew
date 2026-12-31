@@ -12,13 +12,16 @@
      emit(name, payload)           fire a shell event at the app's listeners
      requestClose()                fire the window's close request (the app's
                                    close-time backup flush listens for it)
+     refuseRelease  boolean        while true, set_capture_hotkey answers as the
+                                   shell does when the OS refuses to release the
+                                   key it holds (task 117)
    options: { files?: Record<string,string>, oauthPort?: number } */
 
 export function installTauriStub(options = {}) {
   const files = new Map(Object.entries(options.files ?? {}))
   const listeners = new Map() // name -> Set<cb>
   const closeHandlers = []
-  const rec = { invokes: [], openedUrls: [], writes: 0, files }
+  const rec = { invokes: [], openedUrls: [], writes: 0, files, refuseRelease: false }
   rec.emit = (name, payload) => {
     for (const cb of listeners.get(name) ?? []) cb({ payload })
   }
@@ -76,6 +79,9 @@ export function installTauriStub(options = {}) {
     core: {
       invoke: async (cmd, args) => {
         rec.invokes.push({ cmd, args })
+        if (cmd === 'set_capture_hotkey' && rec.refuseRelease) {
+          throw 'release refused: the OS kept the hotkey'
+        }
         switch (cmd) {
           case 'plugin:oauth|start':
             return options.oauthPort ?? 17893

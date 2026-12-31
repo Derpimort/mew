@@ -62,9 +62,13 @@ const LATEST = `${DIR}/mew-backup.json`
 const KEEP = 14
 const DATED = /^mew-backup-(\d{4}-\d{2}-\d{2})\.json$/
 /* DS-1: the files a restore offer may read: mew-backup.json, or a copy kept
-   from it. A name from settings is checked here, so it never reaches outside
-   the folder */
-const OFFERABLE = /^mew-backup(-kept-\d{4}-\d{2}-\d{2}(-\d+)?)?\.json$/
+   from it (task 109: or a held copy). A name from settings is checked here,
+   so it never reaches outside the folder */
+const OFFERABLE = /^mew-backup(-(kept|held)-\d{4}-\d{2}-\d{2}(-\d+)?)?\.json$/
+/* Task 109: the copies a reload's line keeps while this device refuses its
+   writes and the close journal too. No backup writes one, and the rotation
+   below prunes only mew-backup-<day>.json */
+const HELD = /^mew-backup-held-(\d{4}-\d{2}-\d{2})(?:-(\d+))?\.json$/
 
 /* DATA-SAFETY m2: every copy MEW writes to Documents/MEW goes to a temp file
    first and is renamed over its name, so a write cut off partway leaves the
@@ -270,6 +274,79 @@ export async function keepBackup(json: string): Promise<string | null> {
     return `Documents/${DIR}/${name}`
   } catch (err) {
     log.warn('backup/keep', { note: 'the earlier backup stays as it is until a copy is kept' }, err)
+    return null
+  }
+}
+
+/** The names in Documents/MEW. */
+const namesIn = async (t: TauriApi): Promise<Set<string>> =>
+  new Set((await t.fs.readDir(DIR, { baseDir: t.path.BaseDirectory.Document })).map((e) => e.name))
+
+/** The next free name in `names`: `<stem>.json`, then `<stem>-2.json`, … */
+function freeName(names: Set<string>, stem: string): string {
+  let name = `${stem}.json`
+  for (let n = 2; names.has(name); n++) name = `${stem}-${n}.json`
+  return name
+}
+
+/** Task 109: the copy a reload's line keeps while this device refuses its
+    writes and the close journal too, as mew-backup-held-<day>.json (a second
+    that day takes -2, -3, …), written whole. `own`, the name the line's copy
+    has already, is written over. Each start offers every held copy back,
+    the newest first by when it was written, until it is answered
+    (endHeldCopy). The name written, or null when none could be
+    (in a plain browser too). */
+export async function keepHeldCopy(json: string, own?: string): Promise<string | null> {
+  const t = api()
+  if (!t) return null
+  try {
+    await t.fs.mkdir(DIR, { baseDir: t.path.BaseDirectory.Document, recursive: true })
+    const name =
+      own && HELD.test(own) ? own : freeName(await namesIn(t), `mew-backup-held-${localDay()}`)
+    await writeWhole(t, `${DIR}/${name}`, json)
+    return name
+  } catch (err) {
+    log.warn('backup/held', { note: 'the line offers a download in its place' }, err)
+    return null
+  }
+}
+
+/** Task 109: the held copies in the folder, oldest first (by day, then by
+    number). A folder that does not read lists none, and the next start
+    reads it again. */
+export async function heldCopies(): Promise<string[]> {
+  const t = api()
+  if (!t) return []
+  const order = (name: string) => {
+    const [, day, n] = HELD.exec(name)!
+    return `${day}/${String(Number(n ?? 1)).padStart(6, '0')}`
+  }
+  try {
+    return [...(await namesIn(t))]
+      .filter((name) => HELD.test(name))
+      .sort((a, b) => order(a).localeCompare(order(b)))
+  } catch {
+    return []
+  }
+}
+
+/** Task 109: a held copy answered, renamed to the next free
+    mew-backup-kept-<its day>.json, which no start offers. The kept name, or
+    null when the copy stays as it is (and the next start offers it again). */
+export async function endHeldCopy(file: string): Promise<string | null> {
+  const t = api()
+  const day = HELD.exec(file)?.[1]
+  if (!t || !day) return null
+  const baseDir = t.path.BaseDirectory.Document
+  try {
+    const name = freeName(await namesIn(t), `mew-backup-kept-${day}`)
+    await t.fs.rename(`${DIR}/${file}`, `${DIR}/${name}`, {
+      oldPathBaseDir: baseDir,
+      newPathBaseDir: baseDir,
+    })
+    return name
+  } catch (err) {
+    log.warn('backup/held', { note: 'offered again at the next start' }, err)
     return null
   }
 }
@@ -581,12 +658,19 @@ export function onShellTick(cb: () => void): void {
   void t.event.listen('mew://tick', () => cb())
 }
 
+/** The shell's words for a release the OS refused (mew-agent
+    release_refused): the key MEW holds stays bound. */
+const RELEASE_REFUSED = 'release refused: '
+
 /** Register the OS-global quick-capture hotkey, or release it (null) — #284.
-    The shell validates by registering: false means the OS refused (the
-    binding is owned elsewhere, or the accelerator didn't parse) and the
-    previous binding kept working. Off the shell this resolves true without
-    doing anything — the in-app ⌘/Ctrl+Shift+C carries quick capture there. */
-export async function setCaptureHotkey(accel: string | null): Promise<boolean> {
+    The shell validates by registering: true when the OS took it, else the
+    step it refused (task 117 review, m2): 'held', a release the OS refused
+    (alone, or a rebind's first step), so the key MEW holds stays bound and
+    nothing new is; 'taken', a registration the OS refused (the binding is
+    owned elsewhere, or the accelerator didn't parse), and the previous
+    binding kept working. Off the shell this resolves true without doing
+    anything — the in-app ⌘/Ctrl+Shift+C carries quick capture there. */
+export async function setCaptureHotkey(accel: string | null): Promise<true | 'held' | 'taken'> {
   const t = api()
   if (!t) return true
   try {
@@ -594,7 +678,8 @@ export async function setCaptureHotkey(accel: string | null): Promise<boolean> {
     return true
   } catch (err) {
     log.warn('hotkey/refused', { accel }, err)
-    return false
+    const words = err instanceof Error ? err.message : String(err)
+    return words.startsWith(RELEASE_REFUSED) ? 'held' : 'taken'
   }
 }
 

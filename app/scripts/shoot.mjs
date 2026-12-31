@@ -1256,5 +1256,40 @@ phase = 'web-research'
   console.log('web research: the Settings row and a keyless sources row asserted')
 }
 
+/* task 117 (2): a browser that keeps MEW's copy only as space allows (its
+   answer to navigator.storage.persist is no): the Backup & restore row says so
+   in one line, with a copy to download. Its own context, so every shot above
+   keeps the browser's own answer. */
+{
+  phase = 'storage-kept'
+  const keepCtx = await browser.newContext({ viewport: { width: 1280, height: 840 } })
+  const keep = await keepCtx.newPage()
+  await keep.addInitScript(() => {
+    Object.defineProperty(navigator.storage, 'persist', { value: () => Promise.resolve(false) })
+  })
+  await keep.goto(clockUrl(base, '9:40'))
+  await keep.waitForSelector('.nx-stage', { timeout: 10000 })
+  await configure(keep, { hasSeenOnboarding: true })
+  await keep.waitForSelector('.ob-scrim', { state: 'detached', timeout: 5000 }).catch(() => {})
+  await keep.click('text=settings')
+  const keptRow = keep.locator('[data-storage-kept="false"]')
+  await keptRow.waitFor({ timeout: 4000 })
+  assert(
+    ((await keptRow.textContent()) ?? '').includes(
+      "This browser keeps MEW's copy as space allows. A copy you download keeps your week, memory, and chat safe either way."
+    ),
+    'a browser that may clear MEW’s copy: the Backup & restore row says so'
+  )
+  assert(
+    (await keptRow.locator('button', { hasText: 'download a copy' }).count()) === 1,
+    'the line offers its copy, "download a copy"'
+  )
+  await keptRow.scrollIntoViewIfNeeded()
+  await keep.waitForTimeout(300)
+  await keep.screenshot({ path: `${outDir}/18-storage-kept-row.png` }) // gitignored — proof
+  await keepCtx.close()
+  console.log('storage kept: the Backup & restore line and its chip asserted')
+}
+
 await browser.close()
 console.log('done →', outDir)
