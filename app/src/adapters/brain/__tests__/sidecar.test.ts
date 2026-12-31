@@ -4,7 +4,7 @@
    reports lifecycle beats, and only a credentialed handshake may claim
    'connected' — Settings renders this, so a dead brain is visibly dead. */
 
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import {
   adoptSidecarSnapshot,
   effectiveBrain,
@@ -15,20 +15,10 @@ import {
   sidecarStatus,
 } from '../sidecar'
 
-const shell = vi.hoisted(() => ({ desktop: true }))
-vi.mock('../../desktop', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../../desktop')>()
-  return { ...real, isTauri: () => shell.desktop }
-})
-
 const OFF = { brainEnabled: false, brainUrl: 'http://localhost:3131', brainToken: '' }
 const MINE = { brainEnabled: true, brainUrl: 'http://my-brain:9999', brainToken: 'gbrain_mine' }
 
-afterEach(() => {
-  setSidecarBrain(null)
-  shell.desktop = true
-  vi.unstubAllGlobals()
-})
+afterEach(() => setSidecarBrain(null))
 
 describe('effectiveBrain ranking', () => {
   it('default: no opt-in, no sidecar — the brain is off', () => {
@@ -50,10 +40,8 @@ describe('effectiveBrain ranking', () => {
   })
 
   it('the web offers an endpoint its connect-src allows', () => {
-    shell.desktop = false
-    vi.stubGlobal('window', { location: { origin: 'https://mew.example' } })
     const allowed = { ...MINE, brainUrl: 'http://localhost:11434' }
-    expect(effectiveBrain(allowed)).toEqual({
+    expect(effectiveBrain(allowed, false)).toEqual({
       url: allowed.brainUrl,
       token: allowed.brainToken,
       on: true,
@@ -61,9 +49,7 @@ describe('effectiveBrain ranking', () => {
   })
 
   it('the web keeps a connect-src-blocked endpoint off and on-device', () => {
-    shell.desktop = false
-    vi.stubGlobal('window', { location: { origin: 'https://mew.example' } })
-    expect(effectiveBrain({ ...MINE, brainUrl: 'http://localhost:3131' })).toEqual({
+    expect(effectiveBrain({ ...MINE, brainUrl: 'http://localhost:3131' }, false)).toEqual({
       url: 'http://localhost:3131',
       token: MINE.brainToken,
       on: false,

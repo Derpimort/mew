@@ -1140,12 +1140,13 @@ async function writeBackupNow(): Promise<string | null> {
    exists: what the miss left undone is offered again. The HTTP port is
    seated where it is built, so every call and every page the stack builds
    reaches the brain only from the tab that writes (H5, task 77). */
+const currentBrain = (s: Settings) => effectiveBrain(s, isTauri())
 let brainBack: () => void = () => {}
 export const brainChunk = lazyBrain(
   {
-    url: () => effectiveBrain(useMew.getState().settings).url,
-    token: () => effectiveBrain(useMew.getState().settings).token,
-    enabled: () => effectiveBrain(useMew.getState().settings).on,
+    url: () => currentBrain(useMew.getState().settings).url,
+    token: () => currentBrain(useMew.getState().settings).token,
+    enabled: () => currentBrain(useMew.getState().settings).on,
   },
   firstUse(() => import('../adapters/brain/brainStack'), 'createGbrainHttp'),
   { landed: () => brainBack(), hears: () => brainHears(), wrap: seatedBrain }
@@ -1176,7 +1177,7 @@ function brainHears(): boolean {
 }
 export const brain: BrainPort = brainChunk.port
 /** brain-on truth for the store's own gates — same ranking the port reads */
-export const brainOn = () => effectiveBrain(useMew.getState().settings).on
+export const brainOn = () => currentBrain(useMew.getState().settings).on
 /** A merged read of one slice of memory (a day, a week) applied to the
     store and to storage: the rows it now holds are written, the rows it
     dropped are deleted. False when it is as it was. */
@@ -1209,7 +1210,7 @@ export const records = createBrainSync({
   brainOn,
   link: () => {
     const s = useMew.getState()
-    const b = effectiveBrain(s.settings)
+    const b = currentBrain(s.settings)
     return `${b.url}|${b.token}|${s.brainSidecar}`
   },
   memory: () => useMew.getState().memory,
@@ -1542,7 +1543,7 @@ function movedInLine({ rules, days }: BrainMove): string {
     brain (sidecar included), never the bare toggle — a running or dead sidecar
     must not look "Off" (#249). Reactive through useMew: brainSidecar ticks on
     every sidecar transition, re-running any selector that calls this. */
-export const brainIsOn = (settings: Settings) => effectiveBrain(settings).on
+export const brainIsOn = (settings: Settings) => currentBrain(settings).on
 /** recall scope truth — the live toggle, so a 'Whole brain' choice reaches
     every recall site (heads-up, week-review, rollups), not just chat */
 export const brainScope = () => useMew.getState().settings.brainScope
@@ -5552,7 +5553,7 @@ export const useMew = create<MewState>((set, get) => {
   function maybeBackfillBrain() {
     const s = get()
     /* task 108: a shut gate claims nothing; its opening runs this again */
-    if (!brainHears() || !effectiveBrain(s.settings).on) return
+    if (!brainHears() || !currentBrain(s.settings).on) return
     void sendDebriefs()
     void sendOwedEvents()
     const key = effectiveBrainKey(s.settings)

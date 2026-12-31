@@ -18,11 +18,6 @@ import { REMOTE_OFFERS, REMOTE_ORIGIN } from '../model/contract'
 import { DEFAULT_SETTINGS } from '../../domain/types'
 import { effectiveBrain } from '../brain/sidecar'
 
-vi.mock('../desktop', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../desktop')>()
-  return { ...real, isTauri: () => false }
-})
-
 afterEach(() => vi.unstubAllGlobals())
 
 const here = dirname(fileURLToPath(import.meta.url)) // app/src/adapters/__tests__
@@ -177,7 +172,7 @@ describe('CSP — connect-src reaches every provider Settings offers', () => {
   it('the Brain row offers every web connect-src origin, and no blocked origin', () => {
     vi.stubGlobal('window', { location: { origin: 'https://mew.example' } })
     const offers = (brainUrl: string) =>
-      effectiveBrain({ brainEnabled: true, brainUrl, brainToken: '' }).on
+      effectiveBrain({ brainEnabled: true, brainUrl, brainToken: '' }, false).on
     for (const source of sources(webCsp()).filter((source) => source.startsWith('http')))
       expect(offers(source), source).toBe(true)
     expect(offers('http://localhost:3131')).toBe(false)

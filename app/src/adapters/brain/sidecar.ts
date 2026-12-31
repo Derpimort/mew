@@ -7,8 +7,6 @@
    handshake into stale config. Explicit Settings config always outranks the
    sidecar: a user who pointed MEW at their own brain meant it. */
 
-import { isTauri } from '../desktop'
-
 export interface SidecarEndpoint {
   url: string
   token: string
@@ -75,26 +73,18 @@ export function effectiveBrainKey(s: { brainEnabled: boolean; brainUrl: string }
   return s.brainEnabled ? `endpoint:${s.brainUrl.replace(/\/+$/, '')}` : 'sidecar'
 }
 
-/* The web policy, mirrored by csp.test.ts: an offered brain must be one the
-   page may reach. The desktop policy names its own local and sidecar origins. */
-const WEB_CONNECT_SRC = [
-  "'self'",
-  'https://api.anthropic.com',
-  'https://api.openai.com',
-  'https://www.googleapis.com',
-  'https://accounts.google.com',
-  'http://localhost:11434',
-  'http://127.0.0.1:11434',
-]
+/* The web policy's explicit origins, mirrored by csp.test.ts; 'self' is the
+   app origin. The desktop policy names its own local and sidecar origins. */
+const WEB_ORIGINS =
+  'https://api.anthropic.com https://api.openai.com https://www.googleapis.com https://accounts.google.com http://localhost:11434 http://127.0.0.1:11434'.split(
+    ' '
+  )
 
-function policyAllows(url: string): boolean {
-  if (typeof window === 'undefined' || isTauri()) return true
+function policyAllows(url: string, desktop: boolean): boolean {
+  if (desktop) return true
   try {
     const { origin } = new URL(url)
-    return (
-      WEB_CONNECT_SRC.includes(origin) ||
-      (WEB_CONNECT_SRC.includes("'self'") && origin === window.location.origin)
-    )
+    return origin === window.location.origin || WEB_ORIGINS.includes(origin)
   } catch {
     return false
   }
@@ -104,16 +94,21 @@ function policyAllows(url: string): boolean {
     they opted in, else the shell's sidecar when one announced itself, else
     nowhere (the keyless floor carries the week). On the web, `on` also means
     the page's own connect-src reaches the address. */
-export function effectiveBrain(s: {
-  brainEnabled: boolean
-  brainUrl: string
-  brainToken: string
-}): {
+export function effectiveBrain(
+  s: {
+    brainEnabled: boolean
+    brainUrl: string
+    brainToken: string
+  },
+  desktop = typeof window === 'undefined'
+): {
   url: string
   token: string
   on: boolean
 } {
-  if (s.brainEnabled) return { url: s.brainUrl, token: s.brainToken, on: policyAllows(s.brainUrl) }
-  if (current) return { url: current.url, token: current.token, on: policyAllows(current.url) }
+  if (s.brainEnabled)
+    return { url: s.brainUrl, token: s.brainToken, on: policyAllows(s.brainUrl, desktop) }
+  if (current)
+    return { url: current.url, token: current.token, on: policyAllows(current.url, desktop) }
   return { url: s.brainUrl, token: s.brainToken, on: false }
 }
