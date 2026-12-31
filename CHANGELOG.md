@@ -121,8 +121,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   cards that read its history, and "clear the sample" takes it away in one tap. Once you plan in
   it, MEW reads only your own history. A profile that already holds something of yours (a block
   you moved, an inbox item, a rule) keeps everything. The key step says what is true: MEW plans
-  keyless right now, and a model is optional, with your Claude plan, your ChatGPT plan in the
-  desktop app or a key of your own a step away in Settings.
+  keyless right now, a model is optional, and Settings connects one whenever you like. In the
+  desktop app that is your Claude plan, your ChatGPT plan or a key of your own; on the web, a key
+  of your own.
 - The desktop window now goes down to 520 × 360, as small as the Focus view holds, so MEW can sit
   beside your work as a strip with what is on now. The Week shows in any size of window, and on a
   window too narrow for the whole week it says that Focus fits the window, with a tap that opens it.

@@ -5752,10 +5752,12 @@ export const useMew = create<MewState>((set, get) => {
           turnLinks.rows.push(m.id)
         }
     /* task 108: MEW's lines on the untouched sample week are marked, so no
-       later digest carries them to the brain. Task 87: its cards too, all
-       but those about this device, so "clear the sample" takes every line
-       said about it and each shows its mark; the empty week the sample left
-       is no sample, and what MEW says there stays unmarked */
+       later digest carries them to the brain. The mark is the week's: it
+       holds while a sample block shows, also once the demo's history has
+       gone and its blocks stay (a brain join, the 56-day horizon). Task 87:
+       its cards too, all but those about this device, so "clear the sample"
+       takes every line said about it and each shows its mark; the empty week
+       the sample left is no sample, and what MEW says there stays unmarked */
     if (!msgs.some((m) => m.role === 'user') && sampleShown(get()))
       for (const m of msgs)
         if (m.role === 'mew' || (m.role === 'nudge' && !deviceLine(m))) m.sample = true

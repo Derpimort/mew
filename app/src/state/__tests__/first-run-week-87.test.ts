@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { asDayDump } from '../../domain/parseWords'
 import { isSeedRow } from '../../domain/seedRow'
 import { isSampleBlock } from '../../domain/sampleMark'
+import { untouchedSeed } from '../seedPrint'
 import type { Block, PrefPayload } from '../../domain/types'
 import { dayKey } from '../../domain/time'
 import {
@@ -47,6 +48,9 @@ import {
 
 const pristine = useMew.getState()
 const WED = new Date(2026, 5, 10, 9, 40)
+/* ten weeks on, a Wednesday: every day of the seed's history lies past the
+   56-day horizon the night's fold keeps raw rows for */
+const TEN_WEEKS_ON = new Date(2026, 7, 19, 9, 40)
 const st = () => useMew.getState()
 const flush = async () => {
   for (let i = 0; i < 6; i++) await settle((ms) => vi.advanceTimersByTime(ms))
@@ -463,6 +467,46 @@ describe('task 87: no line states the sample’s history as the owner’s', () =
         .chat.slice(before)
         .filter((m) => m.sample),
       'and marks nothing it says as the sample’s, since it draws on none'
+    ).toEqual([])
+  })
+})
+
+/* The sample mark is the week's (task 87, part A's review): MEW's lines are
+   marked as the sample's while the week is the untouched sample, so no
+   digest carries them to the owner's brain. The sample's history can go
+   while its week stays as shown: at a brain join (brain-migrate.test.ts holds
+   that way) and at the 56-day horizon, here. */
+describe('task 87: the sample mark is keyed on the week', () => {
+  it('the horizon lets the sample’s history go while its week stays: what MEW says on it is still the sample’s', async () => {
+    await seeded()
+    st().dismissOnboarding()
+    await flush()
+    await tap('show a sample week')
+    /* ten weeks on, the day's first tick folds the night: seed rows past the
+       horizon go */
+    vi.setSystemTime(TEN_WEEKS_ON)
+    st().tick()
+    await flush()
+    expect(st().memory.some(isSeedRow), 'the horizon let the sample’s history go').toBe(false)
+    expect(untouchedSeed(st().settings.seedPrint, st()), 'the sample week is as shown').toBe(true)
+    expect(st().blocks.length, 'its blocks').toBeGreaterThan(0)
+    expect(
+      st().blocks.filter((b) => !isSampleBlock(b)),
+      'each still the sample’s'
+    ).toEqual([])
+
+    const from = st().chat.length
+    st().proposeScaffold() // "rough out next week": MEW answers on the sample week
+    await flush()
+    const said = st().chat.slice(from)
+    expect(said.length, 'MEW answers').toBeGreaterThan(0)
+    expect(
+      said.filter((m) => !m.sample),
+      'every line it says there is the sample’s'
+    ).toEqual([])
+    expect(
+      fakeDb.chatAsc().filter((m) => said.some((x) => x.id === m.id) && !m.sample),
+      'and so on disk, where the digest for the brain reads'
     ).toEqual([])
   })
 })

@@ -16,7 +16,7 @@ import { asDayDump } from '../../domain/parseWords'
 import { Button } from '../primitives'
 import { KeyProbeField } from './KeyProbeField'
 import { consoleUrl } from '../../adapters/model/validate'
-import { OAUTH_PORTS } from '../../adapters/desktop'
+import { OAUTH_PORTS, isTauri } from '../../adapters/desktop'
 
 /** Google's own credentials console — where the user makes the OAuth client
     MEW signs in with (MEW has no server, so the client ID is theirs, like the
@@ -66,7 +66,7 @@ function StepFoot({
   laterLabel: string
   laterHint: string
   onLater: () => void
-  children: React.ReactNode
+  children?: React.ReactNode
 }) {
   return (
     <div className="ob-foot">
@@ -80,7 +80,14 @@ function StepFoot({
 
 /* ── Step 1 · Keys ───────────────────────────────────────────────────────── */
 
-export function OnboardingKeysStep({ titleId, bodyId }: OnboardingStepProps) {
+export function OnboardingKeysStep({
+  titleId,
+  bodyId,
+  desktop = isTauri(),
+}: OnboardingStepProps & {
+  /** the desktop app (default: this build): what its Settings offers */
+  desktop?: boolean
+}) {
   const provider = useMew((s) => s.settings.remoteProvider)
   const anthropicModel = useMew((s) => s.settings.anthropicModel)
   const openaiModel = useMew((s) => s.settings.openaiModel)
@@ -98,17 +105,23 @@ export function OnboardingKeysStep({ titleId, bodyId }: OnboardingStepProps) {
 
   return (
     <div className="ob-guide">
-      {/* task 87: what is true on the first run. MEW plans keyless now; a
-          model is optional, and Settings offers each way to connect one */}
+      {/* task 87: what is true on the first run, each thing once. MEW plans
+          keyless now; a model is optional; Settings connects one in the
+          ways this build offers: a key on the web, and in the desktop app
+          the Claude plan and the ChatGPT plan too */}
       <StepHead
         titleId={titleId}
         bodyId={bodyId}
-        eyebrow="Step 1 of 3 · a model, if you like"
+        eyebrow="Step 1 of 3 · a model"
         title="MEW plans keyless, right now"
-        body="Plain phrases already place your week. A model is optional: it lets MEW follow looser asks. Settings connects one whenever you like: your Claude plan, your ChatGPT plan in the desktop app, or a key of your own."
+        body={`Plain phrases already place your week. A model is optional: it lets MEW follow looser asks. Settings connects one whenever you like${
+          desktop
+            ? ': your Claude plan, your ChatGPT plan, or a key of your own.'
+            : ' with a key of your own.'
+        }`}
       />
       <p className="ob-mini mono">
-        Have a {host} key? Test it here; it never leaves this device. Need one?{' '}
+        {`Have an ${host} key? Test it here; it never leaves this device. Need one? `}
         <a href={consoleUrl(provider)} target="_blank" rel="noreferrer noopener">
           open {host} keys ↗
         </a>
@@ -116,13 +129,9 @@ export function OnboardingKeysStep({ titleId, bodyId }: OnboardingStepProps) {
       <KeyProbeField provider={provider} model={model} onValidated={save} />
       <StepFoot
         laterLabel="later — stay keyless"
-        laterHint="The keyless floor stays: plain phrases like “block 90m for the deck” already work."
+        laterHint="Try “block 90m for the deck” in the chat."
         onLater={advance}
-      >
-        <span className="ob-count mono" aria-hidden="true">
-          a model is optional
-        </span>
-      </StepFoot>
+      />
     </div>
   )
 }
