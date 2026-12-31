@@ -291,10 +291,7 @@ export function openLayer(spec: () => LayerSpec): () => void {
   const root = s.root()
   const at = openAt(stack, (l) => {
     const inner = l.spec().root()
-    return (
-      (!!root && !!inner && inner !== root && root.contains(inner)) ||
-      (l.modal && !s.modal && !(inner && root && inner.contains(root)))
-    )
+    return !!root && !!inner && inner !== root && root.contains(inner)
   })
   stack.splice(at, 0, layer)
   /* a layer that went under one already open leaves focus where that one put it */
