@@ -393,16 +393,19 @@ describe('task 242: a brain MEW has not moved into, switch off (the older pages)
   })
 
   it("the move reads a long note's let-go page at its own slug: that note goes, the other stays", async () => {
-    /* this device holds both (an earlier session taught them); another
-       device has since let the first go on this brain, at its own page */
+    /* this device holds both (an earlier session taught them), and its
+       launch sends the brain the pages its list lacks */
+    await bootOff([taught(A, 'note-a'), taught(B, 'note-b')])
+    await run(2_000)
+    expect(notes(), 'SPEC: both are kept here before the move').toEqual([A, B])
+    expect(rulebookWrites().length, 'SPEC: the launch sent what the list lacked').toBeGreaterThan(0)
+    /* since then, another device has let the first go on this brain, at the
+       first note's own page */
     brainSide.put(recordSlug(A), forgottenPrefPage(noteOf(A)).body!, [
       'mew',
       'forgotten-preference',
       'fact',
     ])
-    brainSide.put(recordSlug(B), prefPage(noteOf(B)).body!, OLDER_TAGS)
-    await bootOff([taught(A, 'note-a'), taught(B, 'note-b')])
-    expect(notes(), 'SPEC: both are kept here before the move').toEqual([A, B])
 
     /* the first switch-on moves MEW in */
     await switchTo(true)
