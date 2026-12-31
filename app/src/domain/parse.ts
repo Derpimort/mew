@@ -1814,10 +1814,21 @@ const STATUS_WORD = /^(?:home|out|in|busy|free|off|away|back|late|around|here|on
 /** a name that ends in its own verb or a contracted "is" ("work starts at 9",
     "the gym opens at 6", "dinner's at 7"): a time a thing keeps, said as news */
 const SAYS_WHEN = /['’]s$|\b(?:starts|ends|begins|opens|closes|leaves|arrives|lands|finishes)$/i
+/** a line the whole-line chat check takes by a whole word ("thanks, …",
+    "good morning, …", "is …"), or by a greeting said longer, then a pause
+    ("hiya, …", "heyy, …"): a name that starts with a chat word's letters
+    ("yoga", "hike", "cooldown") is a name. The line's own check keeps its
+    reach ("goodnight", "hiya") */
+function chatLed(line: string): boolean {
+  const m = CHAT_LINE.exec(line)
+  if (!m) return false
+  const rest = line.slice(m[0].length)
+  return /\s$/.test(m[0]) || !/^[a-z]/i.test(rest) || /^[a-z]*[,.!]/i.test(rest)
+}
 function verblessBlock(clause: string, line: string): boolean {
   /* a line that is chat is chat, whichever clause says a time ("thanks, see
      you at 5", "ok, lunch at 12:30") */
-  if (/\?\s*$/.test(line) || CHAT_LINE.test(line.trim())) return false
+  if (/\?\s*$/.test(line) || chatLed(line.trim())) return false
   const m = clause
     .trim()
     .replace(/[.!]+$/, '')

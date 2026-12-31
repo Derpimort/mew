@@ -115,6 +115,9 @@ describe('task 93 round 1: talk is no block', () => {
     ['good morning, gym at 6', 'chat'],
     ['hey, yoga at 7', 'chat'],
     ['cool yoga at 7', 'chat'],
+    /* round 2, with the fix: a greeting said longer, then a pause */
+    ['hiya, gym at 6', 'chat'],
+    ['heyy, lunch at 12:30', 'chat'],
     /* round 2: the whole line's own check reads as before */
     ['goodnight', 'chat'],
     ['hiya', 'chat'],
