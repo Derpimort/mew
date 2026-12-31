@@ -26,7 +26,9 @@ vi.mock('../../adapters/notify', () => notifyMock())
 vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
-import { dayKey } from '../../domain/time'
+import { addDaysKey, dayKey } from '../../domain/time'
+import { CHAT_BOOT_PAGE } from '../../adapters/storage-port'
+import type { Settings } from '../../domain/types'
 
 const TUE = (h: number, m = 0) => new Date(2026, 5, 9, h, m) // Tuesday, June 9; the brief is 08:30
 /** positive-voice.test.ts's regex (design section 1.9): a failed-load line
@@ -36,8 +38,26 @@ const TODAY = '2026-06-09'
 
 /** a fresh store module whose planner chunk has never loaded, at `at`, over
     an empty week with the default settings (meals on) */
-async function coldStore(at: Date, hydrated: boolean) {
+async function coldStore(at: Date, hydrated: boolean, windowed = false) {
   vi.resetModules()
+  if (windowed)
+    vi.doMock('../../adapters/storage', () => {
+      const real = storageMock()
+      return {
+        createDexieStorage: () => {
+          const port = real.createDexieStorage()
+          return {
+            ...port,
+            load: async () => ({
+              ...(await port.load()),
+              chat: fakeDb.chatAsc().slice(-CHAT_BOOT_PAGE),
+              chatHasEarlier: fakeDb.chat.size > CHAT_BOOT_PAGE,
+            }),
+            loadChatOlderThan: async (ts: number) => fakeDb.chatAsc().filter((m) => m.ts < ts),
+          }
+        },
+      }
+    })
   const { useMew } = await import('../store')
   const pristine = useMew.getState()
   vi.setSystemTime(at)
@@ -56,6 +76,29 @@ async function coldStore(at: Date, hydrated: boolean) {
   const proposals = () =>
     useMew.getState().chat.filter((m) => m.choices?.some((c) => c.id === 'day-use'))
   return { useMew, proposals }
+}
+
+function closedNight(settings: Settings) {
+  const yesterday = addDaysKey(TODAY, -1)
+  fakeDb.blocks.set('letters', {
+    id: 'letters',
+    title: 'Letters',
+    tag: 'work' as const,
+    dayKey: yesterday,
+    startMin: 21 * 60,
+    endMin: 22 * 60,
+    protected: false,
+    status: 'open' as const,
+    calendarRefs: [],
+    estimateSource: 'user' as const,
+  })
+  fakeDb.settings = {
+    ...settings,
+    sustenance: 'off',
+    nudgeLastFired: {
+      'morning-brief': { ts: TUE(0).getTime() - 4 * 60_000, key: yesterday },
+    },
+  }
 }
 
 describe('PLANNER slice 6 — the day planner loads after first paint', () => {
@@ -143,6 +186,62 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
       expect(useMew.getState().blocks.map((b) => b.title)).toContain('Lunch')
     } finally {
       vi.doUnmock('../../domain/dayProposal')
+    }
+  })
+
+  it('a closed-start carry-over posts when the failed planner load succeeds on retry, once', async () => {
+    let failures = 1
+    vi.doMock('../../domain/dayProposal', async (importOriginal) => {
+      if (failures-- > 0) throw new Error('chunk load failed')
+      return importOriginal()
+    })
+    try {
+      const { useMew } = await coldStore(TUE(8, 31), false)
+      closedNight(useMew.getState().settings)
+      await useMew.getState().hydrate()
+      expect(useMew.getState().queuedNudges.filter((m) => m.nudgeType === 'close-loop')).toEqual([])
+
+      useMew.getState().tick()
+      await vi.dynamicImportSettled()
+      const offers = () => useMew.getState().chat.filter((m) => m.nudgeType === 'close-loop')
+      expect(offers().map((m) => m.payload)).toEqual([
+        { blockId: 'letters', toDayKey: TODAY, toStartMin: 9 * 60 },
+      ])
+
+      await useMew.getState().hydrate()
+      expect(offers()).toHaveLength(1)
+    } finally {
+      vi.doUnmock('../../domain/dayProposal')
+    }
+  })
+
+  it('a carry-over card older than the start’s chat window still stops a duplicate', async () => {
+    try {
+      const { useMew } = await coldStore(TUE(8, 31), false, true)
+      closedNight(useMew.getState().settings)
+      fakeDb.chat.set('old-carry', {
+        id: 'old-carry',
+        role: 'nudge',
+        body: "Letters isn't done — shall it live today at 9:00?",
+        ts: TUE(0).getTime() - 4 * 60_000,
+        nudgeType: 'close-loop',
+        payload: { blockId: 'letters' },
+        resolved: 'left open',
+      })
+      for (let i = 0; i < CHAT_BOOT_PAGE + 1; i++)
+        fakeDb.chat.set(`line-${i}`, {
+          id: `line-${i}`,
+          role: 'mew',
+          body: `A line ${i}`,
+          ts: TUE(8, 0).getTime() + i,
+        })
+      await useMew.getState().hydrate()
+      expect(useMew.getState().chatHasEarlier).toBe(true)
+      expect(useMew.getState().chat.some((m) => m.id === 'old-carry')).toBe(false)
+      expect(useMew.getState().queuedNudges.filter((m) => m.nudgeType === 'close-loop')).toEqual([])
+      expect(useMew.getState().chat.filter((m) => m.nudgeType === 'close-loop')).toEqual([])
+    } finally {
+      vi.doUnmock('../../adapters/storage')
     }
   })
 

@@ -33,6 +33,7 @@ const st = () => useMew.getState()
 const WED = '2026-06-10'
 const THU = '2026-06-11'
 const FRI = '2026-06-12'
+const SAT = '2026-06-13'
 const SUN = '2026-06-14'
 const MON = '2026-06-15'
 const at = (day: string, h: number, m = 0) => {
@@ -434,8 +435,61 @@ describe('the morning after: what MEW queued overnight is true at 08:30', () => 
     expect(offers).toHaveLength(1)
   })
 
-  it('a closed night offers every block left open yesterday', async () => {
-    vi.setSystemTime(at(WED, 23, 56))
+  it('a closed start posts the same one carry-over as MEW left open overnight', async () => {
+    const start = () =>
+      freshStore(useMew, {
+        at: at(WED, 23, 56),
+        pristine,
+        memory: history,
+        settings: { sustenance: 'off' },
+        blocks: [
+          block({
+            id: 'letters',
+            title: 'Letters',
+            dayKey: WED,
+            startMin: 21 * 60,
+            endMin: 22 * 60,
+          }),
+          block({ id: 'notes', title: 'Notes', dayKey: WED, startMin: 20 * 60, endMin: 21 * 60 }),
+        ],
+      })
+    await start()
+    minutes(WED, 23, 56, 59)
+    tickAt(at(THU, 8, 30))
+    const live = nudges('close-loop').map((m) => [m.body, m.payload])
+    expect(live).toEqual([
+      [
+        "Notes isn't done — shall it live today at 9:00?",
+        { blockId: 'notes', toDayKey: THU, toStartMin: 9 * 60 },
+      ],
+    ])
+
+    await start()
+    await closedAndOpened(at(THU, 8, 31))
+    expect(nudges('close-loop').map((m) => [m.body, m.payload])).toEqual(live)
+  })
+
+  it.each<[string, Partial<Block>, 'on' | 'off']>([
+    ['Breather', { tag: 'rest', placedBy: 'pacing' }, 'off'],
+    ['Lunch', { tag: 'private', placedBy: 'sustenance' }, 'on'],
+    ['Optional review', { optional: true }, 'off'],
+    ['Civic holiday', { allDay: true, startMin: 0, endMin: 0 }, 'off'],
+  ])(
+    'an open %s left from yesterday gets no closed-start carry-over',
+    async (title, over, meals) => {
+      await freshStore(useMew, {
+        at: at(WED, 23, 56),
+        pristine,
+        memory: history,
+        settings: { sustenance: meals },
+        blocks: [block({ id: 'ineligible', title, dayKey: WED, ...over })],
+      })
+      await closedAndOpened(at(THU, 8, 31))
+      expect(nudges('close-loop')).toEqual([])
+    }
+  )
+
+  it('ineligible blocks on a later date do not hide the last run day’s real block', async () => {
     await freshStore(useMew, {
       at: at(WED, 23, 56),
       pristine,
@@ -443,15 +497,13 @@ describe('the morning after: what MEW queued overnight is true at 08:30', () => 
       settings: { sustenance: 'off' },
       blocks: [
         block({ id: 'letters', title: 'Letters', dayKey: WED, startMin: 21 * 60, endMin: 22 * 60 }),
-        block({ id: 'notes', title: 'Notes', dayKey: WED, startMin: 20 * 60, endMin: 21 * 60 }),
+        block({ id: 'breather', title: 'Breather', dayKey: THU, tag: 'rest', placedBy: 'pacing' }),
+        block({ id: 'optional', title: 'Optional review', dayKey: THU, optional: true }),
+        block({ id: 'holiday', title: 'Civic holiday', dayKey: THU, allDay: true }),
       ],
     })
-    await closedAndOpened(at(THU, 8, 31))
-    expect(
-      nudges('close-loop')
-        .map((m) => m.payload?.blockId)
-        .sort()
-    ).toEqual(['letters', 'notes'])
+    await closedAndOpened(at(FRI, 8, 31))
+    expect(nudges('close-loop').map((m) => m.payload?.blockId)).toEqual(['letters'])
   })
 
   it('a start inside quiet hours holds the carry-over until they end', async () => {
@@ -473,6 +525,7 @@ describe('the morning after: what MEW queued overnight is true at 08:30', () => 
       settings: { sustenance: 'off' },
       blocks: [
         block({ id: 'letters', title: 'Letters', dayKey: FRI, startMin: 21 * 60, endMin: 22 * 60 }),
+        block({ id: 'run', title: 'Long run', dayKey: SAT, startMin: 9 * 60, endMin: 10 * 60 }),
       ],
     })
     await closedAndOpened(at(MON, 8, 31))
@@ -480,6 +533,23 @@ describe('the morning after: what MEW queued overnight is true at 08:30', () => 
     expect(offers).toHaveLength(1)
     expect(offers[0].payload?.blockId).toBe('letters')
     expect(offers[0].payload?.toDayKey).toBe(MON)
+  })
+
+  it('a start two days later offers the day MEW left, not a newer open day', async () => {
+    await freshStore(useMew, {
+      at: at(WED, 23, 56),
+      pristine,
+      memory: history,
+      settings: { sustenance: 'off' },
+      blocks: [
+        block({ id: 'letters', title: 'Letters', dayKey: WED, startMin: 21 * 60, endMin: 22 * 60 }),
+        block({ id: 'notes', title: 'Notes', dayKey: THU, startMin: 20 * 60, endMin: 21 * 60 }),
+      ],
+    })
+    await closedAndOpened(at(FRI, 8, 31))
+    expect(nudges('close-loop').map((m) => m.payload)).toEqual([
+      { blockId: 'letters', toDayKey: FRI, toStartMin: 9 * 60 },
+    ])
   })
 
   it.each(['done', 'moved', 'removed'] as const)(
