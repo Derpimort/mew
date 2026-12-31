@@ -109,11 +109,20 @@ describe('task 106: the chat offer and the count in place both arrive once the p
 
     await st().speak('remember that lunch between 12:00 and 13:00 for 30 min')
     await flush()
-    const shorter = taughtMealNext(
-      taughtMeal(store.standingRulebook(st()).prefs, 'lunch')!,
-      'lunch',
-      'length'
-    )
+    /* the teach is kept while the planner is out: its receipt is in the chat,
+       and the lunch rule the meal row reads is the one taught */
+    expect(
+      st().chat.some((m) => m.role === 'mew' && /^Remembered — lunch\b/.test(m.body)),
+      'the teach’s receipt'
+    ).toBe(true)
+    const taught = taughtMeal(store.standingRulebook(st()).prefs, 'lunch')!
+    expect(taught.spec, 'the rule taught in chat').toMatchObject({
+      earliestStartMin: 12 * 60,
+      latestStartMin: 13 * 60,
+      minMin: 30,
+      maxMin: 30,
+    })
+    const shorter = taughtMealNext(taught, 'lunch', 'length')
     await st().saveStandingPref(shorter, 'meal')
     await flush()
     await vi.waitFor(() => expect(asks, 'the planner asked for again').toBe(2))
@@ -123,7 +132,7 @@ describe('task 106: the chat offer and the count in place both arrive once the p
     await vi.dynamicImportSettled()
     await flush()
 
-    expect(offers(), 'the chat’s offer, under its receipt').toHaveLength(1)
     expect(st().ruleFitHere?.place, 'the count, under the meal row').toBe('meal')
+    expect(offers(), 'the chat’s offer, under its receipt').toHaveLength(1)
   })
 })
