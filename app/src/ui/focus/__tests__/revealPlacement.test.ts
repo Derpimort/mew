@@ -41,6 +41,28 @@ describe('reveal placement', () => {
     expect(place.box.top).toBeGreaterThanOrEqual(topLimit(scale) - 1e-9)
   })
 
+  it('moves a callout beside the 3 clear of it', () => {
+    const place = placeReveal(
+      calloutAt(3 * 60),
+      'Paperwork',
+      'between 12:00 and 18:00',
+      scale,
+      numerals
+    )
+    expect(gap(place.box, numerals[1])).toBeGreaterThanOrEqual(clear)
+  })
+
+  it('moves a callout beside the 9 clear of it', () => {
+    const place = placeReveal(
+      calloutAt(15 * 60),
+      'Paperwork',
+      'between 12:00 and 18:00',
+      scale,
+      numerals
+    )
+    expect(gap(place.box, numerals[3])).toBeGreaterThanOrEqual(clear)
+  })
+
   it('steps a left-side callout near the 12 away from it on the left', () => {
     const place = placeReveal(calloutAt(11 * 60 + 55), 'Q3 deck', '@ 9:00', scale, numerals)
     expect(place.box.right).toBeLessThanOrEqual(numerals[0].left - clear)
