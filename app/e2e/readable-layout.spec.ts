@@ -32,4 +32,14 @@ test('at 1280x720 the companion shrinks first and the conversation keeps 360 px'
     room.pet.height,
     `the picture itself shrinks with its stage (pet ${room.pet.height.toFixed(2)} px)`
   ).toBeLessThan(188)
+
+  await page.evaluate(() => window.__mewConfigure?.({ pet: 'dog' }))
+  const orb = page.locator('.stage-orb')
+  await expect(orb).toHaveCount(1)
+  const orbHeight = await orb.evaluate((el) => el.getBoundingClientRect().height)
+  expect(
+    orbHeight,
+    `the non-cat companion fills its smaller picture box (${orbHeight.toFixed(2)} px)`
+  ).toBe(room.pet.height)
+  expect(orbHeight, 'the non-cat companion itself shrinks').toBeLessThan(188)
 })
