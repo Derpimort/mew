@@ -52,7 +52,10 @@ function kindFields(e: RemoteEvent): Pick<Block, 'allDay' | 'endDayKey'> {
    the first copy, and the rest ride along in `external.alsoOn`.
    An .ics file merges alone, and a live pull merges the live calendars alone
    (task 99), so a block can carry copies of calendars outside the merge: the
-   merge keeps those, and a meeting such a block holds joins it (`hosts`). */
+   merge keeps those, and a meeting such a block holds joins it (`hosts`). A
+   block of the merge that such a block hosts folds into it, so a pair made
+   before that rule, or a meeting moved on two calendars that catch up one
+   merge at a time, ends as one block (round 2). */
 interface Meeting {
   members: RemoteEvent[]
 }
@@ -156,6 +159,10 @@ export interface PullResult {
   /** of `updated`: meetings that joined a block from calendars outside this
       merge (task 99), for the import's receipt to name */
   joined: number
+  /** task 99 (round 2): the blocks a moved copy left behind, each holding
+      the meeting's copies on calendars outside this merge at the old time
+      (the import's receipt says where each stays) */
+  stayed: Block[]
 }
 
 export function mergePull(
@@ -215,6 +222,10 @@ export function mergePull(
   let removed = 0
   let joined = 0
   const out: Block[] = []
+  const stayed: Block[] = []
+  /* the blocks that follow a copy in this merge, at that copy's time: each
+     may host a block from outside the merge for the same meeting */
+  const followed: { id: string; e: RemoteEvent; counted: boolean }[] = []
   /* the block keeping only its copies outside this merge, if it has any */
   const awayOnly = (b: Block) => keepLinks(b, (calId) => !calIds.has(calId))
 
@@ -243,7 +254,9 @@ export function mergePull(
         continue
       }
       out.push(left)
-      if (linkKeys(b.external).some((k) => meetingOf.has(k))) updated++
+      /* its copy here moved: the moved copy lands (or joins) on its own and
+         counts there, once; this block stays at its time on the others */
+      if (linkKeys(b.external).some((k) => meetingOf.has(k))) stayed.push(left)
       else removed++
       continue
     }
@@ -256,8 +269,10 @@ export function mergePull(
     const others = away(b).length > 0
     const split = others && here(own) && spanKey(e) !== spanKey(b)
     if (split) {
-      out.push({ ...awayOnly(b)!, id: uid() })
-      added++
+      /* the move counts once, as this block's update below */
+      const left = { ...awayOnly(b)!, id: uid() }
+      out.push(left)
+      stayed.push(left)
     }
     const keeps = others && !split
     const external = keeps ? withCopies(own, m, e, here) : linkFor(e, m)
@@ -307,9 +322,42 @@ export function mergePull(
            healed block the calendar calls timed is never healed again */
         ...(b.allDay != null && !e.allDay ? { allDay: false } : kind),
       })
+      followed.push({ id: b.id, e, counted: true })
     } else {
       out.push(b)
+      followed.push({ id: b.id, e, counted: false })
     }
+  }
+
+  /* task 99 (round 2): a block of this merge, at the time of the copy it
+     follows, and a block from calendars outside the merge that hosts the
+     same meeting are one meeting. That is a pair from before this rule, or a
+     meeting moved on two calendars that caught up one merge at a time. They
+     fold into one that names every copy, as #288 folds a second block for a
+     meeting: the one the owner marked done is kept, else this merge's */
+  for (const f of followed) {
+    const mineAt = out.findIndex((x) => x.id === f.id)
+    const hostAt = out.findIndex(
+      (x, n) => n !== mineAt && !!x.external && !linksOf(x.external).some(here) && hosts(x, f.e)
+    )
+    if (mineAt < 0 || hostAt < 0) continue
+    const [keep, gone] =
+      out[hostAt].status === 'done' && out[mineAt].status !== 'done'
+        ? [out[hostAt], out[mineAt]]
+        : [out[mineAt], out[hostAt]]
+    const has = new Set(linkKeys(keep.external))
+    const more = linksOf(gone.external)
+      .filter((l) => !has.has(keyOf(l)))
+      .map((l) => ({ calId: l.calId, eventId: l.eventId }))
+    out[out.indexOf(keep)] = {
+      ...keep,
+      external: { ...keep.external!, alsoOn: [...(keep.external!.alsoOn ?? []), ...more] },
+      calendarRefs: [...new Set([...keep.calendarRefs, ...gone.calendarRefs])],
+    }
+    out.splice(out.indexOf(gone), 1)
+    joined++
+    /* one event: a block that already moved counted as updated */
+    if (!f.counted) updated++
   }
 
   for (const m of meetings) {
@@ -349,7 +397,15 @@ export function mergePull(
     })
   }
 
-  return { blocks: out, added, updated, removed, joined }
+  return {
+    blocks: out,
+    added,
+    updated,
+    removed,
+    joined,
+    /* what a fold took in is no longer a block of its own */
+    stayed: stayed.flatMap((b) => out.filter((x) => x.id === b.id)),
+  }
 }
 
 /* ── repair: adopt blocks orphaned by a vanished source calendar ───────

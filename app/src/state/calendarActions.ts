@@ -14,7 +14,8 @@ import type { RemoteCalendar } from '../adapters/calendar/types'
 import type { StoragePort } from '../adapters/storage'
 import { NEW_CALENDAR_DEFAULTS } from '../domain/project'
 import { sampleIds } from '../domain/sampleWeek'
-import { fromDayKey } from '../domain/time'
+import { shortName } from '../domain/calendarLinks'
+import { fmtTime, fromDayKey } from '../domain/time'
 import type { Block, Settings, VisibleTag } from '../domain/types'
 import type { MewState } from './store'
 
@@ -138,6 +139,19 @@ export function importIcs(d: CalendarDeps, fileName: string, text: string): void
       : joined
         ? `its ${joined} event${joined === 1 ? '' : 's'} in this window ${joins}${inWeek > joined ? `, the rest up to date` : ''}`
         : `its ${inWeek} event${inWeek === 1 ? ' in this window is' : 's in this window are'} already in the week, up to date`
+  /* task 99 (round 2): a moved copy leaves the meeting's other copies at
+     their time, and the line says where each stays until it moves too */
+  const cals = d.get().settings.calendars
+  const where = merged.stayed.map((b) => {
+    const on = cals.filter((c) => b.calendarRefs.includes(c.id)).map(shortName)
+    return `its copy on ${on.join(' and ')} stays ${b.allDay ? 'where it was' : `at ${fmtTime(b.startMin)}`}`
+  })
+  const staysAt =
+    where.length === 1
+      ? `; ${where[0]}`
+      : where.length
+        ? `; ${where.length} of them keep a copy at the old time on your other calendars`
+        : ''
   /* and the ones the owner took off the week stay off (round 3) */
   const off = d.dismissedSet()
   const keptOff = new Set(
@@ -147,7 +161,7 @@ export function importIcs(d: CalendarDeps, fileName: string, text: string): void
     ? `; ${keptOff} stay${keptOff === 1 ? 's' : ''} off the week as you chose`
     : ''
   d.say(
-    `Imported ${sourceName} — ${landed}${stays}${optionalCount ? `, ${optionalCount} tentative/free (thin tint — they don't hold time)` : ''}${allDayCount ? `, ${allDayCount} all-day (a label on the day — no time held)` : ''}${skipped}. They're calendar facts: I plan around them, never over them.`
+    `Imported ${sourceName} — ${landed}${staysAt}${stays}${optionalCount ? `, ${optionalCount} tentative/free (thin tint — they don't hold time)` : ''}${allDayCount ? `, ${allDayCount} all-day (a label on the day — no time held)` : ''}${skipped}. They're calendar facts: I plan around them, never over them.`
   )
 }
 

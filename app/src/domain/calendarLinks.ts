@@ -50,7 +50,7 @@ export function wholeEvents(
 
 /** A calendar's name as a block reads it: "Google · Work (primary)" → "Work",
     and an imported file's "ICS · Family" → "Family" (task 99). */
-function shortName(cal: ConnectedCalendar): string {
+export function shortName(cal: ConnectedCalendar): string {
   return cal.name
     .replace(/^(?:google|ics)\s*·\s*/i, '')
     .replace(/\s*\(primary\)\s*$/i, '')
