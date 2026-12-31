@@ -12,8 +12,9 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import type { MemoryConsoleData, StandingRuleView, TaskRuleView } from '../../domain/console'
 import { ruleSource } from '../../domain/console'
-import { saysOnce } from '../../domain/planPrefs'
-import type { LearnedRule } from '../../domain/prefs'
+import { rankOf, saysOnce } from '../../domain/planPrefs'
+import { batchAdminRule, type LearnedRule } from '../../domain/prefs'
+import { orderFor } from '../../domain/plannerTerms'
 import type { ChatChoice, PrefPayload, TimeWindow } from '../../domain/types'
 import { Button, Tgl } from '../primitives'
 import { focusAfterBringBack, type KeptRuleView, type RecordsView } from './memoryRecords'
@@ -42,6 +43,17 @@ const NO_SPEC: Partial<Record<PrefPayload['kind'], string>> = {
   float: 'I read no held time in these words, so I keep them as a note.',
   'if-then': 'I read no if-then rule in these words, so I keep them as a note.',
   ordering: 'I read no ordering in these words, so I keep them as a note.',
+}
+
+function noSpecNote(pref: PrefPayload): string | undefined {
+  if (pref.spec) return undefined
+  if (pref.kind === 'ordering') {
+    return orderFor(pref.match, [pref]) || batchAdminRule([pref]) ? undefined : NO_SPEC.ordering
+  }
+  if (pref.kind === 'priority') {
+    return rankOf({ ...pref, spec: undefined }) == null ? NO_SPEC.priority : undefined
+  }
+  return NO_SPEC[pref.kind]
 }
 
 /* the words on a tint read 4.5:1 in both themes (--mem-*, components.css) */
@@ -489,7 +501,7 @@ function StandingRuleRow({
     r.stated && !(once && r.stated.trim().toLowerCase() === r.match.trim().toLowerCase())
       ? `: "${r.stated}"`
       : ''
-  const note = r.pref.spec ? undefined : NO_SPEC[r.pref.kind]
+  const note = noSpecNote(r.pref)
 
   const save = () => {
     const v = value.trim()

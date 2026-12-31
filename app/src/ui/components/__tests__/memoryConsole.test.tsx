@@ -193,7 +193,6 @@ describe('MemoryConsole — a planner rule whose words give no spec', () => {
         onForgetPref={noop}
       />
     )
-    if (pref.value === 'after partner time') console.log(html)
     expect(html).not.toContain('so I keep them as a note.')
   })
 })
