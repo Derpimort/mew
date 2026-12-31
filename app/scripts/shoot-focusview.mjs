@@ -1898,7 +1898,9 @@ await ghostPage.getByRole('button', { name: 'panel', exact: true }).click()
 await ghostPage.waitForSelector('.focus-view[data-mode="panel"]')
 await hoverDay(lineAdds)
 assert((await ghostCount(lineAdds)) === adds, 'panel mode: the line names each add')
-await ghostPage.screenshot({ path: path.join(outDir, 'focusview-ghosts-panel.png') })
+await readWhole(useDay, lineAdds, lineAdds, async () => {
+  await ghostPage.screenshot({ path: path.join(outDir, 'focusview-ghosts-panel.png') })
+})
 await away()
 await ghostPage.getByRole('button', { name: 'auto', exact: true }).click()
 await ghostPage.waitForSelector('.focus-view[data-mode="dial"]')
@@ -2055,12 +2057,17 @@ assert(
   drawnBand.words === 'between 12:00 and 18:00',
   `the band names its window ("${drawnBand.words}")`
 )
-const bandWords = await readWhole(rangedChip, band, `${band} .wk-preview-time`, async () => {
-  await ghostPage.screenshot({ path: path.join(outDir, 'weekview-ghost-window.png') })
-  return ghostText(`${band} .wk-preview-time`)
-})
-contrast['window band'] = checkGhostText(bandWords, 'the Week window band')
-await away()
+for (const theme of ['carbon', 'white']) {
+  await configure(ghostPage, { themeMode: theme })
+  const bandWords = await readWhole(rangedChip, band, `${band} .wk-preview-time`, async () => {
+    await ghostPage.screenshot({
+      path: path.join(outDir, `weekview-ghost-window${theme === 'white' ? '-white' : ''}.png`),
+    })
+    return ghostText(`${band} .wk-preview-time`)
+  })
+  contrast[`${theme} window band`] = checkGhostText(bandWords, `the ${theme} Week window band`)
+  await away()
+}
 await ghostPage.getByRole('button', { name: 'Focus', exact: true }).click()
 await ghostPage.waitForSelector('.focus-view[data-mode="dial"]')
 await rangedChip.hover()
@@ -2071,7 +2078,102 @@ assert(
   (await ghostCount('.focus-dial-ghosts [data-ghost-label="between 12:00 and 18:00"]')) === 1,
   'the dial labels the window band with its window'
 )
-await ghostPage.screenshot({ path: path.join(outDir, 'focusview-ghost-window.png') })
+for (const theme of ['carbon', 'white']) {
+  await configure(ghostPage, { themeMode: theme })
+  const dialWords = await readWhole(
+    rangedChip,
+    '.focus-dial-ghosts path[data-ghost-shape="range"]',
+    '.focus-ghost-label',
+    async () => {
+      await ghostPage.screenshot({
+        path: path.join(outDir, `focusview-ghost-window${theme === 'white' ? '-white' : ''}.png`),
+      })
+      return ghostText('.focus-ghost-label')
+    }
+  )
+  contrast[`${theme} dial window band`] = checkGhostText(dialWords, `the ${theme} dial window band`)
+  await away()
+}
+
+/* the label and its 4 px stroke clear every numeral, at each quarter of the face */
+await configure(ghostPage, { themeMode: 'carbon' })
+for (const hour of [0, 3, 6, 9]) {
+  await ghostPage.evaluate(
+    ({ day, startHour }) =>
+      window.__mewSayChoices?.(
+        [
+          {
+            label: 'paperwork this afternoon',
+            reply: 'add paperwork this afternoon',
+            preview: {
+              v: 1,
+              todayKey: day,
+              ghosts: [
+                {
+                  kind: 'add',
+                  title: 'Paperwork',
+                  tag: 'private',
+                  dayKey: day,
+                  startMin: startHour * 60,
+                  endMin: (startHour + 1) * 60,
+                  range: {
+                    earliestStartMin: startHour * 60,
+                    latestStartMin: (startHour + 5) * 60,
+                    minMin: 60,
+                    maxMin: 60,
+                  },
+                },
+              ],
+              notes: [],
+            },
+          },
+        ],
+        'paperwork, some time this afternoon?'
+      ),
+    { day: SHOOT_DATE, startHour: hour }
+  )
+  const chip = ghostPage
+    .locator('.chip-choices button', { hasText: 'paperwork this afternoon' })
+    .last()
+  const read = await readWhole(
+    chip,
+    '.focus-dial-ghosts path[data-ghost-shape="range"]',
+    '.focus-ghost-label',
+    async () =>
+      ghostPage.evaluate(() => {
+        const box = (element) => {
+          const b = element.getBoundingClientRect()
+          return { left: b.left, right: b.right, top: b.top, bottom: b.bottom }
+        }
+        const raw = box(document.querySelector('.focus-ghost-label'))
+        const label = {
+          left: raw.left - 2,
+          right: raw.right + 2,
+          top: raw.top - 2,
+          bottom: raw.bottom + 2,
+        }
+        const overlaps = (a, b) =>
+          a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+        const pane = box(document.querySelector('.focus-view'))
+        return {
+          hits: [...document.querySelectorAll('.nx-stage svg .nx-num')]
+            .filter((numeral) => overlaps(label, box(numeral)))
+            .map((numeral) => numeral.textContent.trim()),
+          inside:
+            label.left >= pane.left - 0.5 &&
+            label.right <= pane.right + 0.5 &&
+            label.top >= pane.top - 0.5 &&
+            label.bottom <= pane.bottom + 0.5,
+        }
+      })
+  )
+  assert(read.inside, `${hour}:00 window: the dial label and its stroke stay inside the Focus pane`)
+  assert(
+    read.hits.length === 0,
+    `${hour}:00 window: the dial label clears the face's numerals (${read.hits.join(', ') || 'no overlap'})`
+  )
+  await away()
+}
 await away()
 await ghostCsp.assertNone('the ghost previews')
 await decoder.close()
