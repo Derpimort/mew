@@ -27,13 +27,13 @@ export function reloadOffer(id: string, body: string, ts: number): ChatMessage {
 }
 
 /** Wait for the writes, then reload: once what is held goes with it, or
-    `anyway` (the tap that follows the copy, task 109). */
+    `anyway` (the tap that follows the copy, task 109). Task 273: `settled`
+    answering false keeps the page (its copy was refused, and it said so). */
 export async function reloadMew(
-  settled: () => Promise<void>,
+  settled: () => Promise<unknown>,
   reload: () => void = () => location.reload(),
   anyway = false
 ): Promise<void> {
-  await settled()
-  if (!anyway && !(await leaveHolds())) return
+  if ((await settled()) === false || (!anyway && !(await leaveHolds()))) return
   reload()
 }
