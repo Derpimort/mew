@@ -15,12 +15,12 @@ describe('a time said in passing is not a move', () => {
     expect(parseCommand(line, NOW)).toMatchObject({ kind })
   })
 
-  it('move it back to 3 keeps the referent and the existing bare-hour rule', () => {
+  it('move it back to 3 keeps the referent and reads the bare hour as afternoon', () => {
     expect(parseCommand('move it back to 3', NOW)).toEqual({
       kind: 'move',
       query: '@referent',
+      toStartMin: 15 * 60,
     })
-    expect(parseCommand('move lunch to 1', NOW)).toEqual({ kind: 'move', query: 'lunch' })
   })
 
   it.each([
@@ -73,5 +73,18 @@ describe('a move reads the amount beside its direction', () => {
 
   it('a clock-like title without a move lead is not a bare shift', () => {
     expect(parseCommand('1:1 with Dana back 30', NOW)).toEqual({ kind: 'chat' })
+  })
+})
+
+describe('a bare hour in a keyless move', () => {
+  it.each([
+    ['move lunch to 1', 'lunch', 13 * 60],
+    ['move gym to 7', 'gym', 19 * 60],
+    ['move standup to 9', 'standup', 9 * 60],
+    ['move standup to 11', 'standup', 11 * 60],
+    ['move lunch to 13', 'lunch', 13 * 60],
+    ['move lunch to 1am', 'lunch', 60],
+  ] as const)('%s reads its stated destination', (line, query, toStartMin) => {
+    expect(parseCommand(line, NOW)).toEqual({ kind: 'move', query, toStartMin })
   })
 })

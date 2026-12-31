@@ -386,3 +386,16 @@ describe('relative-move nudges without an absolute time (#335)', () => {
     expect(byId('deck')!.endMin).toBe(10 * 60)
   })
 })
+
+describe("a bare move hour outside the owner's hours", () => {
+  it('asks and leaves the block where it is', async () => {
+    await fresh([block({ id: 'deck', startMin: 9 * 60, endMin: 10 * 60 })])
+    await useMew
+      .getState()
+      .updateSettings({ plannableHours: { startMin: 8 * 60, endMin: 17 * 60 } })
+    await say('move deck to 7')
+    await settle()
+    expect(lastMew().body).toMatch(/outside your hours/i)
+    expect(byId('deck')).toMatchObject({ startMin: 9 * 60, endMin: 10 * 60 })
+  })
+})
