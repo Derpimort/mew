@@ -234,8 +234,40 @@ const press = async (p: Page, key: string) => {
   return stopNow(p)
 }
 
-/** a returning owner's load: the tour seen, focus on the page's body */
-async function load(p: Page) {
+/** The settings on disk hold what this test set. boot()'s "Skip all" (and a
+    theme) is saved a moment after the tap, and a plain reload aborts a write
+    still on its way, so the next load would open on the tour again
+    (curtain-features.spec.ts's tourSaved, with the theme). */
+const settingsSaved = (p: Page, themeMode?: 'white') =>
+  p.waitForFunction(
+    (mode) =>
+      new Promise<boolean>((done) => {
+        const open = indexedDB.open('mew')
+        /* a missing database is not made here */
+        open.onupgradeneeded = () => open.transaction?.abort()
+        open.onerror = () => done(false)
+        open.onsuccess = () => {
+          const db = open.result
+          const get = db.transaction('kv', 'readonly').objectStore('kv').get('settings')
+          get.onsuccess = () => {
+            db.close()
+            const kv = get.result as
+              { value?: { hasSeenOnboarding?: boolean; themeMode?: string } } | undefined
+            done(!!kv?.value?.hasSeenOnboarding && (!mode || kv.value.themeMode === mode))
+          }
+          get.onerror = () => {
+            db.close()
+            done(false)
+          }
+        }
+      }),
+    themeMode ?? null,
+    { timeout: 10_000 }
+  )
+
+/** a returning owner's load: the tour seen (and the theme set), focus on the page's body */
+async function load(p: Page, themeMode?: 'white') {
+  await settingsSaved(p, themeMode)
   await p.reload()
   await expect(p.locator('.nx-count')).toBeVisible({ timeout: 15_000 })
   await expect(p.locator('[aria-label="MEW loading"]')).toHaveCount(0, { timeout: 15_000 })
@@ -318,7 +350,7 @@ test.describe('keys: names, pressed states and rings (task 92)', () => {
       const lab = await context.newPage()
       if (mode === 'Pet white') {
         await theme(page, mode)
-        await load(page)
+        await load(page, 'white')
       }
       await expect(page.locator('.sys--light')).toHaveCount(mode === 'Pet white' ? 1 : 0)
 
