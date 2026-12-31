@@ -199,6 +199,10 @@ export function fitOffers(
     /** task 83: the owner's live rulebook; a rule that speaks for an item
         places its offer the way a typed ask places it */
     prefs?: readonly PrefPayload[]
+    /** task 251: how the typed ask reads that rulebook (the day planner's
+        asPlannerPrefs, with its chunk in): a work stop or a standing time
+        taught in plain talk is the anchor it reads */
+    read?: (prefs: readonly PrefPayload[]) => PrefPayload[]
     /** MEW's meeting buffer, as the typed ask keeps it */
     bufferMin?: number
   }
@@ -207,6 +211,7 @@ export function fitOffers(
   const todayKey = dayKey(now)
   const nowMin = minOfDay(now)
   const learned = confirmedRulesFrom(memory)
+  const prefs = opts?.prefs && (opts.read ? opts.read(opts.prefs) : [...opts.prefs])
   const profile =
     opts?.energyFit === false ? null : energyProfile([...memory], aggregates([...memory], now), now)
 
@@ -244,8 +249,8 @@ export function fitOffers(
       durationMin,
       ...(ruleFirm ? { window: res.spec.window as TimeWindow, windowFirm: true } : {}),
     }
-    const terms = opts?.prefs && plannerTermsFor(q, opts.prefs)
-    if (terms && opts?.prefs) {
+    const terms = prefs && plannerTermsFor(q, prefs)
+    if (terms && prefs) {
       const [fits, , otherDay] = placementTiers(
         [...blocks],
         q,
@@ -254,8 +259,8 @@ export function fitOffers(
           todayKey,
           nowMin: nowMin + NOW_GAP_MIN,
           hours,
-          prefs: [...opts.prefs],
-          bufferMin: opts.bufferMin,
+          prefs,
+          bufferMin: opts?.bufferMin,
         }
       )
       const inHours = (c: Placement) => !c.notes.some((n) => n.kind === 'past-hours')
