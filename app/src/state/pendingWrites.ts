@@ -66,3 +66,40 @@ export async function writesSettled(): Promise<void> {
   await Promise.allSettled(flushers.map((flush) => flush()))
   while (inflight.size) await Promise.allSettled([...inflight])
 }
+
+/* Task 137: the brain outbox's memory writes on their way (its save, remove
+   and fold, each with the chunk load it waits for). They write past the
+   store's storage, so only an import waits for them, for at most
+   IMPORT_WAIT_MS: the copy it keeps first then holds them. `true`: the
+   owner's change (a save or a remove); a fold only tidies */
+const outboxWrites = new Map<Promise<unknown>, boolean>()
+
+/** Tracks one of the brain outbox's memory writes until it settles. */
+export function trackOutboxWrite<T>(write: Promise<T>, change: boolean): Promise<T> {
+  outboxWrites.set(write, change)
+  const done = () => outboxWrites.delete(write)
+  write.then(done, done)
+  return write
+}
+
+/** The longest an import waits for the outbox's writes (task 137). */
+export const IMPORT_WAIT_MS = 3_000
+
+/** Task 137: resolves once the outbox's writes on their way have settled,
+    with any begun meanwhile, or once IMPORT_WAIT_MS has passed: true when
+    an owner's change is on its way still. An idle outbox adds no wait. */
+export async function outboxWritesSettled(): Promise<boolean> {
+  if (!outboxWrites.size) return false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const bound = new Promise<'late'>((resolve) => {
+    timer = setTimeout(() => resolve('late'), IMPORT_WAIT_MS)
+  })
+  try {
+    while (outboxWrites.size)
+      if ((await Promise.race([Promise.allSettled([...outboxWrites.keys()]), bound])) === 'late')
+        return [...outboxWrites.values()].some(Boolean)
+    return false
+  } finally {
+    clearTimeout(timer)
+  }
+}

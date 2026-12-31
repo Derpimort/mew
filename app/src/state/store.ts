@@ -306,6 +306,8 @@ import { lazyBrain, type BrainStack } from './lazyBrain'
 import {
   beforeLeave,
   checkBeforeLeave,
+  IMPORT_WAIT_MS,
+  outboxWritesSettled,
   trackWrites,
   writesInFlight,
   writesLanded,
@@ -1348,6 +1350,12 @@ export const takesSeat = (choiceId: string) =>
 const PUT_BACK_LINE = 'putback-'
 const putBackLineId = (which: 'said' | 'wait' | 'again' | 'unread' | 'bring', id: string) =>
   `${PUT_BACK_LINE}${which}-${id}`
+/** Task 137: an import's line, when an owner's change was still on its way
+    through the brain outbox once the import stopped waiting for it: the
+    copy kept first (brought back by the `chip`) lacks it, and so does the
+    import's data, as the late save is let go then (task 111) */
+const lateLine = (chip: string) =>
+  ` A change you made just before this was still being saved after ${IMPORT_WAIT_MS / 1000} seconds, so the copy kept for "${chip}" lacks it, and so does your data here.`
 /** task 132: the tap that moves a series off what it shares time with */
 export const SERIES_CLASH = 'series-clash-'
 /* task 161 (round 5): the chip under a series the owner typed that keeps its
@@ -4977,7 +4985,7 @@ export const useMew = create<MewState>((set, get) => {
             await landImport('put-back', kept ? () => records.putBackImported() : undefined)
             /* #330: its line is said while it lands, so a copy it keeps is
                offered after that line (5512) */
-            await endPutBack(id, kept)
+            await endPutBack(id, kept, copy.late)
             return false
           })
           if (cut) {
@@ -5051,6 +5059,9 @@ export const useMew = create<MewState>((set, get) => {
        the import closes it (holdLetGo): here, and in putBack (`mine`) */
     const mine = holdForImport()
     try {
+      /* task 137: a row saved just before, still on its way through the brain
+         outbox, is waited for (IMPORT_WAIT_MS at most), so the copy holds it */
+      const late = await outboxWritesSettled()
       const asideId = uid()
       const asideJson = JSON.stringify({
         ...(JSON.parse(await storage.exportJson()) as Record<string, unknown>),
@@ -5065,7 +5076,7 @@ export const useMew = create<MewState>((set, get) => {
       set({ putBackSnapshot: { id: asideId, json: asideJson } })
       const wrote = await writeRestoreSnapshot(asideJson, 'put-back')
       const at = wrote === null ? 'tab' : wrote ? restoreSnapshotPath('put-back') : 'memory'
-      return { id: asideId, changed, at, mine }
+      return { id: asideId, changed, at, mine, late }
     } catch (err) {
       holdLetGo(mine)
       throw err
@@ -5381,6 +5392,9 @@ export const useMew = create<MewState>((set, get) => {
     say: (brain: string | null) => string,
     step: { atImport: boolean }
   ): Promise<RestoreTo> {
+    /* task 137: a row saved just before, still on its way through the brain
+       outbox, is waited for (IMPORT_WAIT_MS at most), so the copy holds it */
+    const late = await outboxWritesSettled()
     /* MEMORY S6b: the way back, kept before the import: the local copy as
        it is now, with the brain ledger's times */
     const kept = brainRecordsOn()
@@ -5465,7 +5479,7 @@ export const useMew = create<MewState>((set, get) => {
           : `Your brain's pages for these records follow as soon as it answers.`
     /* task 197: where the copy from before the earlier restore is, and its chip */
     const line = choicesMsg(
-      `${say(brain)}${restoreAsideLine(aside)}${keptAsideLine(landed.report)}${earlier ? earlier.words : ''}`,
+      `${say(brain)}${late ? lateLine('put it back') : ''}${restoreAsideLine(aside)}${keptAsideLine(landed.report)}${earlier ? earlier.words : ''}`,
       [
         { id: `${PUT_BACK}${id}`, label: 'put it back', reply: 'put it back', lasting: true },
         ...(earlier ? earlier.choices : []),
@@ -5486,8 +5500,10 @@ export const useMew = create<MewState>((set, get) => {
       once, with "bring it back" when it set something aside, and then the
       import's mark goes. `kept`: the brain's pages come back with it. The
       writer's (task 77, H8): from a tab whose seat moved, nothing more is
-      done or said, and the new writer finishes it (resumePutBack). */
-  async function endPutBack(id: string, kept: boolean) {
+      done or said, and the new writer finishes it (resumePutBack). `late`:
+      the copy it set aside was kept with an owner's change still on its
+      way (task 137), and the line says so. */
+  async function endPutBack(id: string, kept: boolean, late = false) {
     if (!seated()) return
     const p = brainRecordsOn() ? await records.putBackState() : null
     if (p?.id === id) {
@@ -5515,7 +5531,9 @@ export const useMew = create<MewState>((set, get) => {
               `${putBackLine(kept)}${lines ? ` ${lines.putBackCopyOutOfReach(restoreSnapshotPath('put-back'))}` : ''}`
             )
           : copy?.changed
-            ? choicesMsg(putBackLine(kept, copy.at), [bringBackChoice(copy.id)])
+            ? choicesMsg(`${putBackLine(kept, copy.at)}${late ? lateLine('bring it back') : ''}`, [
+                bringBackChoice(copy.id),
+              ])
             : mewMsg(putBackLine(kept))
       post([{ ...line, id: said }])
       if (copy === 'unread' && !lines) get().noteNotLoaded(NOT_LOADED.backupLines)

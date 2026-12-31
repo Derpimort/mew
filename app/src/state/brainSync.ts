@@ -95,6 +95,7 @@ import type { KeptRule, OutboxLedger } from '../adapters/brain/syncStore'
 import { META_SLUG } from '../adapters/brain/senseNames'
 import type { StateRef } from '../domain/memorySync'
 import type { MemoryEvent } from '../domain/types'
+import { trackOutboxWrite } from './pendingWrites'
 
 /* The switch, set from the setting (brainRecordsWanted) on every store
    change. */
@@ -357,11 +358,15 @@ export function createBrainSync(deps: BrainSyncDeps): BrainSync {
         throw err
       }
     ))
+  /* task 137: a memory write an import waits for, with the chunk load it
+     waits for (pendingWrites.outboxWritesSettled) */
+  const write = <T>(change: boolean, run: (o: BrainSync) => Promise<T>) =>
+    trackOutboxWrite(load().then(run), change)
   return {
     origin: () => (recordsOn && outbox ? outbox.origin() : {}),
-    save: async (events, copy) => (await load()).save(events, copy),
-    remove: async (ids, copy) => (await load()).remove(ids, copy),
-    fold: async (events, ids, copy) => (await load()).fold(events, ids, copy),
+    save: (events, copy) => write(true, (o) => o.save(events, copy)),
+    remove: (ids, copy) => write(true, (o) => o.remove(ids, copy)),
+    fold: (events, ids, copy) => write(false, (o) => o.fold(events, ids, copy)),
     canFold: (event) => outbox?.canFold(event) ?? false,
     drain: async (all) => (await load()).drain(all),
     restored: async () => (await load()).restored(),
