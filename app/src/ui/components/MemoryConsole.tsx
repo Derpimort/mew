@@ -92,14 +92,28 @@ export interface FitHereView {
     owner changed here, in place, with the chat's two taps as tinted rounded
     chips; the tap's line takes its place. A live region that stands empty
     until it speaks. The week's drawing on hover stays in chat, where the
-    week is on screen beside it. */
+    week is on screen beside it.
+
+    A rule in the memory console speaks in this one region: the line a held
+    key comes back with (task 234, `held`) is said here too. A held save keeps
+    no rule, so it brings no count; while an edit holds a line, that line is
+    what the region says, and a count from an earlier save waits until the
+    edit ends. */
 export function FitInPlace({
   fit,
   onPick,
+  held,
 }: {
   fit?: FitHereView | null
   onPick?: (choiceId: string) => void
+  held?: string
 }) {
+  if (held)
+    return (
+      <div role="status" style={SRC}>
+        {held}
+      </div>
+    )
   return (
     <div role="status" style={fit ? FIT : undefined}>
       {fit?.body}
@@ -530,12 +544,11 @@ function StandingRuleRow({
             </div>
           </>
         )}
-        {/* the held line's live region stands from the first paint, empty
-            until it speaks, so a screen reader is listening before it does */}
-        <div role="status" style={held ? SRC : undefined}>
-          {held}
-        </div>
-        <FitInPlace fit={fit} onPick={onFit} />
+        {/* the row's one live region stands from the first paint, empty
+            until it speaks, so a screen reader is listening before it does:
+            the held line (task 234) or the count in place (task 106). The
+            same element either way, so it is never mounted afresh */}
+        <FitInPlace fit={fit} onPick={onFit} held={held} />
       </div>
       {!editing && (
         <div className="rc" style={{ gap: 10 }}>
