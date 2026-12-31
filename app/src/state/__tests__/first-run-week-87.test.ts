@@ -548,3 +548,41 @@ describe('task 87: the sample mark is keyed on the week', () => {
     ).toEqual([])
   })
 })
+
+/* a Friday evening, when the week's review is due */
+const FRI_EVE = new Date(2026, 5, 12, 18, 15)
+const reviewOffers = () => st().chat.filter((m) => m.nudgeType === 'weekly-review')
+
+describe('task 87: the sample shown on a Friday evening offers its week’s review', () => {
+  it('the review the start offered over the demo goes with it, and comes back with the sample, marked as the sample’s', async () => {
+    vi.setSystemTime(FRI_EVE)
+    await freshStore(useMew, { at: FRI_EVE, settings: { sustenance: 'off' }, pristine })
+    await flush()
+    expect(reviewOffers(), '(precondition) the start offers the review over the demo').toHaveLength(
+      1
+    )
+    st().dismissOnboarding()
+    await flush()
+    expect(reviewOffers(), '(precondition) it goes with the demo').toEqual([])
+
+    await tap('show a sample week')
+    const offers = reviewOffers()
+    expect(offers, 'the sample’s week offers its review').toHaveLength(1)
+    expect(offers[0].sample, 'marked as the sample’s').toBe(true)
+    const shown = st().chat.findIndex((m) => m.body === SAMPLE_SHOWN_LINE)
+    expect(shown, 'MEW’s line on the sample').toBeGreaterThan(-1)
+    expect(st().chat.indexOf(offers[0]), 'the review under it').toBeGreaterThan(shown)
+
+    await tap('clear the sample')
+    expect(reviewOffers(), 'it goes with the sample').toEqual([])
+  })
+
+  it('guard: on a Wednesday morning no review is due, and the sample offers none', async () => {
+    await seeded()
+    st().dismissOnboarding()
+    await flush()
+    await tap('show a sample week')
+    expect(st().chat.at(-1)?.body, 'the sample is shown').toBe(SAMPLE_SHOWN_LINE)
+    expect(reviewOffers()).toEqual([])
+  })
+})
