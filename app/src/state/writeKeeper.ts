@@ -66,8 +66,14 @@ export interface WriteKeeper {
   /** rows held for a retry */
   held(): number
   /** a start reads the screen from this device's copy: what was held for
-      the screen before it goes, and so does a line about it */
+      the screen before it goes, and so does a line about it. The copy it
+      reads counts as a new one (task 111: see `replaced`) */
   reset(): void
+  /** a tab that starts to follow lets go of what was held for its screen
+      (#291 M5), as a start does. It replaces no copy, so it counts none
+      (task 111 review m1): a save on its way meets the seat, which refuses
+      it, and the tab says the change is not in the week. */
+  forget(): void
   /** while closed (the copy has not been read), nothing is written: a write
       then would land over a copy MEW has not seen */
   close(closed: boolean): void
@@ -337,6 +343,7 @@ export function keepWrites<S extends StoragePort>(
     keeper: {
       held: heldCount,
       reset,
+      forget,
       close(c: boolean) {
         closed = c
       },

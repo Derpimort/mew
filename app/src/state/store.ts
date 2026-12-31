@@ -3830,7 +3830,10 @@ export const useMew = create<MewState>((set, get) => {
        the week, and a retry would be refused: it goes with the screen the
        writer's read replaces, and the line says a change here is not in it */
     const lost = storage.keeper.held() > 0
-    storage.keeper.reset()
+    /* task 111 (review m1): a follow replaces no copy, so it counts none: an
+       owner's save on its way meets the seat, which refuses it, and the
+       line says so */
+    storage.keeper.forget()
     /* task 171 (J1): an import's landing window goes with the seat, also
        one a failed read-back left open for the read that shows the import:
        a tab that follows writes nothing, and holds nothing for later */

@@ -310,9 +310,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
-- With your memory kept in the brain, a restore or a put-back brings in just the copy you chose. A
-  change still being saved as it starts (a block ticked done a moment before, say) goes with the
-  copy it was made on; it used to land in the restored copy too.
+- With your memory kept in the brain, a change still being saved as a restore or a put-back starts
+  (a block ticked done a moment before, say) no longer lands in the copy that comes in.
 - Disconnecting a calendar whose sign-in or event deletes fail keeps MEW's record of the events it
   sent there and offers a one-tap "try again" that signs in and retries only the cleanup. A true
   sign-out says how many events stay on the calendar; with no events to remove, disconnect skips the
