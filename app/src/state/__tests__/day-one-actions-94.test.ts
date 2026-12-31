@@ -2,7 +2,7 @@
    has one undo, and every sentence leaves the inbox unchanged. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Block, MemoryEvent } from '../../domain/types'
+import type { Block, MemoryEvent, Settings } from '../../domain/types'
 import {
   aiAdapterMock,
   brainMock,
@@ -51,9 +51,9 @@ const block = (over: Partial<Block>): Block => ({
   ...over,
 })
 
-const boot = async (blocks: Block[] = []) => {
+const boot = async (blocks: Block[] = [], settings: Partial<Settings> = {}) => {
   vi.setSystemTime(AT)
-  await freshStore(useMew, { at: AT, memory: HISTORY, blocks, pristine })
+  await freshStore(useMew, { at: AT, memory: HISTORY, blocks, settings, pristine })
 }
 const say = async (text: string) => {
   await useMew.getState().speak(text)
@@ -130,18 +130,25 @@ describe('task 94 B5: a typed split lands two pieces with one undo', () => {
 
 describe('task 94 B6: clear my afternoon keeps everything else', () => {
   it('clears only open MEW blocks this afternoon, and one undo restores them', async () => {
-    await boot([
-      block({ id: 'morning', title: 'Morning work' }),
-      block({ id: 'afternoon', title: 'Afternoon work', startMin: 13 * 60, endMin: 14 * 60 }),
-      block({
-        id: 'calendar',
-        title: 'Team sync',
-        startMin: 14 * 60,
-        endMin: 15 * 60,
-        external: { calId: 'c', eventId: 'sync' },
-      }),
-      block({ id: 'done', title: 'Finished work', status: 'done' }),
-    ])
+    await boot(
+      [
+        block({ id: 'morning', title: 'Morning work' }),
+        block({ id: 'afternoon', title: 'Afternoon work', startMin: 13 * 60, endMin: 14 * 60 }),
+        block({
+          id: 'calendar',
+          title: 'Team sync',
+          startMin: 14 * 60,
+          endMin: 15 * 60,
+          external: { calId: 'c', eventId: 'sync' },
+        }),
+        block({ id: 'done', title: 'Finished work', status: 'done' }),
+      ],
+      {
+        calendars: [
+          { id: 'c', name: 'Work', who: 'me', provider: 'google', kind: 'import', readOnly: true },
+        ],
+      }
+    )
     expect(blocks().map((b) => b.id)).toEqual(['afternoon', 'calendar', 'done', 'morning'])
     expect(blocks().find((b) => b.id === 'calendar')?.external).toBeDefined()
     await say('clear my afternoon')
