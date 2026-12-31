@@ -6190,7 +6190,7 @@ export const useMew = create<MewState>((set, get) => {
       /* no honest keyless trim → no chip faked; the line still names the
          external, stays-put or anchored work that shares the time */
       if (!trim) {
-        const held = heldOverlapNotes(s.blocks, k, 0, 24 * 60, '', prefs)
+        const held = heldOverlapNotes(s.blocks, k, 0, 24 * 60, '', prefs, true)
         if (held.length) msgs.push(mewMsg(`${a.line} ${notesText(held)}.`))
         continue
       }
