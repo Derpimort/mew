@@ -99,14 +99,27 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   on your tap.
 - "Propose today again" on a day MEW already set says what is set and offers the other shapes, as
   a tap on the morning proposal does; each one swaps out MEW's pieces and leaves what you placed
-  yourself, and one undo brings the first shape back. When the day planner is a reload away, its
-  line carries the "reload MEW" chip.
+  yourself, and any piece carried or moved there from another day, and one undo brings the first
+  shape back. When the day planner is a reload away, its line carries the "reload MEW" chip.
 - On the desktop, Settings can connect an eligible ChatGPT plan: you sign in with OpenAI in your
   browser, the renewal stays in protected storage on this device, and MEW's tools run through the
   plan.
+- An order you teach holds both ways, and from the inbox too. "Stretch before run" places stretch
+  to end as the run starts, and the line says so ("before run, as you prefer"); a time you name
+  past the run holds, with the slot before it one tap away. On a day whose run has started, stretch
+  lands after it, the line says when the run is, and the next day's slot before the run is one tap
+  away; when the run opens your hours, the line says that. "Place it" on an inbox capture follows
+  your rules the way a typed ask does: an order, a usual time, a window, a weekly budget and your
+  work stop.
 
 ### Changed
 
+- "later — an empty week" at the end of the first-run steps now gives an empty week of your own:
+  the demo week, its three weeks of sample history and what MEW said about it make way, and MEW
+  says the week is yours and open. A profile that already holds something of yours (a block you
+  moved, an inbox item, a rule) keeps everything. The key step says what is true: MEW plans keyless
+  right now, a model is optional, and Settings connects one whenever you like. In the desktop app
+  that is your Claude plan, your ChatGPT plan or a key of your own; on the web, a key of your own.
 - The desktop window now goes down to 520 × 360, as small as the Focus view holds, so MEW can sit
   beside your work as a strip with what is on now. The Week shows in any size of window, and on a
   window too narrow for the whole week it says that Focus fits the window, with a tap that opens it.
@@ -266,6 +279,36 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   plus "undo that" when a change can be taken back. "That's wrong" and "wrong day" keep your words
   out of the inbox and offer undo only when it can act, with tomorrow and a day pick for the wrong
   day.
+- A work stop you say in plain words ("I stop work at 16:45") holds wherever MEW moves work for
+  you, as the same stop taught through a model does: a move to another day, a block moved aside to
+  make room, and the plans MEW offers end your work by it, and a drop past it asks before it stays
+  there. "Plan my week" reads it as the end of your working day and offers your two habits beside
+  it. Said in both ways, the newer one holds. A time you gave a length and a weekly count ("gym is
+  always at 9am", "gym 3 times a week, 60 min") keeps its place when new work lands on it, on the
+  days it stands, as it does in the day's plan, and so does one in your priorities when the new work
+  ranks above it.
+- An order that puts something after another says true words at the end of your day too. When the
+  thing it follows closes your hours, MEW places it earlier and says so ("before run, since run
+  closes your hours"); when the run ends past your hours, or leaves less time than the item needs,
+  the line gives the run's end. A calendar event's meeting buffer counts in that time, as it does
+  when MEW looks for room, and when the item's own deadline comes first, the line names the deadline.
+  "Your hours after it are full" stays for hours your blocks hold.
+- After MEW starts again, the chat reads in the order you saw it. An offer MEW made while it was
+  answering you comes back under the reply it followed, and lines said in the same moment keep
+  their order. Lines saved before this version stay in the order they were saved, and a line said
+  while your clock is behind the chat's last line (a clock set back, say) is placed by its own time.
+- The chat stays at its newest line through a whole reply. When lines landed within a moment of each
+  other (your line, a step's card, a long reply and an offer after it), the chat could stop
+  following and leave the newest lines below the view, with the "↓ new" button up. While you point
+  at or focus an option, a line MEW posts by itself waits below it, so the option and its picture
+  stay where they are; once you move away, the chat goes to its newest line. Your own line and MEW's
+  answer to it still come into view while you point at an option.
+- The sample week MEW starts you with stays on this device. Connecting a calendar no longer sends
+  its blocks there as Busy: the calendar gets what you add, and any sample block you move, resize,
+  rename or mark done, which makes it yours. A sample week an earlier MEW started you with is told
+  apart the same way, block by block. A sample block an earlier version already sent keeps its
+  event until you change or remove the block, and one you take off your calendar stays off. When
+  you add a calendar while the sample is there, MEW says so in one line.
 - A rule you say in plain words, before you connect a model, is kept as a rule. "Fitness is my top
   priority, then paperwork, then work", "lunch is 45 minutes, any time between 11:00 and 13:30", "I
   stop work at 16:45", "fitness 3 times a week, 40 min" and "paperwork after partner time" each set
@@ -673,8 +716,23 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   week on screen yet, shows the line a week out of reach shows, in place of the loading screen
   ("Your week on this device is out of reach just now"), and its "try again now" reads your week in
   that window, which then writes it.
+- The Focus dial's hover look follows the pointer all the way off the dial. Close a card and move
+  away in the same moment, and the dial's callouts and focus chip settle back as the pointer
+  leaves, just as they do when you move off the dial any other way.
+- Your last edits before MEW closed come back whole with the reload MEW offers to lay them in. A
+  setting or a block you change in the meantime keeps your newer change, and each edit you left as
+  it was comes back beside it, down to a single meal plan among your meals. A list you change in the
+  meantime, such as your connected calendars, keeps your newer list.
 - MEW keeps the theme you chose for its next start, so a new window or a reload paints it from the
   very first frame, the opening curtain included: white opens in white, and carbon in carbon.
+- "bring it back" after a put-back asks first when anything changed since the put-back, the way the
+  put-back asks: it names what it would set aside and keeps a copy of that (on the desktop in
+  Documents/MEW/mew-backup-before-restore.json; in the browser until that tab is reloaded or
+  closed), and one tap on "put it back" returns it. Once the desktop app reloads or restarts, it
+  asks first each time, in general words. Chat lines that came with a backup count as part of it,
+  whatever clock stamped them, so a put-back asks only about lines said after the restore.
+  Switching your brain on starts one connection at a time, and after one fails the next waits a few
+  seconds. The undo's step card reads "taking that back", and the restore line names keys once.
 
 ### Under the hood
 

@@ -17,7 +17,15 @@
    fresh profile, no rules) it degrades to the honest floor — the soonest clear
    slot that fits — exactly the keyless "next fitting slot" the spec names. */
 
-import type { Block, InboxItem, MemoryEvent, PlannableHours, Tag, TimeWindow } from './types'
+import type {
+  Block,
+  InboxItem,
+  MemoryEvent,
+  PlannableHours,
+  PrefPayload,
+  Tag,
+  TimeWindow,
+} from './types'
 import { DEFAULT_PLANNABLE_HOURS } from './types'
 import { addDaysKey, dayKey, fmtDowLong, fmtTime, minOfDay } from './time'
 import { findFreeSlot, nextFreeSlot } from './week'
@@ -33,6 +41,8 @@ import {
 } from './energy'
 import { confirmedRulesFrom } from './learn'
 import { resolveTaskSpec } from './prefs'
+import { plannerTermsFor } from './plannerTerms'
+import { notesText, type Placement, placementTiers } from './placement'
 
 /** A quick-capture with no duration hint becomes a 30-min block — the same
     quick-slot contract the #171 capture path and the rail's place already use. */
@@ -175,18 +185,33 @@ export function offerBody(title: string, offer: InboxOffer, todayKey: string): s
     first (then by id) so the caller's "offer one" pick is stable. Does NOT read
     lastOfferedDay — that once-per-day dedupe is the store's policy; this only
     answers "what fits now". `opts.energyFit` false omits the energy read (the
-    Settings.energyFit 'off' gear), leaving the honest floor. */
+    Settings.energyFit 'off' gear), leaving the honest floor. An item a planner
+    rule in `opts.prefs` speaks for is offered its clean placement from the
+    typed ask's ranking instead (task 83). */
 export function fitOffers(
   inbox: readonly InboxItem[],
   blocks: readonly Block[],
   memory: readonly MemoryEvent[],
   now: Date,
-  opts?: { energyFit?: boolean; hours?: PlannableHours }
+  opts?: {
+    energyFit?: boolean
+    hours?: PlannableHours
+    /** task 83: the owner's live rulebook; a rule that speaks for an item
+        places its offer the way a typed ask places it */
+    prefs?: readonly PrefPayload[]
+    /** task 251: how the typed ask reads that rulebook (the day planner's
+        asPlannerPrefs, with its chunk in): a work stop or a standing time
+        taught in plain talk is the anchor it reads */
+    read?: (prefs: readonly PrefPayload[]) => PrefPayload[]
+    /** MEW's meeting buffer, as the typed ask keeps it */
+    bufferMin?: number
+  }
 ): InboxOffer[] {
   const hours = opts?.hours ?? DEFAULT_PLANNABLE_HOURS // #22: the owner's plannable day
   const todayKey = dayKey(now)
   const nowMin = minOfDay(now)
   const learned = confirmedRulesFrom(memory)
+  const prefs = opts?.prefs && (opts.read ? opts.read(opts.prefs) : [...opts.prefs])
   const profile =
     opts?.energyFit === false ? null : energyProfile([...memory], aggregates([...memory], now), now)
 
@@ -209,9 +234,61 @@ export function fitOffers(
     const durationMin = res.spec.durationMin ?? item.durationMin ?? DEFAULT_DURATION_MIN
     const tag: Tag = res.spec.tag ?? item.tag ?? 'work'
     const cls = classify(item, tag, durationMin)
+    const ruleFirm = res.spec.window != null && res.spec.windowFirm === true
+
+    /* task 83: a planner rule the owner set for this item (an order, an
+       anchor, a flex window, a budget, the work stop) places the offer through
+       the typed ask's own ranking, and its line says why. The offer is a clean
+       placement only, today or the nearest day with room: one that runs past
+       the owner's hours or shares their time waits for the owner to ask for
+       the item by name, where the reply says its cost. With no rule for the
+       item, the floor below runs as it always has. */
+    const q = {
+      title: item.title,
+      tag,
+      durationMin,
+      ...(ruleFirm ? { window: res.spec.window as TimeWindow, windowFirm: true } : {}),
+    }
+    const terms = prefs && plannerTermsFor(q, prefs)
+    if (terms && prefs) {
+      const [fits, , otherDay] = placementTiers(
+        [...blocks],
+        q,
+        { dayKey: todayKey },
+        {
+          todayKey,
+          nowMin: nowMin + NOW_GAP_MIN,
+          hours,
+          prefs,
+          bufferMin: opts?.bufferMin,
+        }
+      )
+      const inHours = (c: Placement) => !c.notes.some((n) => n.kind === 'past-hours')
+      const clean = fits.find(inHours) ?? otherDay.find(inHours)
+      /* a work stop (review m1): when every fit today runs past it, the
+         offer goes to another day, and its line says why */
+      const stop = terms.workStopMin
+      const pastStop =
+        stop != null && fits.length > 0 && fits.every((c) => c.endMin > stop)
+          ? `the free time today runs past your ${fmtTime(stop)} stop`
+          : ''
+      if (clean) {
+        const kept = clean.after != null || clean.before != null
+        offers.push({
+          itemId: item.id,
+          dayKey: clean.dayKey,
+          startMin: clean.startMin,
+          durationMin,
+          fitsEnergy: false,
+          reason: [kept || !clean.notes.length ? clean.why : '', notesText(clean.notes), pastStop]
+            .filter(Boolean)
+            .join('; '),
+        })
+      }
+      continue
+    }
 
     let preferred: TimeWindow[] = []
-    const ruleFirm = res.spec.window != null && res.spec.windowFirm === true
     if (ruleFirm) preferred = [res.spec.window as TimeWindow]
     else if (profile) preferred = preferredWindows(cls, profile)
 

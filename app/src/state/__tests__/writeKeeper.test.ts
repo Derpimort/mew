@@ -447,7 +447,9 @@ describe('task 139: what is on its way, for the journal a close writes', () => {
     expect(s.keeper.pending()).toEqual({})
   })
 
-  it('every write sent names its table and rows (a later write outdates a journal row)', async () => {
+  /* task 239: with what it put for each row (the settings, for settings; null
+     for a delete), so a journal waiting unlaid keeps the fields a write left */
+  it('every write sent names its table, its rows and what it put for each (a later write outdates a journal row)', async () => {
     const { port } = fakeStore()
     const h = { ...hooks(), sent: vi.fn() }
     const s = keepWrites(port, h)
@@ -455,9 +457,9 @@ describe('task 139: what is on its way, for the journal a close writes', () => {
     await s.deleteChat(['m1'])
     await s.putSettings({ mewName: 'Pixie' } as Settings)
     expect(h.sent.mock.calls).toEqual([
-      ['blocks', ['b1', 'b2']],
-      ['chat', ['m1']],
-      ['settings', ['settings']],
+      ['blocks', ['b1', 'b2'], { b1: { id: 'b1' }, b2: { id: 'b2' } }],
+      ['chat', ['m1'], { m1: null }],
+      ['settings', ['settings'], { settings: { mewName: 'Pixie' } }],
     ])
   })
 })
