@@ -3727,7 +3727,6 @@ export function createExecutors(ctx: ExecCtx) {
     const all = [pref, ...also]
     const held = get().memory.filter((e) => e.kind === 'preference' && e.pref)
     const changed = all.filter((p) => !held.some((current) => sameHeldRule(current.pref!, p)))
-    if (!changed.length) return `I already hold "${rememberedText(pref, also)}". Nothing changed.`
     for (const p of changed) {
       logMemory({ kind: 'preference', dayKey: dayKey(new Date(get().nowMs)), pref: p })
       if (brainOn() && !brainRecordsOn()) {
@@ -3740,8 +3739,9 @@ export function createExecutors(ctx: ExecCtx) {
        floor's alone) is a weekly count with its session length, neither flex
        nor anchor, and the model's remember keeps one rule a call. A line that
        kept two would want one count over both, made when such a line exists */
-    const fitted = changed.find((p) => p.spec?.t === 'flex' || p.spec?.t === 'anchor')
+    const fitted = all.find((p) => p.spec?.t === 'flex' || p.spec?.t === 'anchor')
     if (fitted) offerRuleFit({ match: fitted.match }, dayKey(new Date(get().nowMs)), '', place)
+    if (!changed.length) return `I already hold "${rememberedText(pref, also)}". Nothing changed.`
     return `Remembered — ${rememberedText(changed[0], changed.slice(1))}.${standingSaid(before)}`
   }
 
