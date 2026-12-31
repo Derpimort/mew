@@ -1824,6 +1824,19 @@ export function createExecutors(ctx: ExecCtx) {
     noteReferentId(target.id) // the turn touched one block — "it" now points here
     const base = target.title.split('—')[0].trim()
     if (target.status === 'done') return `${base} was already done — it counted.`
+    /* task 93: a bare "done" names the block the conversation is about, and
+       Done is for a block that has started (task 88, ruling A) */
+    const nowMin = minOfDay(new Date(s.nowMs))
+    if (
+      query === '@referent' &&
+      (target.dayKey > todayKey || (target.dayKey === todayKey && target.startMin > nowMin))
+    ) {
+      const when =
+        target.dayKey === todayKey
+          ? `starts at ${fmtTime(target.startMin)}`
+          : `is ${fmtDowLong(target.dayKey)} at ${fmtTime(target.startMin)}`
+      return `${base} ${when} — its Done comes once it starts.`
+    }
     ctx.chatCompletion = true
     try {
       get().toggleComplete(target.id)

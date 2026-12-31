@@ -1683,6 +1683,65 @@ function stripTails(s: string): string {
     .trim()
 }
 
+/* Task 93 (the day-one sentences). A name a completion or a stated time
+   leads with is a block's only when it reads as one: what leads a sentence
+   (a pronoun, a question word, a greeting) or a rule ("is", "are") names
+   none, and a to-do led by what to do ("call the bank at 5") is the inbox's */
+const NOT_A_NAME =
+  /^(?:i|i['’]m|we|we['’]re|you|he|she|they|it|it['’]s|there|what|how|when|where|why|who|which|hi|hey|hello|yo|thanks?|thank|ok(?:ay)?|cool|nice|great|good|well|nicely|job|half|almost|nearly|mostly|partly|already|finally|over|can|could|would|will|should|shall|may|might|do|does|did|is|are|am|was|were|have|has|had|need|needs|want|wants|got|gotta|let['’]?s|please|just|so|and|but|not)\b|\b(?:is|are|am|was|were|be|been)\b/i
+const TODO_VERB =
+  /^(?:call|ring|phone|text|e-?mail|message|ping|pay|buy|order|send|post|mail|pick|drop|return|book|cancel|renew|ask|tell|remind|check|reply|respond|follow|submit|file|sign|print|clean|fix|wash|water|feed|take|bring|get|grab|go|visit|write|finish|start|prepare|prep|make|do|try|update|fill|set|move|push|put|find|keep|free|cook|collect|deliver)\b/i
+const DONE_WORD = String.raw`(?:done|finished|complete(?:d)?)`
+
+/** "done", "finished", "mark it done" (the block the conversation is about),
+    "I finished paperwork", "paperwork is done", "paperwork done", "mark
+    paperwork as done": a completion, as "done with paperwork" reads. Null
+    for a question, and for a name that leads a sentence ("I am done with
+    this job and …" reads as before) */
+function plainCompletion(text: string): ScheduleIntent | null {
+  if (/\?\s*$/.test(text)) return null
+  const t = text
+    .toLowerCase()
+    .replace(/[.!\s]+$/, '')
+    .trim()
+  if (new RegExp(String.raw`^(?:all\s+)?${DONE_WORD}$`).test(t))
+    return { kind: 'complete', query: REFERENT }
+  const named =
+    t.match(new RegExp(String.raw`^mark\s+(.+?)\s+(?:as\s+)?${DONE_WORD}$`))?.[1] ??
+    t.match(/^i(?:\s+have|['’]ve)?\s+(?:just\s+)?(?:finished|completed)\s+(.+)$/)?.[1] ??
+    t.match(new RegExp(String.raw`^(.+?)\s+(?:is|was)\s+(?:all\s+)?${DONE_WORD}$`))?.[1] ??
+    t.match(new RegExp(String.raw`^(.+?)\s+${DONE_WORD}$`))?.[1]
+  if (!named) return null
+  const phrase = named.replace(/^(that|it|this)['’]s$/, '$1')
+  const refQ = referentQuery(phrase)
+  if (refQ) return { kind: 'complete', query: refQ }
+  if (NOT_A_NAME.test(phrase) || TODO_VERB.test(phrase) || phrase.split(/\s+/).length > 5)
+    return null
+  const { at, rest } = extractTargetAt(phrase)
+  const query = cleanTitle(rest)
+  return query ? { kind: 'complete', query, ...(at ? { at } : {}) } : null
+}
+
+/** "fitness at 6pm", "team sync tomorrow at 10", "I have a dentist
+    appointment on friday at 10am", "personal time after dinner": a block said
+    by its name and when, with no verb. The name is one to three words that
+    read as one, and nothing follows the time but a day ("call the bank at 5
+    about the loan" stays the inbox's) */
+const VERBLESS = new RegExp(
+  String.raw`^(?:i\s+have\s+(?:an?\s+)?)?(.+?)(?:\s+(?:on\s+)?(?:today|tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day))?\s+(?:at\s+\d{1,2}(?::\d\d)?\s*(?:am|pm)?|after\s+dinner|tonight|this\s+evening)(?:\s+(?:on\s+)?(?:today|tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day))?$`,
+  'i'
+)
+function verblessBlock(clause: string, line: string): boolean {
+  if (/\?\s*$/.test(line)) return false
+  const name = clause
+    .trim()
+    .replace(/[.!]+$/, '')
+    .match(VERBLESS)?.[1]
+  return (
+    name != null && name.split(/\s+/).length <= 3 && !NOT_A_NAME.test(name) && !TODO_VERB.test(name)
+  )
+}
+
 export function parseCommand(text: string, now: Date): ScheduleIntent {
   /* "2.30pm" is 2:30pm (ruling 3988); "7:30 a.m." is 7:30am (ruling 4329) */
   const said = text
@@ -2036,6 +2095,9 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
       ...(!refQ && at ? { at } : {}),
     }
   }
+  /* task 93: "done", "I finished paperwork", "paperwork is done" */
+  const plainDone = plainCompletion(trimmed)
+  if (plainDone) return plainDone
 
   /* split (#73): "split the deck around the 1pm call" · "split the deck around
      13:00-13:45" · "split the 12:00 deck around 1-1:45pm on friday". */
@@ -2206,7 +2268,9 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
       !blockM &&
       (((st.start != null || st.flip != null) && st.verbless) ||
         ((st.dur ?? parseDuration(cl)) != null &&
-          (parseTime(cl) != null || BG_CUE.test(cl) || DUE_CUE.test(cl))))
+          (parseTime(cl) != null || BG_CUE.test(cl) || DUE_CUE.test(cl))) ||
+        /* task 93: "fitness at 6pm", "personal time after dinner" */
+        verblessBlock(clause, trimmed))
     if (blockM || cueM) {
       let rest = blockM ? (blockM[2] ?? '') : st.rest
       const every = everyRepeat(rest, now)
@@ -2221,6 +2285,8 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
         /* "schedule the deck thursday morning" — title is what's left after day/part/time words */
         title = stripTails(stripTimeWords(stripAttentionWords(unEvening(rest))))
       }
+      /* "I have a dentist appointment on friday at 10am" (task 93) */
+      if (!blockM) title = title.replace(/^i\s+have\s+(?:an?\s+)?/i, '')
       const dayP = st.offset == null ? parseDayOffset(clause, now) : null
       const dayOffset = st.offset ?? every?.dayOffset ?? dayP?.offset
       /* a bare "at 1" to "at 7" is the afternoon, as a range reads, and a
