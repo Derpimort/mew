@@ -17,6 +17,7 @@ import {
   isBackground,
   isFixedTime,
   move,
+  nextDayStartMin,
   onDay,
 } from './week'
 import { DEFAULT_WEIGHTS, scoreSlots, type SlotQuery } from './scheduler'
@@ -237,7 +238,7 @@ function driftSlot(
   const today = firstFree(flex.dayKey, Math.max(flex.startMin, placed.endMin))
   if (today != null) return { dayKey: flex.dayKey, startMin: today, viaScorer: false }
   const tomorrow = addDaysKey(flex.dayKey, 1)
-  const next = firstFree(tomorrow, 9 * 60)
+  const next = firstFree(tomorrow, nextDayStartMin(hours))
   return next != null ? { dayKey: tomorrow, startMin: next, viaScorer: false } : null
 }
 
