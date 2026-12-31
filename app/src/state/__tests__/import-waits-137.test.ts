@@ -1,0 +1,393 @@
+/* Task 137, through the REAL store: an import waits for every write on its
+   way, so a row saved just before it is in the way back's copy and never
+   lands after it.
+
+   With memory kept in the brain, a memory row is saved through the brain
+   outbox: its chunk loads on first use, and its save awaits the ledger
+   before it writes. None of that is a tracked write (pendingWrites tracks
+   the store's own storage), so an import, which takes its copy and replaces
+   the tables, ran ahead of a save still on its way. The copy kept first
+   lacked the row, and task 111's check then dropped the save, since the
+   copy it belonged to was gone. The owner's change was in neither.
+
+   The rows:
+   1. a file comes in (a restore, its way back kept first) while the save
+      of a completed block waits for the outbox chunk, the session's first
+      brain use;
+   2. a put-back of a restore made with the switch off (no brain times, so
+      nothing on the brain's side orders it) while such a save waits at
+      the ledger.
+
+   The seams are task 111's (pending-save-111.test.ts): the shared in-memory
+   storage with an export and an import over it, the Map-backed ledger over
+   the same memory map with holds on its device id and its read of the
+   marks, and a brain MEW has moved into. The outbox chunk is NOT preloaded:
+   row 1 is first in the file and holds the chunk's first load. The web
+   build: a restore's way back lives in this tab. */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { BrainPage, BrainRecordPage } from '../../adapters/brain/types'
+import { META_SLUG, RECORD_V } from '../../adapters/brain/records'
+import { renderRecord } from '../../adapters/brain/recordRender'
+import type { DirtyRow } from '../../adapters/brain/syncStore'
+import type { MemoryEvent, Settings } from '../../domain/types'
+import { PUT_BACK_LANDED_KEY, restoredSettings } from '../../adapters/storage-port'
+import {
+  aiAdapterMock,
+  brainMock,
+  desktopMock,
+  fakeDb,
+  freshStore,
+  notifyMock,
+  settle,
+  storageMock,
+} from './storeHarness'
+
+const h = vi.hoisted(() => ({
+  dirty: new Map<string, DirtyRow>(),
+  base: new Map<string, { brainKey: string; slug: string; hash: string }>(),
+  kv: new Map<string, unknown>(),
+  /* the brain: slug → page, with the server's own times (ms) */
+  pages: new Map<string, { body: string; updatedAt: number; deletedAt: number | null }>(),
+  stamp: 0,
+  /* the outbox chunk's first load waits here */
+  chunk: null as Promise<void> | null,
+  chunkWaiting: false,
+  /* the ledger's device id waits here (the outbox's first step on a save) */
+  device: null as Promise<void> | null,
+  /* the next read of the ledger's marks waits here, once */
+  holdRead: null as Promise<void> | null,
+  /* how many held ledger calls wait now */
+  waiting: 0,
+  /* the memory rows each import left on the device, in order */
+  imported: [] as string[][],
+}))
+
+/* the chunk, as the app loads it: on first use, here held until let go */
+vi.mock('../brainOutbox', async (importOriginal) => {
+  const gate = h.chunk
+  if (gate) {
+    h.chunkWaiting = true
+    await gate
+    h.chunkWaiting = false
+  }
+  return importOriginal()
+})
+/* the backup shape: the week, captures, chat and memory; an import replaces
+   them, and its settings come in as storage brings them (SEC 2) */
+vi.mock('../../adapters/storage', () => {
+  const real = storageMock()
+  const tables = ['blocks', 'captures', 'chat', 'memory'] as const
+  return {
+    ...real,
+    createDexieStorage: () => {
+      const base = real.createDexieStorage()
+      return {
+        ...base,
+        exportJson: async () =>
+          JSON.stringify({
+            blocks: [...fakeDb.blocks.values()],
+            captures: [...fakeDb.captures.values()],
+            chat: fakeDb.chatAsc(),
+            memory: [...fakeDb.memory.values()],
+            settings: fakeDb.settings,
+          }),
+        importJson: async (json: string, opts: { putBack?: string } = {}) => {
+          const state = JSON.parse(json) as Record<(typeof tables)[number], { id: string }[]> & {
+            settings?: Settings
+          }
+          for (const t of tables) {
+            fakeDb[t].clear()
+            for (const row of state[t] ?? []) fakeDb[t].set(row.id, row)
+          }
+          if (state.settings)
+            fakeDb.settings = restoredSettings(state.settings, fakeDb.settings, {
+              putBack: !!opts.putBack,
+            }).settings
+          if (opts.putBack) h.kv.set(PUT_BACK_LANDED_KEY, opts.putBack)
+          else h.kv.delete(PUT_BACK_LANDED_KEY)
+          h.imported.push([...fakeDb.memory.keys()])
+        },
+        putBackLanded: async () => (h.kv.get(PUT_BACK_LANDED_KEY) as string | undefined) ?? null,
+        putBackSaid: async (id: string) => {
+          if (h.kv.get(PUT_BACK_LANDED_KEY) === id) h.kv.delete(PUT_BACK_LANDED_KEY)
+        },
+      }
+    },
+  }
+})
+vi.mock('../../adapters/brain/syncStore', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../adapters/brain/syncStore')>()
+  return {
+    ...real,
+    createDexieOutboxLedger: () => {
+      const ledger = real.createMemoryOutboxLedger({
+        memory: fakeDb.memory as Map<string, MemoryEvent>,
+        dirty: h.dirty,
+        base: h.base,
+        kv: h.kv,
+      })
+      const held = async (gate: Promise<void> | null) => {
+        if (!gate) return
+        h.waiting++
+        await gate
+        h.waiting--
+      }
+      return {
+        ...ledger,
+        async deviceId() {
+          await held(h.device)
+          return ledger.deviceId()
+        },
+        async eventMarks() {
+          const gate = h.holdRead
+          h.holdRead = null
+          await held(gate)
+          return ledger.eventMarks()
+        },
+      }
+    },
+  }
+})
+vi.mock('../../adapters/desktop', () => desktopMock())
+vi.mock('../../adapters/notify', () => notifyMock())
+vi.mock('../../adapters/brain/gbrainHttp', () => {
+  /* the server's clock: never twice the same instant */
+  const now = () => (h.stamp = Math.max(Date.now(), h.stamp + 1))
+  const iso = (ms: number) => new Date(ms).toISOString()
+  return {
+    createGbrainHttp: (cfg: { enabled: () => boolean }) => ({
+      ...brainMock().createGbrainHttp(),
+      async putRecord(page: BrainRecordPage) {
+        if (!cfg.enabled()) throw new Error('brain is not enabled')
+        const was = h.pages.get(page.slug)
+        if (was?.body === page.body) return
+        h.pages.set(page.slug, {
+          body: page.body,
+          updatedAt: now(),
+          deletedAt: was?.deletedAt ?? null,
+        })
+      },
+      async getPage(slug: string): Promise<BrainPage | null> {
+        if (!cfg.enabled()) throw new Error('brain is not enabled')
+        const p = h.pages.get(slug)
+        if (!p || p.deletedAt !== null) return null
+        return { slug, body: p.body, updatedAt: iso(p.updatedAt) }
+      },
+      async listChanged(after?: string, opts?: { includeDeleted?: boolean }) {
+        if (!cfg.enabled()) throw new Error('brain is not enabled')
+        const since = after ? Date.parse(after) - 60_000 : Number.NEGATIVE_INFINITY
+        const pages = [...h.pages.entries()]
+          .filter(([, p]) => p.updatedAt > since && (opts?.includeDeleted || p.deletedAt === null))
+          .sort(([, a], [, b]) => a.updatedAt - b.updatedAt)
+          .map(([slug, p]) => ({
+            slug,
+            updatedAt: iso(p.updatedAt),
+            deletedAt: p.deletedAt === null ? null : iso(p.deletedAt),
+          }))
+        const last = pages.at(-1)?.updatedAt
+        const cursor = !after ? (last ?? null) : !last || last < after ? after : last
+        return { pages, cursor }
+      },
+      async restorePage(slug: string) {
+        const p = h.pages.get(slug)
+        if (p && p.deletedAt !== null) Object.assign(p, { deletedAt: null, updatedAt: now() })
+      },
+    }),
+  }
+})
+vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
+
+import { useMew } from '../store'
+import { setBrainRecords } from '../brainSync'
+
+const pristine = useMew.getState()
+const WED = new Date(2026, 5, 10, 9, 40)
+const DAY = 86_400_000
+const TODAY = '2026-06-10'
+const BRAIN = 'http://brain.example.test:3131'
+const REVIEW = {
+  id: 'b1',
+  title: 'Weekly review',
+  dayKey: TODAY,
+  startMin: 14 * 60,
+  endMin: 15 * 60,
+  tag: 'work',
+  status: 'open',
+  kind: 'block',
+}
+const done = (id: string, ts: number, title: string, day: string): MemoryEvent =>
+  ({ id, ts, kind: 'completed', dayKey: day, title }) as MemoryEvent
+
+/* this device: yesterday's work */
+const MINE: MemoryEvent[] = [done('e-mine', WED.getTime() - DAY, 'Standup', '2026-06-09')]
+/* the backup: another week, with a block today and work from an older day */
+const BACKUP = JSON.stringify({
+  blocks: [{ ...REVIEW, id: 'b-old', title: 'Old review' }],
+  captures: [],
+  chat: [],
+  memory: [done('e-old', WED.getTime() - 7 * DAY, 'Piano', '2026-06-03')],
+})
+
+const run = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+/* a module load is real time, which fake timers cannot advance */
+const loaded = async () => {
+  await vi.dynamicImportSettled()
+  await run(0)
+}
+const boot = async (brainRecords: boolean) => {
+  vi.setSystemTime(WED)
+  await freshStore(useMew, {
+    at: WED,
+    blocks: [REVIEW] as never,
+    memory: MINE,
+    settings: { sustenance: 'off', brainEnabled: true, brainUrl: BRAIN, brainRecords } as never,
+    pristine,
+  })
+  await run(5_000)
+}
+/** a gate a held call waits at, and the hand that opens it */
+const gate = () => {
+  let open!: () => void
+  const at = new Promise<void>((r) => (open = r))
+  return { at, open }
+}
+/** what a promise came to, read without awaiting it (a held one would
+    stall the fake clock) */
+const settled = <T>(p: Promise<T>) => {
+  const out: { done: boolean; value?: T } = { done: false }
+  void p.then((value) => Object.assign(out, { done: true, value }))
+  return out
+}
+/** a held call is reached through a few awaits: let them run */
+const reachHold = async () => {
+  for (let i = 0; i < 50 && h.waiting === 0; i++) await run(0)
+}
+/** the owner ticks a block done: one memory row, saved through the outbox */
+const tick = (blockId: string) => {
+  useMew.getState().toggleComplete(blockId)
+  const row = useMew.getState().memory.findLast((e) => e.kind === 'completed' && e.dayKey === TODAY)
+  if (!row) throw new Error(`no row for ${blockId}`)
+  return row
+}
+const onDisk = () => [...fakeDb.memory.keys()].sort()
+const blocksOnDisk = () => [...fakeDb.blocks.keys()].sort()
+const chat = () => useMew.getState().chat
+/** the memory rows a way back's copy holds */
+const copyRows = (held: { json: string } | null) =>
+  held ? (JSON.parse(held.json) as { memory?: MemoryEvent[] }).memory?.map((e) => e.id) : []
+const chip = () => {
+  const msg = chat().findLast((m) => m.choices?.some((c) => c.id.startsWith('put-back-')))
+  return msg ? { msg, choice: msg.choices!.find((c) => c.id.startsWith('put-back-'))! } : null
+}
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.setSystemTime(WED)
+  h.dirty.clear()
+  h.base.clear()
+  for (const k of [...h.kv.keys()]) if (k !== 'deviceId') h.kv.delete(k)
+  h.pages.clear()
+  h.stamp = 0
+  h.chunk = null
+  h.chunkWaiting = false
+  h.device = null
+  h.holdRead = null
+  h.waiting = 0
+  h.imported = []
+  setBrainRecords(true)
+  /* a brain MEW has moved into */
+  const meta = renderRecord({ rec: 'meta', format: RECORD_V, brainId: 'brain-one', migratedAt: 0 })
+  h.pages.set(META_SLUG, { body: meta.body, updatedAt: 1, deletedAt: null })
+})
+afterEach(() => {
+  setBrainRecords(false)
+  vi.clearAllTimers()
+  vi.useRealTimers()
+})
+
+describe('task 137: an import waits for the writes on their way, so a row saved just before it is in the copy kept first', () => {
+  /* first in the file: nothing has loaded the outbox chunk yet */
+  it('a file comes in while a completed block is saved through an outbox chunk still loading: the row is in the way back, and not in what came in', async () => {
+    const chunk = gate()
+    h.chunk = chunk.at
+    /* the outbox's first step waits too, once the chunk is in */
+    const device = gate()
+    h.device = device.at
+    await boot(true)
+
+    const row = tick('b1')
+    await run(0)
+    expect(h.chunkWaiting, 'SPEC: the outbox chunk is still loading').toBe(true)
+    expect(onDisk(), 'SPEC: the row is not on the device yet').not.toContain(row.id)
+    /* a backup file is picked: a restore, its way back kept first */
+    const restoring = settled(useMew.getState().importData(BACKUP))
+    await run(0)
+
+    /* the chunk comes; the save goes on to the ledger, and waits there */
+    chunk.open()
+    await loaded()
+    await reachHold()
+    expect(h.waiting, 'SPEC: the save waits at its first step').toBeGreaterThan(0)
+    await run(1_000)
+    device.open()
+    await run(5_000)
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    await run(5_000)
+    expect(restoring, 'SPEC: the file came in').toEqual({ done: true, value: 'restored' })
+
+    expect(blocksOnDisk(), "SPEC: the week on the device is the backup's").toEqual(['b-old'])
+    expect(h.imported, 'SPEC: one import').toHaveLength(1)
+    expect(
+      copyRows(useMew.getState().restoreSnapshot),
+      "the owner's row is in the way back's copy"
+    ).toContain(row.id)
+    expect(h.imported[0], 'and not in what came in').not.toContain(row.id)
+  })
+
+  it('a put-back of a restore made with the switch off, while a completed block is saved through the outbox: the row is in the copy set aside, and not in what is put back', async () => {
+    await boot(false)
+    await useMew.getState().importData(BACKUP)
+    await run(5_000)
+    const snap = JSON.parse(useMew.getState().restoreSnapshot!.json) as {
+      restoreSnapshot?: { times?: unknown }
+    }
+    expect(snap.restoreSnapshot?.times ?? null, 'SPEC: the restore kept no brain times').toBeNull()
+    expect(chip(), 'SPEC: the restore offers its way back').not.toBeNull()
+
+    /* memory kept in the brain from here */
+    useMew.getState().updateSettings({ brainRecords: true })
+    await loaded()
+    await run(60_000)
+
+    const read = gate()
+    h.holdRead = read.at
+    const row = tick('b-old')
+    await reachHold()
+    expect(h.waiting, 'SPEC: the save waits at its read').toBe(1)
+    expect(onDisk(), 'SPEC: the row is not on the device yet').not.toContain(row.id)
+
+    /* "put it back", and its ask's chip, while the save is on its way */
+    const c = chip()!
+    const first = settled(useMew.getState().pickChoice(c.msg.id, c.choice.id))
+    await run(1_000)
+    const ask = chat().at(-1)
+    const aside = ask?.choices?.find((x) => x.id.startsWith('set-aside-'))
+    expect(aside, 'SPEC: the tick since the restore is asked about first').toBeDefined()
+    const confirmed = settled(useMew.getState().pickChoice(ask!.id, aside!.id))
+    await run(1_000)
+    read.open()
+    await run(5_000)
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    await run(5_000)
+    expect([first.done, confirmed.done], 'SPEC: both taps finished').toEqual([true, true])
+
+    expect(blocksOnDisk(), 'SPEC: the week on the device is the one from before').toEqual(['b1'])
+    expect(h.imported, 'SPEC: two imports, the restore and the put-back').toHaveLength(2)
+    expect(
+      copyRows(useMew.getState().putBackSnapshot),
+      "the owner's row is in the copy set aside"
+    ).toContain(row.id)
+    expect(h.imported[1], 'and not in what is put back').not.toContain(row.id)
+  })
+})
