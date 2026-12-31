@@ -58,12 +58,27 @@ const memoryOf = (prefs: PrefPayload[]): MemoryEvent[] =>
     pref: { source: 'stated', ...p },
   }))
 
+/* a block from yesterday, so no boot is a first start (a profile with no block and no record
+   is laid the sample week) */
+const LIVED: Block = {
+  id: 'lived',
+  title: 'Tidy the desk',
+  tag: 'private',
+  dayKey: '2026-06-08',
+  startMin: h(17),
+  endMin: h(17, 30),
+  protected: false,
+  status: 'done',
+  calendarRefs: [],
+  estimateSource: 'user',
+}
+
 const boot = async (prefs: PrefPayload[], blocks: Block[] = []) => {
   clearTimersKeepClock()
   vi.setSystemTime(AT)
   await freshStore(useMew, {
     at: AT,
-    blocks,
+    blocks: [LIVED, ...blocks],
     memory: memoryOf(prefs),
     settings: { sustenance: 'off', energyFit: 'off' },
     pristine,
