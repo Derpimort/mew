@@ -13,7 +13,7 @@ interface Row {
   ts: number
 }
 
-function table<T>(p: Page, name: 'chat' | 'captures'): Promise<T[]> {
+function table<T>(p: Page, name: 'chat' | 'captures' | 'blocks' | 'memory'): Promise<T[]> {
   return p.evaluate(
     (name) =>
       new Promise<unknown[]>((resolve, reject) => {
@@ -80,29 +80,51 @@ test('task 94: each keyless help chip runs and lands, and help itself captures n
   page.on('console', (m) => {
     if (m.type() === 'error') consoleErrors.push(m.text())
   })
-  await boot(page, { at: '' })
+  await boot(page, { at: '?t=09:40' })
   const inbox = (await table<{ id: string }>(page, 'captures')).length
-  const labels = [
-    'plan my day',
-    "what's on today?",
-    'what are my rules?',
-    'remember that fitness takes 40 min',
-    'undo that',
-  ]
 
-  for (const label of labels) {
+  /* undo appears only with a change to name, and takes that change back */
+  await say(page, 'fitness at 6pm')
+  await say(page, 'help')
+  const undo = page.getByRole('button', { name: 'undo that', exact: true }).last()
+  await expect(undo).toBeVisible()
+  await undo.click()
+  await expect(page.locator('.mew-thinking')).toHaveCount(0, { timeout: 20_000 })
+  await expect
+    .poll(async () => (await after(page, 'undo that')).some((x) => /^Undone/.test(x)), {
+      message: 'undo takes back the block',
+    })
+    .toBe(true)
+  expect(
+    (await table<{ title: string }>(page, 'blocks')).filter((b) => b.title === 'fitness')
+  ).toEqual([])
+
+  const cases: [string, RegExp][] = [
+    ['plan my day', /^Today is set:/],
+    ["what's on today?", /^here's today:/],
+    ['what are my rules?', /still getting to know you/],
+    [
+      'keep a rule',
+      /^Tell me a rule like "remember that fitness takes 40 min" and I'll keep it\.$/,
+    ],
+  ]
+  for (const [label, landing] of cases) {
     await say(page, 'help')
     const chip = page.getByRole('button', { name: label, exact: true }).last()
     await expect(chip, `the newest help offers "${label}"`).toBeVisible()
     await chip.click()
     await expect(page.locator('.mew-thinking')).toHaveCount(0, { timeout: 20_000 })
     await expect
-      .poll(async () => (await after(page, label)).length, {
-        message: `"${label}" ran and landed a reply`,
+      .poll(async () => (await after(page, label)).some((x) => landing.test(x)), {
+        message: `"${label}" landed ${landing}`,
         timeout: 20_000,
       })
-      .toBeGreaterThan(0)
+      .toBe(true)
   }
+  expect(
+    (await table<{ kind: string }>(page, 'memory')).filter((e) => e.kind === 'preference'),
+    'keep a rule shows the form without writing one'
+  ).toEqual([])
 
   expect(
     (await table<{ id: string }>(page, 'captures')).length,
