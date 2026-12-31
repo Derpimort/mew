@@ -9343,6 +9343,7 @@ export const useMew = create<MewState>((set, get) => {
   }
   function clearReferent() {
     if (get().lastReferent) set({ lastReferent: null })
+    clearDoneBatch()
   }
 
   function clearDoneBatch() {
@@ -11219,7 +11220,6 @@ export const useMew = create<MewState>((set, get) => {
         }
         set({ lastTickDay: todayKey, guardUntilMin: null, guardDayKey: null })
         clearReferent() // a new day: yesterday's "it" no longer means anything (#320)
-        clearDoneBatch()
       }
 
       /* quiet hours over → flush the queue into chat (morning catch-up), each
