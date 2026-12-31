@@ -315,6 +315,7 @@ import {
   trackWrites,
   writesInFlight,
   writesLanded,
+  writesLandedWithin,
   writesSettled,
 } from './pendingWrites'
 import { reloadMew, reloadOffer } from './reloadMew'
@@ -1138,14 +1139,15 @@ function backupAfterTheLanding(): null {
 }
 
 /** The backup just written with the week on screen (its display path), or
-    null when none was written. */
-async function backupToDisk(): Promise<string | null> {
+    null when none was written. `onTheWay` (task 276, the shell's exit once
+    a write outlasts its share): the rows still on their way ride it too. */
+async function backupToDisk(onTheWay = false): Promise<string | null> {
   /* a tab that follows writes nothing to the disk either (task 77) */
   if (!isTauri() || following) return null
   if (importsLanding) return backupAfterTheLanding()
   backupsUnderWay++
   const write = backupQueue.then(() =>
-    following ? null : importsLanding ? backupAfterTheLanding() : writeBackupNow()
+    following ? null : importsLanding ? backupAfterTheLanding() : writeBackupNow(onTheWay)
   )
   backupQueue = write.catch(() => undefined)
   try {
@@ -1155,7 +1157,8 @@ async function backupToDisk(): Promise<string | null> {
   }
 }
 
-async function writeBackupNow(): Promise<string | null> {
+async function writeBackupNow(onTheWay = false): Promise<string | null> {
+  const exported = () => (onTheWay ? storage.keeper.exportOnTheWay() : storage.exportJson())
   let settings = useMew.getState().settings
   if (settings.backupHold === 'offer') {
     if (settings.seedPrint && untouchedSeed(settings.seedPrint, useMew.getState())) return null
@@ -1173,9 +1176,7 @@ async function writeBackupNow(): Promise<string | null> {
       const seeded = settings.seedPrint && untouchedSeed(settings.seedPrint, useMew.getState())
       log.warn('backup/write', { note: 'mew-backup.json waits until it is kept' })
       if (seeded) return null
-      const dated = await (
-        await withBackupCare()
-      )?.datedCopy(() => storage.exportJson(), settings.backupDated)
+      const dated = await (await withBackupCare())?.datedCopy(exported, settings.backupDated)
       if (!dated) return null
       if (dated.file && useMew.getState().settings.backupDated !== dated.file)
         await saveMachineSettings({ backupDated: dated.file })
@@ -1197,7 +1198,7 @@ async function writeBackupNow(): Promise<string | null> {
      state (backupDatedDay), so a start later that day writes none */
   const today = dayKey(new Date(nowFn()))
   const dated = useMew.getState().settings.backupDatedDay !== today
-  if ((await writeBackup(await storage.exportJson(), { dated })) !== true) return null
+  if ((await writeBackup(await exported(), { dated })) !== true) return null
   if (dated) await saveMachineSettings({ backupDatedDay: today })
   return backupPath()
 }
@@ -4016,7 +4017,7 @@ export const useMew = create<MewState>((set, get) => {
   let backupDue = 0
   /* the settings a backup carries (keys stripped), as last written */
   let backedSettings = ''
-  const flushBackup = async () => {
+  const flushBackup = async (onTheWay = false) => {
     /* task 77: a tab that follows writes no backup */
     if (following) return
     if (backupDirty) {
@@ -4026,7 +4027,7 @@ export const useMew = create<MewState>((set, get) => {
         backupTimer = null
       }
       try {
-        await backupToDisk()
+        await backupToDisk(onTheWay)
       } catch (err) {
         log.warn('backup/write', { note: 'will retry on the next change' }, err)
       }
@@ -4070,10 +4071,20 @@ export const useMew = create<MewState>((set, get) => {
      exit carry the same check (task 188, the second of the two to land). A
      write already under way still lands first (m4). */
   /* task 117: a write still on its way lands first, so the backup holds it;
-     the shell's exit waits 3 s at most */
-  const flushOnTheWayOut = async () => {
-    await writesLanded()
-    return get().settings.backupHold ? backupsLanded() : flushBackup()
+     the shell's exit waits 3 s at most. Task 276: the exit gives that wait
+     `writesWithin` ms of them (desktopShell's WRITES_SHARE). A write still
+     out then rides the backup as sent, laid over this device's copy with
+     what is held, so the backup holds all the window held when the wait
+     began; this device's copy has the write only once it lands */
+  const flushOnTheWayOut = async (writesWithin?: number) => {
+    const landed = await (writesWithin == null
+      ? writesLanded().then(() => true)
+      : writesLandedWithin(writesWithin))
+    if (get().settings.backupHold) return backupsLanded()
+    if (landed) return flushBackup()
+    log.warn('backup/exit-time', { note: 'a write still on its way rides this backup as sent' })
+    backupDirty = true
+    return flushBackup(true)
   }
   registerCloseFlush(
     () => writesInFlight() || backupsUnderWay > 0 || (backupDirty && !get().settings.backupHold),

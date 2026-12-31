@@ -80,6 +80,9 @@ export interface WriteKeeper {
   /** what is on its way (sent and not landed, or held for a retry), for
       the journal a close writes (task 139) */
   pending(): Pending
+  /** Task 276: the export with everything on its way laid over it, held or
+      sent (the shell's exit, once a write outlasts its share of the 3 s) */
+  exportOnTheWay(): Promise<string>
   /** Task 111: how many times this device's copy was replaced (a restore,
       a put-back or a wipe landed) or read again (a start). A write that
       awaits before it lands reads this first. */
@@ -296,12 +299,14 @@ export function keepWrites<S extends StoragePort>(
     return copies === copy
   }
 
-  /** The export with what is held laid over it. */
-  function overlay(json: string): string {
-    if (heldCount() === 0) return json
+  /** The export with what is held laid over it; `onTheWay`, what is sent and
+      not landed too (a row is in one of the two, never both). */
+  function overlay(json: string, onTheWay = false): string {
+    const over = (t: KeptTable) => (onTheWay ? new Map([...held[t], ...sent[t]]) : held[t])
+    if (TABLES.every((t) => !over(t).size)) return json
     const state = JSON.parse(json) as Record<string, unknown>
     for (const table of ['blocks', 'captures', 'chat', 'memory'] as const) {
-      const rows = held[table]
+      const rows = over(table)
       if (!rows.size) continue
       const list = Array.isArray(state[table]) ? (state[table] as Row[]) : []
       const next = list.filter((r) => !rows.has(r.id))
@@ -309,7 +314,7 @@ export function keepWrites<S extends StoragePort>(
       if (table === 'chat' || table === 'memory') next.sort((a, b) => (a.ts ?? 0) - (b.ts ?? 0))
       state[table] = next
     }
-    const settings = held.settings.get(SETTINGS)?.row
+    const settings = over('settings').get(SETTINGS)?.row
     if (settings) state.settings = stripSecrets(settingsOf(settings))
     return JSON.stringify(state) // compact, as the export is (PERF 11)
   }
@@ -348,6 +353,7 @@ export function keepWrites<S extends StoragePort>(
         closed = c
       },
       pending,
+      exportOnTheWay: async () => overlay(await inner.exportJson(), true),
       replaced: () => copies,
       same,
     },
