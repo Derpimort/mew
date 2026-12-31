@@ -8,7 +8,7 @@
    are not re-implemented. Adapters faked at their seams; no jsdom. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Block, ChatMessage, MemoryEvent, Settings } from '../../domain/types'
+import type { Block, ChatMessage, MemoryEvent, PrefSpec, Settings } from '../../domain/types'
 import { addDaysKey, dayKey } from '../../domain/time'
 import { chatOrder } from '../../adapters/storage-port'
 import { choicesActive, typedChipLabel } from '../../domain/choices'
@@ -126,6 +126,14 @@ function block(over: Partial<Block>): Block {
     ...over,
   }
 }
+
+const flexRule = (id: string, match: string, spec: PrefSpec): MemoryEvent => ({
+  id,
+  ts: TUE(7).getTime(),
+  kind: 'preference',
+  dayKey: TODAY,
+  pref: { kind: 'flex', match, value: match, stated: match, spec, source: 'stated' },
+})
 
 async function fresh(blocks: Block[], memory: MemoryEvent[] = [], start = TUE(8, 0)) {
   fakeDb.reset()
@@ -642,7 +650,25 @@ describe('#139 — and only while the words really are a live chip', () => {
   })
 
   it('a day shape after its chip is spent: "use this day" lays the shape, with no capture', async () => {
-    await fresh([])
+    await fresh(
+      [],
+      [
+        flexRule('lunch', 'lunch', {
+          t: 'flex',
+          minMin: 45,
+          maxMin: 60,
+          earliestStartMin: 11 * 60,
+          latestStartMin: 13 * 60 + 30,
+        }),
+        flexRule('personal', 'personal time', {
+          t: 'flex',
+          minMin: 30,
+          maxMin: 90,
+          earliestStartMin: 20 * 60,
+          latestStartMin: 21 * 60,
+        }),
+      ]
+    )
     await say('plan my day')
     expect(
       chipMsgs()

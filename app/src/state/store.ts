@@ -10626,33 +10626,27 @@ export const useMew = create<MewState>((set, get) => {
         .toLowerCase()
         .replace(/[.!?]+$/, '')
         .replace(/\s+/g, ' ')
-      if (SPENT_ACK.has(spentText) || /^keep \d{1,2}:\d{2}$/.test(spentText))
-        return post([mewMsg('Good. Mewing away.')])
       const spent = spentChipLabel(get().chat, trimmed)
       if (spent) {
         const { choice } = spent
         const answered = choice.label === 'roll to tomorrow' || SPENT_SERIES.has(spentText)
-        if (
-          choice.picked &&
-          (answered ||
-            choice.label === 'make it a to-do' ||
-            SPENT_ACT_IDS.has(choice.id) ||
-            choice.id.startsWith(CLOSE_ASIDE) ||
-            choice.id.startsWith(SERIES_CLASH) ||
-            choice.id.startsWith(RULE_FIT) ||
-            choice.id.startsWith(DAY_ROOM))
-        )
-          return post([answeredSpent(choice.label)])
-        if (
+        const acknowledgment = SPENT_ACK.has(spentText) || /^keep \d{1,2}:\d{2}$/.test(spentText)
+        const said = { id: uid(), role: 'user' as const, body: trimmed, ts: nowFn() }
+        const act =
           SPENT_ACT_IDS.has(choice.id) ||
           choice.id.startsWith(CLOSE_ASIDE) ||
           choice.id.startsWith(SERIES_CLASH) ||
           choice.id.startsWith(RULE_FIT) ||
           choice.id.startsWith(DAY_ROOM)
-        )
-          return get().pickChoice(spent.msgId, choice.id, { spent: true })
+        if (choice.picked) {
+          if (acknowledgment) return post([answeredSpent(choice.label)])
+          if (answered || choice.label === 'make it a to-do' || act)
+            return post([said, answeredSpent(choice.label)])
+        }
+        if (act) return get().pickChoice(spent.msgId, choice.id, { spent: true })
         if (choice.label === 'make it a to-do') return get().speak(choice.reply)
-        if (answered) return post([answeredSpent(choice.label)])
+        if (acknowledgment) return post([said, mewMsg('Good. Mewing away.')])
+        if (answered) return post([said, answeredSpent(choice.label)])
       }
       /* PLANNER slice 8: "forget that" as the very next message after MEW kept
          a rule it learned from what you do lets exactly that rule go, as one
