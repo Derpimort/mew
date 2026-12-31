@@ -103,8 +103,9 @@ describe('task 93 group 4: the title and the length are what was said', () => {
 
 describe('task 93 group 5: an ask about the day proposes the day', () => {
   it.each<[string, object]>([
-    ['what should I do today?', { kind: 'proposeDay', proposeDay: { dayOffset: 0 } }],
-    ['help me plan my day', { kind: 'proposeDay', proposeDay: { dayOffset: 0 } }],
+    /* a question is offered the day; "help me plan my day" lays it out */
+    ['what should I do today?', { kind: 'proposeDay', proposeDay: { dayOffset: 0, apply: false } }],
+    ['help me plan my day', { kind: 'proposeDay', proposeDay: { dayOffset: 0, apply: true } }],
   ])('"%s"', (text, want) => {
     expect(read(text)).toMatchObject(want)
   })
@@ -151,5 +152,76 @@ describe('task 93 group 7: the rest of the first week', () => {
     ],
   ])('"%s"', (text, want) => {
     expect(read(text)).toMatchObject(want)
+  })
+})
+
+/* review round 1 (M1): "free up" takes a part of the day; anything else reads
+   as before */
+describe('task 93 part 2 round 1: "free up" names a part of the day', () => {
+  it.each(['free up 2 hours tomorrow', 'free up some time tomorrow', 'free up tomorrow'])(
+    '"%s" stays a capture',
+    (text) => {
+      expect(read(text).kind).toBe('capture')
+    }
+  )
+  it('"free up tomorrow morning" keeps the morning free, and names it', () => {
+    expect(read('free up tomorrow morning')).toMatchObject({
+      kind: 'plan',
+      frees: [{ dayKey: '1', startMin: 540, endMin: 720, part: 'morning' }],
+    })
+  })
+  it('"keep friday free" keeps the afternoon free, and names it', () => {
+    expect(read('keep friday free')).toMatchObject({
+      kind: 'plan',
+      frees: [{ dayKey: '3', startMin: 780, endMin: 1020, part: 'afternoon' }],
+    })
+  })
+})
+
+/* review round 1 (m1): an evening said with a day is the evening window at
+   the usual length, as a morning or an afternoon is */
+describe('task 93 part 2 round 1: "add reading tomorrow evening"', () => {
+  it('is reading in tomorrow evening, with no start or length said', () => {
+    const intent = read('add reading tomorrow evening')
+    expect(intent).toMatchObject({
+      kind: 'plan',
+      places: [{ title: 'reading', dayOffset: 1, window: 'evening' }],
+    })
+    expect([intent.places![0].startMin, intent.places![0].durationMin]).toEqual([
+      undefined,
+      undefined,
+    ])
+  })
+})
+
+/* review round 1 (m2): a shift with nothing named moves what is still to
+   come today, whatever leads it (the task's check) */
+describe('task 93 part 2 round 1: an empty selector shifts today from now on', () => {
+  it.each([
+    'push everything back 30 min',
+    'push everything by 30 minutes',
+    'push all my blocks back 30 min',
+  ])('"%s" moves the blocks from 9:40', (text) => {
+    expect(read(text)).toMatchObject({
+      kind: 'batch',
+      batch: { op: 'shift', deltaMin: 30, afterMin: 9 * 60 + 40 },
+    })
+  })
+  it.each<[string, number | undefined]>([
+    ['push everything back 30 min tomorrow', undefined],
+    ['push all work back 30 min', undefined],
+    ['push everything after 3pm back 30 min', 15 * 60],
+  ])('"%s" reads as before', (text, afterMin) => {
+    const intent = read(text)
+    expect(intent.kind).toBe('batch')
+    expect(intent.batch!.afterMin).toBe(afterMin)
+  })
+})
+
+/* #426's round 1 on this stack: "next <weekday>" is a day here, so its chat
+   row holds with it */
+describe('task 93 part 2 round 1: talk with "next friday" is no block', () => {
+  it('"see you next friday at 5" stays a capture', () => {
+    expect(read('see you next friday at 5').kind).toBe('capture')
   })
 })

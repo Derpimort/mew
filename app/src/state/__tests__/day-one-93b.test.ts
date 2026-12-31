@@ -179,3 +179,57 @@ describe('task 93 group 7: "skip fitness today" is "cancel fitness today"', () =
     expect(asked.inbox).toBe(0)
   })
 })
+
+/* review round 1 (M1): the receipt says what "free up" keeps, and what is
+   still inside it; nothing moves */
+describe('task 93 part 2 round 1: "free up tomorrow morning" says what it keeps', () => {
+  it('names the morning, and the block already in it, which stays where it is', async () => {
+    await boot([
+      block({
+        id: 'pw',
+        title: 'Paperwork',
+        tag: 'work',
+        dayKey: '2026-06-10',
+        startMin: 10 * 60,
+        endMin: 11 * 60,
+      }),
+    ])
+    await say('free up tomorrow morning')
+    expect(lastMew()).toMatch(/Wednesday morning kept free/)
+    expect(lastMew()).toMatch(/Paperwork at 10:00 still sits in it/)
+    const pw = useMew.getState().blocks.find((b) => b.id === 'pw')!
+    expect([pw.dayKey, pw.startMin, pw.endMin]).toEqual(['2026-06-10', 10 * 60, 11 * 60])
+    expect(inbox()).toEqual([])
+  })
+})
+
+/* review round 1 (m1): an evening said with a day is the evening window */
+describe('task 93 part 2 round 1: "add reading tomorrow evening"', () => {
+  it('lands tomorrow evening at less than the whole evening', async () => {
+    await boot()
+    await say('add reading tomorrow evening')
+    const [r] = tasks()
+    expect([r.title, r.dayKey]).toEqual(['reading', '2026-06-10'])
+    expect(r.startMin).toBeGreaterThanOrEqual(17 * 60)
+    expect(r.endMin - r.startMin).toBeLessThan(3 * 60)
+    expect(inbox()).toEqual([])
+  })
+})
+
+/* review round 1 (m2): the task's check, an empty selector shifts only
+   today's blocks from now on */
+describe('task 93 part 2 round 1: "push everything back 30 min" at 9:40', () => {
+  it('moves what is still to come, and leaves the block that has started', async () => {
+    await boot([
+      block({ id: 'su', title: 'Standup', tag: 'work', startMin: 9 * 60, endMin: 10 * 60 }),
+      block({ id: 'pw', title: 'Paperwork', tag: 'work', startMin: 11 * 60, endMin: 12 * 60 }),
+    ])
+    await say('push everything back 30 min')
+    const at = (id: string) => {
+      const b = useMew.getState().blocks.find((x) => x.id === id)!
+      return [b.dayKey, b.startMin, b.endMin]
+    }
+    expect(at('pw')).toEqual([TODAY, 11 * 60 + 30, 12 * 60 + 30])
+    expect(at('su')).toEqual([TODAY, 9 * 60, 10 * 60])
+  })
+})
