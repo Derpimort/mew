@@ -3,7 +3,7 @@
    the way the day check does (planningContext's dayLoad). */
 
 import { budgetLedger } from './ledger'
-import { dayLoad, dayName, type PlanningInputs } from './planningContext'
+import { dayLoad, dayName, ownBlocks, type PlanningInputs } from './planningContext'
 import { fmtTime, fromDayKey, weekKeys } from './time'
 
 /** The keyless answer to "does my week fit?" (task 101 item 5): each day from
@@ -21,7 +21,10 @@ export function weekFitReply(inp: PlanningInputs): string {
         : `• ${dayName(dayKey, inp.todayKey)}${from} ${fit.line}.`
     )
   }
-  const short = budgetLedger(inp.blocks, inp.prefs, week, inp.todayKey).filter((l) => l.toFloor > 0)
+  /* task 87 (review M1): the floors read the owner's week */
+  const short = budgetLedger(ownBlocks(inp), inp.prefs, week, inp.todayKey).filter(
+    (l) => l.toFloor > 0
+  )
   if (short.length)
     out.push('Still short of their floor this week:', ...short.map((l) => `• ${l.line}`))
   else if (inp.prefs.some((p) => p.kind === 'budget'))

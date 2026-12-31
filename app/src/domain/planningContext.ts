@@ -15,6 +15,11 @@ import { duration, isAllDay } from './week'
 
 export interface PlanningInputs {
   blocks: readonly Block[]
+  /** Task 87 (review M1): the owner's week, for the budget math: the
+      sample's blocks leave it once the owner acts (the store's ownWeek).
+      Free time and the day's load read `blocks`, the week on screen.
+      Absent, the budget math reads `blocks` too. */
+  ownBlocks?: readonly Block[]
   /** the applied standing rulebook */
   prefs: readonly PrefPayload[]
   todayKey: string
@@ -34,6 +39,9 @@ export interface DayLoad {
   calendarMin: number
   fit: FitReport
 }
+
+/** The blocks the budget math counts: the owner's week (task 87, review M1). */
+export const ownBlocks = (inp: PlanningInputs): readonly Block[] => inp.ownBlocks ?? inp.blocks
 
 /** a day's calendar load and its fit */
 export function dayLoad(inp: PlanningInputs, dayKey: string): DayLoad {
@@ -110,10 +118,10 @@ export function budgetsReply(inp: PlanningInputs, about?: string): string {
   if (about) {
     const b = budgetFor(inp.prefs, about)
     return b
-      ? `${cap(ledgerLine(inp.blocks, b.match, b.spec, week, inp.todayKey).line)}.`
-      : cap(standingText(inp.blocks, about, week))
+      ? `${cap(ledgerLine(ownBlocks(inp), b.match, b.spec, week, inp.todayKey).line)}.`
+      : cap(standingText(ownBlocks(inp), about, week))
   }
-  const lines = budgetLedger(inp.blocks, inp.prefs, week, inp.todayKey)
+  const lines = budgetLedger(ownBlocks(inp), inp.prefs, week, inp.todayKey)
   return lines.length
     ? `Your budgets this week:\n${lines.map((l) => `• ${l.line}`).join('\n')}`
     : `Your week has its budgets still to set. Say "at least 21h of personal time a week" and I'll keep count.`
@@ -133,7 +141,7 @@ export function planningContextText(inp: PlanningInputs, dayOffset: number, span
       ? `Priorities, in order: ${ranked}`
       : 'Priorities: none stated yet — weigh what the user asks for in this message.'
   )
-  const ledger = budgetLedger(inp.blocks, inp.prefs, weekKeys(fromDayKey(first)), inp.todayKey)
+  const ledger = budgetLedger(ownBlocks(inp), inp.prefs, weekKeys(fromDayKey(first)), inp.todayKey)
   out.push(
     ledger.length
       ? `Budgets this week:\n${ledger.map((l) => `- ${l.line}`).join('\n')}`
