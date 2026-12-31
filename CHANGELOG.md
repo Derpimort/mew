@@ -202,6 +202,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   rule saved from now on that repeats an event's title or a recalled line reads it quoted too, after
   the event or the line is gone. A short title of plain words such as "Lunch", or one your own
   blocks also carry, reads as written in MEW's own sentences. What you read on screen is unchanged.
+- A block placed or renamed under an invite's words keeps that quote as well, whoever chose the
+  words (the model, a chip, or you): a "Vendor review — prep notes" block beside the invite reads
+  to the model as the invite's for as long as the block stands, after the invite is gone too. It
+  still plans and gives way like any of your own pieces, and what you read on screen is the same.
+  A block an earlier version placed that way takes the quote at the next start, while its invite
+  is still in your week.
 - An ask now lands even when the day you named is full. "Block 1h for taxes today" at 22:00 holds
   tomorrow morning and puts 22:00–23:00 beside it as one tap, saying it runs 30 minutes past your
   usual end; that tap moves the same block, and one undo brings it back. Moves, copies, the inbox,
@@ -335,6 +341,18 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   different meetings. The followed block keeps its id, your done mark, tag, and protection; the
   other opens beside it with the same tag and protection, and a second pull leaves them there.
   A live link that has no UID yet stays joined.
+- Keyless reopen requests accept a trailing "please", "pls" or "thanks". "Reopen all of them" and
+  "reopen both" reopen the consecutive completions or chooser options just named, with each one's
+  day and time and one undo to complete them again. "All of them" takes the whole run, while "both"
+  asks unless exactly two were named; a new day or an unrelated line clears the list. An empty list
+  brings a titled chooser with up to five names and a count of the rest, instead of a capture.
+- With your memory kept in the brain, a change you make just before a restore, a put-back or
+  "bring it back" is in the copy MEW keeps first: the import waits up to 3 seconds for its save.
+  If it is still being saved then, the import goes on, and its line says that the copy kept for
+  "put it back" or "bring it back" lacks the change, and so does your data here.
+- Remembering a rule MEW already holds keeps one row and says so, with casing or spacing alone
+  making no second rule and no second brain page. A keyless note gets the same true receipt, with
+  no undo promise when nothing changed; a forgotten or changed rule can still be remembered anew.
 - With a model key, "reopen X" opens that done block again, as it does without a key, and
   "undo that" marks it done again.
 - Typing a chip's own words after its offer is answered does the act that still applies: keep memory
@@ -363,9 +381,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   never trims a block you said stays put, an anchored block or a calendar event; when nothing
   on that day can move, the line names what stays.
 - Quitting MEW from the tray or the app menu, or installing an update on Windows, waits for a
-  change still on its way to the device's copy, so the backup it writes holds that change. On the
-  web, a browser that keeps MEW's copy only as space allows is named on Settings' Backup & restore
-  row, with a copy to download. When the OS keeps the OS-wide capture key as you turn it off or
+  change still on its way to the device's copy, so the backup it writes holds that change. A change
+  to your week, captures, chat or settings still on its way when the quit can wait no longer goes
+  into that backup as it was sent, and so does one in every backup, download and kept copy. On the
+  web, a browser that keeps
+  MEW's copy only as space allows is named on Settings' Backup & restore row, with a copy to
+  download. When the OS keeps the OS-wide capture key as you turn it off or
   change it, the key stays with MEW, and Settings names it, with the switch to release it again.
 - A rule MEW keeps in your own words now shapes your plans: a weekly budget in words ("fitness 3
   sessions a week"), an ordering with a verb ("paperwork comes after the walk"), and a priority in
@@ -407,6 +428,18 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   copy of its own is written first and named (`Documents/MEW/mew-backup-held-<day>.json`); every
   backup leaves it as it is, and each start offers every such copy back, the newest first, each with
   the time it was written, until you bring it back or keep it in the folder.
+- On the desktop, while this device refuses writes, the copy kept for a reload holds the newest
+  window: each write of it takes its turn, and a change you make while it is written goes in too,
+  so "reload MEW" goes once your latest changes are in the file. When this device refuses the copy
+  too, the page stays and a line says so, with "download a copy". Closing the window or quitting
+  MEW keeps that copy as well, and the next start offers it back. The storage line names that
+  copy, which each backup brings up to date while changes wait; once everything is saved, the copy
+  moves to a kept name in the folder and its lines read "saved on this device". When a restore
+  lands or another tab takes over first, the copy stays in the folder, and the next start offers it.
+- On the desktop, "restart now" on an update keeps that copy first while this device refuses
+  writes, and the update goes once the copy is written; when this device refuses the copy too, the
+  page stays with the same line and "download a copy". After "download a copy", one line says what
+  the copy holds.
 - With your memory kept in the brain, a change still being saved as a restore or a put-back starts
   (a block ticked done a moment before, say) no longer lands in the copy that comes in.
 - A shape's piece put back by its chip is a set piece on its own day again, after a drag or a

@@ -21,7 +21,14 @@ import {
 } from '../../domain/types'
 import { sampleWeek } from '../../domain/sampleWeek'
 import { addDaysKey, dayKey } from '../../domain/time'
-import { aiAdapterMock, brainMock, desktopMock, notifyMock } from './storeHarness'
+import {
+  aiAdapterMock,
+  brainMock,
+  desktopMock,
+  fenceLost,
+  fencePerTest,
+  notifyMock,
+} from './storeHarness'
 
 /* the desktop side's answer to the way back's write: null in a plain
    browser (the store keeps the copy), false for a disk that took none */
@@ -131,7 +138,6 @@ const hook = vi.hoisted(() => ({
 /** A start: the app's modules, fresh, over the same database, with the
     import's hook in its storage. */
 async function launch() {
-  const mine = testNo
   vi.resetModules()
   vi.doMock('../../adapters/storage', async (real) => {
     const mod = await real<typeof import('../../adapters/storage')>()
@@ -139,12 +145,8 @@ async function launch() {
       ...mod,
       createDexieStorage: () => {
         const port = mod.createDexieStorage()
-        return {
+        return fenceLost({
           ...port,
-          /* the database each test deletes is the harness's, never a copy
-             cleared under a running app (M6): a start left from an earlier
-             test puts nothing back into this one's */
-          onLost: (handler: () => void) => port.onLost?.(() => mine === testNo && handler()),
           exportJson: async () => {
             const out = await port.exportJson()
             /* the way back's copy is read (a restore's, or a put-back's of
@@ -164,7 +166,7 @@ async function launch() {
             if (hook.at === 'after') await hook.run?.()
             return out
           },
-        }
+        })
       },
     }
   })
@@ -187,11 +189,8 @@ async function stored(): Promise<{ settings: Settings; blocks: Block[] }> {
 }
 const ids = (blocks: Block[]) => blocks.map((b) => b.id).sort()
 
-/** the test under way: a start answers its copy's loss only in its own */
-let testNo = 0
-
+fencePerTest()
 beforeEach(async () => {
-  testNo++
   disk.wrote = null
   hook.at = null
   hook.run = null

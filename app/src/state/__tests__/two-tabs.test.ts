@@ -25,7 +25,7 @@ import { DEFAULT_SETTINGS } from '../../domain/types'
 import { SCHEMA_VERSION } from '../../adapters/storage-port'
 import { mealClassOf } from '../../domain/sustenance'
 import { effectiveBrainKey } from '../../adapters/brain/sidecar'
-import { aiAdapterMock, brainMock, desktopMock } from './storeHarness'
+import { aiAdapterMock, brainMock, desktopMock, fenceLost, fencePerTest } from './storeHarness'
 import { memStorage } from './memStorage'
 
 const cal = vi.hoisted(() => ({ created: 0, deleted: [] as string[], listed: 0 }))
@@ -140,7 +140,9 @@ function ownStorage() {
       ...mod,
       createDexieStorage: () => {
         const tab = br.tab
-        const port = mod.createDexieStorage()
+        /* a tab left from an earlier test puts nothing back into this
+           test's database (#291 M6): the harness fences its onLost */
+        const port = fenceLost(mod.createDexieStorage())
         const own = {
           ...port,
           ...Object.fromEntries(
@@ -189,10 +191,6 @@ function ownStorage() {
             if (held) await held
             return loaded
           },
-          /* the database each test deletes is the harness's, never a copy
-             cleared under a running app (#291 M6): a tab left from an
-             earlier test, closed in all but name, puts nothing back */
-          onLost: (handler: () => void) => port.onLost?.(() => br.test === test && handler()),
           countChat: async () => {
             slow.chatCounts.push(tab)
             return port.countChat()
@@ -695,6 +693,7 @@ async function until(ok: () => boolean, what: string) {
    loaded runner: the file's rows get room for the waits above */
 vi.setConfig({ testTimeout: 20_000 })
 
+fencePerTest()
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(at(7))
