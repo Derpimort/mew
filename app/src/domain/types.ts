@@ -20,6 +20,11 @@ export type TimeWindow = 'morning' | 'afternoon' | 'evening'
 export interface CalendarLink {
   calId: string
   eventId: string
+  /** task 263: a live calendar's event names its meeting by this (Google's
+      iCalUID), so a file's copy meets it by UID. An .ics file's event id is
+      its UID already, so a file's link holds none; a link pulled before this
+      holds none until its next pull. */
+  iCalUID?: string
 }
 
 export interface Block {

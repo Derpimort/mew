@@ -337,6 +337,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   marked done kept. A meeting moved on both calendars is one block again once both say so, and
   meanwhile the import says where the other copy stays. It also says when one of its events joins
   a meeting already in the week, and a calendar you remove leaves the meeting on the other one.
+- A meeting in a calendar file you import (.ics) and one on a Google calendar you connect are
+  matched by the meeting's own ID: two meetings at one time under one title stay two, in either
+  order, and one meeting the two calendars name differently is one block. A Google meeting already
+  in your week is matched by title and time until its next pull.
 - A time or a length you said for something ("gym is always at 9am", "deck review takes 90 min")
   holds when you capture it for later, as it does when you add it by name. The Inbox offers it at
   that time, on the first day it is free, for that length, and says it is your standing rule; "place
