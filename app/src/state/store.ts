@@ -1769,6 +1769,27 @@ function keepRestoreSends(): void {
       log.warn('restore/way-back', { note: 'the copy on disk keeps what it had' }, err)
     )
 }
+/* task 268: the restore's own last write of its copy (restoreHeld), which a
+   later write of that copy waits for */
+let restoreCopyWrite: Promise<unknown> = Promise.resolve()
+let heldQueued = false
+/** Task 268: the held restore's copy, written again as it stands, after the
+    restore's own write and in the same line as the notes' writes, one at a
+    time (changes made together make one write) */
+function writeHeldRestore(id: string): void {
+  if (heldQueued) return
+  heldQueued = true
+  keepingSends = keepingSends
+    .then(() => restoreCopyWrite.catch(() => {}))
+    .then(async () => {
+      heldQueued = false
+      const held = useMew.getState().restoreSnapshot
+      if (held?.id === id) await writeRestoreSnapshot(held.json)
+    })
+    .catch((err: unknown) =>
+      log.warn('restore/way-back', { note: 'the copy on disk keeps what it had' }, err)
+    )
+}
 
 function replayLocalPrefs(fromBrain: PrefPayload[]): void {
   const s = useMew.getState()
@@ -5415,7 +5436,7 @@ export const useMew = create<MewState>((set, get) => {
         ? `Your brain holds memory from a newer MEW, so I keep this restore here until this app updates.`
         : status.phase === 'kept' && status.waiting === 0
           ? `Your brain's pages for these records now match this backup.`
-          : `Your brain's pages for these records follow as soon as it answers.`
+          : `Your brain's pages for these records follow as soon as it answers, and what it holds beyond them comes back here then.`
     /* task 197: where the copy from before the earlier restore is, and its chip */
     const line = choicesMsg(
       `${say(brain)}${restoreAsideLine(aside)}${keptAsideLine(landed.report)}${earlier ? earlier.words : ''}`,
@@ -5434,14 +5455,57 @@ export const useMew = create<MewState>((set, get) => {
       restoreSnapshot: { id, times, since, ...(brainSent.length ? { brainSent } : {}) },
     })
     set({ restoreSnapshot: { id, json: done } })
-    /* a failed second write keeps the first copy on disk */
-    await writeRestoreSnapshot(done)
+    /* a failed second write keeps the first copy on disk; a later write of
+       this copy waits for it (task 268, writeHeldRestore) */
+    restoreCopyWrite = writeRestoreSnapshot(done)
+    await restoreCopyWrite
     /* task 114: a send noted from here on writes the copy again */
     if (restoreSends?.id === id) {
       restoreSends.kept = true
       if (restoreSends.sent.length > brainSent.length) keepRestoreSends()
     }
     return 'restored'
+  }
+
+  /** Task 268: what the brain's pass brings in (`put`, `del`; `had`: memory
+      just before) while a restore's way back is held is no change of the
+      owner's since that restore. Its rows join the prints the restore took
+      as it finished (`since.memory`), in the copy here and on disk, so the
+      put-back's ask counts only what the owner changed; a row the owner
+      changes after that counts again. Rows of other devices count for
+      neither (printsNow), so an adoption of theirs alone reads no copy. */
+  function broughtSinceRestore(
+    put: readonly MemoryEvent[],
+    del: readonly string[],
+    had: ReadonlyMap<string, MemoryEvent>
+  ) {
+    const held = get().restoreSnapshot
+    if (!held) return
+    const me = records.origin().by
+    const counted = (e: MemoryEvent) => !me || !e.by || e.by === me
+    const mine = put.filter(counted)
+    const gone = del.filter((id) => {
+      const e = had.get(id)
+      return !!e && counted(e)
+    })
+    if (!mine.length && !gone.length) return
+    const got = JSON.parse(held.json) as {
+      restoreSnapshot?: Record<string, unknown> & { since?: SinceRestore }
+    }
+    const since = got.restoreSnapshot?.since
+    if (!since) return
+    const memory = {
+      ...since.memory,
+      ...printRows(mine.map(({ by: _by, ...row }) => row)),
+    }
+    for (const id of gone) delete memory[id]
+    if (printsChanged(since.memory, memory) === 0) return
+    const json = JSON.stringify({
+      ...got,
+      restoreSnapshot: { ...got.restoreSnapshot, since: { ...since, memory } },
+    })
+    set({ restoreSnapshot: { id: held.id, json } })
+    writeHeldRestore(held.id)
   }
 
   /** Task 114: with the switch off, a put-back takes back from the brain
@@ -13377,6 +13441,7 @@ export const useMew = create<MewState>((set, get) => {
           memory.splice(at, 0, e)
         }
         set({ memory })
+        broughtSinceRestore(put, del, had)
       }
       if (stamp?.ids.length) {
         const ids = new Set(stamp.ids)

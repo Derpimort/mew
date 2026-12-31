@@ -899,7 +899,7 @@ describe('MEMORY S4 — reconcile', () => {
     await run(60_000)
     expect(onBrain(slug)).toMatchObject({ event: { pref: { value: 'starts 08:00' } } })
     expect(mewSaid(/^Restored/).map((m) => m.body)).toEqual([
-      "Restored. Your brain's pages for these records follow as soon as it answers. The week, captures, chat, and memory are back; keys stay per-device, so check Settings if the brain needs one.",
+      "Restored. Your brain's pages for these records follow as soon as it answers, and what it holds beyond them comes back here then. The week, captures, chat, and memory are back; keys stay per-device, so check Settings if the brain needs one.",
     ])
 
     useMew.getState().updateSettings({ brainEnabled: true })
