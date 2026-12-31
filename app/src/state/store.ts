@@ -5524,7 +5524,7 @@ export const useMew = create<MewState>((set, get) => {
 
   function maybeAskBrainRecords() {
     const s = get()
-    if (following || !s.hydrated || !brainOn()) return
+    if (following || !s.hydrated || !s.settings.brainEnabled || !brainOn()) return
     if (s.settings.brainRecords !== undefined || s.settings.brainRecordsAsked) return
     get().updateSettings({ brainRecordsAsked: true })
     post([
