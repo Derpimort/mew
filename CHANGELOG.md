@@ -339,6 +339,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - A move with a number in its title reads the amount beside the direction word: "push Sprint 2
   review back 30" moves Sprint 2 review by 30 minutes, and "push it back 2 hrs" reads two hours.
   A number right after "the", as in "push the 3 later", stays the target.
+- A keyless "move lunch to 1" reads 13:00 and "move gym to 7" reads 19:00, while 9, 11, 13 and
+  an explicit am/pm read as written. A bare hour outside your hours asks before anything moves.
 - A meal you taught MEW is placed by that rule everywhere MEW places a meal, whichever way you
   taught it: a time ("lunch is always at 11am"), a window ("lunch between 11:00 and 11:45 for 45
   min"), or a time with a length that the model kept for you. "Add lunch", the morning's day
