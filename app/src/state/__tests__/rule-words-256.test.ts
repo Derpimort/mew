@@ -22,7 +22,7 @@ vi.mock('../../adapters/notify', () => notifyMock())
 vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
-import { useMew } from '../store'
+import { standingRulebook, useMew } from '../store'
 import { rule } from '../../domain/__tests__/referenceDay'
 import { budgetText, priorityPref } from '../../domain/planPrefs'
 import type { MemoryEvent, PrefPayload, PrefSpec } from '../../domain/types'
@@ -172,5 +172,41 @@ describe('task 256 (8c): "what are my priorities" names a priority kept with wor
 
   it('(guard) numbered priorities answer as before', async () => {
     expect(await asked(kept(PAPERWORK))).toBe('Your priorities, in order: 1 paperwork.')
+  })
+
+  /* a change to the order reads the same list: the rule kept with words
+     only has its place in it, and is numbered there */
+  const READING = priorityPref('reading', 2, 'reading second')
+  const GYM: PrefPayload = {
+    kind: 'priority',
+    match: 'gym',
+    value: 'matters most',
+    stated: 'gym matters most',
+  }
+
+  it('"put reading first" puts reading over gym, and gym keeps its place before paperwork', async () => {
+    vi.setSystemTime(TUE(9))
+    await freshStore(useMew, {
+      at: TUE(9),
+      memory: kept(PAPERWORK, READING, GYM),
+      blocks: [],
+      pristine,
+    })
+    await say('put reading first')
+    await say('what are my priorities?')
+    expect(receipt()).toBe('Your priorities, in order: 1 reading · 2 gym · 3 paperwork.')
+  })
+
+  it('a whole new list leaves gym out when it names it nowhere', async () => {
+    vi.setSystemTime(TUE(9))
+    await freshStore(useMew, {
+      at: TUE(9),
+      memory: kept(PAPERWORK, READING, GYM),
+      blocks: [],
+      pristine,
+    })
+    await say('priorities: reading, paperwork')
+    const left = standingRulebook(useMew.getState()).prefs.filter((p) => p.kind === 'priority')
+    expect(left.map((p) => p.match).sort()).toEqual(['paperwork', 'reading'])
   })
 })
