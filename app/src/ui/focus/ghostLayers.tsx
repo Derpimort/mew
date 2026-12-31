@@ -57,6 +57,7 @@ export function DialGhostLayer({
                 key={`label:${ghost.key}`}
                 className="focus-ghost-label"
                 data-ghost-label={ghost.label}
+                fontSize={10 / scale}
                 x={x}
                 y={y}
                 textAnchor={x < OG.cx ? 'end' : 'start'}
