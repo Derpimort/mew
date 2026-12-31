@@ -94,7 +94,6 @@ export const LIVE_TIMING: Timing = {
 export function desktopFakes(world: () => World) {
   return {
     isTauri: () => world().tauri,
-    setCaptureHotkey: async () => true,
     brainEndpoint: async () => {
       const h = world()
       return h.open ? { url: h.url, token: h.token } : null
