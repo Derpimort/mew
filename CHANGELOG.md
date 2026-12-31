@@ -281,6 +281,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- Ask MEW about your plan before you add a model key. "What are my rules" lists them by kind
+  (priorities, fixed times, flexible pieces, budgets, floats, then the rest), each as the memory
+  console words it. "Why is paperwork there?" or "why is budget review at 21:15 on friday?" says
+  what placed the block: your ask, the rule it follows, what its landing cost, or a move you made.
+  "Why did you move lunch?" names the move MEW made and offers its way back again while it still
+  applies. A block placed before this kept no reason, so the answer gives the rule it sits by.
 - Typing "put it back" takes the newest way back on screen: a drag's, a move's or a merge's, as
   tapping it does. "Undo the restore" still reaches a restore's way back. Typed words also reach a
   chip that is still live under newer ones, so "send them too" or "end it where it was" typed does

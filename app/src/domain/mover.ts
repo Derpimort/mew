@@ -450,6 +450,11 @@ export function wayBack(
     }
     const out: Record<string, unknown> = {}
     for (const k of new Set([...Object.keys(was), ...Object.keys(left), ...Object.keys(cur)])) {
+      /* task 107: the reason goes back with the place, and is no edit */
+      if (k === 'why') {
+        if (was.why) out.why = was.why
+        continue
+      }
       const since = field(cur, k) !== field(left, k)
       const v = (since ? cur : was) as unknown as Record<string, unknown>
       if (v[k] !== undefined) out[k] = v[k]

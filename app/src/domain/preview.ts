@@ -276,7 +276,8 @@ export function addGhost(title: string, tag: Tag, at: GhostSpan): GhostBlock {
 /** Whether two versions of a block are the same in every field. */
 function sameBlock(a: Block, b: Block): boolean {
   if (a === b) return true
-  const keys = new Set([...Object.keys(a), ...Object.keys(b)])
+  /* task 107: a block's reason is no edit of the week */
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)].filter((k) => k !== 'why'))
   return [...keys].every(
     (k) =>
       JSON.stringify((a as unknown as Record<string, unknown>)[k]) ===

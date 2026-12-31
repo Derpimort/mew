@@ -20,6 +20,7 @@ import type {
   Tag,
   ChatMessage,
   Settings,
+  WhyAsk,
 } from '../domain/types'
 import {
   addDaysKey,
@@ -75,6 +76,7 @@ import { eveningStartOf, plannableLabel, plannableOf } from '../domain/plannable
 import { correctMeal, mealClassOf } from '../domain/sustenance'
 import { CAPTURE_NUDGE_NOTE } from '../adapters/model/modelNotes'
 import { NUDGES } from '../domain/nudges/library'
+import { wayBackFor, whyHolds, whyLine, whyMissing, whyTarget } from '../domain/whyAnswer'
 import { brainRecordsOn } from './brainSync'
 import type { BrainPage } from '../adapters/brain/types'
 import type { StateRef } from '../domain/memorySync'
@@ -1394,6 +1396,30 @@ export function createExecutors(ctx: ExecCtx) {
       const grant = p.allowOverlap
         ? grantedOverlap(blocks, key, placed.startMin, placed.endMin, placed.id, prefs)
         : null
+      /* task 107: the place keeps its reason: the owner's words that asked
+         for it, the standing time it follows when it landed there, and what
+         the landing cost */
+      const asked = ctx.turnInFlight
+        ? get()
+            .chat.findLast((m) => m.role === 'user')
+            ?.body.trim()
+        : undefined
+      const ruled = applied.find(
+        (r) => r.kind === 'time-default' && prefd.startMin === placed!.startMin
+      )
+      placed = {
+        ...placed,
+        why: {
+          by: 'mew',
+          act: 'placed',
+          on: todayKey,
+          day: placed.dayKey,
+          start: placed.startMin,
+          ...(asked ? { ask: asked } : {}),
+          ...(ruled ? { rule: ruled.match } : {}),
+          ...(landNotes.length ? { notes: [notesText(landNotes)] } : {}),
+        },
+      }
       /* slice 1b: a named time over held time lands as asked, and the nearest
          clean place for it waits as the one-tap alternative */
       blocks = [...blocks, placed]
@@ -4447,6 +4473,29 @@ export function createExecutors(ctx: ExecCtx) {
     return planningContextText(inp, dayOffset, span)
   }
 
+  /* task 107: "why is X there?" — what placed the block, read-only: the
+     reason it keeps, the steps that laid it, or the rule it sits by. A move
+     of MEW's whose way back still applies but has left the screen is offered
+     again on the answer, as a copy of its chip; one still on screen is
+     named. "It" then points at the block explained. */
+  function execExplain(ask: WhyAsk): string {
+    const s = get()
+    const now = new Date(s.nowMs)
+    const todayKey = dayKey(now)
+    const prefs = activePrefsFrom(s.memory, brainIsOn(s.settings) ? s.brainPrefs : null)
+    const b = whyTarget(s.blocks, ask, todayKey, minOfDay(now), s.lastReferent?.blockId, prefs)
+    if (!b) return whyMissing(ask.query)
+    noteReferentId(b.id)
+    const back =
+      whyHolds(b) && b.why!.by === 'mew' && b.why!.act === 'moved'
+        ? wayBackFor(s.chat, s.blocks, b, todayKey)
+        : null
+    const line = whyLine({ b, prefs, todayKey, back })
+    if (!back || back.live) return line
+    post([choicesMsg(line, [{ ...back.choice, picked: undefined }])])
+    return `${CHOICES_POSTED}: ${line}`
+  }
+
   /* list_blocks (#333): MEW's eyes on the calendar — the itemized, addressable
      readout analyze lacks. Read-only like execAnalyze: reads the live week and
      hands it to the pure formatter, mutating nothing and taking no snapshot. */
@@ -5136,6 +5185,7 @@ export function createExecutors(ctx: ExecCtx) {
 
   return {
     execAnalyze,
+    execExplain,
     execBatch,
     execCapture,
     execClear,

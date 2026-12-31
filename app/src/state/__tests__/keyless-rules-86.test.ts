@@ -433,7 +433,7 @@ describe('task 86 (g): a standing rule that fits no kind is kept in the owner’
 })
 
 describe('task 86: "what are my rules" reads them all back', () => {
-  it('after the six sentences, the reply lists every rule they made, as the console does', async () => {
+  it('after the six sentences, the reply lists every rule they made, as the console words it', async () => {
     await boot()
     for (const s of [
       'fitness is my top priority, then paperwork, then work',
@@ -457,12 +457,17 @@ describe('task 86: "what are my rules" reads them all back', () => {
         'ordering',
       ].sort()
     )
+    /* task 107 changed this row: the reply groups the rules by kind, each
+       worded as the console words it (the priorities as one ranked line);
+       "what do you know about me?" still reads the console's summary */
     await say('what are my rules')
     const lines = receipt().split('\n')
-    for (const p of rules) expect(lines).toContain(toldMe(p))
-    /* the same summary the existing ask reads */
+    expect(lines[0]).toBe('Your rules, by kind:')
+    expect(lines).toContain('Priorities: 1 fitness · 2 paperwork · 3 work')
+    for (const p of rules.filter((r) => r.kind !== 'priority'))
+      expect(receipt()).toContain(`${p.match} → ${prefValueText(p)}`)
     await say('what do you know about me?')
-    expect(receipt().split('\n')).toEqual(lines)
+    for (const p of rules) expect(receipt().split('\n')).toContain(toldMe(p))
   })
 })
 
