@@ -107,6 +107,24 @@ describe("task 106: Settings' meal row shows what was taught", () => {
     expect(dinner).toMatch(/you told me/i)
   })
 
+  /* task 255: a taught time is the row's start (the one reader every meal
+     placer reads); it holds no length, so the row's own length stays */
+  it('a lunch time: the row reads the time, and keeps its own length', () => {
+    const TIME: PrefPayload = {
+      kind: 'time-default',
+      match: 'lunch',
+      value: 'starts 11:00',
+      stated: 'lunch is always at 11am',
+      source: 'stated',
+    }
+    const lunch = row('Lunch', [said(TIME, 0)])
+    expect(lunch).toContain('at 11:00')
+    expect(lunch).toContain('45 min')
+    expect(lunch).toMatch(/you told me/i)
+    expect(lunch).not.toContain('12:00 – 14:00')
+    expect(lunch).not.toMatch(NEGATION)
+  })
+
   it('nothing taught: the row keeps the Settings window and length', () => {
     const lunch = row('Lunch', [])
     expect(lunch).toContain('12:00 – 14:00')

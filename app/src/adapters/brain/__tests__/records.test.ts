@@ -1165,13 +1165,13 @@ describe('records: slugs', () => {
     expect(at('flexibility', '  Deep Work ')).toBe(plain)
     expect(at('flexibility', 'deep work!')).toBe(loud)
 
-    /* two 70-char matches sharing their first 64 chars */
+    /* two 70-char matches sharing their first 64 chars; their older pages
+       are told apart the same way, at the record's own slug (task 242) */
     const shared = 'a'.repeat(64)
     const long1 = at('fact', `${shared} first`)
     const long2 = at('fact', `${shared} second`)
-    expect(prefSlug(pref({ kind: 'fact', match: `${shared} first` }))).toBe(
-      prefSlug(pref({ kind: 'fact', match: `${shared} second` }))
-    )
+    expect(prefSlug(pref({ kind: 'fact', match: `${shared} first` }))).toBe(long1)
+    expect(prefSlug(pref({ kind: 'fact', match: `${shared} second` }))).toBe(long2)
     expect(long1).not.toBe(long2)
     expect(long1).toMatch(/^pref\/fact-a{64}--[0-9a-f]{6}$/)
 
