@@ -1690,7 +1690,7 @@ function stripTails(s: string): string {
 const NOT_A_NAME =
   /^(?:i|i['’]m|we|we['’]re|you|he|she|they|it|it['’]s|there|what|how|when|where|why|who|which|hi|hey|hello|yo|thanks?|thank|ok(?:ay)?|cool|nice|great|good|well|nicely|job|half|almost|nearly|mostly|partly|already|finally|over|can|could|would|will|should|shall|may|might|do|does|did|is|are|am|was|were|have|has|had|need|needs|want|wants|got|gotta|let['’]?s|please|just|so|and|but|not)\b|\b(?:is|are|am|was|were|be|been)\b/i
 const TODO_VERB =
-  /^(?:call|ring|phone|text|e-?mail|message|ping|pay|buy|order|send|post|mail|pick|drop|return|book|cancel|renew|ask|tell|remind|check|reply|respond|follow|submit|file|sign|print|clean|fix|wash|water|feed|take|bring|get|grab|go|visit|write|finish|start|prepare|prep|make|do|try|update|fill|set|move|push|put|find|keep|free|cook|collect|deliver)\b/i
+  /^(?:repeat|call|ring|phone|text|e-?mail|message|ping|pay|buy|order|send|post|mail|pick|drop|return|book|cancel|renew|ask|tell|remind|check|reply|respond|follow|submit|file|sign|print|clean|fix|wash|water|feed|take|bring|get|grab|go|visit|write|finish|start|prepare|prep|make|do|try|update|fill|set|move|push|put|find|keep|free|cook|collect|deliver)\b/i
 const DONE_WORD = String.raw`(?:done|finished|complete(?:d)?)`
 
 /** "done", "finished", "mark it done" (the block the conversation is about),
@@ -1741,6 +1741,8 @@ function verblessBlock(clause: string, line: string): boolean {
   return (
     name != null &&
     name.split(/\s+/).length <= 3 &&
+    /* numbers inside the words ("read chapters 2-3 tonight") are the inbox's */
+    !/\d/.test(name) &&
     !NOT_A_NAME.test(name) &&
     !TODO_VERB.test(name) &&
     !RULE_WORDS.test(name)
@@ -2278,6 +2280,8 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
         verblessBlock(clause, trimmed))
     if (blockM || cueM) {
       let rest = blockM ? (blockM[2] ?? '') : st.rest
+      /* "I have a dentist appointment on friday at 10am" (task 93) */
+      if (!blockM) rest = rest.replace(/^\s*i\s+have\s+(?:an?\s+)?/i, '')
       const every = everyRepeat(rest, now)
       if (every) for (const w of every.words) rest = rest.replace(w, ' ')
       let title: string
@@ -2290,8 +2294,6 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
         /* "schedule the deck thursday morning" — title is what's left after day/part/time words */
         title = stripTails(stripTimeWords(stripAttentionWords(unEvening(rest))))
       }
-      /* "I have a dentist appointment on friday at 10am" (task 93) */
-      if (!blockM) title = title.replace(/^i\s+have\s+(?:an?\s+)?/i, '')
       const dayP = st.offset == null ? parseDayOffset(clause, now) : null
       const dayOffset = st.offset ?? every?.dayOffset ?? dayP?.offset
       /* a bare "at 1" to "at 7" is the afternoon, as a range reads, and a
