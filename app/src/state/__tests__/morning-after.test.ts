@@ -445,6 +445,8 @@ describe('the morning after: what MEW queued overnight is true at 08:30', () => 
     tickAt(at(THU, 8, 30))
     expect(nudges('close-loop').map((m) => m.payload?.blockId)).toEqual(['letters'])
     if (muted) {
+      const card = nudges('close-loop')[0]
+      useMew.setState({ chat: [...st().chat.filter((m) => m.id !== card.id), card] })
       await st().speak('stop suggesting that')
       expect(st().memory.some((e) => e.kind === 'nudge_mute' && e.nudgeType === 'close-loop')).toBe(
         true
@@ -497,6 +499,7 @@ describe('the morning after: what MEW queued overnight is true at 08:30', () => 
     ])
 
     await start()
+    minutes(WED, 23, 56, 59)
     await closedAndOpened(at(THU, 8, 31))
     expect(nudges('close-loop').map((m) => [m.body, m.payload])).toEqual(live)
   })
@@ -578,6 +581,7 @@ describe('the morning after: what MEW queued overnight is true at 08:30', () => 
         block({ id: 'notes', title: 'Notes', dayKey: THU, startMin: 20 * 60, endMin: 21 * 60 }),
       ],
     })
+    minutes(WED, 23, 56, 59)
     await closedAndOpened(at(FRI, 8, 31))
     expect(nudges('close-loop').map((m) => m.payload)).toEqual([
       { blockId: 'letters', toDayKey: FRI, toStartMin: 9 * 60 },
