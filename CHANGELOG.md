@@ -24,6 +24,16 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Added
 
+- "Plan my week" places what you ask for and what your budgets still ask, from now to Sunday.
+  "Plan my week: paperwork 4h, gaming 3 sessions, partner time long block, personal time 21h"
+  puts each amount on the days your rules allow, by your priorities: paperwork on its days, the
+  evening floats its uses name, the sessions inside their cap on the days with the most room
+  after work, one longer weekend block, the daily floors (after dinner when you said so). The
+  reply names what each item came to, and anything the week has room for only in part, with how
+  much. "Plan fitness this week" places just that. Each is one offer, your whole week or just
+  what you asked, with a preview; one tap places it. A pick the week moved under comes back
+  worked out afresh in the same reply, and a day plan keeps a capped session budget to its cap.
+
 - Point at an option and see the day it would make. Hover or focus a chip in the chat or a plan
   card, and the Focus view draws what it adds and moves on the dial and in the day list, the Week
   grid shows it on its day, and a line at the foot of the panel says it in words ("tomorrow: Lunch

@@ -26,7 +26,7 @@
    meals and breathers MEW used to place each morning, now offered. */
 
 import { aboutText, bentLine, fitCheck, unionMin, type FitReport } from './fit'
-import { dowOf, spanText } from './ledger'
+import { countsFor, dowOf, ledgerLine, spanText } from './ledger'
 import { inferTag } from './parseWords'
 import { lifeTag } from './lifeTag'
 import { heldOn, proposalDay, rankFor, workStopMin } from './plannerTerms'
@@ -40,7 +40,7 @@ import {
   type PlacementNote,
 } from './preview'
 import { mealClassOf, scaffoldDay } from './sustenance'
-import { fmtTime } from './time'
+import { fmtTime, fromDayKey, weekKeys } from './time'
 import type {
   Block,
   PlannableHours,
@@ -49,8 +49,10 @@ import type {
   ScaffoldMealId,
   ScaffoldMealPlan,
   Tag,
+  WeekAsk,
 } from './types'
 import { freeWindows, isAllDay } from './week'
+import { weekPlan, type WeekPlan } from './weekProposal'
 
 export interface DayCtx {
   todayKey: string
@@ -398,12 +400,25 @@ export function proposeDay(
   const day = proposalDay(blocks, dayKey)
   /* the rules the fit check counts as still to come on this day */
   const open = new Set(fit.parts.map((x) => x.match))
+  /* task 102: a session budget at its cap this week leaves out the pieces
+     that would count for it */
+  const week = weekKeys(fromDayKey(dayKey))
+  const atCap = (match: string) =>
+    prefs.some(
+      (b) =>
+        b.spec?.t === 'budget' &&
+        b.spec.unit === 'count' &&
+        b.spec.cap != null &&
+        countsFor(b.match)({ title: titleOf(match), tag: tagOf(match, prefs) }) &&
+        ledgerLine(blocks, b.match, b.spec, week, dayKey).planned >= b.spec.cap
+    )
   const rules: Rule[] = prefs
     .flatMap((p) =>
       p.spec &&
       (p.spec.t === 'anchor' || p.spec.t === 'flex' || p.spec.t === 'float') &&
       open.has(p.match) &&
-      !heldOn(day, p.match)
+      !heldOn(day, p.match) &&
+      !atCap(p.match)
         ? [
             {
               p,
@@ -660,3 +675,15 @@ export { bendsFor, isReal, orderAsk, realOffers, yieldBackOffer } from './askOrd
 /* task 90: a block placed in a taught meal window says why the meal still fits */
 export { mealRoomNotes } from './mealRoom'
 export { weekFitReply } from './weekFit'
+
+/** Task 102: the week a week ask places, from today to Sunday
+    (domain/weekProposal.ts), each day shaped by this module's proposeDay. */
+export function proposeWeek(
+  blocks: readonly Block[],
+  stored: readonly PrefPayload[],
+  ctx: DayCtx,
+  ask: WeekAsk
+): WeekPlan {
+  return weekPlan(blocks, stored, ctx, ask, { proposeDay, tagOf })
+}
+export type { WeekLine, WeekPiece, WeekPlan } from './weekProposal'

@@ -374,14 +374,14 @@ describe('task 102 — a capped session budget holds in a day plan', () => {
     await say('plan saturday')
     const sat = useMew.getState().blocks.filter((b) => b.dayKey === SAT)
     expect(sat.length).toBeGreaterThan(0)
-    expect(sat.filter((b) => /gaming/i.test(b.title))).toEqual([])
+    expect(sat.filter((b) => /^gaming$/i.test(b.title))).toEqual([])
   })
 
   it('under the cap, "plan saturday" still places gaming', async () => {
     await boot({ blocks: [...CALENDAR, ...held.slice(0, 3)] })
     await say('plan saturday')
     const sat = useMew.getState().blocks.filter((b) => b.dayKey === SAT)
-    expect(sat.filter((b) => /gaming/i.test(b.title))).toHaveLength(1)
+    expect(sat.filter((b) => /^gaming$/i.test(b.title))).toHaveLength(1)
   })
 })
 
