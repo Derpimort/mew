@@ -93,7 +93,7 @@ export function BlockCard({
     setHeld(why ? { id: block.id, startMin: block.startMin, endMin: block.endMin, why } : null)
   }
   const copyControl =
-    variant === 'dock' && block.external && !done ? (
+    variant === 'dock' && block.external && !done && !allDay ? (
       <button type="button" className="ca sec" onClick={act(() => makeOwnCopy(block.id), 'copy')}>
         make it my own copy
       </button>

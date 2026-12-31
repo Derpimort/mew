@@ -2963,6 +2963,9 @@ export function createExecutors(ctx: ExecCtx) {
     const when = t.dayKey === todayKey ? 'today' : fmtDowLong(t.dayKey)
     if (t.status !== 'open') return `${base} is already done, so it stays whole.`
     if (into && into !== 'halves' && !restApproved && week.duration(t) !== into.headMin * 2) {
+      const geo = halvesGeometry(t, into)
+      if (!geo.ok)
+        return `${base} runs ${fmtTime(t.startMin)}–${fmtTime(t.endMin)}; a split in two needs at least ${SPLIT_MIN_PIECE} min on each side, so it stays whole.`
       const rest = week.duration(t) - into.headMin
       return postChoices(
         `${base} runs ${lengthText(week.duration(t))}, not two ${into.headMin} min blocks. Split it ${into.headMin} min, then the rest (${lengthText(rest)})?`,
@@ -3140,6 +3143,7 @@ export function createExecutors(ctx: ExecCtx) {
     let blocks = s.blocks
     const days = new Set<string>()
     const whole: string[] = []
+    const wholeForLength: string[] = []
     let splitCount = 0
     for (const occ of affected) {
       const relink = newId
@@ -3164,7 +3168,12 @@ export function createExecutors(ctx: ExecCtx) {
           )
         : []
       if (wrongLength || !geo.ok || clash.length) {
-        whole.push(occ.dayKey === todayKey ? 'today' : fmtDowLong(occ.dayKey))
+        const day = occ.dayKey === todayKey ? 'today' : fmtDowLong(occ.dayKey)
+        if (wrongLength || (into && !geo.ok))
+          wholeForLength.push(
+            `${day}'s ${occ.title.split('—')[0].trim()} runs ${lengthText(week.duration(occ))}`
+          )
+        else whole.push(day)
         if (newId) blocks = blocks.map((b) => (b.id === occ.id ? { ...occ, ...relink } : b))
         continue
       }
@@ -3186,10 +3195,15 @@ export function createExecutors(ctx: ExecCtx) {
       if (tail.tag === 'work' && !week.isBackground(tail)) days.add(occ.dayKey)
     }
     const base = target.title.split('—')[0].trim()
-    if (!splitCount)
+    const lengthNote = wholeForLength.length
+      ? wholeForLength.map((line) => `${line}, so it stays whole.`).join(' ')
+      : ''
+    if (!splitCount) {
+      if (lengthNote) return `No ${base} blocks split. ${lengthNote}`
       return into
         ? `none of the ${base} blocks could split in two with room for both pieces, so they all stay whole.`
         : `none of the ${base} blocks had room to split around ${fmtTime(gap!.startMin)}–${fmtTime(gap!.endMin)}, so they all stay whole — pick another gap?`
+    }
     if (newId && bound?.head) {
       blocks = blocks.map((b) =>
         b.recurringBlockId === rid && b.status !== 'rolled' && b.dayKey < target.dayKey
@@ -3209,9 +3223,7 @@ export function createExecutors(ctx: ExecCtx) {
       scope === 'series'
         ? 'across the whole series'
         : `from ${target.dayKey === todayKey ? 'today' : fmtDowLong(target.dayKey)} on`
-    const kept = whole.length
-      ? ` ${joinHuman(whole).charAt(0).toUpperCase()}${joinHuman(whole).slice(1)} was full around that time, so ${whole.length === 1 ? 'that one stays' : 'those stay'} whole.`
-      : ''
+    const kept = `${whole.length ? ` ${joinHuman(whole).charAt(0).toUpperCase()}${joinHuman(whole).slice(1)} was full around that time, so ${whole.length === 1 ? 'that one stays' : 'those stay'} whole.` : ''}${lengthNote ? ` ${lengthNote}` : ''}`
     const pacing = asideSentences(paced.notes)
     return into
       ? `Split — ${base} ${reach}: ${splitCount} block${splitCount === 1 ? '' : 's'} split in two.${kept}${pacing}`
