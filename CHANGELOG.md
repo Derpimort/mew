@@ -331,6 +331,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- With a model key, "reopen X" opens that done block again, as it does without a key, and
+  "undo that" marks it done again.
 - Typing a chip's own words after its offer is answered does the act that still applies: keep memory
   in your brain, make a kept note a to-do, use the shown day, or keep what you had. Acknowledgments
   get one line, and answered offers name where that answer sits. Series and
