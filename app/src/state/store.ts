@@ -12445,7 +12445,10 @@ export const useMew = create<MewState>((set, get) => {
          does not arrive, the console's reload line says what brings it */
       const save = (): void | Promise<void> => {
         if (!exReady()) return tapOnceIn(save, true)
-        ex().execRemember(pref)
+        snapshotForUndo()
+        const out = ex().execRemember(pref, [], true)
+        markUndoLeft()
+        return out
       }
       return save()
     },

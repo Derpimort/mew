@@ -124,9 +124,13 @@ import {
 } from '../adapters/model'
 import { type ScenarioTask, generateScenarios, validateScenario } from '../domain/scenarios'
 import {
+  flexRule,
   lengthText,
   movedOrder,
   namedIn,
+  normalizeSpec,
+  parseBudget,
+  parseFlex,
   prefValueText,
   priorityChanges,
   priorityLine,
@@ -3433,13 +3437,62 @@ export function createExecutors(ctx: ExecCtx) {
     return before && after && dayPlanner ? dayPlanner.standingChange(before, after) : ''
   }
 
-  function execRemember(said: PrefPayload, more: readonly PrefPayload[] = []): string {
+  /** A console edit is remembered by its new words, never by the spec the row
+      used to carry. `edited` is set only on that path; the model's own specs
+      still arrive unchanged. */
+  function editedSpec(pref: PrefPayload): PrefPayload['spec'] {
+    if (pref.kind === 'priority') {
+      const spec = normalizeSpec('priority', undefined, pref.value)
+      const tag = pref.spec?.t === 'priority' ? pref.spec.tag : undefined
+      return spec && tag ? { ...spec, tag } : spec
+    }
+    if (pref.kind === 'anchor') {
+      const atMin = parseTimeValue(pref.value)
+      if (atMin == null) return undefined
+      const old = pref.spec?.t === 'anchor' ? pref.spec : null
+      return { ...old, t: 'anchor', atMin }
+    }
+    if (pref.kind === 'budget') {
+      /* parseBudget reads a whole sentence. The console keeps match and value
+         apart, so put the match back where its grammar expects it. */
+      const text = pref.value.replace(/\b(?:a|per|each|every) week\b/i, `of ${pref.match} a week`)
+      const spec = parseBudget(text, pref.stated)?.spec
+      const days = pref.spec?.t === 'budget' ? pref.spec.days : undefined
+      return spec && days?.length ? { ...spec, days } : spec
+    }
+    if (pref.kind === 'flex') {
+      const direct = parseFlex(`${pref.match} ${pref.value}`, pref.stated)
+      if (direct) return direct.spec
+      const m = pref.value.match(
+        /^(.+?),?\s+starting between\s+(\S+(?:\s*[ap]m)?)\s+and\s+(\S+(?:\s*[ap]m)?)$/i
+      )
+      const len = m?.[1]
+        .trim()
+        .match(
+          /^(\d+(?:\.\d+)?)(?:\s*(?:-|–|to)\s*(\d+(?:\.\d+)?))?\s*(h|hrs?|hours?|m|mins?|minutes?)$/i
+        )
+      if (!m || !len) return undefined
+      return flexRule(pref.match, m[2], m[3], [len[1], len[2], len[3]], pref.stated)?.spec
+    }
+    if (pref.kind === 'ordering') {
+      const m = pref.value.trim().match(/^(after|before)\s+(?:the\s+|my\s+)?(.+?)\s*$/i)
+      if (!m || m[1].toLowerCase() !== 'after') return undefined
+      return { t: 'if-then', when: `${m[2]} is done`, then: pref.match }
+    }
+    return undefined
+  }
+
+  function execRemember(
+    said: PrefPayload,
+    more: readonly PrefPayload[] = [],
+    edited = false
+  ): string {
     /* SEC 5b: a match that repeats outside text keeps where its words came from */
     const marked = (p: PrefPayload): PrefPayload => {
       const marks = marksFor(p.match)
       return marks.takenFrom == null && !marks.fromBrain ? p : { ...p, ...marks }
     }
-    const pref = marked(said)
+    const pref = marked(edited ? { ...said, spec: editedSpec(said) } : said)
     /* the standing times before the change, for its receipt (task 100) */
     const before = standingNow()
     /* a priority at a rank is a move: the others shift around it in the same
