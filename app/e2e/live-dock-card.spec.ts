@@ -39,7 +39,14 @@ const TODAY = '2026-09-16'
 const TITLE = 'Q3 deck — deep work'
 /** the title's readable floor (the header says why) */
 const TITLE_PX = 120
-const ACTIONS = ['Done — a mew', 'Interrupt — finish later', 'Move', 'Release hold', 'Remove']
+const ACTIONS = [
+  'split in two',
+  'Done — a mew',
+  'Interrupt — finish later',
+  'Move',
+  'Release hold',
+  'Remove',
+]
 const CHIPS = ['longer', 'shorter']
 /** the pinned card's ×, by its aria-label */
 const CLOSE = 'close'
@@ -353,7 +360,7 @@ for (const size of SIZES)
         })
         expect(
           r.controls.map((c) => c.name).sort(),
-          `SPEC (${at}): the card's buttons are the five actions, the two chips and the ×`
+          `SPEC (${at}): the card's buttons are the six actions, the two chips and the ×`
         ).toEqual([...EVERY].sort())
         expect(errs.pageErrors, `SPEC (${at}): no page error`).toEqual([])
         expect(errs.consoleErrors, `SPEC (${at}): no console error`).toEqual([])

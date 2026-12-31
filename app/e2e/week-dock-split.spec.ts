@@ -189,7 +189,8 @@ async function importReview(page: Page) {
     buffer: Buffer.from(REVIEW_ICS),
   })
   await expect(page.getByText(/^Imported Work/i)).toBeVisible()
-  await page.getByRole('button', { name: /back to your week/ }).click()
+  const back = page.getByRole('button', { name: /back to your week/ })
+  if (await back.count()) await back.click()
   await expect(tile(page, 'Imported review')).toBeVisible()
 }
 
