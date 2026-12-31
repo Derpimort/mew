@@ -482,7 +482,8 @@ export function orderGivesWay(
 
 /** A block's priority rank: the rule whose match names its title, else the
     rule whose area is its tag; 1 matters most; a rule whose words hold no
-    number takes the next rank (task 256); null when no rule ranks it. */
+    number is rank 1 when they put it first, else the next rank (task 256,
+    rankIn); null when no rule ranks it. */
 export function rankFor(
   b: { title: string; tag: Tag },
   prefs: readonly PrefPayload[]

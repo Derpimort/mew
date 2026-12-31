@@ -96,12 +96,18 @@ export function rankOf(p: PrefPayload): number | null {
   return n ? Number(n[0]) : null
 }
 
-/** A priority rule's rank in its rulebook (task 256): its own, else, when
-    its words hold no number ("matters most"), the next rank, one past the
-    highest numbered one. */
+/** words that put a priority first: "matters most", "my top priority",
+    "comes first", "my number one", "above all" */
+const FIRST_WORDS = /\b(?:most|top|first|number one|above all)\b/i
+
+/** A priority rule's rank in its rulebook (task 256): its own; else, when
+    its words hold no number, 1 for words that put it first ("matters
+    most"), or the next rank, one past the highest numbered one ("is a
+    priority"). On rank 1 beside a numbered 1 it ties, as two numbered 1s do. */
 export function rankIn(p: PrefPayload, prefs: readonly PrefPayload[]): number | null {
   const own = rankOf(p)
   if (own != null || p.kind !== 'priority') return own
+  if (FIRST_WORDS.test(p.value)) return 1
   return 1 + Math.max(0, ...prefs.map((x) => (x.kind === 'priority' ? (rankOf(x) ?? 0) : 0)))
 }
 

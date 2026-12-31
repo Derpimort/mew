@@ -23,14 +23,17 @@ const BY_GET_DAY: readonly Weekday[] = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'
 const joined = (words: readonly string[]) =>
   words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : (words[0] ?? '')
 
-/** "each Tuesday", "every other Monday and Thursday", "every day" */
+/** "each Tuesday", "every other Monday and Thursday", "each weekday",
+    "every day" */
 function cadence(rule: Rrule, dayKey: string): string {
   const n = Math.max(1, Math.round(rule.interval) || 1)
   if (rule.freq === 'DAILY') return n > 1 ? `every ${n} days` : 'every day'
   const days = rule.byday?.length ? rule.byday : [BY_GET_DAY[fromDayKey(dayKey).getDay()]]
-  const names = joined(
-    [...new Set(days)].sort((a, b) => WEEK.indexOf(a) - WEEK.indexOf(b)).map((d) => LONG[d])
-  )
+  const set = [...new Set(days)].sort((a, b) => WEEK.indexOf(a) - WEEK.indexOf(b))
+  /* review n1: as the owner says them ("standup every weekday at 9") */
+  if (n === 1 && set.length === 7) return 'every day'
+  if (n === 1 && set.join() === 'MO,TU,WE,TH,FR') return 'each weekday'
+  const names = joined(set.map((d) => LONG[d]))
   return n === 2
     ? `every other ${names}`
     : n > 2
