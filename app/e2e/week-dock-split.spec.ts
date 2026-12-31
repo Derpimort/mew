@@ -247,6 +247,9 @@ test('the dock takes over an imported block in place, with the drag receipt and 
       )
       .last()
   ).toBeVisible()
+  await expect(
+    page.getByText('Imported review stood today at 10:00 as a calendar event before.').last()
+  ).toBeVisible()
 
   await page
     .getByRole('button', { name: /put it back/ })
@@ -307,8 +310,8 @@ for (const length of [45, 120] as const) {
     expect(await byTitle(page, 'Walk (part 2)')).toBeUndefined()
     const words =
       length === 45
-        ? 'Walk runs 45 min; two 30 min blocks would leave 15 min. Split it 30 min, then the rest?'
-        : 'Walk runs 2h; two 30 min blocks would leave 1.5h. Split it 30 min, then the rest?'
+        ? 'Walk runs 45 min, not two 30 min blocks. Split it 30 min, then the rest (15 min)?'
+        : 'Walk runs 2h, not two 30 min blocks. Split it 30 min, then the rest (1h)?'
     await expect(page.getByText(words).last()).toBeVisible()
     await expect(page.getByRole('button', { name: 'leave it whole', exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'split 30 min, then the rest', exact: true }).click()

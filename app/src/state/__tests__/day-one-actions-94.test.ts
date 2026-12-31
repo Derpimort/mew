@@ -94,7 +94,7 @@ afterEach(() => {
 })
 
 describe('task 94 B5: a typed split lands two pieces with one undo', () => {
-  it('"split deep work in half" puts part two at the next free slot that day', async () => {
+  it('"split deep work in half" keeps both pieces contiguous, with one undo', async () => {
     await boot([
       block({ id: 'dw', title: 'Deep work' }),
       block({
@@ -112,7 +112,7 @@ describe('task 94 B5: a typed split lands two pieces with one undo', () => {
       ['sync', 9 * 60 + 30, 10 * 60 + 30],
     ])
     const part = useMew.getState().blocks.find((b) => b.title === 'Deep work (part 2)')
-    expect(part).toMatchObject({ startMin: 10 * 60 + 30, endMin: 11 * 60 })
+    expect(part).toMatchObject({ startMin: 9 * 60 + 30, endMin: 10 * 60 })
     expect(inbox()).toEqual([])
     await say('undo that')
     expect(spans(['dw', 'sync'])).toEqual([
@@ -158,7 +158,7 @@ describe('task 94 B5: a typed split lands two pieces with one undo', () => {
     expect(blocks().find((b) => b.id === 'fit')?.dayKey).toBe(TODAY)
   })
 
-  it('a full day names its own day and leaves the block whole', async () => {
+  it('a split past usual hours keeps the owner-named span contiguous', async () => {
     await boot(
       [
         block({
@@ -172,10 +172,13 @@ describe('task 94 B5: a typed split lands two pieces with one undo', () => {
       { plannableHours: { startMin: 9 * 60, endMin: 17 * 60 } }
     )
     await say('split deep work in half')
-    expect(lastMew()).toBe(
-      'Deep work stays whole: Friday has no free 30 min after 17:00 inside your hours.'
-    )
-    expect(spans(['dw'])).toEqual([['dw', 16 * 60 + 30, 17 * 60 + 30]])
+    expect(lastMew()).toContain('Split — Deep work now runs 16:30–17:00 on Friday')
+    expect(spans(['dw'])).toEqual([['dw', 16 * 60 + 30, 17 * 60]])
+    expect(useMew.getState().blocks.find((b) => b.title === 'Deep work (part 2)')).toMatchObject({
+      dayKey: '2026-06-12',
+      startMin: 17 * 60,
+      endMin: 17 * 60 + 30,
+    })
     expect(inbox()).toEqual([])
   })
 })

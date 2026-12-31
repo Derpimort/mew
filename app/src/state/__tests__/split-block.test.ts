@@ -349,8 +349,8 @@ describe('#73 — split the deck around the 1pm call', () => {
       const offer = chipMsgs().at(-1)!
       expect(offer.body).toBe(
         length === 45
-          ? 'Walk runs 45 min; two 30 min blocks would leave 15 min. Split it 30 min, then the rest?'
-          : 'Walk runs 2h; two 30 min blocks would leave 1.5h. Split it 30 min, then the rest?'
+          ? 'Walk runs 45 min, not two 30 min blocks. Split it 30 min, then the rest (15 min)?'
+          : 'Walk runs 2h, not two 30 min blocks. Split it 30 min, then the rest (1h)?'
       )
       expect(offer.choices!.map((c) => c.label)).toEqual([
         'split 30 min, then the rest',
@@ -362,6 +362,47 @@ describe('#73 — split the deck around the 1pm call', () => {
       expect(part2('Walk (part 2)')).toMatchObject({ startMin: 750, endMin: 720 + length })
     }
   )
+
+  it('a stated unequal length asks before a series changes, then its approved scope splits', async () => {
+    const walk = (id: string, dayKey: string) =>
+      block({
+        id,
+        title: 'Walk',
+        dayKey,
+        startMin: 9 * 60,
+        endMin: 11 * 60,
+        recurringBlockId: 'walk-series',
+        rrule: { freq: 'WEEKLY', interval: 1 },
+      })
+    await fresh([walk('walk-tue', TODAY), walk('walk-wed', WED)])
+    const before = snapshot()
+    await say('split walk into two 30 min blocks across the whole series')
+    await settle()
+
+    expect(snapshot(), 'no occurrence changes before the owner confirms the remainder').toBe(before)
+    const offer = chipMsgs().at(-1)!
+    expect(offer.body).toBe(
+      'Walk runs 2h, not two 30 min blocks. Split it 30 min, then the rest (1h)?'
+    )
+    expect(offer.choices![0]).toMatchObject({
+      label: 'split 30 min, then the rest',
+      reply:
+        'split walk at 9:00 into two 30 min blocks today across the whole series, then the rest',
+    })
+
+    await useMew.getState().pickChoice(offer.id, offer.choices![0].id)
+    await settle()
+    expect(byId('walk-tue')).toMatchObject({ startMin: 540, endMin: 570 })
+    expect(byId('walk-wed')).toMatchObject({ startMin: 540, endMin: 570 })
+    expect(
+      blocks()
+        .filter((b) => b.title === 'Walk (part 2)')
+        .map((b) => [b.dayKey, b.startMin, b.endMin])
+    ).toEqual([
+      [TODAY, 570, 660],
+      [WED, 570, 660],
+    ])
+  })
 
   it('the dock splits its resolved block in two, with one receipt and undo', async () => {
     await fresh([DECK()])
