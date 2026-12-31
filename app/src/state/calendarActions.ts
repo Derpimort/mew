@@ -337,6 +337,11 @@ export async function leaveCalendarDisconnect(d: CalendarDeps, calId: string): P
     d.say('This calendar is connected again, so its sync holds the record. Nothing is forgotten.')
     return
   }
+  const otherTab = 'The record is kept on this device because MEW is open in another tab.'
+  if (!(await d.seatHeld())) {
+    d.say(otherTab)
+    return
+  }
   try {
     await d.storage.deleteSyncForCalendar(calId)
   } catch (failure) {
@@ -345,6 +350,10 @@ export async function leaveCalendarDisconnect(d: CalendarDeps, calId: string): P
         ? 'because MEW is open in another tab'
         : 'because it could not be forgotten'
     d.say(`The record is kept on this device ${reason}.`)
+    return
+  }
+  if (!(await d.seatHeld())) {
+    d.say(otherTab)
     return
   }
   d.say(
