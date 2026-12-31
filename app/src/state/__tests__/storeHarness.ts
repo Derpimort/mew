@@ -144,6 +144,8 @@ export const desktopMock = () => ({
   onShellTick: () => {},
   onTrayAction: () => {},
   updateTray: async () => {},
+  /* the capture shortcut a desktop start registers (hydrate), taken */
+  setCaptureHotkey: async () => true,
   /* the shell's calls are in (PERF 6; lazy-desktop.test.ts covers their load) */
   desktopShellReady: async () => true,
   desktopShellLoaded: () => true,

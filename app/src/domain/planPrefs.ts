@@ -46,17 +46,17 @@ export function clockMin(raw: string): number | null {
 }
 
 /** minutes as the owner says them: "45 min", "2h", "1.5h" */
-function lengthText(min: number): string {
+export function lengthText(min: number): string {
   if (min < 60) return `${min} min`
   const h = min / 60
   return `${Number.isInteger(h) ? h : Number(h.toFixed(1))}h`
 }
 
-const UNIT_MIN = (n: number, unit: string): number =>
+export const UNIT_MIN = (n: number, unit: string): number =>
   /^h/i.test(unit) ? Math.round(n * 60) : Math.round(n)
 
 /** the subject of a rule, without "my" / "the" in front */
-const subject = (raw: string): string =>
+export const subject = (raw: string): string =>
   raw
     .trim()
     .replace(/^(?:my|the|some)\s+/i, '')
@@ -79,9 +79,15 @@ export function prefValueText(p: PrefPayload): string {
 export type RuleRead = { name: (p: PrefPayload) => string; value: (p: PrefPayload) => string }
 export const AS_SAID: RuleRead = { name: (p) => p.match, value: (p) => prefValueText(p) }
 
-/** One rule as the model reads it: "match → value". */
+/** Task 86: a rule whose name is its own words (a note kept as said) says
+    them once, where "match → value" would say them twice */
+export const saysOnce = (p: Pick<PrefPayload, 'match' | 'value'>): boolean =>
+  p.match.trim().toLowerCase() === p.value.trim().toLowerCase()
+
+/** One rule as the model reads it: "match → value", or a note's words once
+    (its name, which carries where they came from). */
 export const prefLine = (p: PrefPayload, read: RuleRead = AS_SAID): string =>
-  `${read.name(p)} → ${read.value(p)}`
+  saysOnce(p) ? read.name(p) : `${read.name(p)} → ${read.value(p)}`
 
 /** A priority rule's rank: its spec, else the first number in its words. */
 export function rankOf(p: PrefPayload): number | null {
@@ -340,13 +346,26 @@ export function parseFlex(text: string, stated = text, needRange = false): PrefP
       /^(.+?)\s+(?:starts?\s+|starting\s+)?(?:anywhere\s+)?between\s+(\S+(?:\s*[ap]m)?)\s+and\s+(\S+(?:\s*[ap]m)?)\s+for\s+(\d+(?:\.\d+)?)(?:\s*(?:-|–|to)\s*(\d+(?:\.\d+)?))?\s*(h|hrs?|hours?|m|mins?|minutes?)$/i
     )
   if (!m || (needRange && m[5] == null)) return null
-  const from = clockMin(m[2])
-  const to = clockMin(m[3])
+  return flexRule(m[1], m[2], m[3], [m[4], m[5], m[6]], stated)
+}
+
+/** a flex rule from its said parts: the name, the window's two ends, and the
+    length (one, or a range) with its unit (parseFlex here, and task 86's
+    plain form in plainRules.ts) */
+export function flexRule(
+  name: string,
+  fromRaw: string,
+  toRaw: string,
+  [aRaw, bRaw, unit]: [string, string | undefined, string],
+  stated: string
+): PrefPayload | null {
+  const from = clockMin(fromRaw)
+  const to = clockMin(toRaw)
   if (from == null || to == null || to < from) return null
-  const a = UNIT_MIN(Number(m[4]), m[6])
-  const b = m[5] != null ? UNIT_MIN(Number(m[5]), m[6]) : a
+  const a = UNIT_MIN(Number(aRaw), unit)
+  const b = bRaw != null ? UNIT_MIN(Number(bRaw), unit) : a
   const [minMin, maxMin] = a <= b ? [a, b] : [b, a]
-  const match = subject(m[1])
+  const match = subject(name)
   if (!match || !(minMin > 0)) return null
   return {
     kind: 'flex',
