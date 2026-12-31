@@ -114,6 +114,12 @@ describe("task 245: a shape's mark stays on the day the shape laid it", () => {
     ])
     await say('move paperwork to friday at 2pm')
     expect(at('p')).toEqual([FRI, 14 * 60, undefined])
+    const putBack = useMew
+      .getState()
+      .chat.findLast((m) => m.choices?.some((c) => c.label === 'put it back'))
+    expect(putBack?.body).toBe(
+      'Paperwork sits Friday 14:00–15:00, as you asked: it shares 14:00–15:00 with Team sync, a fixed time. It stood today 14:00–15:00 before.'
+    )
     await pick('put it back')
     expect(at('p')).toEqual([TODAY, 14 * 60, 'shape'])
   })
@@ -159,6 +165,12 @@ describe("task 245: a shape's mark stays on the day the shape laid it", () => {
     await useMew.getState().dragMove('p', FRI, 14 * 60)
     await flush()
     expect(at('p')).toEqual([FRI, 14 * 60, undefined])
+    const putBack = useMew
+      .getState()
+      .chat.findLast((m) => m.choices?.some((c) => c.label === 'put it back'))
+    expect(putBack?.body).toBe(
+      'Paperwork sits Friday 14:00–15:00, as you asked: it shares 14:00–15:00 with Team sync, a fixed time. It stood today 14:00–15:00 before.'
+    )
     await pick('put it back')
     expect(at('p')).toEqual([TODAY, 14 * 60, 'shape'])
   })

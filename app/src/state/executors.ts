@@ -843,7 +843,6 @@ export function createExecutors(ctx: ExecCtx) {
       id: string
       from: { dayKey: string; startMin: number; endMin: number }
       notes: PlacementNote[]
-      setBy?: Block['setBy']
       /* task 107 (review Y2): the reason it had there, for its way back */
       why: Block['why'] | null
     }[] = []
@@ -1293,7 +1292,6 @@ export function createExecutors(ctx: ExecCtx) {
                 endMin: existing.endMin,
               },
               notes: held,
-              setBy: existing.setBy,
               why: existing.why ?? null,
             })
         }
@@ -1660,7 +1658,7 @@ export function createExecutors(ctx: ExecCtx) {
       else post([rest])
     }
     for (const b of putBacks)
-      offerPutBack(b.id, b.from, todayKey, b.notes, undefined, undefined, b.setBy, b.why)
+      offerPutBack(b.id, b.from, todayKey, b.notes, undefined, undefined, undefined, b.why)
     if (driftWas.size) offerDriftBack(driftWas, driftFor, todayKey)
     /* #12: any own flexible block left overlapping gets a real choice (chips) */
     const driftAsk = stuckDrifts.length ? offerDriftChoices(stuckDrifts, todayKey) : false
