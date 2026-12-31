@@ -151,7 +151,7 @@ const END = 'end it where it was'
 await page.route('**/__blank', (route) =>
   route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>blank</title>' })
 )
-await page.goto('/__blank')
+await page.goto(new URL('/__blank', base).toString())
 const profileWritten = await page.evaluate(
   ({ today, days, series, byday }) =>
     new Promise((resolve, reject) => {
