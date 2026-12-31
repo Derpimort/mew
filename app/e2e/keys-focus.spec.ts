@@ -328,7 +328,7 @@ test.describe('keys only: focus never falls behind a dialog or to nowhere (task 
     expect(await behindInert(page), 'the app is live again').toBe(false)
   })
 
-  test('every step of the tour by Enter: focus stays inside while it is open, nothing behind changes, and the long way out lands on the chat input', async ({
+  test('every step of the tour by Enter: focus stays inside, only the chosen empty week changes, and the long way out lands on the chat input', async ({
     page,
   }) => {
     await tourUp(page)
@@ -360,8 +360,10 @@ test.describe('keys only: focus never falls behind a dialog or to nowhere (task 
     await press(page, 'Enter', 400)
     await expect(page.locator('.ob-scrim')).toHaveCount(0)
     await settlesOn(page, (x) => x.chatInput, 'the long way out lands on the chat input')
-    expect(still(await behind(page)), 'the long way out changed nothing behind the tour').toEqual(
-      still(before)
+    const after = still(await behind(page))
+    expect(after.week, 'the chosen empty week is empty').toEqual([])
+    expect({ ...after, week: [] }, 'the long way out changed nothing else behind the tour').toEqual(
+      { ...still(before), week: [] }
     )
   })
 
