@@ -1864,12 +1864,14 @@ export type BrainSent = {
     decides it, its value or null where it lets the rule go; a send of
     anything else is a change made since, not the restore's. `kept`: the
     restore has written its copy for the last time, so a send noted after
-    that writes the copy again (keepRestoreSends). */
+    that writes the copy again (keepRestoreSends). `onDisk` (task 279): read
+    back after a start from the copy on disk, the way back held there alone. */
 let restoreSends: {
   id: string
   backup: Map<string, string | null>
   sent: BrainSent[]
   kept: boolean
+  onDisk?: true
 } | null = null
 /** the rules a backup's memory decides, as restoreSends keeps them */
 function decidedBy(memory: readonly MemoryEvent[]): Map<string, string | null> {
@@ -1883,7 +1885,8 @@ function decidedBy(memory: readonly MemoryEvent[]): Map<string, string | null> {
 function noteRestoreSend(p: PrefPayload, gone: boolean, fromBrain: readonly PrefPayload[]) {
   const r = restoreSends
   const key = prefKey(p)
-  if (!r || useMew.getState().restoreSnapshot?.id !== r.id) return
+  const held = useMew.getState().restoreSnapshot
+  if (!r || (held ? held.id !== r.id : !r.onDisk)) return
   if (r.backup.get(key) !== (gone ? null : p.value)) return
   if (r.sent.some((x) => prefKey(x) === key)) return
   const before = fromBrain.find((b) => prefKey(b) === key) ?? null
@@ -1908,14 +1911,58 @@ function keepRestoreSends(): void {
       keepQueued = false
       const r = restoreSends
       const held = useMew.getState().restoreSnapshot
-      if (!r?.kept || held?.id !== r.id) return
-      const json = withBrainSent(held.json, r.sent)
-      useMew.setState({ restoreSnapshot: { id: r.id, json } })
-      await writeRestoreSnapshot(json)
+      if (!r?.kept) return
+      if (held?.id === r.id) {
+        const json = withBrainSent(held.json, r.sent)
+        useMew.setState({ restoreSnapshot: { id: r.id, json } })
+        await writeRestoreSnapshot(json)
+      } else if (!held && r.onDisk) {
+        /* task 279 (a): after a start, into the copy on disk, still that restore's */
+        const json = await readRestoreSnapshot('restore')
+        if (
+          json &&
+          (JSON.parse(json) as { restoreSnapshot?: { id?: string } }).restoreSnapshot?.id === r.id
+        )
+          await writeRestoreSnapshot(withBrainSent(json, r.sent))
+      }
     })
     .catch((err: unknown) =>
       log.warn('restore/way-back', { note: 'the copy on disk keeps what it had' }, err)
     )
+}
+/** Task 279 (a): after a start, the way back is held in the copy on disk
+    alone (restoreSnapshot is null) and the last session's notes went with
+    it. A replay reads them back first, in the notes' line, from a copy still
+    offered: what it noted and what its backup decides (`decided`, kept since
+    task 279), so what this replay sends is noted as that restore's. A copy
+    that does not read notes nothing here. */
+function sendsFromDisk(): Promise<void> | undefined {
+  const offered = offeredOnDisk()
+  if (!offered.length || useMew.getState().restoreSnapshot || restoreSends?.onDisk) return
+  const read = keepingSends.then(async () => {
+    const json = await readRestoreSnapshot('restore')
+    const at = json
+      ? (
+          JSON.parse(json) as {
+            restoreSnapshot?: {
+              id: string
+              decided?: [string, string | null][]
+              brainSent?: unknown
+            }
+          }
+        ).restoreSnapshot
+      : null
+    if (at?.decided && offered.includes(at.id))
+      restoreSends = {
+        id: at.id,
+        backup: new Map(at.decided),
+        sent: brainSentOf(at.brainSent),
+        kept: true,
+        onDisk: true,
+      }
+  })
+  keepingSends = read.catch(() => {})
+  return read.catch(() => {})
 }
 /** A restore's first copy of its way back, written in the same line as the
     notes' writes (review of #470, m3): a write already in the line lands
@@ -2081,6 +2128,9 @@ function replayLocalPrefs(fromBrain: PrefPayload[]): void {
        arrive claims nothing, and its landing replays (brainBack) */
     const stack = await brainChunk.load()
     if (!stack || !(await brain.health()) || stopped()) return
+    /* task 279 (a): a way back held on disk alone (after a start) */
+    const reading = sendsFromDisk()
+    if (reading) await reading
     const todo = [
       ...plan.remember.map((p) => ({
         p,
@@ -2141,8 +2191,11 @@ function replayLocalPrefs(fromBrain: PrefPayload[]): void {
         const went = await brainChunk.ingestWord(t.page())
         /* review m1: a page that went is noted before the brain is asked
            again. A brain that goes quiet right after it still holds the
-           page, and a later replay finds it there and sends nothing */
-        if (went) noteRestoreSend(t.p, t.gone, fromBrain)
+           page, and a later replay finds it there and sends nothing.
+           Task 279 (b): so is one whose answer is false: the page may have
+           landed with its answer lost. Taking back one that did not land
+           writes the brain's own copy or lets go a rule it never held */
+        noteRestoreSend(t.p, t.gone, fromBrain)
         /* a brain that stopped answering takes nothing more: this page and
            every one after it wait for the next connect */
         if (!(await brain.health())) return release(i)
@@ -5984,9 +6037,12 @@ export const useMew = create<MewState>((set, get) => {
     const since: SinceRestore = { at: line.ts, msg: line.id, ...printsNow() }
     /* task 114: with what its replay has sent so far */
     const brainSent = restoreSends?.id === id ? [...restoreSends.sent] : []
+    /* task 279 (a): and what its backup decides, so a replay after a start
+       notes its sends too (sendsFromDisk) */
+    const decided = restoreSends?.id === id ? { decided: [...restoreSends.backup] } : {}
     const done = JSON.stringify({
       ...before,
-      restoreSnapshot: { id, times, since, ...(brainSent.length ? { brainSent } : {}) },
+      restoreSnapshot: { id, times, since, ...(brainSent.length ? { brainSent } : {}), ...decided },
     })
     set({ restoreSnapshot: { id, json: done } })
     /* a failed second write keeps the first copy on disk. Review of #470
