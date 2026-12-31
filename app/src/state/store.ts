@@ -1389,13 +1389,17 @@ function printRows(rows: readonly { id: string }[]): Record<string, string> {
     A nudge is left out: a restore and a put-back replace chat, so hydrate
     posts today's nudges again where their card is gone, with nothing anyone
     did. So is the line a tap on "put it back" asks with, and so are MEW's
-    own lines about the put-back (task 118). */
+    own lines about the put-back (task 118), and the seat's line a take-over
+    says (sayHere): a tab that takes the seat changes nothing of the owner's.
+    Task 247 stamps each line after the one before it, so a line said in the
+    restore line's millisecond is after it too, and counts like any other. */
 function chatAfter(chat: readonly ChatMessage[], since: SinceRestore): number {
   return chat.filter(
     (m) =>
       m.ts > since.at &&
       m.id !== since.msg &&
       m.role !== 'nudge' &&
+      m.body !== SEAT_HERE_LINE &&
       !m.id.startsWith(PUT_BACK_LINE) &&
       !m.choices?.some((c) => c.id.startsWith(SET_ASIDE))
   ).length
@@ -1831,6 +1835,26 @@ const CLOCK_OFFSET = clockOffsetMs()
 export const nowFn = () => Date.now() + CLOCK_OFFSET
 /** The app clock (honors the ?t= override) — for UI that ticks faster than the store. */
 export const clockNow = nowFn
+
+/** How far past the clock a line's stamp may run to keep the chat's order */
+const JOIN_AHEAD_MS = 1_000
+/** Task 247: the stamp a line joins the chat with, given its own stamp (the
+    moment it was made) and the stamp of the last line shown. Chat is read
+    back by stamp, then id (chatOrder), so a line stamps after the one before
+    it, and a reload reads the chat in the order it was shown. A line keeps
+    the moment it was made unless a later line is already in the chat, and
+    then it takes the next millisecond after that line: an offer parked until
+    its turn's reply, a card that waited out the quiet hours behind a line,
+    two lines of one millisecond. The moment made is the day a chip's words
+    were made on, which the later-day recheck reads (pickChoice, #94). A last
+    line a second or more ahead of the clock (a clock set back, a chat
+    brought back from a clock that ran ahead) leaves the line's own stamp, so
+    a line's time stays true to the clock. Rows already stored keep theirs: a
+    restore's, an import's, a page of older lines; this stamps a line only
+    as it joins. */
+function joinTs(ts: number, last: number | undefined): number {
+  return last == null || ts > last || last >= nowFn() + JOIN_AHEAD_MS ? ts : last + 1
+}
 
 /** A restore's answer: restored; no MEW backup in it (nothing changed); not
     here: another tab writes the profile now (task 77), or (task 197) the
@@ -2832,7 +2856,7 @@ function streamedReply() {
         id: msgId,
         role: 'mew',
         body: buffer,
-        ts: nowFn(),
+        ts: joinTs(nowFn(), useMew.getState().chat.at(-1)?.ts),
         ...extras(),
       }
       useMew.setState((s) => ({ thinking: false, chat: [...s.chat, msg] }))
@@ -2919,7 +2943,7 @@ function openToolCard(name: string, args?: Record<string, unknown>): string {
     id: uid(),
     role: 'tool',
     body: '',
-    ts: nowFn(),
+    ts: joinTs(nowFn(), useMew.getState().chat.at(-1)?.ts),
     tool: { name, verb, ...(target ? { target } : {}), state: 'running' },
   }
   useMew.setState((s) => ({ chat: [...s.chat, card] }))
@@ -5623,6 +5647,10 @@ export const useMew = create<MewState>((set, get) => {
        later digest carries them to the brain */
     if (!msgs.some((m) => m.role === 'user') && untouchedSeed(get().settings.seedPrint, get()))
       for (const m of msgs) if (m.role === 'mew') m.sample = true
+    /* task 247: each line stamps after the one shown before it (joinTs), so
+       an offer parked during a turn reads back under its reply */
+    let shownTs = get().chat.at(-1)?.ts
+    for (const m of msgs) shownTs = m.ts = joinTs(m.ts, shownTs)
     set((s) => ({ chat: [...s.chat, ...msgs] }))
     /* whether the line is in the week: a write the seat refused is not
        (task 77); one that failed otherwise is said as before. SEC 5b: each line
