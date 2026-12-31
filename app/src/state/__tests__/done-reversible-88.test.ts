@@ -904,7 +904,7 @@ describe('(B) a typed reopen reaches a done block on a past day of this week', (
     expect(parseCommand('done with both', WED)).toEqual({ kind: 'complete', query: 'both' })
     const moved = parseCommand('move both to friday', WED)
     expect(moved).toMatchObject({ kind: 'move', query: 'both' })
-    expect(moved.kind === 'move' && moved.toDayOffset).toBe(2)
+    expect((moved as { toDayOffset?: number }).toDayOffset).toBe(2)
     expect(parseCommand('make it a to-do: reopen all of them', WED)).toEqual({
       kind: 'capture',
       title: 'reopen all of them',
