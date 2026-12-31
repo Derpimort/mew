@@ -12,6 +12,7 @@ import type {
   Block,
   PlannableHours,
   PrefPayload,
+  PrefSpec,
   ScaffoldMealId,
   ScaffoldMealPlan,
   Tag,
@@ -80,27 +81,81 @@ function distTo(w: MealWindow, min: number): number {
   return 0
 }
 
-/** The class's windows with the standing rulebook applied: a `time-default`
-    pref whose match itself names the class ("lunch" → "starts 13:00")
-    recenters the window nearest the stated time — same width, kept inside
-    the day; the other windows (snack's second) stay. No matching rule, or
-    no parseable time in it, means the base — the circadian defaults, or the
-    caller's own (#299: the scaffold hands its Settings-tuned window, and a
-    pref still recenters it). A window the user stated in the ask never
+type FlexSpec = Extract<PrefSpec, { t: 'flex' }>
+type AnchorSpec = Extract<PrefSpec, { t: 'anchor' }>
+
+/** Task 255: a meal's taught rule as it was stored, in one of three shapes:
+    a window (a flex rule: "lunch between 11:00 and 11:45 for 45 min"), an
+    anchor with a length (the model writes one, and Settings' meal row writes
+    it again), or a time (a time-default: "lunch is always at 11am"). */
+export type TaughtMealRule =
+  | { t: 'window'; rule: PrefPayload; spec: FlexSpec }
+  | { t: 'anchor'; rule: PrefPayload; spec: AnchorSpec & { durationMin: number } }
+  | { t: 'time'; rule: PrefPayload; atMin: number }
+
+/** Task 255: the one reader of a meal's taught rule. The newest rule whose
+    match starts with the meal's word holds, whichever its shape (the
+    rulebook comes newest first); null when none teaches the meal. Every
+    meal placer reads it: the window below (the scorer's meal seam, so the
+    typed ask, the scenarios and the morning pass; drift's own starts; the
+    meal checks and notes), the scaffold's said time, the meal-room note,
+    and Settings' meal row (taughtMeal). */
+export function taughtMealRule(
+  prefs: readonly PrefPayload[],
+  cls: MealClass
+): TaughtMealRule | null {
+  for (const p of prefs) {
+    if (mealClassOf(p.match) !== cls) continue
+    const s = p.spec
+    if (s?.t === 'flex') return { t: 'window', rule: p, spec: s }
+    if (s?.t === 'anchor' && s.durationMin != null)
+      return { t: 'anchor', rule: p, spec: { ...s, durationMin: s.durationMin } }
+    const at = p.kind === 'time-default' ? parseTimeValue(p.value) : null
+    if (at != null) return { t: 'time', rule: p, atMin: at }
+  }
+  return null
+}
+
+/** The class's windows with the standing rulebook applied (task 255: the
+    meal's taught rule, `taughtMealRule`, in any of its shapes). The taught
+    rule takes the place of the window nearest it; the other windows
+    (snack's second) stay. A time recenters that window on itself, same
+    width, kept inside the day. A window is its starts, with the meal at its
+    shortest after the last start, so no length the rule allows starts past
+    it. An anchor is its time with its room either side, and its length. No
+    taught rule means the base — the circadian defaults, or the caller's own
+    (#299: the scaffold hands its Settings-tuned window, and a taught rule
+    still takes its place). A window the user stated in the ask never
     reaches here — the scorer skips meal anchoring entirely when `q.window`
     is present (stated intent wins). */
 export function mealWindowFor(
   cls: MealClass,
-  prefs: PrefPayload[] = [],
+  prefs: readonly PrefPayload[] = [],
   base: readonly MealWindow[] = MEAL_WINDOWS[cls]
 ): readonly MealWindow[] {
-  const rule = prefs.find((p) => p.kind === 'time-default' && mealClassOf(p.match) === cls)
-  const at = rule ? parseTimeValue(rule.value) : null
-  if (at == null) return base
+  const taught = taughtMealRule(prefs, cls)
+  if (!taught) return base
+  const at =
+    taught.t === 'time'
+      ? taught.atMin
+      : taught.t === 'anchor'
+        ? taught.spec.atMin
+        : taught.spec.earliestStartMin
   const nearest = base.reduce((a, b) => (distTo(b, at) < distTo(a, at) ? b : a))
-  const width = nearest.endMin - nearest.startMin
-  const startMin = Math.max(0, Math.min(at - width / 2, 24 * 60 - width))
-  return base.map((w) => (w === nearest ? { startMin, endMin: startMin + width } : w))
+  let win: MealWindow
+  if (taught.t === 'time') {
+    const width = nearest.endMin - nearest.startMin
+    const startMin = Math.max(0, Math.min(at - width / 2, 24 * 60 - width))
+    win = { startMin, endMin: startMin + width }
+  } else if (taught.t === 'window') {
+    const s = taught.spec
+    win = { startMin: s.earliestStartMin, endMin: s.latestStartMin + (s.minMin || s.maxMin) }
+  } else {
+    const s = taught.spec
+    win = { startMin: s.atMin - s.toleranceMin, endMin: s.atMin + s.toleranceMin + s.durationMin }
+  }
+  const kept = { startMin: Math.max(0, win.startMin), endMin: Math.min(24 * 60, win.endMin) }
+  return base.map((w) => (w === nearest ? kept : w))
 }
 
 /* the spacing that keeps meals distinct: dinner earns its name a real
@@ -374,9 +429,13 @@ export function scaffoldDay(
     /* #22: the autonomous morning pass keeps the classic span — nobody asked
        it for the evening, so a packed day still yields honest silence. Task
        100: a meal time said once ("dinner starts 18:45") is tried first, at
-       exactly that time; the Settings window holds the rest */
-    const rule = prefs.find((p) => p.kind === 'time-default' && mealClassOf(p.match) === meal)
-    const at = rule ? parseTimeValue(rule.value) : null
+       exactly that time; the Settings window holds the rest. Task 255: the
+       meal's taught rule (taughtMealRule) gives it */
+    const taught = taughtMealRule(prefs, meal)
+    /* task 255: an anchor's time is a said time too; a window is the
+       scorer's, through the meal seam (mealWindowFor) */
+    const at =
+      taught?.t === 'time' ? taught.atMin : taught?.t === 'anchor' ? taught.spec.atMin : null
     const day = opts.hours ?? CLASSIC_DAY
     const held = blocksForDay(working, todayKey).filter(
       (b) => b.status !== 'rolled' && !isAllDay(b)
