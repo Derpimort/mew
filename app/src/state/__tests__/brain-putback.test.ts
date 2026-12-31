@@ -104,6 +104,8 @@ const h = vi.hoisted(() => ({
   loads: 0,
   /* the block writes fail (IndexedDB over quota, say) */
   blockWritesFail: false,
+  /* task 114: the brain holds the next put of this page until `until` */
+  putHold: null as { slug: string; until: Promise<void>; reached: boolean } | null,
 }))
 /* the way-back files by name, as desktop.ts's SNAPSHOT_FILE has them */
 const FILES = vi.hoisted((): Record<Snapshot, string> => ({
@@ -389,6 +391,11 @@ vi.mock('../../adapters/brain/gbrainHttp', () => {
       },
       async putRecord(page: BrainRecordPage) {
         if (!cfg.enabled()) throw new Error('brain is not enabled')
+        const hold = h.putHold
+        if (hold?.slug === page.slug && !hold.reached) {
+          hold.reached = true
+          await hold.until
+        }
         h.calls.push(`put ${page.slug}`)
         const was = h.pages.get(page.slug)
         if (was?.body === page.body) return
@@ -623,6 +630,7 @@ beforeEach(() => {
   h.inRead = null
   h.writeGates = []
   h.ingests = []
+  h.putHold = null
   setBrainRecords(true)
   /* a brain MEW has moved into */
   const meta = renderRecord({ rec: 'meta', format: RECORD_V, brainId: 'brain-one', migratedAt: 0 })
@@ -3477,5 +3485,51 @@ describe('task 188 m4 — the exit waits for the backup write a restore holds', 
     expect(answered).toBe(true)
     expect(h.ops.slice(writes)).toEqual(['write'])
     expect(h.backup).toContain('Old review')
+  })
+})
+
+describe('task 114 — a put-back while a pass of the brain is in flight', () => {
+  it("a put held at the brain when the put-back is tapped: after its finish and one reconcile, the brain holds none of the backup's rules the copy from before lacks", async () => {
+    await boot()
+    const before = await exported()
+    /* the restore is made while the brain is away: its pages wait here */
+    useMew.getState().updateSettings({ brainEnabled: false })
+    await run(5_000)
+    await restore()
+    const piano = prefSlug(pref('piano', ''))
+    expect(onBrain(piano), "SPEC: the backup's piano waits here").toBeNull()
+
+    /* the brain answers again: its pass sends the backup's pages, and the
+       put of piano waits at the brain */
+    let open = () => {}
+    const hold = {
+      slug: piano,
+      until: new Promise<void>((done) => (open = done)),
+      reached: false,
+    }
+    h.putHold = hold
+    useMew.getState().updateSettings({ brainEnabled: true })
+    for (let i = 0; i < 50 && !hold.reached; i++) await run(100)
+    expect(hold.reached, 'SPEC: the pass holds piano at the brain').toBe(true)
+
+    /* the put-back is tapped while that put is in flight, and then it lands */
+    const c = chip()!
+    const tapped = useMew.getState().pickChoice(c.msg.id, c.choice.id)
+    await run(1_000)
+    open()
+    await tapped
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    await run(5_000)
+    expect(mewSaid(/^Put back:/), 'SPEC: the put-back is said').toHaveLength(1)
+    expect((await exported()).memory, 'SPEC: the memory from before is back').toEqual(before.memory)
+
+    await run(RECONCILE_EVERY_MS)
+    expect.soft(onBrain(prefSlug(pref('gym', ''))), 'gym is as before').toMatchObject({
+      event: { pref: { value: 'starts 07:00' } },
+    })
+    expect(onBrain(piano), "the backup's piano is retired on the brain").toMatchObject({
+      rec: 'preference',
+      status: 'retired',
+    })
   })
 })

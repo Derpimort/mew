@@ -1,0 +1,438 @@
+/* Task 114, through the REAL store: with the memory switch off and a brain
+   connected, a put-back takes back from the brain what the restore sent
+   there.
+
+   With the switch off, the brain mirrors this device's rules: a restore's
+   start reads the brain's list, and its replay sends each rule of the
+   backup the brain lacks (prefReplayPlan's `remember`). A put-back's replay
+   only lets go of rules its copy has let go. So a rule the backup brought
+   that the copy from before never had stayed on the brain, and it went on
+   shaping the week as the brain's own: after "Put back: your data is as it
+   was before the restore", the backup's rule was still in force.
+
+   The rows, each on a brain MEW reads with the switch off:
+   - a brain never moved (the older pages): the backup's rule this device
+     lacks is let go there, a rule the brain held before stays as it was,
+     and one the restore changed there goes back to the brain's own copy;
+   - a brain MEW has moved into (its records): the backup's rule is retired;
+   - a brain that does not answer at the put-back: the rule stays out here,
+     and the brain lets it go once it answers.
+
+   The harness is brain-switch-off.test.ts's: the shared in-memory storage,
+   the Map-backed ledger, and a brain that keeps pages as the pinned gbrain
+   does, takes the older writes (ingest), answers the older rulebook read
+   (listPrefs) and its health honestly, and logs every write and list read.
+   The web build is used, so a restore's way back lives in the tab. Each row
+   has a brain of its own (the replay claims a rule once per brain for the
+   whole run). */
+
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { BrainPage, BrainRecordPage } from '../../adapters/brain/types'
+import {
+  META_SLUG,
+  RECORD_V,
+  parseRecord,
+  prefFromBody,
+  prefSlug,
+} from '../../adapters/brain/records'
+import { renderRecord, slugOfRef, stateKey } from '../../adapters/brain/recordRender'
+import { forgottenPrefPage, prefPage } from '../../adapters/brain/senses'
+import type { BaseRow, DirtyRow } from '../../adapters/brain/syncStore'
+import type { MemoryEvent, PrefPayload } from '../../domain/types'
+import {
+  aiAdapterMock,
+  clearTimersKeepClock,
+  desktopMock,
+  fakeDb,
+  freshStore,
+  notifyMock,
+  settle,
+  storageMock,
+} from './storeHarness'
+
+const h = vi.hoisted(() => ({
+  dirty: new Map<string, DirtyRow>(),
+  base: new Map<string, BaseRow>(),
+  kv: new Map<string, unknown>(),
+  /* the brain: slug → page, with the server's own times (ms) */
+  pages: new Map<
+    string,
+    { body: string; tags: string[]; updatedAt: number; deletedAt: number | null }
+  >(),
+  stamp: 0,
+  /* every write the brain was asked for, and every read of its rulebook */
+  writes: [] as string[],
+  lists: 0,
+  /* the brain is not answering: writes are lost, reads come back empty */
+  down: false,
+}))
+
+vi.mock('../../adapters/storage', () => storageMock())
+vi.mock('../../adapters/brain/syncStore', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../adapters/brain/syncStore')>()
+  return {
+    ...real,
+    createDexieOutboxLedger: () =>
+      real.createMemoryOutboxLedger({
+        memory: fakeDb.memory as Map<string, MemoryEvent>,
+        dirty: h.dirty,
+        base: h.base,
+        kv: h.kv,
+      }),
+  }
+})
+vi.mock('../../adapters/desktop', () => desktopMock())
+vi.mock('../../adapters/notify', () => notifyMock())
+vi.mock('../../adapters/brain/gbrainHttp', async () => {
+  const { prefFromBody } = await import('../../adapters/brain/records')
+  /* the server's clock: never twice the same instant */
+  const now = () => (h.stamp = Math.max(Date.now(), h.stamp + 1))
+  const iso = (ms: number) => new Date(ms).toISOString()
+  const write = (slug: string, body: string, tags: string[]) => {
+    const was = h.pages.get(slug)
+    if (was?.body === body) return
+    h.pages.set(slug, {
+      body,
+      tags: [...new Set([...(was?.tags ?? []), ...tags])],
+      updatedAt: now(),
+      deletedAt: was?.deletedAt ?? null,
+    })
+  }
+  return {
+    createGbrainHttp: (cfg: { enabled: () => boolean }) => ({
+      async ingest(page: BrainPage) {
+        /* the port's own: a write that did not land answers false */
+        if (!cfg.enabled() || !page.body || h.down) return false
+        h.writes.push(`ingest ${page.slug}`)
+        write(page.slug, page.body, page.tags ?? [])
+        return true
+      },
+      async putRecord(page: BrainRecordPage) {
+        if (!cfg.enabled() || h.down) throw new Error('brain is not answering')
+        h.writes.push(`put ${page.slug}`)
+        write(page.slug, page.body, page.tags)
+      },
+      async getPage(slug: string): Promise<BrainPage | null> {
+        if (!cfg.enabled() || h.down) throw new Error('brain is not answering')
+        const p = h.pages.get(slug)
+        if (!p || p.deletedAt !== null) return null
+        return { slug, body: p.body, updatedAt: iso(p.updatedAt) }
+      },
+      async listChanged(after?: string, opts?: { includeDeleted?: boolean; tag?: string }) {
+        if (!cfg.enabled()) throw new Error('brain is not enabled')
+        const since = after ? Date.parse(after) - 60_000 : Number.NEGATIVE_INFINITY
+        const tag = opts?.tag ?? 'mew-record'
+        const pages = [...h.pages.entries()]
+          .filter(
+            ([, p]) =>
+              p.tags.includes(tag) &&
+              p.updatedAt > since &&
+              (opts?.includeDeleted || p.deletedAt === null)
+          )
+          .sort(([, a], [, b]) => a.updatedAt - b.updatedAt)
+          .map(([slug, p]) => ({
+            slug,
+            updatedAt: iso(p.updatedAt),
+            deletedAt: p.deletedAt === null ? null : iso(p.deletedAt),
+          }))
+        const last = pages.at(-1)?.updatedAt
+        const cursor = !after ? (last ?? null) : !last || last < after ? after : last
+        return { pages, cursor }
+      },
+      async restorePage(slug: string) {
+        const p = h.pages.get(slug)
+        if (p && p.deletedAt !== null) Object.assign(p, { deletedAt: null, updatedAt: now() })
+      },
+      async recall() {
+        return cfg.enabled() ? [] : null
+      },
+      async health() {
+        return cfg.enabled() && !h.down
+      },
+      /* the older rulebook read: the newest 30 pages tagged preference, each
+         parsed as the port parses it */
+      async listPrefs(): Promise<PrefPayload[]> {
+        if (!cfg.enabled() || h.down) return []
+        h.lists++
+        return [...h.pages.entries()]
+          .filter(([slug, p]) => slug.startsWith('pref/') && p.tags.includes('preference'))
+          .filter(([, p]) => p.deletedAt === null)
+          .sort(([, a], [, b]) => b.updatedAt - a.updatedAt)
+          .slice(0, 30)
+          .map(([, p]) => prefFromBody(p.body))
+          .filter((p): p is PrefPayload => p !== null)
+      },
+      async links() {
+        return []
+      },
+    }),
+  }
+})
+vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
+
+import { activePrefsFrom, useMew } from '../store'
+import { setBrainRecords } from '../brainSync'
+
+const pristine = useMew.getState()
+const WED = new Date(2026, 5, 10, 9, 40)
+const DAY = 86_400_000
+/* a profile with a week in it (an empty one is seeded fresh) */
+const REVIEW = {
+  id: 'b1',
+  title: 'Weekly review',
+  dayKey: '2026-06-10',
+  startMin: 14 * 60,
+  endMin: 15 * 60,
+  tag: 'work',
+  status: 'open',
+  kind: 'block',
+}
+
+const pref = (match: string, value: string): PrefPayload => ({
+  kind: 'time-default',
+  match,
+  value,
+  stated: `${match} ${value}`,
+})
+const row = (id: string, ts: number, p: PrefPayload): MemoryEvent => ({
+  id,
+  ts,
+  kind: 'preference',
+  dayKey: '2026-06-01',
+  pref: p,
+})
+
+/* this device before the restore: gym at 7 */
+const T0 = WED.getTime() - 5 * DAY
+const MINE: MemoryEvent[] = [row('p-gym', T0, pref('gym', 'starts 07:00'))]
+/* the backup: an older copy with gym at 8, piano (a rule this device never
+   had), swim as the brain holds it, and yoga an hour later than the brain */
+const BACKUP = JSON.stringify({
+  blocks: [{ ...REVIEW, id: 'b-old', title: 'Old review' }],
+  captures: [],
+  chat: [],
+  memory: [
+    row('p-gym-old', T0 - DAY, pref('gym', 'starts 08:00')),
+    row('p-piano', T0 - DAY, pref('piano', 'starts 18:00')),
+    row('p-swim', T0 - DAY, pref('swim', 'starts 06:00')),
+    row('p-yoga', T0 - DAY, pref('yoga', 'starts 20:00')),
+  ],
+})
+
+const run = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+const boot = async (brainUrl: string) => {
+  vi.setSystemTime(WED)
+  await freshStore(useMew, {
+    at: WED,
+    blocks: [REVIEW] as never,
+    memory: MINE,
+    /* your own gbrain, with memory kept on this device (the switch off) */
+    settings: {
+      sustenance: 'off',
+      brainEnabled: true,
+      brainUrl,
+      brainRecords: false,
+    } as never,
+    pristine,
+  })
+  await run(5_000)
+}
+/* the next launch (a reload on the web): every timer gone, the store
+   emptied, then hydrated */
+const relaunch = async () => {
+  clearTimersKeepClock()
+  useMew.setState(pristine, true)
+  await useMew.getState().hydrate()
+  await run(5_000)
+}
+const restore = async () => {
+  await useMew.getState().importData(BACKUP)
+  await run(5_000)
+}
+const chat = () => useMew.getState().chat
+const mewSaid = (re: RegExp) => chat().filter((m) => m.role === 'mew' && re.test(m.body))
+const chip = () => {
+  const msg = chat().findLast((m) => m.choices?.some((c) => c.id.startsWith('put-back-')))
+  return msg ? { msg, choice: msg.choices!.find((c) => c.id.startsWith('put-back-'))! } : null
+}
+const tap = async (msgId: string, choiceId: string) => {
+  await useMew.getState().pickChoice(msgId, choiceId)
+  await settle((ms) => vi.advanceTimersByTime(ms))
+  await run(5_000)
+}
+/* the restore's chip; a set-aside ask it posts first is answered (what the
+   brain's own lines add since the restore is no claim here) */
+const putBack = async () => {
+  const c = chip()
+  if (!c) throw new Error('no put-back chip')
+  await tap(c.msg.id, c.choice.id)
+  const ask = chat().at(-1)
+  const aside = ask?.choices?.find((x) => x.id.startsWith('set-aside-'))
+  if (ask && aside) await tap(ask.id, aside.id)
+}
+/* the rules the planners read with the switch off: this device's, then
+   the brain's list */
+const rulebook = () =>
+  activePrefsFrom(useMew.getState().memory, useMew.getState().brainPrefs)
+    .map((p) => `${p.match} ${p.value}`)
+    .sort()
+/* this device's own rules */
+const ownRules = () =>
+  activePrefsFrom(useMew.getState().memory, null)
+    .map((p) => `${p.match} ${p.value}`)
+    .sort()
+/** what a brain never moved says of a rule at its older page: its value,
+    'let go', or null for no page */
+const olderPage = (match: string): string | null => {
+  const p = h.pages.get(prefSlug({ kind: 'time-default', match }))
+  if (!p || p.deletedAt !== null) return null
+  if (p.body === forgottenPrefPage({ kind: 'time-default', match }).body) return 'let go'
+  return prefFromBody(p.body)?.value ?? p.body
+}
+/** what a brain MEW moved into says of a rule at its record */
+const recordOf = (match: string) => {
+  const slug = slugOfRef(
+    {
+      rec: 'preference',
+      key: stateKey({ kind: 'preference', pref: pref(match, '') } as MemoryEvent)!,
+    },
+    h.kv.get('deviceId') as string
+  )
+  const p = h.pages.get(slug)
+  const rec = (p && p.deletedAt === null ? parseRecord(p.body) : null) as {
+    rec?: string
+    status?: string
+    event?: { pref?: { value?: string } }
+  } | null
+  return rec?.rec === 'preference'
+    ? { status: rec.status, value: rec.event?.pref?.value ?? null }
+    : null
+}
+/** an older page another MEW wrote for a rule only the brain holds */
+const brainHolds = (p: PrefPayload) => {
+  const page = prefPage(p)
+  const was = h.pages.get(page.slug)
+  h.pages.set(page.slug, {
+    body: page.body!,
+    tags: [...new Set([...(was?.tags ?? []), ...(page.tags ?? [])])],
+    updatedAt: (h.stamp = Math.max(Date.now(), h.stamp + 1)),
+    deletedAt: null,
+  })
+}
+
+/* the outbox loads on first use; a module load is real time, which fake
+   timers cannot advance, so it loads once here, as a running app has it */
+beforeAll(async () => {
+  await import('../brainOutbox')
+})
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.setSystemTime(WED)
+  h.dirty.clear()
+  h.base.clear()
+  /* the ledger starts empty; the device keeps its id, as the outbox does */
+  for (const k of [...h.kv.keys()]) if (k !== 'deviceId') h.kv.delete(k)
+  h.pages.clear()
+  h.writes.length = 0
+  h.lists = 0
+  h.stamp = 0
+  h.down = false
+  setBrainRecords(false)
+})
+afterEach(() => {
+  setBrainRecords(false)
+  vi.clearAllTimers()
+  vi.useRealTimers()
+})
+
+describe('task 114: with the switch off, a put-back takes back from the brain what the restore sent', () => {
+  it("a brain never moved: the backup's rule this device lacks is let go there, a rule the brain held stays, and one the restore changed there goes back", async () => {
+    /* the brain holds two rules only it has: swim at 6 and yoga at 7pm */
+    brainHolds(pref('swim', 'starts 06:00'))
+    brainHolds(pref('yoga', 'starts 19:00'))
+    await boot('http://brain-older.example.test:3131')
+    expect(rulebook(), 'SPEC: this device plans gym, and the brain adds its two').toEqual([
+      'gym starts 07:00',
+      'swim starts 06:00',
+      'yoga starts 19:00',
+    ])
+
+    await restore()
+    expect(olderPage('piano'), "SPEC: the restore's replay sent the backup's piano").toBe(
+      'starts 18:00'
+    )
+    expect(olderPage('yoga'), "SPEC: and the backup's yoga over the brain's").toBe('starts 20:00')
+    expect(rulebook(), 'SPEC: the backup plans piano').toContain('piano starts 18:00')
+
+    await putBack()
+    expect(
+      mewSaid(/^Put back: your data is as it was before the restore\./),
+      'SPEC: the put-back is said'
+    ).toHaveLength(1)
+    expect(ownRules(), "SPEC: this device's own rules are as before").toEqual(['gym starts 07:00'])
+    expect.soft(olderPage('piano'), "the backup's piano is let go on the brain").toBe('let go')
+    expect.soft(olderPage('yoga'), "yoga goes back to the brain's own copy").toBe('starts 19:00')
+    expect.soft(olderPage('swim'), 'swim, which the brain held, stays').toBe('starts 06:00')
+    expect.soft(olderPage('gym'), "gym is this device's again").toBe('starts 07:00')
+    expect(rulebook(), 'the week plans as before the restore: no piano').toEqual([
+      'gym starts 07:00',
+      'swim starts 06:00',
+      'yoga starts 19:00',
+    ])
+  })
+
+  it("a brain MEW moved into: the backup's rule this device lacks is retired there", async () => {
+    const meta = renderRecord({
+      rec: 'meta',
+      format: RECORD_V,
+      brainId: 'brain-two',
+      migratedAt: 0,
+    })
+    h.pages.set(META_SLUG, { body: meta.body, tags: meta.tags, updatedAt: 1, deletedAt: null })
+    await boot('http://brain-moved.example.test:3131')
+    expect(recordOf('gym'), 'SPEC: the launch sent gym as its record').toEqual({
+      status: 'active',
+      value: 'starts 07:00',
+    })
+
+    await restore()
+    expect(recordOf('piano'), "SPEC: the restore's replay sent the backup's piano").toEqual({
+      status: 'active',
+      value: 'starts 18:00',
+    })
+
+    await putBack()
+    expect(ownRules(), "SPEC: this device's own rules are as before").toEqual(['gym starts 07:00'])
+    expect.soft(recordOf('gym'), "gym is this device's again").toEqual({
+      status: 'active',
+      value: 'starts 07:00',
+    })
+    expect
+      .soft(rulebook(), 'the week plans as before the restore: no piano')
+      .not.toContain('piano starts 18:00')
+    expect(recordOf('piano')?.status, "the backup's piano is retired on the brain").toBe('retired')
+  })
+
+  it('the brain does not answer at the put-back: the rule stays out here, and the brain lets it go once it answers', async () => {
+    await boot('http://brain-away.example.test:3131')
+    await restore()
+    expect(olderPage('piano'), "SPEC: the restore's replay sent the backup's piano").toBe(
+      'starts 18:00'
+    )
+
+    h.down = true
+    await putBack()
+    expect(ownRules(), "SPEC: this device's own rules are as before").toEqual(['gym starts 07:00'])
+    expect(olderPage('piano'), 'SPEC: the brain heard nothing while away').toBe('starts 18:00')
+
+    /* the brain answers again, and the next start reads its list */
+    h.down = false
+    const lists = h.lists
+    await relaunch()
+    expect(h.lists, "SPEC: the start read the brain's list").toBeGreaterThan(lists)
+    expect.soft(olderPage('piano'), "the backup's piano is let go on the brain").toBe('let go')
+    expect(rulebook(), 'the week plans as before the restore: no piano').not.toContain(
+      'piano starts 18:00'
+    )
+  })
+})
