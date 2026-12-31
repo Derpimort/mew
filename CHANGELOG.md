@@ -114,6 +114,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Changed
 
+- "later — an empty week" at the end of the first-run steps now gives an empty week of your own:
+  the demo week, its three weeks of sample history and what MEW said about it make way, and MEW
+  says the week is yours and open. A profile that already holds something of yours (a block you
+  moved, an inbox item, a rule) keeps everything. The key step says what is true: MEW plans keyless
+  right now, a model is optional, and Settings connects one whenever you like. In the desktop app
+  that is your Claude plan, your ChatGPT plan or a key of your own; on the web, a key of your own.
 - The desktop window now goes down to 520 × 360, as small as the Focus view holds, so MEW can sit
   beside your work as a strip with what is on now. The Week shows in any size of window, and on a
   window too narrow for the whole week it says that Focus fits the window, with a tap that opens it.
