@@ -255,6 +255,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   week, up to date", and how many of them stay off the week where you removed them. Two half-hour
   blocks back to back keep a line of space between them.
 
+- A key or a Claude sign-in token typed into the command palette's capture, the inbox's box or a
+  rule's text in Settings stays out of your inbox, your rules and your backups, as it does in chat:
+  the line there says so, and entering the same text again saves it as typed.
+
 ### Fixed
 
 - The chat stays at its newest line through a whole reply. When lines landed within a moment of each
@@ -263,6 +267,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   at or focus an option, a line MEW posts by itself waits below it, so the option and its picture
   stay where they are; once you move away, the chat goes to its newest line. Your own line and MEW's
   answer to it still come into view while you point at an option.
+- The sample week MEW starts you with stays on this device. Connecting a calendar no longer sends
+  its blocks there as Busy: the calendar gets what you add, and any sample block you move, resize,
+  rename or mark done, which makes it yours. A sample week an earlier MEW started you with is told
+  apart the same way, block by block. A sample block an earlier version already sent keeps its
+  event until you change or remove the block, and one you take off your calendar stays off. When
+  you add a calendar while the sample is there, MEW says so in one line.
 - Quiet hours now hold MEW's offers as they hold its nudges. A rule MEW noticed in what you do,
   a rough draft of the coming week and a time for an inbox item, found overnight, wait for your
   morning and are offered once when quiet hours end, true for the week as it is then. The weekly
@@ -646,6 +656,14 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   had cleared. Every later start keeps it as you restored it, and a calendar it syncs with gets your
   own blocks only. A first start still brings the sample week, with an inbox kept from before it in
   view.
+- A window where MEW is open in another window, and which cannot read your week, says so: "Your
+  week did not read in this tab", with the one tap that reads it here and makes this window the one
+  that writes it, and the line goes once your week reads. A window that opens that way, with no
+  week on screen yet, shows the line a week out of reach shows, in place of the loading screen
+  ("Your week on this device is out of reach just now"), and its "try again now" reads your week in
+  that window, which then writes it.
+- MEW keeps the theme you chose for its next start, so a new window or a reload paints it from the
+  very first frame, the opening curtain included: white opens in white, and carbon in carbon.
 
 ### Under the hood
 

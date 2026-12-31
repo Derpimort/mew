@@ -1856,7 +1856,9 @@ export interface MewState {
       seat had moved, so it is not in the week (until this tab writes again) */
   seatLostWrite: boolean
   /** Task 77 (M1): this tab took the seat and its launch read failed: it
-      writes nothing until a read lands ("use MEW here" reads again) */
+      writes nothing until a read lands ("use MEW here" reads again). Task
+      240: or it follows and its read of storage failed: the same line, and
+      its next read that lands takes it away */
   seatReadFailed: boolean
   /** DATA-SAFETY M5: this device's copy did not open at the last start.
       Nothing is written until it opens (hydrate again: "try again now"). */
@@ -2075,8 +2077,9 @@ export interface MewState {
       notice and offer it again. */
   reEnableRule(match: string): void
   /** Save a standing rule (stated preference) — the same remember path a typed
-      rule takes; newest per kind+match wins. */
-  saveStandingPref(pref: PrefPayload): void | Promise<void>
+      rule takes; newest per kind+match wins. A rule's text that carries a
+      key is held, and the line that says so comes back (task 234). */
+  saveStandingPref(pref: PrefPayload): string | void | Promise<void>
   /** Forget a standing rule: delete its preference event(s) so it stops
       applying (and refresh the brain-backed cache). */
   forgetStandingPref(pref: PrefPayload): void
@@ -2273,7 +2276,7 @@ export interface MewState {
   quickCapture(
     title: string,
     autoPlace?: boolean
-  ): { kind: 'open' | 'placed' | 'empty'; message: string }
+  ): { kind: 'open' | 'placed' | 'empty' | 'held'; message: string }
   /* ── quick-capture inbox (#348) — capture holds no time; gbrain OFFERS a
      fitting slot the owner confirms; placement routes through the executor.
      The inbox IS the open-capture queue (#171 substrate), enriched. ───────── */
@@ -2284,7 +2287,7 @@ export interface MewState {
   capture(
     text: string,
     opts?: { tag?: Tag; durationMin?: number; energy?: 'deep' | 'admin' | 'health' }
-  ): { kind: 'open' | 'empty'; item?: Capture; message: string }
+  ): { kind: 'open' | 'empty' | 'held'; item?: Capture; message: string }
   /** The owner CONFIRMS a slot for a waiting item → the executor places it (the
       same one-mutation path when-where accept and the rail use), marks it placed
       and links its block. Only the owner's confirm calls this — gbrain never
@@ -2439,8 +2442,25 @@ export function choicesMsg(body: string, choices: ChatChoice[]): ChatMessage {
    "send it as typed" marks the line to go once as any line does. */
 const KEY_USE = 'use it as my key'
 const KEY_SEND = 'send it as typed'
-const keyKept = (what: string) =>
-  `That looks like ${what}, so I kept it out of chat and your backups.`
+const keyKept = (what: string, from = 'chat') =>
+  `That looks like ${what}, so I kept it out of ${from} and your backups.`
+const SIGN_IN_WHAT = 'a Claude sign-in token, which belongs to Claude Code'
+/* task 234: the same hold at the doors that store typed text outside chat
+   (quick capture, the inbox's box, a rule's text). Each answers on its own
+   line in place, and the same text entered again in the same place goes in
+   as typed, as "send it as typed" sends it. The place is the one the line
+   names: both inbox doors are "your inbox", so the second entry may come
+   through either. An inbox door reads the line as typed, before its cut */
+let doorTyped: string | null = null
+function doorHold(text: string, from: string): string | null {
+  const at = `${from}\n${text}`
+  if (at === doorTyped) return (doorTyped = null)
+  doorTyped = null
+  const key = keyIn(text)
+  if (!key) return null
+  doorTyped = at
+  return `${keyKept(key.startsWith(SIGN_IN_PREFIX) ? SIGN_IN_WHAT : 'a key', from)} Enter it again to save it as typed.`
+}
 const KEY_GONE = 'That key left with the reload; paste it again whenever you like.'
 const heldKeys = new Map<string, string>()
 let asTyped: string | null = null
@@ -3616,10 +3636,21 @@ export const useMew = create<MewState>((set, get) => {
   /** bumped at each change of seat: a read begun before one is stale */
   let seatTurn = 0
   /** The week as storage holds it, for a tab that follows: no heal and no
-      pass, which are the writer's. */
+      pass, which are the writer's. A read that fails is said, as a take-over's
+      launch read is (lead): the follower's line says the week did not read
+      here, and where no week is on screen yet the open-failed line lifts the
+      curtain; "use MEW here" (or "try again now") reads it as the writer.
+      Nothing is thrown: every caller lets it run (task 240) */
   async function readStored() {
     const turn = seatTurn
-    const loaded = await storage.load()
+    let loaded: Awaited<ReturnType<typeof storage.load>>
+    try {
+      loaded = await storage.load()
+    } catch (err) {
+      if (!following || turn !== seatTurn) return
+      log.warn('writer/follower-read', { note: '"use MEW here" reads it again' }, err)
+      return void set({ seatReadFailed: true, ...(get().hydrated ? {} : { openFailed: true }) })
+    }
     const chatTotal = await storage.countChat().catch(() => loaded.chat.length)
     /* this tab took the profile while it read: what the writer loaded
        stands, and a write from this read would put back what it missed */
@@ -3634,6 +3665,9 @@ export const useMew = create<MewState>((set, get) => {
       settings,
       engine: { lastFired: { ...(settings.nudgeLastFired ?? {}) }, lastDriftBlockId: null },
       hydrated: true,
+      /* the read landed: a line a failed one left goes (task 240) */
+      openFailed: false,
+      seatReadFailed: false,
       nowMs: nowFn(),
     })
   }
@@ -9928,7 +9962,7 @@ export const useMew = create<MewState>((set, get) => {
            alone */
         const signIn = key.startsWith(SIGN_IN_PREFIX)
         const msg = choicesMsg(
-          keyKept(signIn ? 'a Claude sign-in token, which belongs to Claude Code' : 'a key'),
+          keyKept(signIn ? SIGN_IN_WHAT : 'a key'),
           [KEY_USE, KEY_SEND].slice(signIn ? 1 : 0).map((label) => ({
             id: label,
             label,
@@ -12317,14 +12351,20 @@ export const useMew = create<MewState>((set, get) => {
       markUndoLeft()
     },
     saveStandingPref(pref) {
+      /* task 234: a rule's text that carries a key is held before any write */
+      const keyLine = doorHold(`${pref.match} ${pref.value} ${pref.stated}`, 'your rules')
+      if (keyLine) return keyLine
       /* the same remember path a typed rule takes (append + mirror to brain);
          the console re-renders from memory, so no chat confirmation is posted.
          PERF 25 (task 204): that path is in the executors' chunk; a save
-         before it is in waits for that one load and comes back through here,
-         and when it does not arrive, the console's reload line says what
-         brings it */
-      if (!exReady()) return tapOnceIn(() => get().saveStandingPref(pref), true)
-      ex().execRemember(pref)
+         before it is in waits for that one load and comes back through `save`
+         (past the door, which has read this text once already), and when it
+         does not arrive, the console's reload line says what brings it */
+      const save = (): void | Promise<void> => {
+        if (!exReady()) return tapOnceIn(save, true)
+        ex().execRemember(pref)
+      }
+      return save()
     },
     forgetStandingPref(pref) {
       if (!prefHeld(pref)) return
@@ -12931,9 +12971,12 @@ export const useMew = create<MewState>((set, get) => {
     },
 
     quickCapture(title: string, autoPlace?: boolean) {
-      const clean = title.trim().slice(0, 120) // matches Block.title constraint (#171)
+      const typed = title.trim()
+      const clean = typed.slice(0, 120) // matches Block.title constraint (#171)
       if (!clean)
         return { kind: 'empty' as const, message: 'Nothing to capture yet — type a few words.' }
+      const keyLine = doorHold(typed, 'your inbox') // the line as typed, before the cut
+      if (keyLine) return { kind: 'held' as const, message: keyLine }
       const wantPlace = autoPlace ?? get().settings.quickCaptureMode === 'auto-place'
 
       /* AUTO-PLACE: today's first free 30-min slot, after the quiet-hours/now
@@ -13001,9 +13044,12 @@ export const useMew = create<MewState>((set, get) => {
     },
 
     capture(text, opts) {
-      const clean = text.trim().slice(0, 120) // Block.title constraint (#171)
+      const typed = text.trim()
+      const clean = typed.slice(0, 120) // Block.title constraint (#171)
       if (!clean)
         return { kind: 'empty' as const, message: 'Nothing to capture yet — type a few words.' }
+      const keyLine = doorHold(typed, 'your inbox') // the line as typed, before the cut
+      if (keyLine) return { kind: 'held' as const, message: keyLine }
       const item: Capture = {
         id: uid(),
         title: clean,
