@@ -75,24 +75,31 @@ describe('quick capture takes the tag its words and rules give', () => {
 })
 
 describe('a keyless block keeps its title as typed', () => {
-  it.each<[string, string, Tag, number?]>([
+  it.each<[string, string, Tag, number, number]>([
     [
       'block Training plan for new hires at 10:00 tomorrow',
       'Training plan for new hires',
       'work',
       600,
+      660,
     ],
-    ['block Morning run at 7:00 tomorrow', 'Morning run', 'health', 420],
-    ['add Evening walk at 18:00 tomorrow', 'Evening walk', 'private', 1080],
-    ['add Weekly plan review at 11:00 tomorrow', 'Weekly plan review', 'work', 660],
-    ['block "Morning run" at 7:00 tomorrow', 'Morning run', 'health', 420],
-    ['add “Evening walk” at 18:00 tomorrow', 'Evening walk', 'private', 1080],
-    ['block reading tomorrow morning', 'reading', 'private', 540],
-  ])('%s', async (text, title, tag, startMin) => {
+    ['block Morning run at 7:00 tomorrow', 'Morning run', 'health', 420, 480],
+    ['add Evening walk at 18:00 tomorrow', 'Evening walk', 'private', 1080, 1140],
+    ['add Weekly plan review at 11:00 tomorrow', 'Weekly plan review', 'work', 660, 720],
+    ['block "Morning run" at 7:00 tomorrow', 'Morning run', 'health', 420, 480],
+    ['add “Evening walk” at 18:00 tomorrow', 'Evening walk', 'private', 1080, 1140],
+    ['block reading tomorrow morning', 'reading', 'private', 540, 720],
+  ])('%s', async (text, title, tag, startMin, endMin) => {
     await boot()
     await say(text)
-    const placed = useMew.getState().blocks.find((b) => b.title === title)
-    expect(placed).toMatchObject({ title, tag, dayKey: TOMORROW, startMin })
+    const placed = useMew.getState().blocks.map((b) => ({
+      title: b.title,
+      tag: b.tag,
+      dayKey: b.dayKey,
+      startMin: b.startMin,
+      endMin: b.endMin,
+    }))
+    expect(placed).toEqual([{ title, tag, dayKey: TOMORROW, startMin, endMin }])
     const receipt = useMew
       .getState()
       .chat.filter((m) => m.role === 'mew')
