@@ -10253,7 +10253,15 @@ export const useMew = create<MewState>((set, get) => {
            one older than that clears here. (PERF 25: after the wait above, so
            a line that met the reload line leaves the undo hold as it was, and
            "undo that" sent again reaches the same change) */
-        if (snapshotHolds) snapshotHolds = false
+        /* a help menu or correction offers undo itself, so it does not spend
+           the hold those chips need when one is tapped */
+        const undoMenu =
+          /^(?:help|what can you do[?.!]*|that['’]s wrong|not that one|wrong day)[?.!]*$/i.test(
+            trimmed
+          )
+        if (undoMenu) {
+          /* keep the last change's hold for this menu's own undo chip */
+        } else if (snapshotHolds) snapshotHolds = false
         else preMutationSnapshot = null
         /* "forget that" right after a kept rule (PLANNER slice 8), sent before
            the executors' chunk was in (H2): the rulebook is read again now that
