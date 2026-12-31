@@ -120,9 +120,12 @@ export function taughtMealRule(
     are kept per kind and name, so a window and a later time for lunch both
     stay in the rulebook; the planner terms and the day proposal's pieces
     leave the older one out, so it steers no placer and the one reader is the
-    only reader. A rule that names no meal, the taught rule itself, and a
-    newer rule the reader does not read (an anchor with no length) are not. */
+    only reader (so do the fit check's parts and an ask's held times). Only
+    an anchor or a window is ever older: a rule of another kind, a rule that
+    names no meal, the taught rule itself, and a newer rule the reader does
+    not read (an anchor with no length) are not. */
 export function olderMealRule(p: PrefPayload, prefs: readonly PrefPayload[]): boolean {
+  if (p.spec?.t !== 'anchor' && p.spec?.t !== 'flex') return false
   const cls = mealClassOf(p.match)
   const taught = cls ? taughtMealRule(prefs, cls) : null
   return !!taught && taught.rule !== p && prefs.indexOf(p) > prefs.indexOf(taught.rule)
