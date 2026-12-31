@@ -255,6 +255,18 @@ async function copyGone(t: TauriApi, file: string): Promise<boolean> {
   }
 }
 
+/* Task 274: a kept name is picked and taken in one line. keepBackup and
+   endHeldCopy each list the folder, pick the next free
+   mew-backup-kept-<day>[-n].json, then write or rename to it: two at once
+   would pick one name, and the second rename would replace the first copy.
+   Each keep starts once the one before it has ended, however it ended. */
+let keptLine: Promise<unknown> = Promise.resolve()
+function inKeptLine<T>(keep: () => Promise<T>): Promise<T> {
+  const turn = keptLine.then(keep)
+  keptLine = turn.catch(() => {})
+  return turn
+}
+
 /** DS-1: the backup a declined restore offer named, kept as
     mew-backup-kept-<day>.json (a second one that day takes -2, -3, …). The
     rotation above only prunes mew-backup-<day>.json, so it never reaches
@@ -264,18 +276,24 @@ export async function keepBackup(json: string): Promise<string | null> {
   const t = api()
   if (!t) return null
   const baseDir = t.path.BaseDirectory.Document
-  try {
-    await t.fs.mkdir(DIR, { baseDir, recursive: true })
-    const names = new Set((await t.fs.readDir(DIR, { baseDir })).map((e) => e.name))
-    const day = localDay()
-    let name = `mew-backup-kept-${day}.json`
-    for (let n = 2; names.has(name); n++) name = `mew-backup-kept-${day}-${n}.json`
-    await writeWhole(t, `${DIR}/${name}`, json)
-    return `Documents/${DIR}/${name}`
-  } catch (err) {
-    log.warn('backup/keep', { note: 'the earlier backup stays as it is until a copy is kept' }, err)
-    return null
-  }
+  return inKeptLine(async () => {
+    try {
+      await t.fs.mkdir(DIR, { baseDir, recursive: true })
+      const names = new Set((await t.fs.readDir(DIR, { baseDir })).map((e) => e.name))
+      const day = localDay()
+      let name = `mew-backup-kept-${day}.json`
+      for (let n = 2; names.has(name); n++) name = `mew-backup-kept-${day}-${n}.json`
+      await writeWhole(t, `${DIR}/${name}`, json)
+      return `Documents/${DIR}/${name}`
+    } catch (err) {
+      log.warn(
+        'backup/keep',
+        { note: 'the earlier backup stays as it is until a copy is kept' },
+        err
+      )
+      return null
+    }
+  })
 }
 
 /** The names in Documents/MEW. */
@@ -338,17 +356,19 @@ export async function endHeldCopy(file: string): Promise<string | null> {
   const day = HELD.exec(file)?.[1]
   if (!t || !day) return null
   const baseDir = t.path.BaseDirectory.Document
-  try {
-    const name = freeName(await namesIn(t), `mew-backup-kept-${day}`)
-    await t.fs.rename(`${DIR}/${file}`, `${DIR}/${name}`, {
-      oldPathBaseDir: baseDir,
-      newPathBaseDir: baseDir,
-    })
-    return name
-  } catch (err) {
-    log.warn('backup/held', { note: 'offered again at the next start' }, err)
-    return null
-  }
+  return inKeptLine(async () => {
+    try {
+      const name = freeName(await namesIn(t), `mew-backup-kept-${day}`)
+      await t.fs.rename(`${DIR}/${file}`, `${DIR}/${name}`, {
+        oldPathBaseDir: baseDir,
+        newPathBaseDir: baseDir,
+      })
+      return name
+    } catch (err) {
+      log.warn('backup/held', { note: 'offered again at the next start' }, err)
+      return null
+    }
+  })
 }
 
 /** DS-1: whether mew-backup.json (or the kept copy named) is on disk. When

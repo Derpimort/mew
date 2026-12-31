@@ -5,7 +5,7 @@
 
 import type { MemoryConsoleData } from '../../domain/console'
 import type { Insights } from '../../domain/insights'
-import type { PrefPayload, Tag, TimeWindow, WeekItem, WhyAsk } from '../../domain/types'
+import type { ChatChoice, PrefPayload, Tag, TimeWindow, WeekItem, WhyAsk } from '../../domain/types'
 import { quoted } from '../../domain/quoted'
 
 export interface WeekContext {
@@ -167,6 +167,7 @@ export interface FreeSpec {
 export interface ChoiceOption {
   label: string
   reply: string
+  family?: ChatChoice['family']
 }
 
 /** One classified braindump item for proposeScenarios (#293). durationMin is
@@ -506,6 +507,9 @@ export interface RuleToTodoArgs {
 export interface ReorderPrioritiesArgs {
   order: string[]
   stated?: string
+  /** keyless set only: omitted unranked rules leave too; moves and model
+      reorders leave this absent. */
+  wholeList?: boolean
 }
 
 /** PLANNER slice 3: what get_planning_context reads, by name (#165).
