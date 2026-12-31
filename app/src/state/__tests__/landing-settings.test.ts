@@ -210,6 +210,9 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+/* SCRATCH (not for merge): every describe in 30 rounds */
+for (let round = 1; round <= 30; round++)
+  describe(`round ${round}`, () => {
 describe('task 171 (C): a settings write while a restore lands', () => {
   it('with nothing written meanwhile, the restored settings stand (the control)', async () => {
     await device({})
@@ -724,3 +727,4 @@ describe('task 199: an empty profile, restored or put back, lands as it is', () 
     expect((await held()).blocks, 'on disk').toEqual(shown(app).blocks)
   })
 })
+  })
