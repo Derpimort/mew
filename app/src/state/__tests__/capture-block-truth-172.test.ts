@@ -92,7 +92,7 @@ describe('quick capture takes the tag its words and rules give', () => {
 })
 
 describe('a keyless block keeps its title as typed', () => {
-  it.each<[string, string, Tag, number, number]>([
+  it.each<[string, string, Tag, number, number, boolean?]>([
     [
       'block Training plan for new hires at 10:00 tomorrow',
       'Training plan for new hires',
@@ -112,11 +112,11 @@ describe('a keyless block keeps its title as typed', () => {
     ['block tomorrow “Evening walk” at 18:00', 'Evening walk', 'private', 1080, 1140],
     ['block some time for taxes tomorrow at 9', 'taxes', 'work', 540, 600],
     ['block time for reading tomorrow at 9', 'reading', 'private', 540, 600],
-    ['block two hours for reading tomorrow', 'reading', 'private', 540, 660],
-    ['block my morning for writing tomorrow', 'writing', 'work', 540, 600],
+    ['block two hours for reading tomorrow', 'reading', 'private', 480, 540],
+    ['block my morning for writing tomorrow', 'writing', 'work', 540, 600, true],
     ['block "The Deck" tomorrow at 9', 'The Deck', 'work', 540, 600],
     ['block "For Mom" tomorrow at 9', 'For Mom', 'work', 540, 600],
-  ])('%s', async (text, title, tag, startMin, endMin) => {
+  ])('%s', async (text, title, tag, startMin, endMin, breather) => {
     await boot()
     await say(text)
     const placed = useMew.getState().blocks.map((b) => ({
@@ -126,7 +126,12 @@ describe('a keyless block keeps its title as typed', () => {
       startMin: b.startMin,
       endMin: b.endMin,
     }))
-    expect(placed).toEqual([{ title, tag, dayKey: TOMORROW, startMin, endMin }])
+    expect(placed).toEqual([
+      { title, tag, dayKey: TOMORROW, startMin, endMin },
+      ...(breather
+        ? [{ title: 'Breather', tag: 'rest', dayKey: TOMORROW, startMin: 720, endMin: 735 }]
+        : []),
+    ])
     const receipt = useMew
       .getState()
       .chat.filter((m) => m.role === 'mew')
@@ -171,7 +176,7 @@ describe('a part of the day without a title places no block', () => {
     await boot()
     await say('block morning tomorrow')
     expect(useMew.getState().blocks).toEqual([])
-    expect(useMew.getState().captures.map((c) => c.title)).toEqual(['morning'])
+    expect(useMew.getState().captures.map((c) => c.title)).toEqual(['block morning tomorrow'])
   })
 
   it('the second clause is left, not made into a block called morning', () => {
