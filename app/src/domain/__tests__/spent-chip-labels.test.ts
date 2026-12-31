@@ -154,4 +154,8 @@ describe('the spent answer is classified by family and current state', () => {
       `"${label}" was for an offer already answered. ${where}`
     )
   })
+
+  it.each(['notnow', 'later'])('nudge action id %s is not a chat acknowledgment', (id) => {
+    expect(answer('not now', { id })).toBeNull()
+  })
 })
