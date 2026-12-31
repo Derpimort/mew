@@ -18,8 +18,9 @@
    - a brain that does not answer at the put-back: the rule stays out here,
      and the brain lets it go once it answers.
 
-   The harness is brain-switch-off.test.ts's: the shared in-memory storage,
-   the Map-backed ledger, and a brain that keeps pages as the pinned gbrain
+   The harness is brain-switch-off.test.ts's: the shared in-memory storage
+   (with brain-putback.test.ts's export and import over it), the Map-backed
+   ledger, and a brain that keeps pages as the pinned gbrain
    does, takes the older writes (ingest), answers the older rulebook read
    (listPrefs) and its health honestly, and logs every write and list read.
    The web build is used, so a restore's way back lives in the tab. Each row
@@ -38,7 +39,7 @@ import {
 import { renderRecord, slugOfRef, stateKey } from '../../adapters/brain/recordRender'
 import { forgottenPrefPage, prefPage } from '../../adapters/brain/senses'
 import type { BaseRow, DirtyRow } from '../../adapters/brain/syncStore'
-import type { MemoryEvent, PrefPayload } from '../../domain/types'
+import type { MemoryEvent, PrefPayload, Settings } from '../../domain/types'
 import {
   aiAdapterMock,
   clearTimersKeepClock,
@@ -67,7 +68,51 @@ const h = vi.hoisted(() => ({
   down: false,
 }))
 
-vi.mock('../../adapters/storage', () => storageMock())
+/* the backup shape, as brain-putback.test.ts has it: an export and an
+   import of the week, captures, chat and memory (the harness's own storage
+   imports nothing), with the settings an import brings (SEC 2) and the
+   put-back's mark, committed with the tables (task 110) */
+vi.mock('../../adapters/storage', async () => {
+  const { PUT_BACK_LANDED_KEY, restoredSettings } = await import('../../adapters/storage-port')
+  const real = storageMock()
+  const tables = ['blocks', 'captures', 'chat', 'memory'] as const
+  return {
+    ...real,
+    createDexieStorage: () => {
+      const base = real.createDexieStorage()
+      return {
+        ...base,
+        exportJson: async () =>
+          JSON.stringify({
+            blocks: [...fakeDb.blocks.values()],
+            captures: [...fakeDb.captures.values()],
+            chat: fakeDb.chatAsc(),
+            memory: [...fakeDb.memory.values()],
+            settings: fakeDb.settings,
+          }),
+        importJson: async (json: string, opts: { putBack?: string } = {}) => {
+          const state = JSON.parse(json) as Record<(typeof tables)[number], { id: string }[]> & {
+            settings?: Settings
+          }
+          for (const t of tables) {
+            fakeDb[t].clear()
+            for (const row of state[t] ?? []) fakeDb[t].set(row.id, row)
+          }
+          if (state.settings)
+            fakeDb.settings = restoredSettings(state.settings, fakeDb.settings, {
+              putBack: !!opts.putBack,
+            }).settings
+          if (opts.putBack) h.kv.set(PUT_BACK_LANDED_KEY, opts.putBack)
+          else h.kv.delete(PUT_BACK_LANDED_KEY)
+        },
+        putBackLanded: async () => (h.kv.get(PUT_BACK_LANDED_KEY) as string | undefined) ?? null,
+        putBackSaid: async (id: string) => {
+          if (h.kv.get(PUT_BACK_LANDED_KEY) === id) h.kv.delete(PUT_BACK_LANDED_KEY)
+        },
+      }
+    },
+  }
+})
 vi.mock('../../adapters/brain/syncStore', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../adapters/brain/syncStore')>()
   return {

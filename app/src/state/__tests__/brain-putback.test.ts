@@ -104,8 +104,11 @@ const h = vi.hoisted(() => ({
   loads: 0,
   /* the block writes fail (IndexedDB over quota, say) */
   blockWritesFail: false,
-  /* task 114: the brain holds the next put of this page until `until` */
+  /* task 114: the brain holds the next put of this page until `until`; the
+     brain does not answer (its address stays the same, unlike a brain
+     switched off, whose pages wait under another key) */
   putHold: null as { slug: string; until: Promise<void>; reached: boolean } | null,
+  brainDown: false,
 }))
 /* the way-back files by name, as desktop.ts's SNAPSHOT_FILE has them */
 const FILES = vi.hoisted((): Record<Snapshot, string> => ({
@@ -391,6 +394,7 @@ vi.mock('../../adapters/brain/gbrainHttp', () => {
       },
       async putRecord(page: BrainRecordPage) {
         if (!cfg.enabled()) throw new Error('brain is not enabled')
+        if (h.brainDown) throw new Error('brain is not answering')
         const hold = h.putHold
         if (hold?.slug === page.slug && !hold.reached) {
           hold.reached = true
@@ -407,12 +411,14 @@ vi.mock('../../adapters/brain/gbrainHttp', () => {
       },
       async getPage(slug: string): Promise<BrainPage | null> {
         if (!cfg.enabled()) throw new Error('brain is not enabled')
+        if (h.brainDown) throw new Error('brain is not answering')
         const p = h.pages.get(slug)
         if (!p || p.deletedAt !== null) return null
         return { slug, body: p.body, updatedAt: iso(p.updatedAt) }
       },
       async listChanged(after?: string, opts?: { includeDeleted?: boolean }) {
         if (!cfg.enabled()) throw new Error('brain is not enabled')
+        if (h.brainDown) throw new Error('brain is not answering')
         const since = after ? Date.parse(after) - 60_000 : Number.NEGATIVE_INFINITY
         const pages = [...h.pages.entries()]
           .filter(([, p]) => p.updatedAt > since && (opts?.includeDeleted || p.deletedAt === null))
@@ -631,6 +637,7 @@ beforeEach(() => {
   h.writeGates = []
   h.ingests = []
   h.putHold = null
+  h.brainDown = false
   setBrainRecords(true)
   /* a brain MEW has moved into */
   const meta = renderRecord({ rec: 'meta', format: RECORD_V, brainId: 'brain-one', migratedAt: 0 })
@@ -3492,9 +3499,8 @@ describe('task 114 — a put-back while a pass of the brain is in flight', () =>
   it("a put held at the brain when the put-back is tapped: after its finish and one reconcile, the brain holds none of the backup's rules the copy from before lacks", async () => {
     await boot()
     const before = await exported()
-    /* the restore is made while the brain is away: its pages wait here */
-    useMew.getState().updateSettings({ brainEnabled: false })
-    await run(5_000)
+    /* the restore is made while the brain does not answer: its pages wait */
+    h.brainDown = true
     await restore()
     const piano = prefSlug(pref('piano', ''))
     expect(onBrain(piano), "SPEC: the backup's piano waits here").toBeNull()
@@ -3508,8 +3514,8 @@ describe('task 114 — a put-back while a pass of the brain is in flight', () =>
       reached: false,
     }
     h.putHold = hold
-    useMew.getState().updateSettings({ brainEnabled: true })
-    for (let i = 0; i < 50 && !hold.reached; i++) await run(100)
+    h.brainDown = false
+    for (let i = 0; i < 1_000 && !hold.reached; i++) await run(500)
     expect(hold.reached, 'SPEC: the pass holds piano at the brain').toBe(true)
 
     /* the put-back is tapped while that put is in flight, and then it lands */
