@@ -323,6 +323,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   takes back from the brain the rules the restore sent it, so a rule only the backup had stops
   shaping your week. If the brain is away then, the rule stays out here, and the brain lets it go
   once it answers.
+- Passing remarks such as "back at 3" and "I have a check-up at 10" keep their ordinary capture
+  or plan reading; only an actual move ask changes a block's time.
 - A meal you taught MEW is placed by that rule everywhere MEW places a meal, whichever way you
   taught it: a time ("lunch is always at 11am"), a window ("lunch between 11:00 and 11:45 for 45
   min"), or a time with a length that the model kept for you. "Add lunch", the morning's day
