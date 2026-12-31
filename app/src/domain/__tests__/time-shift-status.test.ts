@@ -43,6 +43,9 @@ describe('a time said in passing is not a move', () => {
     ['push the Q3 deck back by 30', 'Q3 deck', 30],
     ['push the 3 back 30 min', '@at:900', 30],
     ['move the 1:1 with Dana 15 min later', '1:1 with Dana', 15],
+    ['move İrem sync 15 min later', 'İrem sync', 15],
+    ['push Sprint İ review back by 30', 'Sprint İ review', 30],
+    ['move the release 15 min later', 'release', 15],
   ] as const)('%s keeps its whole target and amount', (line, query, relStartMin) => {
     expect(parseCommand(line, NOW)).toEqual({ kind: 'move', query, relStartMin })
   })
