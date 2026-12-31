@@ -281,6 +281,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- Typing "put it back" takes the newest way back on screen: a drag's, a move's or a merge's, as
+  tapping it does. "Undo the restore" still reaches a restore's way back. Typed words also reach a
+  chip that is still live under newer ones, so "send them too" or "end it where it was" typed does
+  what its chip does.
 - A work stop you say in plain words ("I stop work at 16:45") holds wherever MEW moves work for
   you, as the same stop taught through a model does: a move to another day, a block moved aside to
   make room, and the plans MEW offers end your work by it, and a drop past it asks before it stays
