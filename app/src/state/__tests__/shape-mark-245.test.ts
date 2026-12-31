@@ -24,7 +24,8 @@ vi.mock('../../adapters/notify', () => notifyMock())
 vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
-import { useMew } from '../store'
+import { makeExecutor, useMew } from '../store'
+import { runTool } from '../../adapters/model/tools'
 
 const pristine = useMew.getState()
 const TUE = (h: number, m = 0) => new Date(2026, 5, 9, h, m) // Tuesday, June 9
@@ -112,6 +113,34 @@ describe("task 245: a shape's mark stays on the day the shape laid it", () => {
       { ...piece('meeting', 'Team sync', 14 * 60, 15 * 60), dayKey: FRI, protected: true },
     ])
     await say('move paperwork to friday at 2pm')
+    expect(at('p')).toEqual([FRI, 14 * 60, undefined])
+    await pick('put it back')
+    expect(at('p')).toEqual([TODAY, 14 * 60, 'shape'])
+  })
+
+  it('a plan to another day at a named time puts the piece back with its mark', async () => {
+    await boot([
+      piece('p', 'Paperwork', 14 * 60, 15 * 60),
+      { ...piece('meeting', 'Team sync', 14 * 60, 15 * 60), dayKey: FRI, protected: true },
+    ])
+    await runTool(
+      'plan_blocks',
+      {
+        places: [
+          {
+            title: 'Paperwork',
+            tag: 'work',
+            dayOffset: 3,
+            startMin: 14 * 60,
+            durationMin: 60,
+            startStated: true,
+            durationStated: true,
+          },
+        ],
+      },
+      await makeExecutor()
+    )
+    await flush()
     expect(at('p')).toEqual([FRI, 14 * 60, undefined])
     await pick('put it back')
     expect(at('p')).toEqual([TODAY, 14 * 60, 'shape'])
