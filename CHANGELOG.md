@@ -24,6 +24,20 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Added
 
+- "Plan my week" places what you ask for and what your budgets still ask, from now to Sunday.
+  "Plan my week: paperwork 4h, gaming 3 sessions, partner time long block, personal time 21h"
+  puts each amount on the days your rules allow, by your priorities: paperwork on its days, the
+  evening floats its uses name, the sessions inside their cap on the days with the most room
+  after work, one longer weekend block, the daily floors (after dinner when you said so). The
+  reply names what each item came to, and anything the week has room for only in part, with how
+  much. "Plan fitness this week" places just that. Each is one offer, your whole week or just
+  what you asked, with a preview; one tap places it. A pick the week moved under comes back
+  worked out afresh in the same reply, and a day plan keeps a capped session budget to its cap.
+  "How are my budgets?" ends with one tap that plans what they still ask, as the same offer,
+  and a day plan holds each budget's daily share ("partner time after dinner" lands there).
+- A one-hour Week block keeps a readable title at laptop size. Resize grips are 24 px where there
+  is room and share a tight band evenly, and a resize starts where it was pressed. The dock's
+  "longer" and "shorter" chips step 15 minutes, with one receipt for consecutive taps.
 - Point at an option and see the day it would make. Hover or focus a chip in the chat or a plan
   card, and the Focus view draws what it adds and moves on the dial and in the day list, the Week
   grid shows it on its day, and a line at the foot of the panel says it in words ("tomorrow: Lunch
@@ -298,6 +312,21 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 - Passing remarks such as "back at 3" and "I have a check-up at 10" keep their ordinary capture
   or plan reading; only an actual move ask changes a block's time.
+- Disconnecting a calendar whose sign-in or event deletes fail keeps MEW's record of the events it
+  sent there and offers a one-tap "try again" that signs in and retries only the cleanup. A true
+  sign-out says how many events stay on the calendar; with no events to remove, disconnect skips the
+  sign-in and its messages.
+- Ask MEW about your plan before you add a model key. "What are my rules" lists them by kind
+  (priorities, fixed times, flexible pieces, budgets, floats, then the rest), each as the memory
+  console words it. "Why is paperwork there?" or "why is budget review at 21:15 on friday?" says
+  what placed the block: your ask, the rule it follows, what its landing cost, or a move you made.
+  "Why did you move lunch?" names the move MEW made and offers its way back again while it still
+  applies. A block placed before this kept no reason, so the answer gives the rule it sits by.
+- When new work lands on a block MEW never moves to make room (a standing time such as "gym is
+  always at 9am"), the block stays where it is and MEW's reply says where it sits. At 9:00 the reply
+  says "gym keeps its usual time". Anywhere else it says "gym stays at 10:00 (off its usual 9:00)",
+  as a moved block's reply names the usual time it leaves. A block whose rule gives it room either
+  side, sitting inside that room, gets "fitness stays at 17:50, near its usual 17:45".
 - A card's button typed while the card is open does what the button does ("not now", "yes,
   always", "Done", "bring it back"), and MEW says which card the words answered; with two open
   cards that share a button, the newest answers and the others stay open. A plan's shape typed
@@ -310,6 +339,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   marked done kept. A meeting moved on both calendars is one block again once both say so, and
   meanwhile the import says where the other copy stays. It also says when one of its events joins
   a meeting already in the week, and a calendar you remove leaves the meeting on the other one.
+- A meeting in a calendar file you import (.ics) and one on a Google calendar you connect are
+  matched by the meeting's own ID: two meetings at one time under one title stay two, in either
+  order, and one meeting the two calendars name differently is one block. A Google meeting already
+  in your week is matched by title and time until its next pull.
 - A time or a length you said for something ("gym is always at 9am", "deck review takes 90 min")
   holds when you capture it for later, as it does when you add it by name. The Inbox offers it at
   that time, on the first day it is free, for that length, and says it is your standing rule; "place

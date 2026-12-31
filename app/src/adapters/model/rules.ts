@@ -10,6 +10,7 @@ import { normalizeRrule } from '../../domain/recurrence'
 import { parseSplitAsk, type SplitAsk } from '../../domain/rescue'
 import { planGoesToPicker } from '../../domain/scenarios'
 import { RITUAL_ASK } from '../../domain/chipEffect' // #94: one home with the chip resolver
+import { parseWeekAsk } from '../../domain/weekAsk'
 import { addDaysKey, fmtDowLong, weekdayOffset } from '../../domain/time'
 import {
   CLEAR_SCOPES,
@@ -21,11 +22,12 @@ import {
   type Tag,
 } from '../../domain/types'
 import { movedOrder, priorityOrder } from '../../domain/planPrefs'
+import { rulesLines } from '../../domain/rulesSummary'
 import { CHOICES_POSTED } from './choicesPosted'
 import { CONNECT_TAIL, after as readAfter, readLine } from './lineReads'
 import { ownerView } from './modelNotes'
 import { clampInt, optInt, parseListDay } from './ruleArgs'
-import type { ChatTurn, ModelPort, ToolExecutor, WeekContext } from './types'
+import type { ChatTurn, ModelPort, ProposeWeekArgs, ToolExecutor, WeekContext } from './types'
 
 /* "what do you know about me?" (#330) — the memory console, spoken. The
    SAME domain presenter the Settings console renders (store threads it in as
@@ -35,14 +37,25 @@ const knownReply = (ctx: WeekContext) =>
     ? ctx.knownLines.join('\n')
     : `still getting to know you — I'll pick things up as we go.`
 
+/* task 107: "what are my rules" — the standing rules by kind, each as the
+   memory console words it, then the rules MEW learned and the owner
+   confirmed */
+const rulesReply = (ctx: WeekContext) => {
+  const lines = rulesLines(ctx.prefs ?? [], ctx.learnedRules ?? [])
+  return lines.length
+    ? lines.join('\n')
+    : `Your rulebook is ready for its first rule. Tell me one like "remember that paperwork is always at 20:30" and I'll keep it.`
+}
+
 const CHAT_REPLIES: [RegExp, (ctx: WeekContext) => string][] = [
   /* placed ahead of the generic "what do you know" line so the about-me ask wins */
   [
     /what (?:do you|does mew|have you|did you) (?:know|learned?|remember|picked? ?up)\b[^?.!]*\babout (?:me|my)\b/i,
     knownReply,
   ],
-  /* task 86: "what are my rules" reads the same summary */
-  [/^what(?:'s|\s+is|\s+are)\s+(?:all\s+)?my\s+(?:standing\s+)?rules\b/i, knownReply],
+  /* task 86: "what are my rules …" with more words after it; task 107
+     reads the rules by kind, as the parse's "what are my rules" does */
+  [/^what(?:'s|\s+is|\s+are)\s+(?:all\s+)?my\s+(?:standing\s+)?rules\b/i, rulesReply],
   [
     /how('s| is| does| did| was) (my |the )?(week|day|today)|what (do you|does mew) know|insights?|patterns?/i,
     (ctx) =>
@@ -436,11 +449,15 @@ export function runIntent(
         .then(quietIfChoices)
     }
     case 'budgets':
-      /* PLANNER slice 3: "how is personal time this week?" — the ledger line */
-      return exec.planningContext({
-        reply: 'budgets',
-        ...(intent.budgets?.about ? { about: intent.budgets.about } : {}),
-      })
+      /* PLANNER slice 3: "how is personal time this week?" — the ledger line.
+         Task 102: one still short posts the line with its tap, which is the
+         reply */
+      return quietIfChoices(
+        exec.planningContext({
+          reply: 'budgets',
+          ...(intent.budgets?.about ? { about: intent.budgets.about } : {}),
+        })
+      )
     case 'remove':
       /* the executor may have asked "which one?" as clickable chips (#254), or
          surfaced a done-block removal confirm (#334), or (with no scope on a
@@ -536,6 +553,14 @@ export function runIntent(
         ...(intent.list?.at != null ? { at: intent.list.at } : {}),
         ...(intent.list?.progress ? { progress: true } : {}),
       })
+    case 'rules':
+      return rulesReply(ctx)
+    case 'why':
+      /* task 107: what placed a block, from the reason it keeps; the answer
+         that offers a way back again posts it as its chip */
+      return intent.why && exec.explainBlock
+        ? quietIfChoices(exec.explainBlock(intent.why))
+        : runIntent({ kind: 'chat' }, exec, ctx, rawText)
   }
 }
 
@@ -594,6 +619,27 @@ function runRitual(ctx: WeekContext, exec: ToolExecutor): string {
   return out.startsWith(CHOICES_POSTED) ? '' : out
 }
 
+/** Task 102: the week ask's route. The engine places what the owner asked
+    and what their budgets still ask, and the picker it posts is the reply. A
+    fall-through line (nothing to place) speaks. */
+async function runWeek(ask: ProposeWeekArgs, exec: ToolExecutor): Promise<string> {
+  const out = await exec.proposeWeek(ask)
+  return out.startsWith(CHOICES_POSTED) ? '' : out
+}
+
+/** whether the owner has taught the planner anything the week engine
+    places: a standing time with a length, a flexible piece, a float or a
+    budget. A time with no length (a work stop) marks the day and is the
+    ritual's to read. */
+const shapesTheWeek = (prefs: WeekContext['prefs']) =>
+  (prefs ?? []).some(
+    (p) =>
+      (p.spec?.t === 'anchor' && !!p.spec.durationMin) ||
+      p.spec?.t === 'flex' ||
+      p.spec?.t === 'float' ||
+      p.spec?.t === 'budget'
+  )
+
 export function createRulesAdapter(now: () => Date, planMode: PlanMode = 'auto'): ModelPort {
   return {
     id: 'rules',
@@ -606,10 +652,21 @@ export function createRulesAdapter(now: () => Date, planMode: PlanMode = 'auto')
         yield ownerView(runSplit(split, exec, now()))
         return
       }
+      /* task 102: a week ask that names what goes in it ("plan my week:
+         paperwork 4h, gaming 3 sessions", "plan fitness this week") */
+      const week = parseWeekAsk(last)
+      if (week) {
+        yield ownerView(await runWeek(week, exec))
+        return
+      }
       /* the weekly ritual (#304) rides ahead of the grammar the same way —
-         to the block clause, "plan my week" reads as placing "my week" */
+         to the block clause, "plan my week" reads as placing "my week". An
+         owner who taught the planner their week gets it from those rules and
+         budgets (task 102); the ritual's defaults are for a week with none */
       if (RITUAL_ASK.test(last)) {
-        yield ownerView(runRitual(ctx, exec))
+        yield ownerView(
+          shapesTheWeek(ctx.prefs) ? await runWeek({ items: [] }, exec) : runRitual(ctx, exec)
+        )
         return
       }
       /* task 144: the floor's own reads of a line. A choice between two
