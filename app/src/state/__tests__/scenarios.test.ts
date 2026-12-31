@@ -621,7 +621,8 @@ function act(msg: ChatMessage, actionId: string) {
    survives a restart' replayed them. The chunk loads once here, as a running
    app has it, so each scenario's save finishes inside its own scenario. */
 beforeAll(async () => {
-  await import('../brainOutbox')
+  /* LOOP SCRATCH (task 111): task 85's preload taken out, so the first
+     save's chunk load runs in real time as it did before that change */
 })
 beforeEach(() => {
   vi.useFakeTimers()
