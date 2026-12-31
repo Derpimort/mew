@@ -255,3 +255,23 @@ describe('task 255: the meal-room note names a taught time', () => {
     expect(mealRoomNotes(placed, [placed, lunch], [TIME], h(8))).toEqual([])
   })
 })
+
+describe('task 255 (review F1): a meal’s older rule steers nothing once a newer one is taught', () => {
+  /* the window, then later a time: rules are kept per kind and name, so both
+     stay in the rulebook, the time first (newest) */
+  const LATE: PrefPayload = {
+    kind: 'time-default',
+    match: 'lunch',
+    value: 'starts 13:30',
+    stated: 'lunch is always at 1:30pm',
+  }
+  const lunch = block('Lunch', h(13, 30), h(14, 15))
+
+  it('drift: a lunch’s own starts are the newer time’s, not cut by the older window', () => {
+    expect(ownStarts(lunch, [LATE, WINDOW])).toEqual([{ from: h(12, 30), to: h(13, 45) }])
+  })
+
+  it('drift: an older anchor no longer holds the lunch where it sits', () => {
+    expect(ownStarts(lunch, [LATE, ANCHOR])).toEqual([{ from: h(12, 30), to: h(13, 45) }])
+  })
+})

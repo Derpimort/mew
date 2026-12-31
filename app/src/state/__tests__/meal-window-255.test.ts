@@ -29,7 +29,7 @@ vi.mock('../../adapters/notify', () => notifyMock())
 vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
-import { useMew } from '../store'
+import { standingRulebook, useMew } from '../store'
 
 const pristine = useMew.getState()
 const TUE = (hh: number, mm = 0) => new Date(2026, 5, 9, hh, mm) // a Tuesday
@@ -180,6 +180,31 @@ describe('task 255: the morning pass proposes lunch where the taught rule says',
     const lunch = use.preview!.ghosts.find((g) => g.title === 'Lunch')
     expect(lunch?.dayKey, '(premise) today’s lunch').toBe(TODAY)
     startsIn(lunch?.startMin, starts, 'the proposed lunch')
+  })
+})
+
+describe('task 255 (review F1): the morning pass follows the newer of two meal rules', () => {
+  /* "lunch between 11:00 and 11:45 for 45 min", then later "lunch is always
+     at 1:30pm": rules are kept per kind and name, so both stay */
+  const LATE: PrefPayload = {
+    kind: 'time-default',
+    match: 'lunch',
+    value: 'starts 13:30',
+    stated: 'lunch is always at 1:30pm',
+  }
+  it('the window, then a time: the proposed lunch starts at the time, 13:30', async () => {
+    await boot([WINDOW, LATE])
+    expect(standingRulebook(st()).prefs[0], '(premise) the time is the newest rule').toEqual(
+      expect.objectContaining({ kind: 'time-default', value: 'starts 13:30' })
+    )
+    vi.setSystemTime(TUE(8, 31))
+    st().tick()
+    await flush()
+    const proposal = st().chat.find((m) => m.choices?.some((c) => c.id === 'day-use'))
+    expect(proposal, '(premise) the morning proposal').toBeDefined()
+    const use = proposal!.choices!.find((c) => c.id === 'day-use')!
+    const lunch = use.preview!.ghosts.filter((g) => g.title === 'Lunch')
+    expect(lunch.map((g) => clock(g.startMin))).toEqual(['13:30'])
   })
 })
 
