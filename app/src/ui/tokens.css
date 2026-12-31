@@ -259,6 +259,16 @@ body,
   height: 100%;
 }
 
+/* Task 235: the page's own background before the app mounts, in the theme
+   the boot script read (public/boot-theme.js): carbon's --bg, or white's
+   when the owner's choice is white */
+html {
+  background: #060708;
+}
+html.boot-white {
+  background: #fdfbf6;
+}
+
 .stl {
   font-family: var(--font-sans);
   font-size: 14px;
