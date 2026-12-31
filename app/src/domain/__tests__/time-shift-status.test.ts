@@ -94,3 +94,30 @@ describe('a bare hour in a keyless move', () => {
     })
   })
 })
+
+describe('a bare move hour beside a day', () => {
+  it.each([
+    [
+      'move gym to tomorrow at 7',
+      { kind: 'move', query: 'gym', toDayKey: '1', toStartMin: 19 * 60, bareHour: true },
+    ],
+    [
+      'move lunch to friday at 3',
+      { kind: 'move', query: 'lunch', toDayKey: '3', toStartMin: 15 * 60, bareHour: true },
+    ],
+    [
+      'move lunch to 1 tomorrow',
+      { kind: 'move', query: 'lunch', toDayKey: '1', toStartMin: 13 * 60, bareHour: true },
+    ],
+    [
+      'move standup to thursday at 9',
+      { kind: 'move', query: 'standup', toDayKey: '2', toStartMin: 9 * 60, bareHour: true },
+    ],
+    [
+      'move standup to friday at 11',
+      { kind: 'move', query: 'standup', toDayKey: '3', toStartMin: 11 * 60, bareHour: true },
+    ],
+  ] as const)('%s reads the day and hour by the same rule', (line, want) => {
+    expect(parseCommand(line, NOW)).toEqual(want)
+  })
+})

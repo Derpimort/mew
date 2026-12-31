@@ -129,6 +129,37 @@ describe('(1) two things in one line: both are acted on, or the part left is nam
     expect(fresh()).toEqual(before)
   })
 
+  it('"move standup and lunch to 7" outside the hours asks and moves neither', async () => {
+    await boot()
+    await say('add standup at 9:30')
+    await say('add lunch at 12:30')
+    const before = fresh()
+    await useMew
+      .getState()
+      .updateSettings({ plannableHours: { startMin: 8 * 60, endMin: 17 * 60 } })
+    await say('move standup and lunch to 7')
+    expect(mewSaid().filter((m) => /outside your hours/i.test(m.body))).not.toEqual([])
+    expect(fresh()).toEqual(before)
+  })
+
+  it('"move standup and lunch to 7" inside the hours moves both to 19:00', async () => {
+    await boot()
+    await say('add standup at 9:30')
+    await say('add lunch at 12:30')
+    await useMew
+      .getState()
+      .updateSettings({ plannableHours: { startMin: 8 * 60, endMin: 22 * 60 + 30 } })
+    await say('move standup and lunch to 7')
+    expect(
+      fresh()
+        .map(([title, day, start]) => [title, day, start])
+        .sort((a, b) => String(a[0]).localeCompare(String(b[0])))
+    ).toEqual([
+      ['lunch', TODAY, 19 * 60],
+      ['standup', TODAY, 19 * 60],
+    ])
+  })
+
   it('"move standup and gym to tomorrow" with only standup on the week: standup moves and gym is named', async () => {
     await boot()
     await say('add standup at 9:30')

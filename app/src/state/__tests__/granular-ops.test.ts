@@ -398,4 +398,36 @@ describe("a bare move hour outside the owner's hours", () => {
     expect(lastMew().body).toMatch(/outside your hours/i)
     expect(byId('deck')).toMatchObject({ startMin: 9 * 60, endMin: 10 * 60 })
   })
+
+  it('offers the explicit time as a chip that moves on its tap', async () => {
+    await fresh([block({ id: 'deck', startMin: 9 * 60, endMin: 10 * 60 })])
+    await useMew
+      .getState()
+      .updateSettings({ plannableHours: { startMin: 8 * 60, endMin: 17 * 60 } })
+    await say('move deck to 7')
+    await settle()
+    const offer = chat().findLast((m) => m.choices?.some((c) => c.label === '19:00'))!
+    expect(offer).toBeDefined()
+    expect(offer.body).toContain('7pm')
+    await useMew.getState().pickChoice(offer.id, offer.choices![0].id)
+    await settle()
+    expect(byId('deck')).toMatchObject({ startMin: 19 * 60, endMin: 20 * 60 })
+  })
+
+  it('asks about the hours before offering duplicate-target chips', async () => {
+    await fresh([
+      block({ id: 'deck-9', startMin: 9 * 60, endMin: 10 * 60 }),
+      block({ id: 'deck-11', startMin: 11 * 60, endMin: 12 * 60 }),
+    ])
+    await useMew
+      .getState()
+      .updateSettings({ plannableHours: { startMin: 8 * 60, endMin: 17 * 60 } })
+    await say('move deck to 7')
+    await settle()
+    expect(lastMew().body).toMatch(/outside your hours/i)
+    expect(lastMew().body).not.toMatch(/which one/i)
+    expect(lastMew().choices?.map((c) => c.label)).toEqual(['19:00'])
+    expect(byId('deck-9')!.startMin).toBe(9 * 60)
+    expect(byId('deck-11')!.startMin).toBe(11 * 60)
+  })
 })
