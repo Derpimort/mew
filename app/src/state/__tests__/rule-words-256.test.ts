@@ -229,4 +229,25 @@ describe('task 256 (8c): "what are my priorities" names a priority kept with wor
     const left = standingRulebook(useMew.getState()).prefs.filter((p) => p.kind === 'priority')
     expect(left.map((p) => p.match).sort()).toEqual(['paperwork', 'reading'])
   })
+
+  it('a whole new list also lets an unranked priority go, and keeps another kind of rule', async () => {
+    const other: PrefPayload = {
+      kind: 'budget',
+      match: 'fitness',
+      value: 'when I can',
+      stated: 'fitness when I can',
+    }
+    await freshStore(useMew, {
+      at: TUE(9),
+      memory: kept(said('is not my top priority'), other),
+      blocks: [],
+      pristine,
+    })
+    await say('priorities: reading, paperwork')
+    await say('what are my priorities?')
+    expect(receipt()).toBe('Your priorities, in order: 1 reading · 2 paperwork.')
+    const left = standingRulebook(useMew.getState()).prefs
+    expect(left.some((p) => p.kind === 'priority' && p.match === 'gym')).toBe(false)
+    expect(left).toContainEqual(other)
+  })
 })

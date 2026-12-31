@@ -189,6 +189,48 @@ describe('task 256 (8c, review G3): alone, words that deny the lead hold no rank
   })
 })
 
+describe('priority words read every lead phrase and its own negation', () => {
+  const beside = (p: PrefPayload) => [
+    p,
+    priorityPref('paperwork', 1, 'paperwork first'),
+    priorityPref('reading', 2, 'reading second'),
+  ]
+  const THIN: Insights = {
+    weekdayLoad: [],
+    heaviestDow: null,
+    bands: [],
+    bestBand: null,
+    worstBand: null,
+    chronicRollers: [],
+    latenessMin: null,
+    estimateFactor: null,
+    driftBand: null,
+    lines: [],
+  }
+
+  it.each([
+    'is not the least important',
+    'last but not least',
+    'by no means the least of my priorities',
+    'at the very least it matters',
+  ])('alone, "gym %s" does not deny the lead', (value) => {
+    expect(rankFor(GYM, [words('priority', 'gym', value)])).toBe(1)
+    expect(rankFor(GYM, beside(words('priority', 'gym', value)))).toBe(3)
+  })
+
+  it('a later first-word phrase with no negation says first', () => {
+    const pref = words('priority', 'gym', 'not the most urgent, but my top priority')
+    expect(rankFor(GYM, [pref])).toBe(1)
+  })
+
+  it('memoryConsole marks an unranked priority for its note', () => {
+    const prefs = [words('priority', 'gym', 'is not my top priority')]
+    expect(memoryConsole({ events: [], prefs, insights: THIN }).standingRules[0]).toMatchObject({
+      unranked: true,
+    })
+  })
+})
+
 /* 8c, the lists (ruling): a priority kept with words only is in the ranked
    list the console shows and in the model's priority line, at the rank its
    words read; of two on one rank the newer comes first */
