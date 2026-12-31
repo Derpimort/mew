@@ -12322,7 +12322,12 @@ export const useMew = create<MewState>((set, get) => {
           break
         case 'storage:retry-disconnect': {
           const calId = String(payload.calId)
-          if (calId) answered = Promise.resolve(get().disconnectCalendar(calId))
+          if (calId)
+            answered = withCalendar(
+              (c) => c.actions.retryCalendarDisconnect(calendarDeps, calId),
+              NOT_LOADED.calendarSettings,
+              true
+            )
           break
         }
         default:

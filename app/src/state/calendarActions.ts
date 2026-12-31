@@ -231,41 +231,68 @@ export function disconnectCalendar(d: CalendarDeps, calId: string): void {
   d.set({ settings, blocks, ...(liveLeft ? {} : { needsReconnect: false }) })
   d.persistSettings(settings)
   d.persistBlocks(blocks)
+  void cleanupCalendarEvents(d, calId, false)
+}
+
+async function cleanupCalendarEvents(
+  d: CalendarDeps,
+  calId: string,
+  interactive: boolean
+): Promise<void> {
   /* best-effort: remove the events MEW pushed there from the sync window's
      Monday on, then forget the ledger. Earlier ones stay as the calendar's
      history (task 198): a past week's row is in the ledger until the first
      sync after its week has ended, so a disconnect before that skips it */
-  const { startKey } = syncWindow(new Date(s.nowMs))
-  void (async () => {
-    let failure: unknown = null
-    let count = 0
-    try {
-      const map = (await d.storage.loadSyncMap()).filter(
-        (e) => e.calId === calId && ledgerDay(e.hash) >= startKey
-      )
-      count = map.length
-      if (!count) return
-      /* task 77 (H5): each delete is made only by the tab that writes */
-      const acct = seatedAccount(googleAccount(d.get().settings.googleClientId.trim()), d.seatHeld)
-      await acct.authorize(false)
-      for (const e of map)
-        await acct.deleteEvent(e.calId, e.eventId).catch((e) => {
-          failure ??= e
-        })
-    } catch (e) {
-      failure = e
-    }
-    if (failure instanceof ReauthRequiredError)
-      d.say(`Signed out — ${count} ${count === 1 ? 'event stays' : 'events stay'} on the calendar.`)
-    else if (failure) {
-      /* A failed sign-in or delete is not proof that every event is gone: keep
-         every row so the owner's retry can finish the cleanup. */
-      d.offer(
-        `${count ? `${count} ${count === 1 ? 'event stays' : 'events stay'}` : "MEW's events stay"} on the calendar while sign-in cannot be checked. The record is kept on this device — "try again" removes it.`,
-        calId
-      )
+  const { startKey } = syncWindow(new Date(d.get().nowMs))
+  let failure: unknown = null
+  let stage: 'check' | 'remove' = 'check'
+  let count = 0
+  try {
+    const map = (await d.storage.loadSyncMap()).filter(
+      (e) => e.calId === calId && ledgerDay(e.hash) >= startKey
+    )
+    count = map.length
+    if (!count) {
+      await d.storage.deleteSyncForCalendar(calId).catch(() => {})
       return
     }
-    await d.storage.deleteSyncForCalendar(calId).catch(() => {})
-  })()
+    /* task 77 (H5): each delete is made only by the tab that writes */
+    const acct = seatedAccount(googleAccount(d.get().settings.googleClientId.trim()), d.seatHeld)
+    await acct.authorize(interactive)
+    stage = 'remove'
+    for (const e of map)
+      await acct.deleteEvent(e.calId, e.eventId).catch((e) => {
+        failure ??= e
+      })
+  } catch (e) {
+    failure = e
+  }
+  if (failure instanceof ReauthRequiredError && !interactive) {
+    d.say(`Signed out — ${count} ${count === 1 ? 'event stays' : 'events stay'} on the calendar.`)
+  } else if (failure) {
+    /* A failed sign-in or delete is not proof that every event is gone: keep
+       every row so the owner's interactive retry can finish the cleanup. */
+    const reason =
+      failure instanceof Error && failure.name === 'SeatMoved'
+        ? 'another MEW window holds the writer seat'
+        : stage === 'remove'
+          ? 'removal could not finish'
+          : 'sign-in cannot be checked'
+    d.offer(
+      `${count ? `${count} ${count === 1 ? 'event stays' : 'events stay'}` : "MEW's events stay"} on the calendar while ${reason}. The record is kept on this device — "try again" removes it.`,
+      calId
+    )
+    return
+  }
+  await d.storage.deleteSyncForCalendar(calId).catch(() => {})
+}
+
+export function retryCalendarDisconnect(d: CalendarDeps, calId: string): void {
+  if (d.get().settings.calendars.some((c) => c.id === calId)) {
+    d.say(
+      'This calendar is connected again, so its sync holds the record. Nothing is disconnected.'
+    )
+    return
+  }
+  void cleanupCalendarEvents(d, calId, true)
 }
