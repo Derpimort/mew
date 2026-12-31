@@ -26,7 +26,7 @@
    meals and breathers MEW used to place each morning, now offered. */
 
 import { aboutText, bentLine, fitCheck, unionMin, type FitReport } from './fit'
-import { dowOf, spanText } from './ledger'
+import { countsFor, dowOf, ledgerLine, spanText } from './ledger'
 import { inferTag } from './parseWords'
 import { lifeTag } from './lifeTag'
 import { heldOn, proposalDay, rankFor, workStopMin } from './plannerTerms'
@@ -40,7 +40,7 @@ import {
   type PlacementNote,
 } from './preview'
 import { mealClassOf, scaffoldDay } from './sustenance'
-import { fmtTime } from './time'
+import { fmtTime, fromDayKey, weekKeys } from './time'
 import type {
   Block,
   PlannableHours,
@@ -49,8 +49,10 @@ import type {
   ScaffoldMealId,
   ScaffoldMealPlan,
   Tag,
+  WeekAsk,
 } from './types'
 import { freeWindows, isAllDay } from './week'
+import { weekPlan, type WeekPlan } from './weekProposal'
 
 export interface DayCtx {
   todayKey: string
@@ -301,6 +303,39 @@ function resolve(
       })
     }
   }
+  /* task 102 (review): a float is titled with its uses, and the ledger counts
+     it toward each. A use whose session budget the float would take past its
+     cap (the week as it stands, with this day's other pieces) leaves it, and
+     the title follows: the float's own name once none is left */
+  const capped = prefs.flatMap((b) =>
+    b.spec?.t === 'budget' && b.spec.unit === 'count' && b.spec.cap != null
+      ? [{ match: b.match, spec: b.spec, cap: b.spec.cap }]
+      : []
+  )
+  const week = capped.length ? weekKeys(fromDayKey(dayKey)) : []
+  const pastCap = (use: string, i: number) =>
+    capped.some(({ match, spec, cap }) => {
+      const counts = countsFor(match)
+      if (!counts({ title: titleOf(use), tag: tagOf(use, prefs) })) return false
+      const onDay = pieces.filter((y, j) => j !== i && counts(y)).length
+      return ledgerLine(blocks, match, spec, week, dayKey).planned + onDay + 1 > cap
+    })
+  pieces.forEach((x, i) => {
+    if (!capped.length || x.from !== 'float' || !x.match) return
+    const spec = rules.find((r) => r.p.match === x.match)?.spec
+    if (spec?.t !== 'float') return
+    const given = spec.useByDay?.[dowOf(dayKey)]
+    if (given ? !pastCap(given, i) : !x.float?.uses.some((u) => pastCap(u, i))) return
+    const uses = spec.uses.filter((u) => !pastCap(u, i))
+    const title = uses.length ? titleOf(uses.join(' or ')) : titleOf(x.match)
+    pieces[i] = { ...x, title, tag: tagOf(x.match, prefs), float: { uses } }
+    /* the day's working copy, and the line that names its room, follow */
+    working[blocks.length + i] = { ...working[blocks.length + i], title }
+    notes.forEach((n, k) => {
+      if (n.text.startsWith(`${x.title} holds `))
+        notes[k] = { ...n, text: title + n.text.slice(x.title.length) }
+    })
+  })
   if (withMeals && ctx.meals) {
     const meals = scaffoldDay(working, dayKey, {
       prefs: [...prefs],
@@ -398,12 +433,25 @@ export function proposeDay(
   const day = proposalDay(blocks, dayKey)
   /* the rules the fit check counts as still to come on this day */
   const open = new Set(fit.parts.map((x) => x.match))
+  /* task 102: a session budget at its cap this week leaves out the pieces
+     that would count for it */
+  const week = weekKeys(fromDayKey(dayKey))
+  const atCap = (match: string) =>
+    prefs.some(
+      (b) =>
+        b.spec?.t === 'budget' &&
+        b.spec.unit === 'count' &&
+        b.spec.cap != null &&
+        countsFor(b.match)({ title: titleOf(match), tag: tagOf(match, prefs) }) &&
+        ledgerLine(blocks, b.match, b.spec, week, dayKey).planned >= b.spec.cap
+    )
   const rules: Rule[] = prefs
     .flatMap((p) =>
       p.spec &&
       (p.spec.t === 'anchor' || p.spec.t === 'flex' || p.spec.t === 'float') &&
       open.has(p.match) &&
-      !heldOn(day, p.match)
+      !heldOn(day, p.match) &&
+      !atCap(p.match)
         ? [
             {
               p,
@@ -662,3 +710,15 @@ export { mealRoomNotes } from './mealRoom'
 export { weekFitReply } from './weekFit'
 /* task 106: the blocks a changed rule leaves outside it, and the tap that fits them */
 export { ruleFitMove, ruleFitOffer } from './ruleFit'
+
+/** Task 102: the week a week ask places, from today to Sunday
+    (domain/weekProposal.ts), each day shaped by this module's proposeDay. */
+export function proposeWeek(
+  blocks: readonly Block[],
+  stored: readonly PrefPayload[],
+  ctx: DayCtx,
+  ask: WeekAsk
+): WeekPlan {
+  return weekPlan(blocks, stored, ctx, ask, { proposeDay, tagOf })
+}
+export type { WeekLine, WeekPiece, WeekPlan } from './weekProposal'

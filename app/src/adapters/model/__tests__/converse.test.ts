@@ -104,6 +104,12 @@ function mockExec(): ToolExecutor & { calls: string[] } {
       calls.push(`proposeDay:${args.dayOffset ?? 0}:${args.apply ? 'apply' : 'offer'}`)
       return args.apply ? 'Today is set: lunch 12:00–12:45.' : 'CHOICES_POSTED: proposal'
     }),
+    proposeWeek: vi.fn(async (args: { items: { title: string }[]; only?: boolean }) => {
+      calls.push(
+        `proposeWeek:${args.items.map((i) => i.title).join(',')}${args.only ? ':only' : ''}`
+      )
+      return `${CHOICES_POSTED}: the week laid out. Say nothing more and END your turn.`
+    }),
     queryBrain: vi.fn(async (q: string) => {
       calls.push('queryBrain')
       return `Spicanova this week: 2.5h across 2 blocks. (asked: ${q})`
