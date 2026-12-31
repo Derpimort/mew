@@ -611,3 +611,66 @@ describe('task 111: a write read before the copy was replaced is told so', () =>
     expect(answer, 'the restore landed: the copy is gone').toBe(false)
   })
 })
+
+/* Task 281: the keeper says the writes landed (recovered) only once nothing
+   is on its way: no row held, and no write sent and not landed yet. An
+   owner's edit of a held row moves it from held to sent, outside the round,
+   so a round can land everything held while that edit is still out. */
+describe('task 281: recovered waits for every write on its way, held or sent', () => {
+  type BlockPort = { putBlocks: (rows: Row[]) => Promise<void> }
+
+  /** a held block and a held memory row through the trouble line, then the
+      owner's edit of the block, held open at the port (`land` lets it go on) */
+  async function editOutAfterTrouble() {
+    const { db, port } = fakeStore()
+    const h = hooks()
+    let open: Promise<void> | null = null
+    const putBlocks = port.putBlocks
+    ;(port as unknown as BlockPort).putBlocks = async (rows) => {
+      if (open) await open
+      return putBlocks(rows as never)
+    }
+    const s = keepWrites(port, h)
+    db.refuse.add('blocks')
+    db.refuse.add('memory')
+    await quiet(s.putBlocks([{ id: 'b', v: 1 } as never]))
+    await quiet(s.putMemory([{ id: 'e1', ts: 1 } as never]))
+    await wait(RETRY_MS[0] + RETRY_MS[1] + RETRY_MS[2])
+    expect(h.trouble, 'SPEC: the retries kept failing').toHaveBeenCalledTimes(1)
+    db.refuse.clear()
+    let land = () => {}
+    open = new Promise<void>((done) => (land = done))
+    const edit = s.putBlocks([{ id: 'b', v: 2 } as never])
+    expect(s.keeper.held(), 'SPEC: the edit took its row out of held').toBe(1)
+    await wait(RETRY_EVERY_MS) // the next round lands the memory row
+    expect(db.tables.memory.get('e1'), 'SPEC: the round landed the rest').toEqual({
+      id: 'e1',
+      ts: 1,
+    })
+    expect(s.keeper.held(), 'SPEC: nothing is held').toBe(0)
+    return { db, h, s, edit, land }
+  }
+
+  it('an edit still on its way when the round lands the rest: recovered waits for it, then fires once', async () => {
+    const { db, h, edit, land } = await editOutAfterTrouble()
+    expect(h.recovered, 'the edit is still on its way').not.toHaveBeenCalled()
+    land()
+    await edit
+    expect(db.tables.blocks.get('b'), 'SPEC: the edit landed').toEqual({ id: 'b', v: 2 })
+    expect(h.recovered, 'once the edit lands').toHaveBeenCalledTimes(1)
+  })
+
+  it('an edit refused after the round landed the rest goes back to held: nothing is said, and recovered fires once it lands', async () => {
+    const { db, h, s, edit, land } = await editOutAfterTrouble()
+    db.refuse.add('blocks')
+    land()
+    await quiet(edit)
+    expect(s.keeper.held(), 'SPEC: the edit is held again').toBe(1)
+    expect(h.recovered, 'nothing landed it').not.toHaveBeenCalled()
+    expect(h.trouble, 'the open line still says so: no second one').toHaveBeenCalledTimes(1)
+    db.refuse.clear()
+    await wait(RETRY_MS[0])
+    expect(db.tables.blocks.get('b'), 'SPEC: the retry landed it').toEqual({ id: 'b', v: 2 })
+    expect(h.recovered).toHaveBeenCalledTimes(1)
+  })
+})
