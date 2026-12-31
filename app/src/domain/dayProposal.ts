@@ -37,6 +37,7 @@ import { lifeTag } from './lifeTag'
 import { budgetSpecOf } from './planPrefs'
 import { followedOn, heldOn, orderFor, proposalDay, rankFor, workStopMin } from './plannerTerms'
 import { matchesPref, parseTimeValue, type LearnedRule } from './prefs'
+import { closeLoopOffer, NUDGES, type NudgeCtx, type NudgeInstance } from './nudges/library'
 import { asPlannerPrefs, standingLine, weightOf } from './standing'
 import {
   addGhost,
@@ -49,6 +50,7 @@ import { mealClassOf, olderMealRule, scaffoldDay } from './sustenance'
 import { fmtTime, fromDayKey, weekKeys } from './time'
 import type {
   Block,
+  ChatMessage,
   PlannableHours,
   PrefPayload,
   PrefSpec,
@@ -59,6 +61,36 @@ import type {
 } from './types'
 import { freeWindows, isAllDay } from './week'
 import { weekPlan, type WeekPlan } from './weekProposal'
+
+/** A closed night has no in-memory queue. Draft the latest open day's offers;
+   the existing settleQueued path gives them their true slot and words. */
+export function closedCarryOffers(chat: ChatMessage[], ctx: NudgeCtx): NudgeInstance[] {
+  const def = NUDGES.find((d) => d.id === 'close-loop')!
+  let latest = ''
+  return ctx.blocks.reduce<NudgeInstance[]>((out, b) => {
+    if (b.status !== 'open' || b.external || b.dayKey >= ctx.todayKey) return out
+    if (b.dayKey > latest) {
+      latest = b.dayKey
+      out = []
+    }
+    if (
+      b.dayKey === latest &&
+      !chat.some((m) => m.nudgeType === 'close-loop' && m.payload?.blockId === b.id)
+    )
+      out.push({
+        type: def.id,
+        label: def.label,
+        ...closeLoopOffer(
+          b,
+          { toDayKey: ctx.todayKey, toStartMin: Math.max(ctx.nowMin + 15, 9 * 60) },
+          ctx.todayKey,
+          false
+        ),
+        key: b.dayKey,
+      })
+    return out
+  }, [])
+}
 
 export interface DayCtx {
   todayKey: string

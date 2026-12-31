@@ -125,7 +125,7 @@ import {
   type NudgeInstance,
 } from '../domain/nudges/library'
 import { coalesceNudges } from '../domain/nudges/queue'
-import { carrySlot, closedCarryOffers, settleQueued, starterSlot } from '../domain/nudges/morning'
+import { carrySlot, settleQueued, starterSlot } from '../domain/nudges/morning'
 import {
   createDexieStorage,
   createSeatStore,
@@ -11136,7 +11136,21 @@ export const useMew = create<MewState>((set, get) => {
          offer wait on this same load. A failed load says nothing here: the
          next use tries again, and says the reload line if it fails too */
       const reader = loadReplyReader()
-      const planner = loadDayPlanner()
+      const planner = loadDayPlanner().then(() => {
+        /* a closed night has no in-memory queue: rebuild its carry-over offers
+           from the stored week, with the chat as the once-only record */
+        if (!dayPlanner || importing || following || relaunching) return
+        const offers = dayPlanner.closedCarryOffers(
+          [...get().chat, ...get().queuedNudges],
+          nudgeCtxNow()
+        )
+        set({
+          queuedNudges: [
+            ...get().queuedNudges,
+            ...offers.map((n) => ({ ...nudgeMsg(n), ts: Date.parse(n.key!) })),
+          ],
+        })
+      })
       /* the keyless floor (PERF 8: the grammar, the rules floor and its line
          reads): a line sent meanwhile, and a chip's recheck, wait on this
          same load, so the first line typed after a start reads with it */
@@ -11161,17 +11175,6 @@ export const useMew = create<MewState>((set, get) => {
           })
         : null
       if (closed.lines.length) post(closed.lines)
-      /* a closed night has no in-memory queue: rebuild its carry-over offers
-         from the stored week, with the chat as the once-only record */
-      if (!importing && !following && !relaunching) {
-        const offers = closedCarryOffers([...get().chat, ...get().queuedNudges], nudgeCtxNow())
-        set({
-          queuedNudges: [
-            ...get().queuedNudges,
-            ...offers.map((n) => ({ ...nudgeMsg(n), ts: Date.parse(n.key!) })),
-          ],
-        })
-      }
       runTickEngine({ skipLearn: true })
       /* an update announced during boot waits for chat to exist */
       if (stagedUpdateVersion) {
