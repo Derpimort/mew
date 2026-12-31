@@ -299,6 +299,7 @@ describe('#182 — every rulebook write is inside a snapshot and a mark', () => 
       .map((c) => `${c.owner} calls ${c.callee} outside runChange`)
     expect(offPath).toEqual([])
   })
-  /* a source walk: under v8 coverage (the desktop workflow's coverage job, run 53035824599)
-     its first row took 5,514 ms, past vitest's 5 s default; 20 s is about 3.6x that */
-}, 20_000)
+  /* a source walk: under v8 coverage (the desktop workflow's coverage job) its first row took
+     5,514 ms in run 53035824599 and 12,153 ms in run 53039154253. The run varies about
+     2.2x between runners, so 60 s is about 4.9x the slower one */
+}, 60_000)
