@@ -5,10 +5,12 @@
    voice suite pins that word set absent. The engine owns WHEN these fire
    (once per day, persisted key); this file only says WHAT the day looks like. */
 
-import type { Block, MemoryEvent } from '../types'
+import type { Block, MemoryEvent, PrefPayload } from '../types'
 import type { Insights } from '../insights'
 import { blocksForDay, isAllDay, isBackground, openItems, overlaps, plannedDeepMin } from '../week'
-import { fmtTime, hoursLabel, spell } from '../time'
+import { addDaysKey, fmtTime, hoursLabel, spell } from '../time'
+import { rankFor } from '../plannerTerms'
+import { mealClassOf } from '../sustenance'
 
 /** The base half of a title — the same convention every nudge phrases with. */
 function base(title: string): string {
@@ -57,10 +59,18 @@ export function pickMorningRisk(blocks: Block[], todayKey: string): string | nul
 /** Three lines to open the day: today's shape, the first block, the one risk.
     A clean day gets a clean-runway line, flavored with the user's own winning
     band when insights hold one (cold start ⇒ the plain kind line). */
+/** What the brief reads of the moment it opens (task 104): the minute, for
+    "first up", and the owner's rules, for the order of yesterday's open blocks. */
+export interface BriefAt {
+  nowMin?: number
+  prefs?: readonly PrefPayload[]
+}
+
 export function composeMorningBrief(
   blocks: Block[],
   todayKey: string,
-  insights: Insights
+  insights: Insights,
+  at: BriefAt = {}
 ): { body: string } {
   /* the day's shape is its timed blocks — an all-day label spans no clock */
   const day = blocksForDay(blocks, todayKey).filter((b) => !b.optional && !isAllDay(b))
@@ -78,12 +88,19 @@ export function composeMorningBrief(
       (deep > 0 ? ` · ${hoursLabel(deep)} deep work` : '')
   }
 
-  const next = day.find((b) => b.status === 'open')
+  /* task 104: first up is the next block that has not started yet: one
+     already begun, or whose time has come, is under way or behind the owner */
+  const open = day.filter((b) => b.status === 'open')
+  const next = open.find(
+    (b) => b.startedAt == null && (at.nowMin == null || b.startMin >= at.nowMin)
+  )
   const firstUp = !day.length
     ? 'first up: whatever you choose — the page is yours'
     : next
       ? `first up: ${base(next.title)} at ${fmtTime(next.startMin)}`
-      : 'first up: nothing — the day is already clear'
+      : open.length
+        ? 'first up: nothing more starts today'
+        : 'first up: nothing — the day is already clear'
 
   const risk =
     pickMorningRisk(blocks, todayKey) ??
@@ -91,7 +108,39 @@ export function composeMorningBrief(
       ? `one thing: a clean runway — no overlaps, nothing due. your ${insights.bestBand.label} usually hold; use them well`
       : 'one thing: a clean runway — no overlaps, nothing due')
 
-  return { body: [shape, firstUp, risk].join('\n') }
+  const yesterday = yesterdayLine(waitingFromYesterday(blocks, todayKey, at.prefs ?? []))
+
+  return { body: [shape, firstUp, ...(yesterday ? [yesterday] : []), risk].join('\n') }
+}
+
+/** Yesterday's own blocks still open (task 104), highest rank first, then in
+    day order: what the close-loop would have offered, less a meal (its day
+    has gone with it) and a series' block (the series holds today's own). */
+export function waitingFromYesterday(
+  blocks: Block[],
+  todayKey: string,
+  prefs: readonly PrefPayload[]
+): Block[] {
+  const ranked = openItems(blocks, addDaysKey(todayKey, -1))
+    .filter((b) => !b.external && !b.recurringBlockId && mealClassOf(b.title) == null)
+    .map((b, i) => ({ b, i, rank: rankFor(b, prefs) }))
+  return ranked
+    .sort((x, y) => (x.rank ?? Infinity) - (y.rank ?? Infinity) || x.i - y.i)
+    .map((x) => x.b)
+}
+
+/** "from yesterday: three still open — Paperwork, Personal time and Partner
+    time": the count, and the first three by name. */
+function yesterdayLine(waiting: Block[]): string | null {
+  if (!waiting.length) return null
+  const names = waiting.slice(0, 3).map((b) => base(b.title))
+  const more = waiting.length - names.length
+  const list = more
+    ? `${names.join(', ')} and ${spell(more)} more`
+    : names.length === 1
+      ? names[0]
+      : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+  return `from yesterday: ${spell(waiting.length)} still open — ${list}`
 }
 
 /* ── the evening wrap ─────────────────────────────────────────────────── */

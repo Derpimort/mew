@@ -1703,6 +1703,87 @@ describe('the daily rituals (#285)', () => {
     at(TUE(10, 0))
     expect(nudges('morning-brief')).toHaveLength(1)
   })
+
+  /* task 104, as ruled: a day start before the brief gets one offer to bring the
+     brief there. A brief time the owner picked by that tap comes at its minute
+     through quiet hours; quiet hours still hold every other nudge, and the
+     chip on the reply puts the brief back with them */
+  describe("task 104: the brief comes with the owner's morning", () => {
+    const WED = (h: number, m = 0) => new Date(2026, 5, 10, h, m)
+    const offers = () => nudges('brief-time')
+    const startAt = (startMin: number) =>
+      useMew.getState().updateSettings({
+        plannableHours: { ...useMew.getState().settings.plannableHours, startMin },
+      })
+    /* every nudge since then, read past the brief-time offer's own lines:
+       since task 221 quiet hours hold the tick's offers too */
+    const sinceWed = (h: number, m = 0) =>
+      nudges().filter((n) => n.ts >= WED(h, m).getTime() && n.nudgeType !== 'brief-time')
+
+    it('a day start before the brief offers once to bring the brief there', async () => {
+      await fresh(TUE(9, 40))
+      startAt(5 * 60 + 30)
+      expect(offers()).toHaveLength(1)
+      expect(offers()[0].body).toBe('Your day starts at 5:30: bring the morning brief to 5:30 too?')
+      expect(offers()[0].actions?.map((a) => a.label)).toEqual(['bring it to 5:30', 'keep 8:30'])
+      startAt(5 * 60) // once: a second move says nothing more
+      expect(offers()).toHaveLength(1)
+    })
+
+    it('a day start after the brief offers nothing', async () => {
+      await fresh(TUE(9, 40))
+      startAt(9 * 60)
+      expect(offers()).toHaveLength(0)
+    })
+
+    it('"keep 8:30" leaves the brief where it is', async () => {
+      await fresh(TUE(9, 40))
+      startAt(5 * 60 + 30)
+      expect(offers()).toHaveLength(1)
+      useMew.getState().nudgeAction(offers()[0].id, 'keep')
+      expect(useMew.getState().settings.briefMin).toBe(8 * 60 + 30)
+      expect(offers()).toHaveLength(1)
+    })
+
+    it('the tap brings the brief to 5:30 through quiet hours; every other nudge still waits for 8:30', async () => {
+      await fresh(TUE(9, 40))
+      startAt(5 * 60 + 30)
+      expect(offers()).toHaveLength(1)
+      useMew.getState().nudgeAction(offers()[0].id, 'bring')
+      expect(useMew.getState().settings.briefMin).toBe(5 * 60 + 30)
+      const said = offers()[offers().length - 1]
+      expect(said.body).toBe(
+        'Your morning brief comes at 5:30. Quiet hours still hold everything else until 8:30.'
+      )
+      expect(said.actions?.map((a) => a.label)).toEqual(['hold it until quiet hours end'])
+
+      useMew.setState({ lastActivityMs: WED(5, 30).getTime() })
+      at(WED(5, 30)) // inside quiet hours: the brief posts at its minute
+      expect(sinceWed(5, 30).map((n) => n.nudgeType)).toEqual(['morning-brief'])
+      expect(queuedBriefs()).toHaveLength(0)
+      for (const m of [31, 45]) {
+        useMew.setState({ lastActivityMs: WED(5, m).getTime() })
+        at(WED(5, m)) // whatever else fires waits in the queue
+      }
+      expect(sinceWed(5, 30).map((n) => n.nudgeType)).toEqual(['morning-brief'])
+    })
+
+    it('after "hold it until quiet hours end", the brief waits for them too', async () => {
+      await fresh(TUE(9, 40))
+      startAt(5 * 60 + 30)
+      expect(offers()).toHaveLength(1)
+      useMew.getState().nudgeAction(offers()[0].id, 'bring')
+      useMew.getState().nudgeAction(offers()[offers().length - 1].id, 'hold')
+      expect(useMew.getState().settings.briefMin).toBe(5 * 60 + 30)
+      useMew.setState({ lastActivityMs: WED(5, 30).getTime() })
+      at(WED(5, 30))
+      expect(sinceWed(5, 30)).toEqual([])
+      expect(queuedBriefs()).toHaveLength(1)
+      useMew.setState({ lastActivityMs: WED(8, 30).getTime() })
+      at(WED(8, 30)) // quiet ends: the brief posts with the rest
+      expect(sinceWed(5, 30).filter((n) => n.nudgeType === 'morning-brief')).toHaveLength(1)
+    })
+  })
 })
 
 /* ── the sustenance scaffold (#299, v0.5 16b): fed and paced by default ──
@@ -2677,6 +2758,35 @@ describe('day debrief', () => {
     const queued = useMew.getState().queuedNudges
     expect(queued.some((m) => m.nudgeType === 'debrief')).toBe(true)
     expect(nudges('debrief')).toHaveLength(0) // chat stays quiet
+  })
+
+  /* task 104: a close-loop fired into the quiet-hours queue died with the queue
+     on a restart, its key burned. Chat is the source of truth, as for the
+     rituals: today's key with no close-loop card in today's chat fires it
+     again, once */
+  it('task 104: a close-loop queued in quiet hours and lost to a restart is delivered once after it, never twice', async () => {
+    const WED = (h: number, m = 0) => new Date(2026, 5, 10, h, m)
+    const queuedLoops = () =>
+      useMew.getState().queuedNudges.filter((m) => m.nudgeType === 'close-loop')
+    await fresh(TUE(9, 40))
+    awake(TUE(18, 45)) // quiet hours began 18:30: the close-loop queues
+    expect(queuedLoops()).toHaveLength(1)
+    expect(nudges('close-loop')).toHaveLength(0)
+
+    await nextStart(TUE(19, 0)) // the queue dies with the app
+    awake(TUE(19, 1)) // still quiet: fired again, into the queue
+    expect(queuedLoops()).toHaveLength(1)
+    expect(nudges('close-loop')).toHaveLength(0)
+
+    awake(WED(8, 30)) // quiet ends: the flush delivers it once
+    expect(nudges('close-loop')).toHaveLength(1)
+    awake(WED(8, 31))
+    expect(nudges('close-loop')).toHaveLength(1)
+
+    /* a delivered close-loop keeps its key across another restart */
+    await nextStart(WED(9, 0))
+    awake(WED(9, 1))
+    expect(nudges('close-loop')).toHaveLength(1)
   })
 })
 

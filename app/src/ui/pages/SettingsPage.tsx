@@ -1054,7 +1054,19 @@ const QUIET_PRESETS = [
    cycling button. Defaults sit in each list (08:30 / 17:30); a brief inside
    quiet hours simply parks and rides the morning flush — the once-per-day
    key never double-posts it. */
-const BRIEF_PRESETS = [7.5 * 60, 8 * 60, 8.5 * 60, 9 * 60, 9.5 * 60]
+/* task 104: the presets reach 5:00, for a day that starts before work */
+const BRIEF_PRESETS = [
+  5 * 60,
+  5.5 * 60,
+  6 * 60,
+  6.5 * 60,
+  7 * 60,
+  7.5 * 60,
+  8 * 60,
+  8.5 * 60,
+  9 * 60,
+  9.5 * 60,
+]
 const WRAP_PRESETS = [16.5 * 60, 17 * 60, 17.5 * 60, 18 * 60]
 /* the weekly ritual (#304) shares the same primitive — Sunday, default 17:00 */
 const RITUAL_PRESETS = [15 * 60, 16 * 60, 17 * 60, 18 * 60, 19 * 60]

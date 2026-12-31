@@ -101,6 +101,15 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   a tap on the morning proposal does; each one swaps out MEW's pieces and leaves what you placed
   yourself, and one undo brings the first shape back. When the day planner is a reload away, its
   line carries the "reload MEW" chip.
+- The morning knows yesterday. The brief names the blocks yesterday left open, highest priority
+  first ("from yesterday: three still open — Paperwork, Personal time and Partner time"), and its
+  "first up" is the next block still to start. Right after it, MEW offers them in one message:
+  "bring 3 from yesterday" draws each into today where your rules place it, lands on your tap and
+  comes back with one undo, and "leave them" keeps the week as it is. When your day starts before
+  the brief, MEW offers once to bring the brief to your start; a brief time you pick there arrives
+  at that minute while quiet hours keep the rest for later, and the brief's times in Settings now
+  reach 5:00. An evening's close-loop that quiet hours held reaches you after a restart that same
+  evening too.
 - On the desktop, Settings can connect an eligible ChatGPT plan: you sign in with OpenAI in your
   browser, the renewal stays in protected storage on this device, and MEW's tools run through the
   plan.

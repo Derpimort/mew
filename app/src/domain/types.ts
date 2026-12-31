@@ -153,6 +153,7 @@ export type NudgeId =
   | 'debrief'
   | 'heads-up'
   | 'morning-brief'
+  | 'brief-time' // system offer (task 104: bring the brief to the day's start), not an engine nudge
   | 'evening-wrap'
   | 'weekly-ritual'
   | 'learn-offer' // gbrain Pillar 1 (#327): a learned-rule offer — a store ritual, not an engine nudge
@@ -179,6 +180,7 @@ export type FiredKey =
   /* task 221: a weekly review that came due inside quiet hours, held under
      its week's key for the first tick after them that week */
   | 'review-held'
+  | 'yesterday-offer' // task 104: the once-a-morning offer of yesterday's open blocks, keyed by the day it fired on
   | `rescue:${string}`
   | `dayload:${string}`
   | `buffer:${string}`
@@ -564,6 +566,12 @@ export interface Settings {
       (default 17:30). The engine owns the once-per-day key; the quiet-hours
       queue owns delivery timing. */
   briefMin: number
+  /** Task 104, as ruled: the brief time came from the owner's tap on MEW's
+      offer, so the brief comes at that minute through quiet hours, which
+      still hold every other nudge. Absent or false: it waits with the rest. */
+  briefThroughQuiet?: boolean
+  /** Task 104: MEW offered once to bring the brief to the owner's day start. */
+  briefTimeOffered?: boolean
   wrapMin: number
   /** The weekly planning ritual's time (#304), minutes from midnight: Sunday
       at this time MEW posts one shaping invite per ISO week (default 17:00 —

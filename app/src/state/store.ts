@@ -100,6 +100,7 @@ import {
 import { bareName } from '../domain/blockNames'
 import { quoted } from '../domain/quoted'
 import { restInsertion, scoreSlots, type SlotQuery } from '../domain/scheduler'
+import { waitingFromYesterday } from '../domain/nudges/brief'
 import { ownPassDay, plannableLabel, plannableOf } from '../domain/plannable'
 import { mealClassOf, mealWindowNote } from '../domain/sustenance'
 import { DRIFT_OFFER_NOTE } from '../adapters/model/modelNotes'
@@ -4071,6 +4072,55 @@ export const useMew = create<MewState>((set, get) => {
   const detachExternal = (blocks: Block[], id: string): Block[] =>
     blocks.map((b) => (b.id === id ? ownCopy(b) : b))
 
+  /* task 104: the owner's day starts before the morning brief: MEW offers
+     once, in chat, to bring the brief to that start. A system offer: the tap
+     sets the time, and "keep" leaves it */
+  function offerBriefTime() {
+    const s = get()
+    if (!s.hydrated || s.settings.briefTimeOffered) return
+    const start = plannableOf(s.settings).startMin
+    if (start >= s.settings.briefMin) return
+    const at = fmtTime(start)
+    post([
+      {
+        id: uid(),
+        role: 'nudge',
+        body: `Your day starts at ${at}: bring the morning brief to ${at} too?`,
+        ts: nowFn(),
+        nudgeType: 'brief-time',
+        nudgeLabel: 'morning brief',
+        actions: [
+          { id: 'bring', label: `bring it to ${at}`, kind: 'primary' },
+          { id: 'keep', label: `keep ${fmtTime(s.settings.briefMin)}`, kind: 'secondary' },
+        ],
+        payload: { startMin: start },
+      },
+    ])
+    get().updateSettings({ briefTimeOffered: true })
+  }
+
+  /** The brief brought to `startMin` by the owner's tap: it comes at that
+      minute through quiet hours, and the reply says both facts, with one chip
+      that puts it back with the rest (ruled). */
+  function bringBriefTo(startMin: number) {
+    get().updateSettings({ briefMin: startMin, briefThroughQuiet: true })
+    const q = get().settings.quietHours
+    const quiet = inQuietHours(startMin, q)
+    post([
+      {
+        id: uid(),
+        role: 'nudge',
+        body: `Your morning brief comes at ${fmtTime(startMin)}.${quiet ? ` Quiet hours still hold everything else until ${fmtTime(q.endMin)}.` : ''}`,
+        ts: nowFn(),
+        nudgeType: 'brief-time',
+        nudgeLabel: 'morning brief',
+        actions: quiet
+          ? [{ id: 'hold', label: 'hold it until quiet hours end', kind: 'secondary' }]
+          : [],
+      },
+    ])
+  }
+
   /* desktop self-update: the shell stages the download and announces it;
      MEW offers a restart in chat and installs only on accept — an update
      never restarts a running week by itself. The shell can announce before
@@ -7130,6 +7180,64 @@ export const useMew = create<MewState>((set, get) => {
     persistSettings(get().settings)
   }
 
+  /* task 104: the morning knows yesterday. Once a morning, after the brief
+     and outside quiet hours, yesterday's own open blocks are offered in one
+     message: each moved into today where the owner's rules place it (the
+     scoring oracle a move uses), highest rank first. One tap lands them all
+     as one undo step; "leave them" changes nothing. Main holds the gate and
+     the wait; the offer is built in the planner chunk
+     (dayProposal.yesterdayOffer), and its key burns only once it has run */
+  function runYesterdayOfferPass() {
+    const s = get()
+    if (!s.hydrated) return
+    const now = new Date(s.nowMs)
+    const todayKey = dayKey(now)
+    const nowMin = minOfDay(now)
+    if (nowMin < s.settings.briefMin) return
+    if (s.engine.lastFired['morning-brief']?.key !== todayKey) return // the brief first
+    if (spentFor(s.engine.lastFired['yesterday-offer']?.key, todayKey)) return
+    if (inQuietHours(nowMin, s.settings.quietHours)) return
+    const prefs = activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
+    /* one offer per subject (ruled): a close-loop the morning's flush made
+       again today carries its block, so the offer leaves that block out */
+    const carried = new Set(
+      s.chat
+        .filter((m) => m.nudgeType === 'close-loop' && dayKey(new Date(m.ts)) === todayKey)
+        .map((m) => String(m.payload?.blockId))
+    )
+    const open = waitingFromYesterday(s.blocks, todayKey, prefs)
+    const waiting = open.filter((b) => !carried.has(b.id))
+    if (waiting.length && !dayPlanner) {
+      /* the chunk is out: nothing is offered or marked, and the pass runs
+         again once it lands (a refused load says nothing; the next tick asks) */
+      void loadDayPlanner().then(() => {
+        if (dayPlanner) runYesterdayOfferPass()
+      })
+      return
+    }
+    set((st) => {
+      const lastFired = {
+        ...st.engine.lastFired,
+        'yesterday-offer': { ts: st.nowMs, key: todayKey },
+      }
+      return {
+        engine: { ...st.engine, lastFired },
+        settings: { ...st.settings, nudgeLastFired: lastFired },
+      }
+    })
+    persistSettings(get().settings)
+    if (!waiting.length || !dayPlanner) return
+    const offer = dayPlanner.yesterdayOffer(s.blocks, waiting, {
+      todayKey,
+      nowMin,
+      prefs,
+      hours: plannableOf(s.settings),
+      bufferMin: s.settings.meetingBufferMin ?? 0,
+      more: waiting.length < open.length,
+    })
+    if (offer) post([choicesMsg(offer.body, offer.choices)])
+  }
+
   function runDayProposalPass() {
     const s = get()
     if (!s.hydrated) return
@@ -7459,7 +7567,10 @@ export const useMew = create<MewState>((set, get) => {
     for (const n of fired) {
       markFired(n, s.nowMs)
       const msg = nudgeMsg(n)
-      if (inQuietHours(nowMin, s.settings.quietHours)) {
+      /* task 104, as ruled: a brief time the owner picked by tapping MEW's
+         offer comes at its minute; quiet hours hold every other nudge */
+      const ownersBrief = n.type === 'morning-brief' && s.settings.briefThroughQuiet === true
+      if (inQuietHours(nowMin, s.settings.quietHours) && !ownersBrief) {
         set((st) => ({ queuedNudges: [...st.queuedNudges, msg] }))
       } else {
         post([msg], { mirror: s.settings.browserMirror })
@@ -7475,6 +7586,8 @@ export const useMew = create<MewState>((set, get) => {
     }
     /* PLANNER slice 6: the day's proposal follows the brief */
     runDayProposalPass()
+    /* task 104: yesterday's open blocks, offered after the brief */
+    runYesterdayOfferPass()
   }
 
   function fireEventNudges(event: {
@@ -9593,7 +9706,10 @@ export const useMew = create<MewState>((set, get) => {
            once-per-day still holds). */
         const bootDay = dayKey(new Date(nowFn()))
         const lastFired = { ...(settings.nudgeLastFired ?? {}) }
-        for (const ritual of ['morning-brief', 'evening-wrap'] as const) {
+        /* task 104: the close-loop heals by the same rule. It fires into the
+           queue after quiet hours begin (an app opened in the evening), and a
+           restart dropped it with its key burned for the night */
+        for (const ritual of ['morning-brief', 'evening-wrap', 'close-loop'] as const) {
           const delivered = loaded.chat.some(
             (m) => m.nudgeType === ritual && dayKey(new Date(m.ts)) === bootDay
           )
@@ -10872,6 +10988,15 @@ export const useMew = create<MewState>((set, get) => {
         }
         return
       }
+      /* task 104: yesterday's blocks changed since the offer was drawn */
+      if (choice.id === 'yesterday-bring') {
+        post([
+          mewMsg(
+            `Yesterday's open blocks changed since this was drawn, so everything stays as it is.`
+          ),
+        ])
+        return
+      }
       /* PLANNER slice 6: a day chip offered today whose day changed since */
       if (
         choice.appliesPreview &&
@@ -11846,6 +11971,20 @@ export const useMew = create<MewState>((set, get) => {
             })
           break
         }
+        /* task 104: the brief-time offer is a system offer, not an engine nudge */
+        case 'brief-time:bring':
+          bringBriefTo(Number(payload.startMin))
+          break
+        case 'brief-time:keep':
+          break
+        case 'brief-time:hold':
+          get().updateSettings({ briefThroughQuiet: false })
+          post([
+            mewMsg(
+              `Your morning brief waits with the rest until quiet hours end at ${fmtTime(get().settings.quietHours.endMin)}.`
+            ),
+          ])
+          break
         case 'update:later':
           /* "later" defers the staged update — a pure dismissal, no restore, no
              outcome stats (update is a system offer, not an engine nudge) */
@@ -12644,9 +12783,17 @@ export const useMew = create<MewState>((set, get) => {
     },
 
     updateSettings(patch) {
-      const settings = { ...get().settings, ...patch }
+      const before = get().settings
+      const settings = { ...before, ...patch }
       set({ settings })
       persistSettings(settings)
+      /* task 104: a day start moved before the brief: MEW offers once to bring
+         it there. A write that leaves the start where it was says nothing */
+      if (
+        'plannableHours' in patch &&
+        plannableOf(settings).startMin !== plannableOf(before).startMin
+      )
+        offerBriefTime()
       /* flipping the brain choice is a connect: the now-effective brain
          (opt-in on, or the sidecar it falls back to) gets its offer (#249).
          URL/token edits alone don't trigger — a half-typed endpoint must not
