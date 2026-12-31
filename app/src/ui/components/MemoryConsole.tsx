@@ -99,6 +99,7 @@ export function FitInPlace({
 }: {
   fit?: FitHereView | null
   onPick?: (choiceId: string) => void
+  held?: string
 }) {
   return (
     <div role="status" style={fit ? FIT : undefined}>
