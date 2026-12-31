@@ -4,7 +4,7 @@
    pointer leaves, and a node removed under the pointer (a card that closes) leaves none: a move
    off the dial in one step then brought no leave, and the look stayed on until the pointer next
    crossed the dial. The watch is the document's, for the pointer's moves, while the look is on:
-   one per stage, and none once the look is off. */
+   one per stage, none once the look is off, and none once the stage is gone. */
 
 const watches = new WeakMap<HTMLElement, () => void>()
 
@@ -26,7 +26,11 @@ export function dialHoverOff(stage: HTMLElement): void {
   watches.delete(stage)
 }
 
-/** The stage's ref (review Y1). Red first: its cleanup does nothing yet. */
+/** The stage's ref (review Y1): the cleanup it returns, which React 19 runs when the stage
+    unmounts, ends the look and its watch. React sends no leave for a node it removes, so a stage
+    that went while the look was on (the view changed by a key, the pointer still) would leave the
+    document's watch behind until the next move. A module function, so React calls it once per
+    stage. */
 export function dialStage(stage: HTMLElement | null): (() => void) | undefined {
-  return stage ? () => {} : undefined
+  return stage ? () => dialHoverOff(stage) : undefined
 }
