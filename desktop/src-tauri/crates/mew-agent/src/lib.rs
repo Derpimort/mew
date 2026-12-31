@@ -5,8 +5,10 @@ use std::{
     str::FromStr,
 };
 
+mod hotkey;
 mod shutdown;
 
+pub use hotkey::rebind;
 pub use shutdown::{exit_in_order, KillOnClose};
 
 pub const MIN_CLAUDE_VERSION: (u64, u64, u64) = (2, 1, 221);

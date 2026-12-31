@@ -335,29 +335,14 @@ fn set_capture_hotkey(
         None => None,
     };
     let mut current = state.0.lock().expect("hotkey lock");
-    let prev = current.take();
-    if let Some(p) = prev {
-        let _ = app.global_shortcut().unregister(p);
-    }
-    let Some(shortcut) = next else {
-        return Ok(()); // null = disabled; the in-app hotkey carries on
-    };
-    match register_capture(&app, shortcut) {
-        Ok(()) => {
-            *current = Some(shortcut);
-            Ok(())
-        }
-        Err(e) => {
-            /* best-effort rollback: "keeps the old binding" must be true at
-               the OS, not just in Settings */
-            if let Some(p) = prev {
-                if register_capture(&app, p).is_ok() {
-                    *current = Some(p);
-                }
-            }
-            Err(e)
-        }
-    }
+    /* null = disabled; the in-app hotkey carries on. The rollback makes
+       "keeps the old binding" true at the OS, not just in Settings */
+    mew_agent::rebind(
+        &mut *current,
+        next,
+        |p| app.global_shortcut().unregister(p).map_err(|e| e.to_string()),
+        |s| register_capture(&app, s),
+    )
 }
 
 /* ── gbrain sidecar: the brain that ships invisibly ─────────────────────
