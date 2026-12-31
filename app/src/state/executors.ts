@@ -139,6 +139,7 @@ import {
   priorityOrder,
   rankOf,
 } from '../domain/planPrefs'
+import { specFromWords } from '../domain/specWords'
 import { budgetsReply, budgetsTap, fitReply, planningContextText } from '../domain/planningContext'
 import { REMOVE_NAMED, choicePicked } from '../domain/choices'
 import type { DayCtx, DayProposal, WeekLine, WeekPiece } from '../domain/dayProposal'
@@ -3651,14 +3652,21 @@ export function createExecutors(ctx: ExecCtx) {
   function execRemember(
     said: PrefPayload,
     more: readonly PrefPayload[] = [],
-    place?: RuleFitPlace
+    place?: RuleFitPlace,
+    edited = false
   ): string {
     /* SEC 5b: a match that repeats outside text keeps where its words came from */
     const marked = (p: PrefPayload): PrefPayload => {
       const marks = marksFor(p.match)
       return marks.takenFrom == null && !marks.fromBrain ? p : { ...p, ...marks }
     }
-    const pref = marked(said)
+    const next = { ...said }
+    if (edited) {
+      const spec = specFromWords(said)
+      if (spec) next.spec = spec
+      else delete next.spec
+    }
+    const pref = marked(next)
     /* the standing times before the change, for its receipt (task 100) */
     const before = standingNow()
     /* a priority at a rank is a move: the others shift around it in the same

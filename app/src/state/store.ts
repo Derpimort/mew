@@ -13032,7 +13032,10 @@ export const useMew = create<MewState>((set, get) => {
       const save = (): void | Promise<void> => {
         if (!exReady()) return tapOnceIn(save, true)
         set({ ruleFitHere: null })
-        ex().execRemember(pref, [], place)
+        const edited = rulebookNow().some(
+          (p) => prefKey(p) === prefKey(pref) && p.value !== pref.value
+        )
+        ex().execRemember(pref, [], place, edited)
       }
       return save()
     },
