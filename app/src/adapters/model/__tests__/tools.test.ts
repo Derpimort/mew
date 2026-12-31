@@ -132,6 +132,38 @@ describe('undo_last_action tool', () => {
   })
 })
 
+describe('uncomplete_task tool', () => {
+  it('is registered with title, day and start targeting', () => {
+    const tool = MEW_TOOLS.find((t) => t.name === 'uncomplete_task')
+    expect(tool).toBeDefined()
+    expect((tool!.parameters as { required: string[] }).required).toEqual(['query'])
+    expect(
+      Object.keys((tool!.parameters as { properties: Record<string, unknown> }).properties).sort()
+    ).toEqual(['at', 'fromDayOffset', 'query'])
+  })
+
+  it('ignores an id-like extra and dispatches the title, day and start', async () => {
+    const uncomplete = vi.fn(
+      () =>
+        'Paperwork (today 14:00) is open again: zero mews today; say "undo that" and it\'s done again.'
+    )
+    const exec = { uncomplete } as unknown as ToolExecutor
+    const out = await runTool(
+      'uncomplete_task',
+      { blockId: 'made-up-id', query: 'Paperwork', fromDayOffset: -1, at: '14:00' },
+      exec
+    )
+    expect(uncomplete).toHaveBeenCalledWith({
+      query: 'Paperwork',
+      fromDayOffset: -1,
+      at: '14:00',
+    })
+    expect(out).toBe(
+      'Paperwork (today 14:00) is open again: zero mews today; say "undo that" and it\'s done again.'
+    )
+  })
+})
+
 /* propose_scenarios (#293): the plan-mode tool — schema registration, the
    runTool sanitize pass, and the mewTools planMode gear that re-advertises
    the registry per Settings without touching the executor. */
@@ -384,8 +416,8 @@ describe('get_planning_context tool (PLANNER slice 3)', () => {
     ).toBeNull()
   })
 
-  it('the tool count is 25 with it and propose_day (PLANNER slice 6)', () => {
-    expect(MEW_TOOLS).toHaveLength(25)
+  it('the tool count is 26 with uncomplete_task', () => {
+    expect(MEW_TOOLS).toHaveLength(26)
   })
 
   it('dispatches a clamped day and span to exec.planningContext', async () => {
