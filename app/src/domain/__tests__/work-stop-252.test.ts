@@ -13,6 +13,8 @@ import { plannerTermsFor, workStopMin } from '../plannerTerms'
 import { parseWorkStop } from '../plainRules'
 import { priorityPref } from '../planPrefs'
 import { ritualTasks } from '../nudges/weekly'
+import { localPrefState } from '../prefMerge'
+import { asPlannerPrefs } from '../standing'
 
 const STOP = 16 * 60 + 45
 /* the plain form, as the keyless floor writes it */
@@ -117,5 +119,41 @@ describe('task 252: "plan my week" offers no block named for the work stop (pure
     expect(titles([SAID, GYM, READING]), 'gym and reading are both offered').toEqual(
       expect.arrayContaining(['Gym', 'Reading'])
     )
+  })
+})
+
+describe('task 252, review m1: the stop taught in both forms reads as the newer one (pure)', () => {
+  /* the rulebook as the store builds it, newest first (prefMerge.ts localPrefState): the
+     documented form at 18:00 and the plain words at 16:45, in the order given */
+  const AT_SIX: PrefPayload = {
+    ...DOCUMENTED,
+    value: 'starts 18:00',
+    stated: 'work stop starts 18:00',
+    spec: { t: 'anchor', atMin: 18 * 60, toleranceMin: 0 },
+  }
+  const rulebook = (...told: PrefPayload[]) =>
+    localPrefState(
+      told.map((pref, n) => ({
+        id: `told-${n}`,
+        ts: n,
+        kind: 'preference' as const,
+        dayKey: '2026-06-09',
+        pref: { source: 'stated' as const, ...pref },
+      }))
+    ).live
+  const read = (prefs: PrefPayload[]) => ({
+    terms: workStopMin(prefs),
+    planner: workStopMin(asPlannerPrefs(prefs)),
+  })
+
+  it('the documented form first, the plain words after: every reader keeps 16:45', () => {
+    expect(read(rulebook(AT_SIX, SAID)), 'the newer, plain words').toEqual({
+      terms: STOP,
+      planner: STOP,
+    })
+  })
+
+  it('(guard) the plain words first, the documented form after: every reader keeps 18:00', () => {
+    expect(read(rulebook(SAID, AT_SIX))).toEqual({ terms: 18 * 60, planner: 18 * 60 })
   })
 })
