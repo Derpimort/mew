@@ -18,6 +18,8 @@ import {
   plannedDeepMin,
 } from './week'
 import { matchesPref, parseDurationValue, parseTimeValue } from './prefs'
+import { plannerTermsFor } from './plannerTerms'
+import { asPlannerPrefs } from './standing'
 import type { MemoryAggregates } from './memory'
 import { focusClassOf, type FocusClass } from './energy'
 
@@ -795,16 +797,29 @@ export interface TrimMove {
   /** base title, exactly as the reply speaks it */
   title: string
   toDayKey: string
-  /** a plain ask ruleParse executes verbatim (parse.ts `move` intent) —
-      phrased against the floor's REAL grammar, so the tap works keylessly */
+  toStartMin: number
+  toEndMin: number
+  /** a plain ask ruleParse executes verbatim (parse.ts `move` intent),
+      with the exact landing found below, so the tap works keylessly */
   reply: string
+}
+
+function trimHeld(
+  b: Block,
+  prefs: readonly PrefPayload[],
+  day: { dayKey: string; blocks: readonly Block[] }
+): boolean {
+  return (
+    isFixedTime(b, prefs) ||
+    !!plannerTermsFor({ title: b.title, tag: b.tag }, asPlannerPrefs(prefs, day))?.anchor
+  )
 }
 
 /** The one honest keyless trim for an over-line day: move ONE work block to
     a lighter weekday the floor can name. Preference order: the smallest
     block that covers the whole excess (least disruption, lands the day at
     its usual), else the largest that fits anywhere (closest to it). A
-    candidate must be MEW's to move (open, not external/fixed/background,
+    candidate must be MEW's to move (open, not external/fixed/anchored/background,
     still ahead of the clock today) and addressable by words alone — a base
     title that repeats on another non-rolled block, or one carrying " to "
     (the move grammar's own separator), can't be targeted unambiguously and
@@ -817,7 +832,8 @@ export function trimMove(
   overDayKey: string,
   todayKey: string,
   nowMin: number,
-  throughputMin: number
+  throughputMin: number,
+  prefs: readonly PrefPayload[] = []
 ): TrimMove | null {
   const base = (b: Block) => b.title.split('—')[0].trim()
   const excess = plannedWorkMin(blocks, overDayKey) - throughputMin
@@ -830,7 +846,7 @@ export function trimMove(
       !b.optional &&
       !isBackground(b) &&
       !isAllDay(b) &&
-      !isFixedTime(b) &&
+      !trimHeld(b, prefs, { dayKey: overDayKey, blocks }) &&
       (overDayKey !== todayKey || b.startMin >= nowMin) &&
       base(b).length > 0 &&
       !/\bto\b/i.test(base(b)) &&
@@ -855,26 +871,50 @@ export function trimMove(
   for (const cand of [...covering, ...partial]) {
     for (const t of targets) {
       if (t.load + duration(cand) > throughputMin * DAY_LOAD_GIVE) continue
-      if (
-        !findFreeSlot(
-          blocks.filter((b) => b.id !== cand.id),
-          t.k,
-          duration(cand),
-          9 * 60
-        )
+      const slot = findFreeSlot(
+        blocks.filter((b) => b.id !== cand.id),
+        t.k,
+        duration(cand),
+        9 * 60
       )
-        continue
+      if (!slot) continue
       const word = dayWord(t.k, todayKey)
       if (!word || word === 'today') continue
       return {
         blockId: cand.id,
         title: base(cand),
         toDayKey: t.k,
-        reply: `move the ${base(cand)} to ${word}`,
+        toStartMin: slot.startMin,
+        toEndMin: slot.endMin,
+        reply: `move the ${base(cand)} to ${word} at ${fmtTime(slot.startMin)}`,
       }
     }
   }
   return null
+}
+
+/** The protected work an over-line day must keep: external, fixed by words or
+    by the owner's rule, or anchored. A day with only these gets no trim chip,
+    but the guard still names what shares the time. */
+export function trimOverlap(
+  blocks: Block[],
+  overDayKey: string,
+  todayKey: string,
+  nowMin: number,
+  prefs: readonly PrefPayload[] = []
+): string[] {
+  return blocksForDay(blocks, overDayKey)
+    .filter(
+      (b) =>
+        b.tag === 'work' &&
+        b.status === 'open' &&
+        !b.optional &&
+        !isBackground(b) &&
+        !isAllDay(b) &&
+        (overDayKey !== todayKey || b.startMin >= nowMin) &&
+        trimHeld(b, prefs, { dayKey: overDayKey, blocks })
+    )
+    .map((b) => b.title.split('—')[0].trim())
 }
 
 /* ── preference validation: rules that reality has outgrown ──────────── */

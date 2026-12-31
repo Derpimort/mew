@@ -78,6 +78,7 @@ import {
   proposeKinderPlan,
   taskDurations,
   trimMove,
+  trimOverlap,
   type TaskDuration,
 } from '../domain/insights'
 import { consoleSummary, memoryConsole } from '../domain/console'
@@ -6166,6 +6167,7 @@ export const useMew = create<MewState>((set, get) => {
     const lived = livedMemory(s)
     const throughput = dayThroughputMin(lived, aggregates(lived, now), todayKey)
     if (throughput == null) return spoke // data floor: no meter, no claims
+    const prefs = activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
     const lastFired = { ...s.engine.lastFired }
     const msgs: ChatMessage[] = []
     for (const k of [...days].sort()) {
@@ -6174,14 +6176,32 @@ export const useMew = create<MewState>((set, get) => {
       if (!a?.over) continue // zero nagging under the line
       const slot = dayLoadFiredKey(k)
       if (lastFired[slot]?.key === todayKey) continue // once per day per day-key
-      const trim = trimMove(s.blocks, k, todayKey, minOfDay(now), throughput)
-      /* no honest keyless trim → no chips faked; the density tint still
-         carries the truth (the rescue offers' zero-viable-options rule) */
-      if (!trim) continue
+      const trim = trimMove(s.blocks, k, todayKey, minOfDay(now), throughput, prefs)
+      /* no honest keyless trim → no chip faked; the line still names the
+         external, stays-put or anchored work that shares the time */
+      if (!trim) {
+        const held = trimOverlap(s.blocks, k, todayKey, minOfDay(now), prefs)
+        if (held.length)
+          msgs.push(mewMsg(`${a.line} The overlap stays as it is: ${andList(held)}.`))
+        continue
+      }
+      const block = s.blocks.find((b) => b.id === trim.blockId)
+      if (!block) continue
       msgs.push(
         choicesMsg(a.line, [
           { id: 'keep', label: 'keep it as planned', reply: 'ok, keep it as planned' },
-          { id: 'trim', label: 'trim to my usual', reply: trim.reply },
+          {
+            id: 'trim',
+            label: 'trim to my usual',
+            reply: trim.reply,
+            preview: previewOf(todayKey, [
+              ghostOf('move', block, {
+                dayKey: trim.toDayKey,
+                startMin: trim.toStartMin,
+                endMin: trim.toEndMin,
+              }),
+            ]),
+          },
         ])
       )
       lastFired[slot] = { ts: s.nowMs, key: todayKey }
@@ -11425,6 +11445,31 @@ export const useMew = create<MewState>((set, get) => {
         previewFresh(s.blocks, choice.preview, dayKey(new Date(s.nowMs)))
       ) {
         applyRestore(choice.preview, true)
+        return
+      }
+      /* #301: a fresh trim keeps the spoken move, then offers the exact way
+         back from its ghost. A day-relative stale pick falls through to the
+         ordinary chip guard below; it never re-targets a learned held block. */
+      if (
+        choice.id === 'trim' &&
+        choice.preview &&
+        previewFresh(s.blocks, choice.preview, dayKey(new Date(s.nowMs)))
+      ) {
+        await get().speak(choice.reply, { tap: true })
+        const g = choice.preview.ghosts[0]
+        const b = g.blockId ? get().blocks.find((x) => x.id === g.blockId) : undefined
+        if (b && g.from) {
+          offerPutBack(
+            b.id,
+            { dayKey: g.from.dayKey, startMin: g.from.startMin, endMin: g.from.endMin },
+            dayKey(new Date(get().nowMs)),
+            [{ kind: 'other-day', text: 'keeps the day to your usual' }],
+            undefined,
+            undefined,
+            b.setBy,
+            b.why ?? null
+          )
+        }
         return
       }
       /* PLANNER slice 1 (design 1.5): an alternative MEW offered beside what it

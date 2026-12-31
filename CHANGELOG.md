@@ -314,6 +314,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- The day-load "trim to my usual" chip names the block, day and time it moves, shows that move
+  before the tap, and offers put-back and undo. It never trims a block the owner said stays put,
+  an anchored block or a calendar event; the line names the overlap instead.
 - With your memory kept in the brain, a change still being saved as a restore or a put-back starts
   (a block ticked done a moment before, say) no longer lands in the copy that comes in.
 - A shape's piece put back by its chip is a set piece on its own day again, after a drag or a
