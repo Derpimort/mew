@@ -106,7 +106,7 @@ describe('a keyless block keeps its title as typed', () => {
     ['block "Morning run" at 7:00 tomorrow', 'Morning run', 'health', 1140, 1200],
     ['add “Evening walk” at 18:00 tomorrow', 'Evening walk', 'private', 1080, 1140],
     ['block reading tomorrow morning', 'reading', 'private', 540, 720],
-    ['block 1h for "Morning run" tomorrow at 7:00', 'Morning run', 'health', 1140, 1200],
+    ['block 1h for "Morning run" tomorrow at 7:00', 'Morning run', 'health', 420, 480],
     ['block 1h for “Evening walk” tomorrow at 18:00', 'Evening walk', 'private', 1080, 1140],
     ['block tomorrow "Morning run" at 7:00', 'Morning run', 'health', 1140, 1200],
     ['block tomorrow “Evening walk” at 18:00', 'Evening walk', 'private', 1080, 1140],
