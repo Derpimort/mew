@@ -139,6 +139,21 @@ function livedMemory(): MemoryEvent[] {
   return out
 }
 
+function fitnessStaysPut(): MemoryEvent {
+  return {
+    id: 'stays',
+    ts: new Date('2026-06-08T18:00:00').getTime(),
+    kind: 'preference',
+    dayKey: TODAY,
+    pref: {
+      kind: 'flexibility',
+      match: 'fitness',
+      value: 'stays where it is',
+      stated: 'fitness stays put',
+    },
+  }
+}
+
 /** Boot the real store keyless on a fixture week — the floor must do it all. */
 async function fresh(
   blocks: Block[],
@@ -281,7 +296,51 @@ describe('placing past the throughput line (#301)', () => {
     }
   })
 
-  it('a stays-put block is never the trim and the line names its overlap', async () => {
+  it('a stays-put block is never the trim and the line names what stays', async () => {
+    await fresh(
+      [
+        block({ id: 'fitness', title: 'fitness', startMin: 9 * 60, endMin: 13 * 60 }),
+        block({
+          id: 'fitness-extra',
+          title: 'fitness',
+          startMin: 13 * 60,
+          endMin: 13 * 60 + 30,
+        }),
+        block({
+          id: 'workshop',
+          title: 'Workshop',
+          startMin: 14 * 60,
+          endMin: 18 * 60,
+          external: { calId: 'stand-in-calendar', eventId: 'stand-in-event' },
+        }),
+        block({
+          id: 'monday-standup',
+          title: 'Monday standup',
+          dayKey: addDaysKey(TODAY, -1),
+          startMin: 9 * 60,
+          endMin: 9 * 60 + 30,
+          external: { calId: 'stand-in-calendar', eventId: 'stand-in-monday' },
+        }),
+      ],
+      [...livedMemory(), fitnessStaysPut()],
+      TUE(8),
+      { calendars: [linkedCalendar] }
+    )
+    await useMew.getState().speak('block 30m for Design sync tomorrow at 18')
+    await settle()
+    const offers = meterMsgs()
+    expect(offers).toHaveLength(1)
+    expect(offers[0].choices?.some((c) => c.id === 'trim') ?? false).toBe(false)
+    expect(offers[0].body).toBe(
+      "that's 9h of work against your usual 5; fitness, Workshop and Design sync stay as they are."
+    )
+    expect(blocks().find((b) => b.id === 'workshop')?.dayKey).toBe(TOMORROW)
+    await useMew.getState().speak('block 30m for follow-ups tomorrow at 18')
+    await settle()
+    expect(meterMsgs()).toHaveLength(1)
+  })
+
+  it('a movable block on another day does not silence the no-trim line', async () => {
     await fresh(
       [
         block({ id: 'fitness', title: 'fitness', startMin: 9 * 60, endMin: 13 * 60 }),
@@ -292,22 +351,15 @@ describe('placing past the throughput line (#301)', () => {
           endMin: 18 * 60,
           external: { calId: 'stand-in-calendar', eventId: 'stand-in-event' },
         }),
+        block({
+          id: 'thursday-report',
+          title: 'Thursday report',
+          dayKey: addDaysKey(TODAY, 2),
+          startMin: 9 * 60,
+          endMin: 10 * 60,
+        }),
       ],
-      [
-        ...livedMemory(),
-        {
-          id: 'stays',
-          ts: new Date('2026-06-08T18:00:00').getTime(),
-          kind: 'preference',
-          dayKey: TODAY,
-          pref: {
-            kind: 'flexibility',
-            match: 'fitness',
-            value: 'stays where it is',
-            stated: 'fitness stays put',
-          },
-        },
-      ],
+      [...livedMemory(), fitnessStaysPut()],
       TUE(8),
       { calendars: [linkedCalendar] }
     )
@@ -316,14 +368,12 @@ describe('placing past the throughput line (#301)', () => {
     const offers = meterMsgs()
     expect(offers).toHaveLength(1)
     expect(offers[0].choices?.some((c) => c.id === 'trim') ?? false).toBe(false)
-    expect(offers[0].body).toContain('fitness')
-    expect(blocks().find((b) => b.id === 'workshop')?.dayKey).toBe(TOMORROW)
-    await useMew.getState().speak('block 30m for follow-ups tomorrow at 18')
-    await settle()
-    expect(meterMsgs()).toHaveLength(1)
+    expect(offers[0].body).toBe(
+      "that's 8½h of work against your usual 5; fitness, Workshop and Design sync stay as they are."
+    )
   })
 
-  it('an anchored block is never the trim and the line names its overlap', async () => {
+  it('an anchored block is never the trim and the line names what stays', async () => {
     await fresh(
       [
         block({
@@ -437,7 +487,7 @@ describe('placing past the throughput line (#301)', () => {
     expect(offers[0].body).toContain('deep work')
   })
 
-  it('a duplicate title leaves no protected-overlap line', async () => {
+  it('a duplicate title leaves the no-trim line silent', async () => {
     await fresh(
       [
         block({ id: 'twin-a', title: 'Repeated work', startMin: 9 * 60, endMin: 13 * 60 }),
@@ -450,7 +500,7 @@ describe('placing past the throughput line (#301)', () => {
     expect(meterMsgs()).toHaveLength(0)
   })
 
-  it('a calendar event is never the trim and the line names its overlap', async () => {
+  it('a calendar event is never the trim and the line names what stays', async () => {
     await fresh(
       [
         block({

@@ -127,6 +127,28 @@ function block(over: Partial<Block>): Block {
   }
 }
 
+function livedMemory(): MemoryEvent[] {
+  const out: MemoryEvent[] = []
+  let n = 0
+  for (let i = 1; i <= 15; i++) {
+    const k = addDaysKey(TODAY, -i)
+    const ts = new Date(k + 'T17:00:00').getTime()
+    out.push(
+      {
+        id: `typed-${n++}`,
+        ts,
+        kind: 'completed',
+        dayKey: k,
+        tag: 'work',
+        plannedMin: 240,
+        deep: true,
+      },
+      { id: `typed-${n++}`, ts: ts + 1, kind: 'completed', dayKey: k, tag: 'work', plannedMin: 60 }
+    )
+  }
+  return out
+}
+
 async function fresh(blocks: Block[], memory: MemoryEvent[] = [], start = TUE(8, 0)) {
   fakeDb.reset()
   blocks.forEach((b) => fakeDb.blocks.set(b.id, b))
@@ -369,22 +391,39 @@ describe("#139 — a typed chip label is that chip's pick, in every family", () 
     /* covered already per the audit, pinned because the per-family risk lives in
          the ASK rather than the shared reader — this one has no bracket and no
          article, so it proves the second pass did not break a plain label */
-    await fresh([
-      block({ id: 'spec', title: 'Spec draft — deep work', startMin: 9 * 60, endMin: 13 * 60 }),
-    ])
-    await say('block 2h for the roadmap today')
+    await fresh(
+      [
+        block({
+          id: 'spec',
+          title: 'Spec draft — deep work',
+          dayKey: WED,
+          startMin: 9 * 60,
+          endMin: 13 * 60,
+        }),
+        block({
+          id: 'budget',
+          title: 'Board notes',
+          dayKey: WED,
+          startMin: 14 * 60,
+          endMin: 17 * 60,
+        }),
+      ],
+      livedMemory()
+    )
+    await say('block 30m for Design sync tomorrow at 18')
     await settle()
     const load = chat().find((m) => /against your usual/.test(m.body))
-    if (load) {
-      expect(load.choices!.map((c) => c.label)).toEqual([
-        'keep it as planned',
-        'move board notes to monday 9:00',
-      ])
-      await say('move board notes to monday 9:00')
-      await settle()
-      expect(captures()).toEqual([])
-      expect(lastBody()).toMatch(/^(Moved|Done)/)
-    }
+    expect(load).toBeDefined()
+    expect(load!.choices!.map((c) => c.label)).toEqual([
+      'keep it as planned',
+      'move Board notes to thursday 9:00',
+    ])
+    const label = load!.choices!.find((c) => c.id === 'trim')!.label
+    await say(label)
+    await settle()
+    expect(at('budget')).toEqual([THU, 9 * 60, 12 * 60])
+    expect(captures()).toEqual([])
+    expect(lastBody()).toMatch(/^(Moved|Done)/)
   })
 })
 
