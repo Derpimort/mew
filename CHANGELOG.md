@@ -321,6 +321,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- On the desktop, two copies MEW keeps at the same moment each get their own file in Documents/MEW:
+  an earlier backup kept as you start fresh and a held copy you keep in the folder, or two held
+  copies kept at once. Before, the second could take the first one's name and replace it.
 - Quitting MEW from the tray or the app menu, or installing an update on Windows, waits for a
   change still on its way to the device's copy, so the backup it writes holds that change. On the
   web, a browser that keeps MEW's copy only as space allows is named on Settings' Backup & restore
