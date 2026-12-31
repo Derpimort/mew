@@ -327,6 +327,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   priorities, and with none numbered it stays a note, unranked. "What are my rules" and "what do you
   know about me?" name a weekly series made in plain talk ("team sync tuesdays 10:00") as a
   repeating block, with "each weekday" or "every day" when it covers them.
+- A priority that ranks nothing says so in the memory console: "I read no priority rank in these
+  words, so I keep them as a note." Negated last-place phrases keep their ordinary rank, a later
+  unnegated first-place phrase counts, and a whole new priority list lets go of every priority it
+  omits, ranked or not.
 - A block that needs to move to tomorrow starts its search at the opening of your plannable day
   (08:00 by default), in both the move itself and its shift option, so a free 08:00–09:00 hour is
   used.

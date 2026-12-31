@@ -99,26 +99,38 @@ export function rankOf(p: PrefPayload): number | null {
 /** words that put a priority first: "matters most", "my top priority",
     "comes first", "my number one", "above all", "nothing matters more" */
 const FIRST_WORDS = /\b(?:most|top|first|number one|above all|nothing (?:else )?matters more)\b/i
-/** words that take it back: "not", "no longer", "never", "cannot", "isn't" */
-const NOT_WORDS = /(?:\b(?:not|no longer|never|cannot)\b|n['’]t\b)/i
+/** words that take it back: "not", "no", "never", "cannot", "isn't" */
+const NOT_WORDS = /(?:\b(?:not|no|never|cannot)\b|n['’]t\b)/i
 /** words that put it last: "matters least" (and not "at least twice") */
 const LEAST_WORDS = /(?<!\bat )\bleast\b/i
 
-/** The words put it first (review G2): first words, with no negation before
-    them in their own part of the words ("is not my top priority" is no
-    first; "is not optional, it comes first" is). */
-function saysFirst(value: string): boolean {
-  const first = FIRST_WORDS.exec(value)
-  if (!first) return false
-  const before = value.slice(0, first.index)
+function negatedInOwnPart(value: string, index: number): boolean {
+  const before = value.slice(0, index)
   const part = before.split(/[,;:.!?—–]|\bbut\b/i).at(-1) ?? ''
-  return !NOT_WORDS.test(part)
+  return NOT_WORDS.test(part)
+}
+
+/** Any first-word phrase with no negation in its own part puts it first. */
+function saysFirst(value: string): boolean {
+  for (const first of value.matchAll(new RegExp(FIRST_WORDS.source, 'gi')))
+    if (!negatedInOwnPart(value, first.index)) return true
+  return false
+}
+
+/** A last-place phrase with no negation in its own part denies the lead;
+    "at (the) (very) least" is no rank word. */
+function saysLast(value: string): boolean {
+  for (const last of value.matchAll(new RegExp(LEAST_WORDS.source, 'gi'))) {
+    if (/\bat\s+(?:the\s+)?(?:very\s+)?$/i.test(value.slice(0, last.index))) continue
+    if (!negatedInOwnPart(value, last.index)) return true
+  }
+  return false
 }
 
 /** The words deny the lead (review G3): first words taken back ("is not my
     top priority"), or words that put it last ("matters least"). */
 const deniesLead = (value: string): boolean =>
-  (FIRST_WORDS.test(value) && !saysFirst(value)) || LEAST_WORDS.test(value)
+  (FIRST_WORDS.test(value) && !saysFirst(value)) || saysLast(value)
 
 /** A priority rule's rank in its rulebook (task 256): its own; else, when
     its words hold no number, 1 for words that put it first ("matters
@@ -208,7 +220,7 @@ export function priorityChanges(
         : { ...priorityPref(had.match, i + 1, had.stated, tag), source: had.source ?? 'stated' }
     )
   })
-  const forget = ranked.filter((p) => !seen.has(prefKey(p)))
+  const forget = current.filter((p) => p.kind === 'priority' && !seen.has(prefKey(p)))
   return { set, forget }
 }
 

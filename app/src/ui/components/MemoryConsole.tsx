@@ -43,18 +43,17 @@ const NO_SPEC: Partial<Record<PrefPayload['kind'], string>> = {
   float: 'I read no held time in these words, so I keep them as a note.',
   'if-then': 'I read no if-then rule in these words, so I keep them as a note.',
   ordering: 'I read no ordering in these words, so I keep them as a note.',
+  priority: 'I read no priority rank in these words, so I keep them as a note.',
 }
 
-function noSpecNote(pref: PrefPayload): string | undefined {
+function noSpecNote(pref: PrefPayload, unranked?: boolean): string | undefined {
   if (pref.spec) return undefined
   if (pref.kind === 'ordering') {
     return orderFor(pref.match, [pref]) || batchAdminRule([pref]) ? undefined : NO_SPEC.ordering
   }
-  /* task 256: the planner reads every priority (its number, else rank 1 for
-     words that put it first, else the next rank: rankIn), so a priority
-     keeps no note; a budget is read by its words, so its note shows only
-     when they hold none */
-  if (pref.kind === 'priority') return undefined
+  /* the domain row carries the rulebook's own rankIn result: a priority with
+     no rank says it stays a note; a ranked one, in words or numbered, does not */
+  if (pref.kind === 'priority') return unranked ? NO_SPEC.priority : undefined
   if (pref.kind === 'budget') return budgetSpecOf(pref) ? undefined : NO_SPEC.budget
   return NO_SPEC[pref.kind]
 }
@@ -565,7 +564,7 @@ function StandingRuleRow({
     r.stated && !(once && r.stated.trim().toLowerCase() === r.match.trim().toLowerCase())
       ? `: "${r.stated}"`
       : ''
-  const note = noSpecNote(r.pref)
+  const note = noSpecNote(r.pref, r.unranked)
 
   const save = () => {
     const v = value.trim()
