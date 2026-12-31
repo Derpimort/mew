@@ -3526,7 +3526,19 @@ describe('task 114 — a put-back while a pass of the brain is in flight', () =>
     await tapped
     await settle((ms) => vi.advanceTimersByTime(ms))
     await run(5_000)
-    expect(mewSaid(/^Put back:/), 'SPEC: the put-back is said').toHaveLength(1)
+    const tail = chat()
+      .slice(-5)
+      .map(
+        (m) =>
+          `${m.role}|${m.id}|${m.body.slice(0, 160)}|${(m.choices ?? []).map((x) => x.id).join(',')}`
+      )
+    let settled = 'pending'
+    void tapped.then(
+      () => (settled = 'ok'),
+      (e: unknown) => (settled = `threw ${String(e)}`)
+    )
+    await run(10)
+    expect(mewSaid(/^Put back:/), `DIAG ${settled} ${JSON.stringify(tail)}`).toHaveLength(1)
     expect((await exported()).memory, 'SPEC: the memory from before is back').toEqual(before.memory)
 
     await run(RECONCILE_EVERY_MS)
