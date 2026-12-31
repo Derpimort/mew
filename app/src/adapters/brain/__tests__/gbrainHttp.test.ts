@@ -571,3 +571,50 @@ describe('ingest answers whether every write landed', () => {
     expect(calls).toEqual([])
   })
 })
+
+/* task 97 (N1a): one handshake at a time. A switch-on reaches the brain
+   from many callers at once; they share one initialize, and after a failed
+   one the next waits a moment before it tries again */
+describe('one brain handshake at a time', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('ten callers during one failed handshake make one request, and the next try waits', async () => {
+    vi.useFakeTimers()
+    let inits = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: unknown, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { method: string }
+        if (body.method === 'initialize') {
+          inits++
+          return new Response('', { status: 503 })
+        }
+        return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: {} }), {
+          status: 200,
+        })
+      })
+    )
+    const brain = port()
+    const failed = await Promise.all(
+      Array.from({ length: 10 }, () =>
+        brain.getPage('pref/rule-one').then(
+          () => false,
+          () => true
+        )
+      )
+    )
+    expect(failed).toEqual(Array(10).fill(true))
+    expect(inits).toBe(1)
+
+    /* right after it failed, a call waits: no new handshake */
+    await expect(brain.getPage('pref/rule-one')).rejects.toThrow()
+    expect(inits).toBe(1)
+
+    /* a moment later the next call tries again, once */
+    vi.advanceTimersByTime(5_000)
+    await expect(brain.getPage('pref/rule-one')).rejects.toThrow()
+    expect(inits).toBe(2)
+  })
+})
