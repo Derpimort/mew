@@ -197,8 +197,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   in that backup stays whole: each device decides about its own events. When anything changed
   since the restore, the tap says what it would set aside and takes one more tap; it keeps a copy
   of that first (on the desktop in Documents/MEW/mew-backup-before-put-back.json; in the browser
-  while the tab stays open), and one tap brings it back and says what came back. A file that is not
-  a backup leaves everything as it was, the way back included, and MEW says so in one line.
+  until that tab is reloaded or closed), and one tap brings it back and says what came back. A file
+  that is not a backup leaves everything as it was, the way back included, and MEW says so in one line.
 - MEW's instructions to the model, the description of every action it can take, and the answers
   actions hand back now say what to do rather than what to avoid: "I'm looking for "deck" to move —
   say it the way it reads on the week?" where it used to report a miss, and "Read-only" on every
@@ -255,8 +255,19 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   week, up to date", and how many of them stay off the week where you removed them. Two half-hour
   blocks back to back keep a line of space between them.
 
+- A key or a Claude sign-in token typed into the command palette's capture, the inbox's box or a
+  rule's text in Settings stays out of your inbox, your rules and your backups, as it does in chat:
+  the line there says so, and entering the same text again saves it as typed.
+
 ### Fixed
 
+- A rule you say in plain words, before you connect a model, is kept as a rule. "Fitness is my top
+  priority, then paperwork, then work", "lunch is 45 minutes, any time between 11:00 and 13:30", "I
+  stop work at 16:45", "fitness 3 times a week, 40 min" and "paperwork after partner time" each set
+  the same rule their longer forms set, and MEW says what it kept and that "undo that" takes it
+  back. "Team sync tuesdays 10:00" sets up the weekly series and names the length it gave each one.
+  A line that reads like a standing rule and fits none of these is kept in your words, with "make
+  it a to-do" one tap away. "What are my rules" lists them all.
 - Quiet hours now hold MEW's offers as they hold its nudges. A rule MEW noticed in what you do,
   a rough draft of the coming week and a time for an inbox item, found overnight, wait for your
   morning and are offered once when quiet hours end, true for the week as it is then. The weekly
@@ -646,6 +657,14 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   had cleared. Every later start keeps it as you restored it, and a calendar it syncs with gets your
   own blocks only. A first start still brings the sample week, with an inbox kept from before it in
   view.
+- A window where MEW is open in another window, and which cannot read your week, says so: "Your
+  week did not read in this tab", with the one tap that reads it here and makes this window the one
+  that writes it, and the line goes once your week reads. A window that opens that way, with no
+  week on screen yet, shows the line a week out of reach shows, in place of the loading screen
+  ("Your week on this device is out of reach just now"), and its "try again now" reads your week in
+  that window, which then writes it.
+- MEW keeps the theme you chose for its next start, so a new window or a reload paints it from the
+  very first frame, the opening curtain included: white opens in white, and carbon in carbon.
 
 ### Under the hood
 
