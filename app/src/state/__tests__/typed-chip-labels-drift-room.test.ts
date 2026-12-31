@@ -283,6 +283,20 @@ describe('#139 slice 2 — the drift choices answer to their own labels', () => 
     expect(rows().some((r) => r[0] === 'Groceries')).toBe(false)
     expect(captures()).toEqual([])
   })
+  it('after "drop Groceries" is tapped, "keep both" names the answered offer', async () => {
+    await fresh(driftWeek(), [], { sustenance: 'off' })
+    await say('block 1h for the release review today at 14')
+    await settle()
+    const offer = chipMsgs().at(-1)!
+    await useMew.getState().pickChoice(offer.id, 'drop-groceries')
+    await settle()
+    await say('keep both')
+    await settle()
+    expect(lastBody()).toBe(
+      '"keep both" was for an offer that has been answered. Settings holds the current choice.'
+    )
+    expect(captures()).toEqual([])
+  })
 })
 
 describe('#139 slice 2 — the room offer answers to its own labels', () => {

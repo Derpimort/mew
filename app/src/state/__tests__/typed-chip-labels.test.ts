@@ -679,9 +679,64 @@ describe('#139 — and only while the words really are a live chip', () => {
     await say('hi')
     await say('use this day')
     await settle()
-    expect(blocks().length).toBeGreaterThan(0)
+    expect(blocks()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ title: 'Lunch', startMin: 11 * 60 }),
+        expect.objectContaining({ title: 'personal time', startMin: 20 * 60 }),
+      ])
+    )
     expect(captures()).toEqual([])
   })
+
+  it('a brain chip already tapped still applies when its switch is off again', async () => {
+    await fresh([])
+    useMew.getState().updateSettings({ brainEnabled: true })
+    const ask = chipMsgs().at(-1)!
+    await useMew
+      .getState()
+      .pickChoice(ask.id, ask.choices!.find((c) => c.id === 'brain-records-yes')!.id)
+    useMew.getState().updateSettings({ brainRecords: false })
+    await say('keep it in my brain')
+    await settle()
+    expect(useMew.getState().settings.brainRecords).toBe(true)
+    expect(lastBody()).toBe(
+      'Done: your brain keeps my memory from now on, and every change is saved here first.'
+    )
+    expect(captures()).toEqual([])
+  })
+
+  it('a spent series label makes no standing note, whatever its weekday', async () => {
+    await fresh([])
+    await say('every Monday at 10 for team sync')
+    await settle()
+    expect(
+      chipMsgs()
+        .at(-1)!
+        .choices!.map((c) => c.label)
+    ).toContain('every Monday')
+    await say('hi')
+    await say('every Monday')
+    await settle()
+    expect(lastBody()).toBe(
+      '"every Monday" was for a series offer already answered. Name the title and day to place it on its own.'
+    )
+    expect(captures()).toEqual([])
+  })
+
+  it.each(['roll to thursday', 'shift to 15:00', 'split around it'])(
+    'a spent rescue label gets the one line and no capture: %s',
+    async (label) => {
+      const offer = await rescueOffer()
+      await useMew.getState().pickChoice(offer.id, offer.choices!.find((c) => c.id === 'roll')!.id)
+      await settle()
+      await say(label)
+      await settle()
+      expect(lastBody()).toBe(
+        `"${label}" was for a rescue offer already answered. Name the block and day to move it.`
+      )
+      expect(captures()).toEqual([])
+    }
+  )
 
   it('a spent acknowledgment gets one line and no capture', async () => {
     await fresh([
@@ -691,9 +746,35 @@ describe('#139 — and only while the words really are a live chip', () => {
     ])
     await say('push everything after 4pm later by 30 min')
     await settle()
+    const offer = chipMsgs().at(-1)!
+    await useMew
+      .getState()
+      .pickChoice(offer.id, offer.choices!.find((c) => c.label === 'do it')!.id)
+    await settle()
     await say('keep them as they are')
     await settle()
+    expect(chat().some((m) => m.role === 'user' && m.body === 'keep them as they are')).toBe(true)
     expect(lastBody()).toBe('Good. Mewing away.')
+    expect(captures()).toEqual([])
+  })
+
+  it('a tapped acknowledgment typed again keeps the owner’s turn and gets no second act', async () => {
+    await fresh([
+      block({ id: 'a', title: 'Deck', startMin: 17 * 60, endMin: 18 * 60 }),
+      block({ id: 'b', title: 'Inbox', startMin: 18 * 60, endMin: 18 * 60 + 30 }),
+      block({ id: 'c', title: 'Notes', startMin: 19 * 60, endMin: 19 * 60 + 30 }),
+    ])
+    await say('push everything after 4pm later by 30 min')
+    await settle()
+    const offer = chipMsgs().at(-1)!
+    const keep = offer.choices!.find((c) => c.label === 'keep them as they are')!
+    await useMew.getState().pickChoice(offer.id, keep.id)
+    await settle()
+    await say('keep them as they are')
+    await settle()
+    expect(
+      chat().filter((m) => m.role === 'user' && m.body === 'keep them as they are')
+    ).toHaveLength(2)
     expect(captures()).toEqual([])
   })
 })
