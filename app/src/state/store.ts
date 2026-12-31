@@ -12477,6 +12477,8 @@ export const useMew = create<MewState>((set, get) => {
         }
         set((s) => ({ chat: s.chat.map((m) => (m.id === previous.id ? updated : m)) }))
         persistChat([updated])
+        if (brainOn() && updated.role !== 'nudge')
+          chatToBrain(updated, dayKey(new Date(get().nowMs)))
       } else {
         post([msg])
         if (receiptKey) coalescedReceipts.set(receiptKey, msg.id)
