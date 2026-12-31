@@ -1262,6 +1262,8 @@ async function mergeInto(
   useMew.setState({ memory: [...current.filter((event) => !inSlice(event)), ...next.events] })
   const kept = new Set(next.events.map((event) => event.id))
   const removed = next.before.filter((event) => !kept.has(event.id)).map((event) => event.id)
+  /* task 268: what the merge brought, against the slice just before */
+  broughtSinceRestore(next.events, removed, new Map(next.before.map((event) => [event.id, event])))
   /* both writes go now, as a pass's (task 77, M2) */
   const [put, gone] = asPass(() => [
     storage.putMemory(next.events),
@@ -1853,6 +1855,119 @@ function writeFirstCopy(json: string, hold: () => void): Promise<boolean | null>
   })
   keepingSends = wrote.catch(() => {})
   return wrote
+}
+let heldQueued = false
+/** Task 268: the held restore's copy, written again as it stands, in the
+    line every write of that copy goes in (the restore's own two, the
+    notes'), one at a time (changes made together make one write) */
+function writeHeldRestore(id: string): void {
+  if (heldQueued) return
+  heldQueued = true
+  keepingSends = keepingSends
+    .then(async () => {
+      heldQueued = false
+      const held = useMew.getState().restoreSnapshot
+      if (held?.id === id) await writeRestoreSnapshot(held.json)
+    })
+    .catch((err: unknown) =>
+      log.warn('restore/way-back', { note: 'the copy on disk keeps what it had' }, err)
+    )
+}
+/** Task 268: the restore copy `json` with what the brain's pass brought
+    joined to what its restore took as it finished: `prints` (rows, printed
+    bare) and `gone` to its memory, `lines` to its chat. Null when that
+    changes nothing. A copy kept before task 97 counts chat by time, so
+    there `lines` count as before. */
+function withBrought(
+  json: string,
+  prints: Record<string, string>,
+  gone: readonly string[],
+  lines: readonly string[]
+): string | null {
+  const got = JSON.parse(json) as {
+    restoreSnapshot?: Record<string, unknown> & { since?: SinceRestore }
+  }
+  const since = got.restoreSnapshot?.since
+  if (!since) return null
+  const memory = { ...since.memory, ...prints }
+  for (const id of gone) delete memory[id]
+  const there = since.chat && new Set(since.chat)
+  const fresh = there ? lines.filter((id) => !there.has(id)) : []
+  if (printsChanged(since.memory, memory) === 0 && !fresh.length) return null
+  const chat = since.chat && [...since.chat, ...fresh]
+  return JSON.stringify({
+    ...got,
+    restoreSnapshot: { ...got.restoreSnapshot, since: { ...since, memory, chat } },
+  })
+}
+/** Task 268: the restores whose way back a chip on screen still offers
+    while this tab holds no copy (on the desktop after a start, where the
+    copy is a file) */
+function offeredOnDisk(): string[] {
+  if (!isTauri()) return []
+  const chat = useMew.getState().chat
+  return chat.flatMap((m) =>
+    m.choices && choicesActive(chat, m)
+      ? m.choices.filter((c) => c.id.startsWith(PUT_BACK)).map((c) => c.id.slice(PUT_BACK.length))
+      : []
+  )
+}
+/** Task 268: what the brain's pass brings in while a restore's way back is
+    held is no change of the owner's since that restore: by a reconcile's
+    adoption or a day's merged read, its rows (`put`, `del`; `had`: memory
+    just before), and the lines the pass posts with them (`lines`: an
+    adoption's receipt and notes). They join what the restore took as it
+    finished (`since`), in the copy here and on disk, so the put-back's ask
+    counts only what the owner changed; a row the owner changes after that
+    counts again. Rows of other devices count for neither (printsNow). With
+    no copy here, a copy on disk that a chip still offers is read and
+    written again, in the line of the notes' writes.
+    Task 268 (review m1): a row that lands as `had` holds it, read as the
+    prints read a row, brings nothing, by either door. A stamp of `by` alone
+    is such a row, as when a new device id's adoption (takeNewId) hands back
+    every row made here, an owner's change since the restore among them. */
+function broughtSinceRestore(
+  put: readonly MemoryEvent[],
+  del: readonly string[],
+  had: ReadonlyMap<string, MemoryEvent>,
+  lines: readonly string[] = []
+): void {
+  const held = useMew.getState().restoreSnapshot
+  if (!held && !isTauri()) return
+  const me = records.origin().by
+  const counted = (e: MemoryEvent) => !me || !e.by || e.by === me
+  const bare = ({ by: _by, ...row }: MemoryEvent) => sortedJson(row)
+  const mine = put.filter((e) => {
+    const was = had.get(e.id)
+    return counted(e) && (!was || bare(was) !== bare(e))
+  })
+  const gone = del.filter((id) => {
+    const e = had.get(id)
+    return !!e && counted(e)
+  })
+  if (!mine.length && !gone.length && !lines.length) return
+  const prints = printRows(mine.map(({ by: _by, ...row }) => row))
+  if (held) {
+    const json = withBrought(held.json, prints, gone, lines)
+    if (!json) return
+    useMew.setState({ restoreSnapshot: { id: held.id, json } })
+    return writeHeldRestore(held.id)
+  }
+  const offered = offeredOnDisk()
+  if (!offered.length) return
+  keepingSends = keepingSends
+    .then(async () => {
+      if (useMew.getState().restoreSnapshot) return
+      const json = await readRestoreSnapshot('restore')
+      if (!json) return
+      const got = JSON.parse(json) as { restoreSnapshot?: { id?: string } }
+      if (!offered.includes(got.restoreSnapshot?.id ?? '')) return
+      const next = withBrought(json, prints, gone, lines)
+      if (next) await writeRestoreSnapshot(next)
+    })
+    .catch((err: unknown) =>
+      log.warn('restore/way-back', { note: 'the copy on disk keeps what it had' }, err)
+    )
 }
 
 /* Task 114 (review M1): the replays running now, and how many stops a
@@ -5670,7 +5785,7 @@ export const useMew = create<MewState>((set, get) => {
         ? `Your brain holds memory from a newer MEW, so I keep this restore here until this app updates.`
         : status.phase === 'kept' && status.waiting === 0
           ? `Your brain's pages for these records now match this backup.`
-          : `Your brain's pages for these records follow as soon as it answers.`
+          : `Your brain's pages for these records follow as soon as it answers, and what it holds beyond them comes back here too.`
     /* task 197: where the copy from before the earlier restore is, and its chip */
     const line = choicesMsg(
       `${say(brain)}${restoreAsideLine(aside)}${keptAsideLine(landed.report)}${earlier ? earlier.words : ''}`,
@@ -5689,8 +5804,12 @@ export const useMew = create<MewState>((set, get) => {
       restoreSnapshot: { id, times, since, ...(brainSent.length ? { brainSent } : {}) },
     })
     set({ restoreSnapshot: { id, json: done } })
-    /* a failed second write keeps the first copy on disk */
-    await writeRestoreSnapshot(done)
+    /* a failed second write keeps the first copy on disk. Review of #470
+       (m3): in the line too, after any write queued there, so the copy's
+       writes go one at a time and a later one reads this copy */
+    const last = keepingSends.then(() => writeRestoreSnapshot(done))
+    keepingSends = last.catch(() => {})
+    await last
     /* task 114: a send noted from here on writes the copy again */
     if (restoreSends?.id === id) {
       restoreSends.kept = true
@@ -13864,6 +13983,14 @@ export const useMew = create<MewState>((set, get) => {
         adoptionBack = { msgId: msg.id, before, added, age: 0 }
         msgs.push(msg)
       }
+      /* task 268: while a restore's way back is held, what this brings and
+         the lines it posts are no change of the owner's since */
+      broughtSinceRestore(
+        put,
+        del,
+        had,
+        msgs.map((m) => m.id)
+      )
       if (msgs.length) post(msgs)
       /* the ledger wrote these rows on its own connection: tell the tabs
          that follow to read storage again */

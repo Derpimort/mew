@@ -331,6 +331,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- With your memory kept in the brain, a restore made while the brain is away says that what the
+  brain holds beyond the backup comes back here as well, and "put it back" counts only what you
+  changed since the restore, also after MEW restarts, so with only the brain's entries and its
+  lines about them back, a tap puts back at once.
 - With your memory kept on this device and a brain connected, "put it back" after a restore also
   takes back from the brain the rules the restore sent it, so a rule only the backup had stops
   shaping your week. If the brain is away then, the rule stays out here, and the brain lets it go
