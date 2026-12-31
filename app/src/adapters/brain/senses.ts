@@ -143,17 +143,26 @@ function olderPrefKey(slug: string, body: string): string | null {
     at 64 has a page of its own (prefSlug), but rc1 put it at the cut slug,
     where a page an older MEW wrote may hold this same rule, live or let go:
     then the page goes back there, so the rule keeps one page (no second copy,
-    none left behind). A page there that holds another rule, or no page, or a
-    read that fails, leaves it at its own slug. Every other page is as built.
-    `read` is the brain port's page read. */
+    none left behind). A page there that holds another rule, or no page
+    (null: the brain says it is absent), leaves it at its own slug. A read
+    that goes wrong (it does not answer, or answers with neither a page nor
+    page_not_found) says nothing about where the rule lives, so the page goes
+    nowhere: null, a page that did not go, which the next connect's replay
+    sends (review M1). Every other page is as built. `read` is the brain
+    port's page read. */
 export async function keptPage(
   page: BrainPage,
   read: (slug: string) => Promise<BrainPage | null>
-): Promise<BrainPage> {
+): Promise<BrainPage | null> {
   const cut = /^(pref\/.+)--[0-9a-f]{6}$/.exec(page.slug)?.[1]
   const mine = cut && page.body ? olderPrefKey(page.slug, page.body) : null
   if (!cut || !mine) return page
-  const there = await read(cut).catch(() => null)
+  let there: BrainPage | null
+  try {
+    there = await read(cut)
+  } catch {
+    return null
+  }
   return there?.body && olderPrefKey(cut, there.body) === mine ? { ...page, slug: cut } : page
 }
 
