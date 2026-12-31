@@ -1,49 +1,38 @@
 import { rArc, rPolar } from '../components/dialGeometry'
 import { OG } from '../components/orbitGeometry'
+import type { DialTextMode } from './focusLayout'
 import type { DialGhost, PreviewItem } from './ghostModel'
-import { numeralBoxes } from './revealPlacement'
+import { numeralBoxes, placeReveal } from './revealPlacement'
 
 /* VIEW 5's drawing: the dial's ghost arcs and the panel's line. They ride the
    ghost chunk (ghostDrawing.ts). */
 
-const NUMERALS = numeralBoxes(1, 'all')
-type Box = (typeof NUMERALS)[number]
-const CLEAR = 8
-const overlaps = (a: Box, b: Box) =>
-  a.left < b.right + CLEAR &&
-  a.right > b.left - CLEAR &&
-  a.top < b.bottom + CLEAR &&
-  a.bottom > b.top - CLEAR
-
 /** The label a touched block wears, just outside its arc at the arc's middle,
-    shifted clear of any hour numeral its text and 4 px stroke would cover. */
-function labelAt(ghost: DialGhost): [number, number] {
+    placed by the same reader as the dial's own reveals: real numeral sizes,
+    the top bar and the readout all stay clear. */
+function labelAt(ghost: DialGhost, scale: number, textMode: DialTextMode): [number, number] {
   const end = ghost.d1 < ghost.d0 ? ghost.d1 + 360 : ghost.d1
-  const [x, startY] = rPolar(OG.cx, OG.cy, ghost.r + 16, (ghost.d0 + end) / 2)
-  const right = x >= OG.cx
-  const width = `${ghost.title}: ${ghost.label ?? ''}`.length * 11 * 0.62 + 4
-  const height = 11 * 1.3 + 4
-  let y = startY
-  const box = (): Box => ({
-    left: right ? x : x - width,
-    right: right ? x + width : x,
-    top: y - height / 2,
-    bottom: y + height / 2,
-  })
-  for (const [index, numeral] of NUMERALS.entries()) {
-    if (!overlaps(box(), numeral)) continue
-    if (index === 0) y = numeral.top - CLEAR - height / 2
-    else if (index === 2) y = numeral.bottom + CLEAR + height / 2
-    else {
-      const numeralY = (numeral.top + numeral.bottom) / 2
-      y = y >= numeralY ? numeral.bottom + CLEAR + height / 2 : numeral.top - CLEAR - height / 2
-    }
-  }
-  return [x, y]
+  const [x, y] = rPolar(OG.cx, OG.cy, ghost.r + 16, (ghost.d0 + end) / 2)
+  const place = placeReveal(
+    { x, y, right: x >= OG.cx },
+    '',
+    `${ghost.title}: ${ghost.label ?? ''}`,
+    scale,
+    numeralBoxes(scale, textMode)
+  )
+  return [place.anchor, place.centerY]
 }
 
 /** The arcs and labels themselves (pure: the ghosts in, the svg out). */
-export function DialGhostLayer({ ghosts }: { ghosts: DialGhost[] }) {
+export function DialGhostLayer({
+  ghosts,
+  scale = 1,
+  textMode = 'all',
+}: {
+  ghosts: DialGhost[]
+  scale?: number
+  textMode?: DialTextMode
+}) {
   if (!ghosts.length) return null
   return (
     /* a wrapper, so `.nx-stage > svg` stays the dial's own svg for the
@@ -62,7 +51,7 @@ export function DialGhostLayer({ ghosts }: { ghosts: DialGhost[] }) {
         {ghosts
           .filter((ghost) => ghost.label)
           .map((ghost) => {
-            const [x, y] = labelAt(ghost)
+            const [x, y] = labelAt(ghost, scale, textMode)
             return (
               <text
                 key={`label:${ghost.key}`}
