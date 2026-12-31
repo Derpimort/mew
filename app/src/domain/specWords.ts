@@ -113,12 +113,15 @@ function flexFromWords(pref: PrefPayload): PrefSpec | undefined {
   const direct = parseFlex(`${pref.match} ${pref.value}`, pref.stated)
   if (direct?.spec?.t === 'flex') return normalize(direct.spec)
   const canonical = pref.value.match(
-    /^(.+?),\s*starting between\s+(\S+(?:\s*[ap]m)?)\s+and\s+(\S+(?:\s*[ap]m)?)$/i
+    /\bstarting between\s+(\S+(?:\s*[ap]m)?)\s+and\s+(\S+(?:\s*[ap]m)?)/i
   )
   if (canonical) {
-    const length = flexLength(canonical[1])
-    const earliestStartMin = clockMin(canonical[2])
-    const latestStartMin = clockMin(canonical[3])
+    /* only the length clause before "starting between" and its two times make
+       the spec; any other words before or after stay in the rule's text */
+    const before = pref.value.slice(0, canonical.index).trim().replace(/,\s*$/, '')
+    const length = flexLength(before.split(',').at(-1)?.trim() ?? '')
+    const earliestStartMin = clockMin(canonical[1])
+    const latestStartMin = clockMin(canonical[2])
     if (!length || earliestStartMin == null || latestStartMin == null) return undefined
     return normalize({ ...length, earliestStartMin, latestStartMin })
   }
