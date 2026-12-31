@@ -85,7 +85,8 @@ vi.mock('../../adapters/storage', () => {
 /* the desktop shell: off unless `desk.tauri`. Documents/MEW is `desk.disk`
    (file name → its text): every backup writes mew-backup.json, and the day's
    first one the dated copy too; a held copy takes its own name, the next free
-   one that day; its answer renames it to a kept name. `closes` are this
+   one that day; its answer renames it to a kept name (refused while
+   `refuseRename` is set, as a rename the disk refuses). `closes` are this
    start's close handlers, each as the shell holds it, and `flush` is the
    window's close: as the shell does, it runs every handler that has work. */
 const desk = vi.hoisted(() => ({
@@ -93,6 +94,7 @@ const desk = vi.hoisted(() => ({
   day: '',
   disk: new Map<string, string>(),
   latest: 0,
+  refuseRename: false,
   closes: [] as [() => boolean, () => Promise<void>][],
   flush: async (): Promise<void> => {
     await Promise.allSettled(desk.closes.filter(([dirty]) => dirty()).map(([, run]) => run()))
@@ -123,6 +125,7 @@ vi.mock('../../adapters/desktop', () => {
     },
     heldCopies: async () => [...desk.disk.keys()].filter((f) => f.startsWith('mew-backup-held-')),
     endHeldCopy: async (file: string) => {
+      if (desk.refuseRename) return null
       const name = free(`mew-backup-kept-${desk.day}`)
       desk.disk.set(name, desk.disk.get(file)!)
       desk.disk.delete(file)
@@ -169,8 +172,11 @@ const LINE =
 /** ... on the desktop, once a copy of its own is written (review M1) */
 const DESKTOP_LINE = `Your latest changes live in this window for now, and everything from this window is safe in Documents/MEW/${HELD}, written just now. A reload starts from this device's copy, which is from before them, and the next start offers that file back.`
 /** the start's offer of a held copy, and its two answers */
-const OFFER = (file: string) =>
-  `Your changes from before the last reload are kept in Documents/MEW/${file}. Bringing them back restores that copy, with a way back to this one.`
+/** ... each named by when it was written (review round 2, m1): "today 9:00"
+    for a copy written today at 09:00; a copy that holds no time names the
+    day in its name */
+const OFFER = (file: string, when: string) =>
+  `Your changes from ${when} are kept in Documents/MEW/${file}. Bringing them back restores that copy, with a way back to this one.`
 const KEPT = (file: string) => `Kept in the folder as Documents/MEW/${file}.`
 const STAYS = (file: string) =>
   `Documents/MEW/${file} stays in the folder as it is, and the next start offers it again.`
@@ -288,6 +294,7 @@ beforeEach(() => {
   io.asked = () => {}
   desk.tauri = false
   desk.day = TODAY
+  desk.refuseRename = false
   desk.disk = new Map()
   desk.latest = 0
   desk.closes = []
@@ -447,19 +454,52 @@ describe('task 109: "reload MEW" with rows the write keeper holds', () => {
     expect(line, 'SPEC: the tap waits').not.toBe('reload')
     const b = await reloadFrom(a, line)
     const offers = offersIn(b)
-    expect(offers.map((m) => m.body)).toEqual([OFFER(HELD)])
+    expect(offers.map((m) => m.body)).toEqual([OFFER(HELD, 'today 9:00')])
     expect(offers[0].actions?.map((x) => x.label)).toEqual([
       'bring them back',
       'keep it in the folder',
     ])
   })
 
-  it('of two held copies, a start offers the newer one', async () => {
+  /* review round 2 (m1): every copy no answer has ended is offered, the
+     newest first; a newer copy starts from the device's copy, so it holds
+     none of an older one's changes */
+  it('of two held copies, a start offers both, the newer first; a copy that holds no time names its day', async () => {
     desk.tauri = true
     desk.disk.set(HELD, '{"blocks":[]}')
     desk.disk.set(`mew-backup-held-${TODAY}-2.json`, '{"blocks":[]}')
     const a = await start()
-    expect(offersIn(a).map((m) => m.body)).toEqual([OFFER(`mew-backup-held-${TODAY}-2.json`)])
+    expect(offersIn(a).map((m) => m.body)).toEqual([
+      OFFER(`mew-backup-held-${TODAY}-2.json`, 'today'),
+      OFFER(HELD, 'today'),
+    ])
+  })
+
+  it('a copy whose restore was refused is offered again beside a newer one: the next start offers both, each with its time', async () => {
+    desk.tauri = true
+    const b = await reloadedAfterLeave()
+    const first = offersIn(b)[0]
+    expect(first, 'SPEC: the start offers the copy').toBeDefined()
+    io.refuseImport = true
+    await b.getState().nudgeAction(first.id, idOf(first, 'bring them back'))
+    await settle()
+    expect(b.getState().chat.at(-1)?.body, 'SPEC: the copy stays').toBe(STAYS(HELD))
+    io.refuseImport = false
+    /* an hour on, the second start moves the deck again, still refused, and
+       its own reload line keeps a second copy */
+    vi.setSystemTime(new Date(AT.getTime() + 60 * 60_000))
+    b.getState().dragMove('deck', NEXT, 13 * 60)
+    const { writesSettled } = await import('../pendingWrites')
+    await writesSettled()
+    const line = (await after(b, chipOn('palette'))) as ChatMessage
+    expect(line, 'SPEC: the tap waits').not.toBe('reload')
+    const second = named(line)
+    expect(second, 'SPEC: a second copy').toBe(`mew-backup-held-${TODAY}-2.json`)
+    const c = await reloadFrom(b, line)
+    expect(offersIn(c).map((m) => m.body)).toEqual([
+      OFFER(second, 'today 10:00'),
+      OFFER(HELD, 'today 9:00'),
+    ])
   })
 
   it('"bring them back" restores the copy, with both changes; the copy is kept under a kept name, and the next start offers none', async () => {
@@ -507,7 +547,25 @@ describe('task 109: "reload MEW" with rows the write keeper holds', () => {
     await settle()
     expect(b.getState().chat.at(-1)?.body).toBe(STAYS(HELD))
     expect(desk.disk.has(HELD)).toBe(true)
-    expect(offersIn(await start()).map((m) => m.body)).toEqual([OFFER(HELD)])
+    expect(offersIn(await start()).map((m) => m.body)).toEqual([OFFER(HELD, 'today 9:00')])
+  })
+
+  /* review round 2 (n1): the restore landed, and the rename after it did
+     not: the copy keeps its held name, so the next start offers it again,
+     and the line says so */
+  it('a restore that lands while the rename is refused says the copy stays, and the next start offers it again', async () => {
+    desk.tauri = true
+    const b = await reloadedAfterLeave()
+    io.refuse = false // this device takes writes again
+    const offer = offersIn(b)[0]
+    expect(offer, 'SPEC: the start offers the copy').toBeDefined()
+    desk.refuseRename = true
+    await b.getState().nudgeAction(offer.id, idOf(offer, 'bring them back'))
+    await settle()
+    bothMoved(b.getState().blocks)
+    expect(b.getState().chat.at(-1)?.body).toBe(STAYS(HELD))
+    expect(desk.disk.has(HELD)).toBe(true)
+    expect(offersIn(await start()).map((m) => m.body)).toEqual([OFFER(HELD, 'today 9:00')])
   })
 
   it('(guard) a start with no held copy offers none, on the desktop and on the web', async () => {
