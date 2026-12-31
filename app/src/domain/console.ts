@@ -21,6 +21,7 @@ import {
   detectTaskRules,
   dismissedMatchesFrom,
   offerPhrase,
+  sampleOfferPhrase,
   ruleLabel,
   taskRuleCovered,
 } from './learn'
@@ -135,7 +136,8 @@ export interface ConsoleInputs {
   energy?: EnergyProfile | null
   /** task 87: the history read is the sample week's, shown on a profile with
       nothing of the owner's own: the rhythm's rows name what they read
-      ("best hours"), never as the owner's ("your best hours") */
+      ("best hours"), never as the owner's ("your best hours"), and the
+      offers say the sample week did it */
   sample?: boolean
 }
 
@@ -271,7 +273,8 @@ export function memoryConsole(input: ConsoleInputs): MemoryConsoleData {
     .slice(0, 3)
     .map((c) => ({
       match: c.match,
-      offer: offerPhrase(c),
+      /* task 87: on the sample's history, the offer says whose it is */
+      offer: sample ? sampleOfferPhrase(c) : offerPhrase(c),
       support: c.support,
       rule: candidateToRule(c),
     }))

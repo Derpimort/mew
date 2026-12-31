@@ -74,7 +74,8 @@ export interface MemoryConsoleProps {
   onSavePref: (pref: PrefPayload) => unknown
   onForgetPref: (pref: PrefPayload) => void
   /** task 87: the sample week is shown, so the rhythm and the offers read
-      its history: each is marked and says whose it is */
+      its history: each is marked and says whose it is, and an offer there
+      carries no act (no rule is kept from the sample's history) */
   sample?: boolean
 }
 
@@ -200,24 +201,28 @@ export function MemoryConsole({
                     </div>
                     <div className="rs">seen {p.support} times</div>
                   </div>
-                  <div className="rc" style={{ gap: 10 }}>
-                    <button
-                      type="button"
-                      className="mono"
-                      style={PRIMARY}
-                      onClick={() => onConfirm(p.rule)}
-                    >
-                      yes, always
-                    </button>
-                    <button
-                      type="button"
-                      className="mono"
-                      style={BTN}
-                      onClick={() => onForget(p.match)}
-                    >
-                      not a rule
-                    </button>
-                  </div>
+                  {/* task 87: no rule is kept from the sample's history, and
+                      "not a rule" would keep the owner's own word on it */}
+                  {!sample && (
+                    <div className="rc" style={{ gap: 10 }}>
+                      <button
+                        type="button"
+                        className="mono"
+                        style={PRIMARY}
+                        onClick={() => onConfirm(p.rule)}
+                      >
+                        yes, always
+                      </button>
+                      <button
+                        type="button"
+                        className="mono"
+                        style={BTN}
+                        onClick={() => onForget(p.match)}
+                      >
+                        not a rule
+                      </button>
+                    </div>
+                  )}
                 </div>
               ))}
             </>

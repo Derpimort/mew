@@ -120,6 +120,18 @@ export function candidateToRule(c: RuleCandidate): LearnedRule {
 /** The one-tap offer, in MEW's positive voice: names what you keep doing and
     asks to just do it — never "you forgot / you always". */
 export function offerPhrase(c: RuleCandidate): string {
+  return `you've been blocking "${c.title}"${offerHow(c)} a few times — want me to just do that from now on?`
+}
+
+/** Task 87: the same pattern, read from the sample week's history while the
+    sample is shown. It says whose history it is, and asks nothing: a rule is
+    never kept from the sample's history. */
+export function sampleOfferPhrase(c: RuleCandidate): string {
+  return `in the sample week, "${c.title}" was blocked${offerHow(c)} a few times — MEW would offer to make that a habit`
+}
+
+/** how the pattern was blocked: " as 45 min of deep work in the morning" */
+function offerHow(c: RuleCandidate): string {
   const d = c.dims
   const parts: string[] = []
   const dur = d.durationMin != null ? `${d.durationMin} min` : ''
@@ -128,8 +140,7 @@ export function offerPhrase(c: RuleCandidate): string {
   if (core) parts.push(`as ${core}`)
   if (d.window) parts.push(`in the ${d.window}`)
   if (d.attention === 'background') parts.push('in the background')
-  const how = parts.length ? ` ${parts.join(' ')}` : ''
-  return `you've been blocking "${c.title}"${how} a few times — want me to just do that from now on?`
+  return parts.length ? ` ${parts.join(' ')}` : ''
 }
 
 /** The habitual-plural window word for a declarative label ("mornings"), vs
