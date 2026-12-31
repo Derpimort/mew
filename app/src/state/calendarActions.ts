@@ -292,9 +292,12 @@ async function cleanupCalendarEvents(
   } catch (e) {
     failure = e
   }
-  if (failure instanceof ReauthRequiredError && !interactive) {
+  if (
+    (failure instanceof ReauthRequiredError && !interactive) ||
+    (interactive && stage === 'check')
+  ) {
     d.offer(
-      `Signed out — ${count} ${count === 1 ? 'event stays' : 'events stay'} on the calendar. The record is kept on this device — "sign in and remove" deletes them; "leave them" forgets the record.`,
+      `Signed out — ${count} ${count === 1 ? 'event stays' : 'events stay'} on the calendar. The record is kept on this device — "sign in and remove" deletes ${count === 1 ? 'it' : 'them'}; "leave them" forgets the record.`,
       calId,
       true
     )
@@ -334,7 +337,16 @@ export async function leaveCalendarDisconnect(d: CalendarDeps, calId: string): P
     d.say('This calendar is connected again, so its sync holds the record. Nothing is forgotten.')
     return
   }
-  await d.storage.deleteSyncForCalendar(calId)
+  try {
+    await d.storage.deleteSyncForCalendar(calId)
+  } catch (failure) {
+    const reason =
+      failure instanceof Error && failure.name === 'SeatMoved'
+        ? 'because MEW is open in another tab'
+        : 'because it could not be forgotten'
+    d.say(`The record is kept on this device ${reason}.`)
+    return
+  }
   d.say(
     'The events MEW sent stay on the calendar, as you chose. Their record on this device is forgotten.'
   )
