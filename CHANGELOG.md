@@ -151,6 +151,16 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Changed
 
+- With a year of history, MEW's 5-second clock stays light. The numbers your week reads (your
+  realistic best, the carry-over, the insights, and which of your rules the last two weeks run
+  against) are worked out once a day, and again when your history or your rules change, for the
+  clock, the Week, the dial and Settings alike. The look for a habit or a week shape to offer runs
+  again once something it reads has changed. The Inbox's offers are found once a minute, so each
+  keystroke in the Inbox reads the list already made, and the clock's Inbox offer looks for a slot
+  only while an item still waits for today's offer.
+- With a year of history, "plan my week" and the Inbox's offers read each day of the week once
+  as they look for a slot, so they stay quick however long your history grows. A start reads MEW's
+  tables in one round: whether older chat waits comes from the same read as the newest chat.
 - On a laptop-sized window the conversation keeps its room, and the companion's stage gives way
   first: a smaller picture, framed as at every other size with the whole face in view, clear of its
   tag, the live row and its name. On the Focus dial, the label an option draws while you point at
@@ -287,13 +297,6 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   that changed. Before, every change saved every block MEW has ever held, so with a year of history
   (about 5,000 blocks) each tick or drop saved all 5,000 and the page paused while it did. A restore,
   an import and the first start still save everything, as they replace it all.
-- With a year of history, MEW's 5-second clock stays light. The numbers your week reads (your
-  realistic best, the carry-over, the insights, and which of your rules the last two weeks run
-  against) are worked out once a day, and again when your history or your rules change, for the
-  clock, the Week, the dial and Settings alike. The look for a habit or a week shape to offer runs
-  again once something it reads has changed. The Inbox's offers are found once a minute, so each
-  keystroke in the Inbox reads the list already made, and the clock's Inbox offer looks for a slot
-  only while an item still waits for today's offer.
 - Settings rows, the calendar table and the thread list are set apart by spacing, and the chat
   column by tinted, rounded surfaces, in place of divider lines. Every chip is one tinted, rounded
   target 24 px tall: a nudge's main choice solid, its others, the choices under a question, a plan
@@ -328,6 +331,18 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- With your memory kept on this device and a brain connected, "put it back" after a restore also
+  takes back from the brain the rules the restore sent it, so a rule only the backup had stops
+  shaping your week. If the brain is away then, the rule stays out here, and the brain lets it go
+  once it answers.
+- On the desktop, two copies MEW keeps at the same moment each get their own file in Documents/MEW:
+  an earlier backup kept as you start fresh and your changes kept in the folder from the "changes
+  kept" card, or two such copies of your changes kept at once. Before, the second could take the
+  first one's name and replace it.
+- A priority that ranks nothing says so in the memory console: "I read no priority rank in these
+  words, so I keep them as a note." Negated last-place phrases keep their ordinary rank, a later
+  unnegated first-place phrase counts, and a keyless typed replacement list lets go of every
+  priority it omits, ranked or not.
 - The day-load "move <block> to <day> <time>" chip names its exact move, shows it before the tap,
   and offers put-back and undo. The landing follows your plannable hours and meeting buffer. It
   never trims a block you said stays put, an anchored block or a calendar event; when nothing

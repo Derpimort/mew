@@ -27,7 +27,7 @@ import {
 import type { LearnedRule } from './prefs'
 import type { MemoryEvent, PrefPayload } from './types'
 import { ENERGY_BANDS, type EnergyProfile, type FocusClass } from './energy'
-import { prefValueText, prioritiesFrom, saysOnce } from './planPrefs'
+import { prefValueText, prioritiesFrom, rankIn, saysOnce } from './planPrefs'
 
 export const MEMORY_CONSOLE_TITLE = "what i've picked up about you"
 
@@ -63,6 +63,8 @@ export interface StandingRuleView {
       seeded there) — shown with a quiet source mark, forgettable like any other.
       Present only when true, so a local-only console is byte-identical. */
   fromBrain?: true
+  /** A priority the rulebook does not rank; its row says it stays a note. */
+  unranked?: true
 }
 
 /** A pattern MEW is about to ask about — the next learn-offer, shown before
@@ -238,6 +240,7 @@ export function memoryConsole(input: ConsoleInputs): MemoryConsoleData {
     value: prefValueText(p),
     stated: p.stated,
     pref: p,
+    ...(p.kind === 'priority' && rankIn(p, prefs) == null ? { unranked: true as const } : {}),
     ...brainMark(p),
   }))
   /* PLANNER slice 2: the planner's rules, grouped for the console's sections */
