@@ -8,11 +8,13 @@
    failed is kept until it is asked again). A later write to the same row
    takes over from the held one, so a retry never puts an older version back. When the retries keep failing, MEW
    says so once (hooks.trouble); when everything held has landed, it says so
-   (hooks.recovered). An export, and so every backup, carries what is held,
-   so a copy taken meanwhile is the week on screen. A restore or a wipe
-   replaces the copy: while it runs nothing held is retried over it, once it
-   lands what was held for the copy before goes with it, and when it fails
-   the copy is as it was, so what is held stays held and is tried again.
+   (hooks.recovered). An export, and so every backup, carries what is on
+   its way, held or sent and not landed yet (task 276: a copy taken
+   mid-round, or while a write outlasts the exit's wait), so a copy taken
+   meanwhile is the week on screen. A restore or a wipe replaces the copy:
+   while it runs nothing held is retried over it, once it lands what was
+   held for the copy before goes with it, and when it fails the copy is as
+   it was, so what is held stays held and is tried again.
 
    Task 111: a write that awaits before it reaches the store (the brain
    ledger's save, and the plain save the store falls back to) reads which
@@ -80,9 +82,6 @@ export interface WriteKeeper {
   /** what is on its way (sent and not landed, or held for a retry), for
       the journal a close writes (task 139) */
   pending(): Pending
-  /** Task 276: the export with everything on its way laid over it, held or
-      sent (the shell's exit, once a write outlasts its share of the 3 s) */
-  exportOnTheWay(): Promise<string>
   /** Task 111: how many times this device's copy was replaced (a restore,
       a put-back or a wipe landed) or read again (a start). A write that
       awaits before it lands reads this first. */
@@ -299,11 +298,11 @@ export function keepWrites<S extends StoragePort>(
     return copies === copy
   }
 
-  /** The export with what is held laid over it; `onTheWay`, what is sent and
-      not landed too (a row is in one of the two, never both). */
-  function overlay(json: string, onTheWay = false): string {
-    const over = (t: KeptTable) => (onTheWay ? new Map([...held[t], ...sent[t]]) : held[t])
-    if (TABLES.every((t) => !over(t).size)) return json
+  /** The export with what is on its way laid over it: each row's one
+      intent, held or sent (a row is in one of the two, never both). */
+  function overlay(json: string): string {
+    const over = (t: KeptTable) => new Map([...held[t], ...sent[t]])
+    if (TABLES.every((t) => !held[t].size && !sent[t].size)) return json
     const state = JSON.parse(json) as Record<string, unknown>
     for (const table of ['blocks', 'captures', 'chat', 'memory'] as const) {
       const rows = over(table)
@@ -353,7 +352,6 @@ export function keepWrites<S extends StoragePort>(
         closed = c
       },
       pending,
-      exportOnTheWay: async () => overlay(await inner.exportJson(), true),
       replaced: () => copies,
       same,
     },
