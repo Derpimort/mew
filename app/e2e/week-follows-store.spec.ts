@@ -240,7 +240,7 @@ async function toSettings(page: Page) {
 }
 
 async function backToTheWeek(page: Page) {
-  await page.getByText('back to your week').first().click()
+  await page.getByRole('button', { name: /back to your week/ }).click()
   await expect(columns(page)).toHaveCount(7, { timeout: 15_000 })
 }
 
@@ -411,7 +411,7 @@ test.describe('task 156: the Week follows the store', () => {
       state(WEEK_OF_18, MON_NEXT),
     ])
     expect(await columnKeys(page), "Monday's Week: its seven columns").toEqual(WEEK_OF_18)
-    await expect(column(page, MON_NEXT), "Monday's column is the selected one").toHaveClass(
+    await expect(column(page, MON_NEXT), "today's column is the selected one").toHaveClass(
       /\btoday\b/
     )
     await expect(
