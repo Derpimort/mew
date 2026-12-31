@@ -16,7 +16,7 @@ import { dirname, resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { REMOTE_OFFERS, REMOTE_ORIGIN } from '../model/contract'
 import { DEFAULT_SETTINGS } from '../../domain/types'
-import { effectiveBrain } from '../brain/sidecar'
+import { effectiveBrain, WEB_ORIGINS } from '../brain/sidecar'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -174,6 +174,7 @@ describe('CSP — connect-src reaches every provider Settings offers', () => {
     const offers = (brainUrl: string) =>
       effectiveBrain({ brainEnabled: true, brainUrl, brainToken: '' }, false).on
     const allowed = sources(webCsp()).filter((source) => source.startsWith('http'))
+    expect(WEB_ORIGINS).toEqual(allowed)
     const known = [
       ...new Set([
         ...allowed,

@@ -310,9 +310,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
-- On the web, Brain says, "The desktop app reaches your gbrain; here MEW uses on-device memory."
-  The desktop download is one tap away, and the page asks only an address its own security policy
-  allows.
+- On the web, Brain says, "The desktop app reaches your gbrain; here MEW uses on-device memory"
+  when the desktop's own policy reaches that address, with its download one tap away. Any other
+  blocked address is named as outside this build's connection policy, and the page asks only an
+  address its own policy allows.
 - Disconnecting a calendar whose sign-in or event deletes fail keeps MEW's record of the events it
   sent there and offers a one-tap "try again" that signs in and retries only the cleanup. A true
   sign-out says how many events stay on the calendar; with no events to remove, disconnect skips the

@@ -1,10 +1,12 @@
 /* The web Brain row offers only an address its own policy reaches. A blocked
    address says where the brain is reached and keeps the on-device floor true. */
 import { renderToStaticMarkup } from 'react-dom/server'
+import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS, type Settings } from '../../../domain/types'
 import { useMew } from '../../../state/store'
 import { SettingsPage } from '../SettingsPage'
+import { DESKTOP_BRAIN_ORIGINS } from '../brainPolicy'
 
 vi.mock('react', async (importOriginal) => {
   const react = await importOriginal<typeof import('react')>()
@@ -92,5 +94,23 @@ describe('Settings Brain row on the web', () => {
     const row = brainRow({ brainUrl: 'http://localhost:3131' })
     expect(text(row)).toContain('Enriching your on-device memory')
     expect(row).not.toContain(DESKTOP_DOWNLOAD)
+  })
+
+  it('the desktop route mirrors the explicit origins in the desktop connect-src', () => {
+    const conf = JSON.parse(
+      readFileSync(
+        new URL('../../../../../desktop/src-tauri/tauri.conf.json', import.meta.url),
+        'utf8'
+      )
+    ) as { app: { security: { csp: string } } }
+    const connect = conf.app.security.csp
+      .split(';')
+      .map((part) => part.trim())
+      .find((part) => part.startsWith('connect-src '))!
+    const origins = connect
+      .split(/\s+/)
+      .slice(1)
+      .filter((source) => source.startsWith('http') && source !== 'http://127.0.0.1:*')
+    expect(DESKTOP_BRAIN_ORIGINS).toEqual(origins)
   })
 })

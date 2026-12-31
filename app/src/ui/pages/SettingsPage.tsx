@@ -72,6 +72,7 @@ import { searchRefusalsVersion, subscribeSearchRefusals } from '../../adapters/m
 import { ChatGptPlanAccess } from '../components/PlanAccess'
 import { ClaudePlanAccess } from '../components/ClaudePlanAccess'
 import { useLayer } from '../layers'
+import { desktopBrainAllowed } from './brainPolicy'
 
 const TAGS: VisibleTag[] = ['work', 'private', 'health']
 const VIS_CLASS = { details: 'det', busy: 'busy', hidden: 'hid' } as const
@@ -1574,6 +1575,7 @@ export function PrivacyModelCard() {
      row — the bare toggle lies on desktop, where a sidecar runs with it off */
   const effectiveOn = useMew((s) => brainIsOn(s.settings))
   const webBrainBlocked = settings.brainEnabled && !effectiveOn
+  const desktopBrain = webBrainBlocked && desktopBrainAllowed(settings.brainUrl)
   /* a provider that turns web search away mid-session changes the research
      line: re-render when the session's record changes */
   useSyncExternalStore(subscribeSearchRefusals, searchRefusalsVersion, searchRefusalsVersion)
@@ -1782,11 +1784,14 @@ export function PrivacyModelCard() {
         t="Brain"
         s={
           /* honest, always-positive: a web address outside connect-src names
-             the desktop route; an ON brain that isn't answering reads as
-             on-device (still helpful), never broken; an OFF brain says the
-             on-device floor still learns and applies (#329) */
+             the desktop route only when the desktop reaches it too; an ON
+             brain that isn't answering reads as on-device (still helpful),
+             never broken; an OFF brain says the on-device floor still learns
+             and applies (#329) */
           webBrainBlocked
-            ? 'The desktop app reaches your gbrain; here MEW uses on-device memory.'
+            ? desktopBrain
+              ? 'The desktop app reaches your gbrain; here MEW uses on-device memory.'
+              : "Here MEW uses on-device memory. This gbrain address is outside this build's connection policy."
             : effectiveOn && brainUp === false
               ? brainMissed
                 ? NOT_LOADED.brainRow
@@ -1798,7 +1803,7 @@ export function PrivacyModelCard() {
                   : 'MEW learns and applies on this device. A gbrain adds cross-session recall on top — off means nothing leaves this tab.'
         }
         under={
-          webBrainBlocked ? (
+          webBrainBlocked && desktopBrain ? (
             <a
               href="https://github.com/Derpimort/mew/releases/latest"
               target="_blank"

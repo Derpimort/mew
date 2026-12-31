@@ -75,14 +75,16 @@ export function effectiveBrainKey(s: { brainEnabled: boolean; brainUrl: string }
 
 /* The web policy's explicit origins, mirrored by csp.test.ts; 'self' is the
    app origin. The desktop policy names its own local and sidecar origins. */
-const WEB_ORIGINS =
-  /^https:\/\/(api\.(anthropic|openai)\.com|(www\.googleapis|accounts\.google)\.com)$|^http:\/\/(localhost|127\.0\.0\.1):11434$/
+export const WEB_ORIGINS =
+  'https://api.anthropic.com https://api.openai.com https://www.googleapis.com https://accounts.google.com http://localhost:11434 http://127.0.0.1:11434'.split(
+    ' '
+  )
 
 function policyAllows(url: string, desktop: boolean): boolean {
   if (desktop) return true
   try {
     const { origin } = new URL(url)
-    return WEB_ORIGINS.test(origin) || origin === location.origin
+    return WEB_ORIGINS.includes(origin) || origin === location.origin
   } catch {
     return false
   }
