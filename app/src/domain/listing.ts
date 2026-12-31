@@ -71,20 +71,27 @@ const freeSpan = (min: number) => {
    free-at read counts a done block's span as busy; the next-open read skips it. */
 export function nextReadout(
   blocks: Block[],
-  scope: { todayKey: string; nowMin: number; atMin?: number }
+  scope: { todayKey: string; dayKey?: string; nowMin: number; atMin?: number }
 ): string {
   const { todayKey, nowMin, atMin } = scope
+  const dayKey = scope.dayKey ?? todayKey
   const timed = blocks
-    .filter((b) => b.dayKey === todayKey && !isAllDay(b) && !isBackground(b) && !b.optional)
+    .filter((b) => b.dayKey === dayKey && !isAllDay(b) && !isBackground(b) && !b.optional)
     .sort((a, b) => a.startMin - b.startMin)
   const open = timed.filter((b) => b.status !== 'done')
   const onAt = (min: number, openOnly: boolean) =>
     (openOnly ? open : timed).find((b) => b.startMin <= min && b.endMin > min)
+  /* a busy run, not just the first block's end: back-to-back and overlaps */
+  const freeAfter = (min: number) => {
+    let free = min
+    for (const b of timed) if (b.startMin <= free && b.endMin > free) free = b.endMin
+    return free
+  }
 
   if (atMin != null) {
     const on = onAt(atMin, false)
     if (on)
-      return `${on.title} is on at ${fmtTime(atMin)}, ${fmtTime(on.startMin)}–${fmtTime(on.endMin)}. You're free at ${fmtTime(on.endMin)}.`
+      return `${on.title} is on at ${fmtTime(atMin)}, ${fmtTime(on.startMin)}–${fmtTime(on.endMin)}. You're free at ${fmtTime(freeAfter(on.endMin))}.`
     const next = open.find((b) => b.startMin > atMin)
     if (next)
       return `You're free at ${fmtTime(atMin)} for ${freeSpan(next.startMin - atMin)}, until ${next.title} at ${fmtTime(next.startMin)}.`
@@ -93,11 +100,11 @@ export function nextReadout(
 
   const now = onAt(nowMin, true)
   if (now)
-    return `${now.title} is on now, ${fmtTime(now.startMin)}–${fmtTime(now.endMin)}. You're free at ${fmtTime(now.endMin)}.`
+    return `${now.title} is on now, ${fmtTime(now.startMin)}–${fmtTime(now.endMin)}. You're free at ${fmtTime(freeAfter(now.endMin))}.`
   const next = open.find((b) => b.startMin > nowMin)
   if (next)
     return `Next is ${next.title} at ${fmtTime(next.startMin)}. You're free for ${freeSpan(next.startMin - nowMin)} until then.`
-  return 'Today is open, with room for what you choose.'
+  return 'The rest of today is open.'
 }
 
 /** Build the itemized readout. A single day → a lead line + that day's blocks,

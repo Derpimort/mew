@@ -1875,14 +1875,25 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
 
   /* task 94, B1-B3: day-one asks that read or converse, with no capture.
      These ride ahead of every rule or placement reader on purpose. */
-  if (/^(?:what(?:'s| is) next|what now)[?.!]*$/.test(lower))
+  if (/^(?:what(?:'s|’s| is) next|what now)[?.!]*$/.test(lower))
     return { kind: 'list', list: { day: 0, next: true } }
   if (/^am i free\s+at\s+/.test(lower)) {
     const at = parseTime(lower)
-    if (at != null) return { kind: 'list', list: { day: 0, at } }
+    const day = parseDayOffset(lower, now)
+    if (at != null) {
+      /* the floor's bare due-hour rule: 1–7 read as afternoon */
+      const bare = lower.match(/\bat\s+(\d{1,2})(?::\d{2})?\s*(?:am|pm)?\b/)
+      const afternoon =
+        bare && !/(?:am|pm)\b/.test(bare[0]) && Number(bare[1]) >= 1 && Number(bare[1]) <= 7
+      return {
+        kind: 'list',
+        list: { day: day?.offset ?? 0, at: at + (afternoon ? 12 * 60 : 0) },
+      }
+    }
   }
   if (/^(?:help|what can you do)[?.!]*$/.test(lower)) return { kind: 'chat', help: true }
-  if (/^(?:that's wrong|not that one)[?.!]*$/.test(lower))
+  if (/^show me how to keep a rule[?.!]*$/.test(lower)) return { kind: 'chat', helpRule: true }
+  if (/^(?:that['’]s wrong|not that one)[?.!]*$/.test(lower))
     return { kind: 'chat', correction: 'wrong' }
   if (/^wrong day[?.!]*$/.test(lower)) return { kind: 'chat', correction: 'day' }
   if (/^pick a day[?.!]*$/.test(lower)) return { kind: 'chat', pickDay: true }

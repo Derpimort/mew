@@ -4287,6 +4287,7 @@ export function createExecutors(ctx: ExecCtx) {
     if (args.next || args.at != null)
       return nextReadout(s.blocks, {
         todayKey,
+        ...(day !== 'week' ? { dayKey: addDaysKey(todayKey, day) } : {}),
         nowMin: minOfDay(new Date(s.nowMs)),
         ...(args.at != null ? { atMin: args.at } : {}),
       })
