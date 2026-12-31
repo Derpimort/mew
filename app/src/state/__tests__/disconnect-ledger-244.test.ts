@@ -93,7 +93,7 @@ beforeEach(() => {
     seatHeld: async () => true,
   } as unknown as CalendarDeps
   ;(
-    deps as CalendarDeps & {
+    deps as {
       offer: (body: string, calId: string, signedOut?: boolean) => void
     }
   ).offer = (body, calId, signedOut) => {
