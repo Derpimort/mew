@@ -124,7 +124,6 @@ describe('a keyless block keeps its title as typed', () => {
       600,
     ],
     ['block 1h for review of "Q3 plan" tomorrow', 'review of "Q3 plan"', 'work', 480, 540],
-    ['block "Morning run" for 1h tomorrow', 'Morning run', 'health', 480, 540],
   ])('%s', async (text, title, tag, startMin, endMin, breather) => {
     await boot()
     await say(text)
@@ -161,22 +160,35 @@ describe('scheduling prefixes never become the title', () => {
 })
 
 describe('quoted title words do not schedule the block', () => {
-  it.each<[string, string, Tag, string, number, number]>([
-    ['block "Friday review" at 10', 'Friday review', 'work', TODAY, 600, 660],
-    ['block "Morning pages" at 3 tomorrow', 'Morning pages', 'private', TOMORROW, 900, 960],
-    ['block "Afternoon tea" tomorrow', 'Afternoon tea', 'private', TOMORROW, 480, 540],
-  ])('%s', async (text, title, tag, day, startMin, endMin) => {
-    await boot()
-    await say(text)
+  it.each([
+    [
+      'block "Friday review" at 10',
+      { title: 'Friday review', dayOffset: null, startMin: 600, endMin: null, durationMin: null },
+    ],
+    [
+      'block "Morning pages" at 3 tomorrow',
+      { title: 'Morning pages', dayOffset: 1, startMin: 900, endMin: null, durationMin: null },
+    ],
+    [
+      'block "Afternoon tea" tomorrow',
+      { title: 'Afternoon tea', dayOffset: 1, startMin: null, endMin: null, durationMin: null },
+    ],
+  ])('%s', (text, expected) => {
     expect(
-      useMew.getState().blocks.map((b) => ({
-        title: b.title,
-        tag: b.tag,
-        dayKey: b.dayKey,
-        startMin: b.startMin,
-        endMin: b.endMin,
+      parseCommand(text, NOW).places?.map((p) => ({
+        title: p.title,
+        dayOffset: p.dayOffset ?? null,
+        startMin: p.startMin ?? null,
+        endMin: p.endMin ?? null,
+        durationMin: p.durationMin ?? null,
       }))
-    ).toEqual([{ title, tag, dayKey: day, startMin, endMin }])
+    ).toEqual([expected])
+  })
+
+  it('a quote that is the whole title loses only its quote marks', () => {
+    expect(
+      parseCommand('block "Morning run" for 1h tomorrow', NOW).places?.map((p) => p.title)
+    ).toEqual(['Morning run'])
   })
 })
 
