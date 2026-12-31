@@ -42,24 +42,12 @@ describe('reveal placement', () => {
   })
 
   it('moves a callout beside the 3 clear of it', () => {
-    const place = placeReveal(
-      calloutAt(3 * 60),
-      'Paperwork',
-      'between 12:00 and 18:00',
-      scale,
-      numerals
-    )
+    const place = placeReveal(calloutAt(3 * 60), '', 'between 12:00 and 18:00', scale, numerals)
     expect(gap(place.box, numerals[1])).toBeGreaterThanOrEqual(clear)
   })
 
   it('moves a callout beside the 9 clear of it', () => {
-    const place = placeReveal(
-      calloutAt(15 * 60),
-      'Paperwork',
-      'between 12:00 and 18:00',
-      scale,
-      numerals
-    )
+    const place = placeReveal(calloutAt(15 * 60), '', 'between 12:00 and 18:00', scale, numerals)
     expect(gap(place.box, numerals[3])).toBeGreaterThanOrEqual(clear)
   })
 
