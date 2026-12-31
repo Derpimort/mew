@@ -203,9 +203,11 @@ const storageReloadDoor = () => {
     role: 'nudge',
     body: 'reload MEW',
     ts: Date.now(),
-    actions: [{ id: 'storage:reload', label: 'reload MEW', kind: 'primary' }],
+    nudgeType: 'storage',
+    nudgeLabel: 'saving',
+    actions: [{ id: 'reload', label: 'reload MEW', kind: 'primary' }],
   })
-  return st().nudgeAction(msg.id, 'storage:reload')
+  return st().nudgeAction(msg.id, 'reload')
 }
 const updateDoor = () => {
   const msg = offerInChat({
@@ -213,9 +215,11 @@ const updateDoor = () => {
     role: 'nudge',
     body: 'update MEW',
     ts: Date.now(),
-    actions: [{ id: 'update:restart', label: 'restart to update', kind: 'primary' }],
+    nudgeType: 'update',
+    nudgeLabel: 'update ready',
+    actions: [{ id: 'restart', label: 'restart to update', kind: 'primary' }],
   })
-  return st().nudgeAction(msg.id, 'update:restart')
+  return st().nudgeAction(msg.id, 'restart')
 }
 const wayOut = (within?: number) => {
   const due = h.close.filter((hook) => hook.dirty())
@@ -227,7 +231,11 @@ const closeAsideDoor = () => {
   localStorage.setItem(
     'mew-close-journal-aside',
     JSON.stringify([
-      { at: 1, text: JSON.stringify({ v: SCHEMA_VERSION, rows: { blocks: { old } } }) },
+      {
+        at: 1,
+        text: JSON.stringify({ v: SCHEMA_VERSION, rows: { blocks: { old } } }),
+        base: { 'blocks:old': '' },
+      },
     ])
   )
   return answerAside(
