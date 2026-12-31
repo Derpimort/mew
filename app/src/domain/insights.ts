@@ -810,7 +810,7 @@ function trimHeld(
   day: { dayKey: string; blocks: readonly Block[] }
 ): boolean {
   return (
-    isFixedTime(b, prefs) ||
+    isFixedTime(b, [...prefs]) ||
     !!plannerTermsFor({ title: b.title, tag: b.tag }, asPlannerPrefs([...prefs], day))?.anchor
   )
 }
