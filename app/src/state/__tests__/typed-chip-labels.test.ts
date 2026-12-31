@@ -575,7 +575,7 @@ describe('#139 — and only while the words really are a live chip', () => {
     expect(chat().filter((m) => m.role === 'user').length).toBe(turns + 1)
     expect(lastMew().role).toBe('mew')
     expect(lastBody()).toBe(
-      '"roll to tomorrow" was for a rescue offer already answered. Name the block and day to move it.'
+      '"roll to tomorrow" was for a rescue offer already answered. For those words, type "move the Deck polish to tomorrow".'
     )
     expect(captures()).toEqual([])
   })
@@ -718,7 +718,7 @@ describe('#139 — and only while the words really are a live chip', () => {
     await say('every other Monday')
     await settle()
     expect(lastBody()).toBe(
-      '"every other Monday" was for a series offer already answered. Name the title and day to place it on its own.'
+      '"every other Monday" was for a series offer now closed. For those words, type "repeat yoga every second monday at 7am".'
     )
     expect(captures()).toEqual([])
   })
@@ -739,7 +739,7 @@ describe('#139 — and only while the words really are a live chip', () => {
     await say(choice.label)
     await settle()
     expect(lastBody()).toBe(
-      `"${choice.label}" was for a rescue offer already answered. Name the block and day to move it.`
+      `"${choice.label}" was for a rescue offer already answered. For those words, type "${choice.reply}".`
     )
     expect(captures()).toEqual([])
   })
@@ -781,7 +781,7 @@ describe('#139 — and only while the words really are a live chip', () => {
       chat().filter((m) => m.role === 'user' && m.body === 'keep them as they are')
     ).toHaveLength(1)
     expect(lastBody()).toBe(
-      '"keep them as they are" was for an offer that has been answered. Settings holds the current choice.'
+      '"keep them as they are" was for an offer already answered. The week shows that answer. "undo that" takes back the newest change.'
     )
     expect(captures()).toEqual([])
   })

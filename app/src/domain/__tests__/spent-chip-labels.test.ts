@@ -78,21 +78,52 @@ describe('the spent answer is classified by family and current state', () => {
     expect(answer('undo that')).toBeNull()
   })
 
-  it.each(['every Monday', 'just Thursday'])('a spent series label is answered: %s', (label) => {
-    expect(answer(label, { family: 'series' })).toBe('answered')
-    expect(spentLine(choice(label, { family: 'series' }))).toContain('Name the title and day')
+  it.each([
+    ['every Monday', 'repeat team sync every Monday at 10'],
+    ['just Thursday', 'add team sync on Thursday'],
+  ])('a spent series label names its own command: %s', (label, reply) => {
+    const extra = { family: 'series' as const, reply }
+    expect(answer(label, extra)).toBe('answered')
+    expect(answer(label, extra, true)).toBe('answered')
+    expect(spentLine(choice(label, extra))).toBe(
+      `"${label}" was for a series offer now closed. For those words, type "${reply}".`
+    )
   })
 
-  it.each(['roll to Thursday', 'shift to 15:00', 'split around it'])(
-    'a spent rescue label is answered: %s',
-    (label) => {
-      expect(answer(label, { family: 'rescue' })).toBe('answered')
-      expect(spentLine(choice(label, { family: 'rescue' }))).toContain('Name the block and day')
-    }
-  )
+  it.each([
+    ['roll to Thursday', 'move the Deck polish to Thursday'],
+    ['shift to 15:00', 'move the Deck polish to today at 15:00'],
+    ['split around it', 'split the Deck polish around 9:30-10:15, keep 45m after'],
+  ])('a spent rescue label names its own command: %s', (label, reply) => {
+    const extra = { family: 'rescue' as const, reply }
+    expect(answer(label, extra)).toBe('answered')
+    expect(spentLine(choice(label, extra))).toBe(
+      `"${label}" was for a rescue offer now closed. For those words, type "${reply}".`
+    )
+  })
 
   it('a picked sibling makes the acknowledgment answered', () => {
     expect(answer('keep both', {}, true)).toBe('answered')
-    expect(spentLine(choice('keep both'))).toContain('Settings holds the current choice')
+    expect(spentLine(choice('keep both'))).toBe(
+      '"keep both" was for an offer already answered. The week shows that answer. "undo that" takes back the newest change.'
+    )
   })
+
+  it('a to-do answered by a sibling points to the Inbox', () => {
+    expect(answer('make it a to-do', {}, true)).toBe('answered')
+    expect(spentLine(choice('make it a to-do'))).toBe(
+      '"make it a to-do" was for an offer already answered. The Inbox holds that answer.'
+    )
+  })
+
+  it.each(['close-aside-one', 'day-room-one'])(
+    'an act answered by a sibling points to the week: %s',
+    (id) => {
+      const label = `words for ${id}`
+      expect(answer(label, { id }, true)).toBe('answered')
+      expect(spentLine(choice(label, { id }))).toBe(
+        `"${label}" was for an offer already answered. The week shows that answer. "undo that" takes back the newest change.`
+      )
+    }
+  )
 })

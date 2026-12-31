@@ -293,7 +293,7 @@ describe('#139 slice 2 — the drift choices answer to their own labels', () => 
     await say('keep both')
     await settle()
     expect(lastBody()).toBe(
-      '"keep both" was for an offer that has been answered. Settings holds the current choice.'
+      '"keep both" was for an offer already answered. The week shows that answer. "undo that" takes back the newest change.'
     )
     expect(captures()).toEqual([])
   })
