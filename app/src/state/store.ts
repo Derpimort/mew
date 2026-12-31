@@ -12446,9 +12446,8 @@ export const useMew = create<MewState>((set, get) => {
       const save = (): void | Promise<void> => {
         if (!exReady()) return tapOnceIn(save, true)
         snapshotForUndo()
-        const out = ex().execRemember(pref, [], true)
+        ex().execRemember(pref, [], true)
         markUndoLeft()
-        return out
       }
       return save()
     },

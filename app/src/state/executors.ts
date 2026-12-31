@@ -128,7 +128,6 @@ import {
   lengthText,
   movedOrder,
   namedIn,
-  normalizeSpec,
   parseBudget,
   parseFlex,
   prefValueText,
@@ -3442,23 +3441,25 @@ export function createExecutors(ctx: ExecCtx) {
       still arrive unchanged. */
   function editedSpec(pref: PrefPayload): PrefPayload['spec'] {
     if (pref.kind === 'priority') {
-      const spec = normalizeSpec('priority', undefined, pref.value)
+      const rank = rankOf({ ...pref, spec: undefined })
+      if (rank == null) return undefined
       const tag = pref.spec?.t === 'priority' ? pref.spec.tag : undefined
-      return spec && tag ? { ...spec, tag } : spec
+      return { t: 'priority', rank, ...(tag ? { tag } : {}) }
     }
     if (pref.kind === 'anchor') {
       const atMin = parseTimeValue(pref.value)
       if (atMin == null) return undefined
       const old = pref.spec?.t === 'anchor' ? pref.spec : null
-      return { ...old, t: 'anchor', atMin }
+      return { ...old, t: 'anchor', atMin, toleranceMin: old?.toleranceMin ?? 0 }
     }
     if (pref.kind === 'budget') {
       /* parseBudget reads a whole sentence. The console keeps match and value
          apart, so put the match back where its grammar expects it. */
       const text = pref.value.replace(/\b(?:a|per|each|every) week\b/i, `of ${pref.match} a week`)
       const spec = parseBudget(text, pref.stated)?.spec
+      if (spec?.t !== 'budget') return undefined
       const days = pref.spec?.t === 'budget' ? pref.spec.days : undefined
-      return spec && days?.length ? { ...spec, days } : spec
+      return days?.length ? { ...spec, days } : spec
     }
     if (pref.kind === 'flex') {
       const direct = parseFlex(`${pref.match} ${pref.value}`, pref.stated)
