@@ -341,6 +341,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   this device now" waits until every change on its way has landed, one you made meanwhile
   included. If this device refuses that one too, nothing says it was saved, and the copy MEW kept
   for you stays offered.
+- Keyless reopen requests accept a trailing "please", "pls" or "thanks". "Reopen all of them" and
+  "reopen both" reopen the consecutive completions or chooser options just named, with each one's
+  day and time and one undo to complete them again. "All of them" takes the whole run, while "both"
+  asks unless exactly two were named; a new day or an unrelated line clears the list. An empty list
+  brings a titled chooser with up to five names and a count of the rest, instead of a capture.
 - With your memory kept in the brain, a change you make just before a restore, a put-back or
   "bring it back" is in the copy MEW keeps first: the import waits up to 3 seconds for its save.
   If it is still being saved then, the import goes on, and its line says that the copy kept for
@@ -431,6 +436,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   copy, which each backup brings up to date while changes wait; once everything is saved, the copy
   moves to a kept name in the folder and its lines read "saved on this device". When a restore
   lands or another tab takes over first, the copy stays in the folder, and the next start offers it.
+- On the desktop, "restart now" on an update keeps that copy first while this device refuses
+  writes, and the update goes once the copy is written; when this device refuses the copy too, the
+  page stays with the same line and "download a copy". After "download a copy", one line says what
+  the copy holds.
 - With your memory kept in the brain, a change still being saved as a restore or a put-back starts
   (a block ticked done a moment before, say) no longer lands in the copy that comes in.
 - A shape's piece put back by its chip is a set piece on its own day again, after a drag or a

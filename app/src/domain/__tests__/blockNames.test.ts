@@ -80,6 +80,7 @@ const CHAINS: Record<string, Placed> = {
   ".split('—')[0].trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')": {
     key: 'a brain link query',
   },
+  ".replace(/\\s+(?:please|pls|thanks)$/i, '')": { key: 'a courtesy suffix on a reopen' },
   ".replace(/[^\\w\\s]/g, '').trim()": { key: 'the owner’s typed words (parse)' },
   ".replace(/\\b(?:together|into\\s+one|blocks?|my|the|both|two|all|these|those|on)\\b/g, ' ').replace(/\\s+/g, ' ').trim()":
     { key: 'the owner’s typed words (parse)' },

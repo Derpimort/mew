@@ -2450,6 +2450,10 @@ export interface MewState {
       wrong-block mutation is worse than a kind "which one?", so an absent or
       removed referent asks rather than guesses. */
   lastReferent: { blockId: string; ts: number } | null
+  /** Non-persisted: the consecutive completion run or chooser options a plural
+      reopen names, newest first. An ordinary line or a new day clears the run. */
+  lastDoneIds: string[]
+  lastDoneSource: 'completion' | 'chooser' | null
   /** Non-persisted: the desktop sidecar brain's lifecycle, live from the
       shell's mew://brain-status beats ('off' on the web, or before the first
       beat). Settings renders it so a dead built-in brain is visibly dead —
@@ -4243,6 +4247,33 @@ export const useMew = create<MewState>((set, get) => {
   const landedGoes = async () => {
     await heldLandedEnds()
     return true
+  }
+  /* task 273: the page goes once the writes have settled. While rows are
+     held (`keep`), a copy of the window is written first, and again while a
+     write went out after its export began (review M2), three times at most;
+     rows that land meanwhile end the copy (review M1). A refused copy keeps
+     the page, with a line that says so and offers the download (false).
+     Task 278: the line's own reload, and an update's restart. Rows on
+     their way count as held (task 276's reading): a round that goes out
+     while the copy is written has landed nothing yet */
+  async function heldGoes(keep: boolean): Promise<unknown> {
+    await writesSettled()
+    for (let round = 0; keep && onItsWay() && round < 3; round++) {
+      const sent = heldSends
+      void keepHeldWindow()
+      const name = await heldLanded()
+      if (!onItsWay()) break
+      if (!name) {
+        const line = leaveNudge(null, heldLines.refused + heldLines.leave(null))
+        leaveOpen = { id: line.id, held: null }
+        post([line])
+        return false
+      }
+      if (heldSends === sent) break
+    }
+    /* review m2, round 2: rows that landed by now, during the way out's
+       backup included, end the copy as the page goes */
+    return heldLandedEnds()
   }
   writeHooks.recovered = () => {
     void heldEnds()
@@ -9499,6 +9530,11 @@ export const useMew = create<MewState>((set, get) => {
   }
   function clearReferent() {
     if (get().lastReferent) set({ lastReferent: null })
+    clearDoneBatch()
+  }
+
+  function clearDoneBatch() {
+    if (get().lastDoneSource != null) set({ lastDoneIds: [], lastDoneSource: null })
   }
 
   /* ── precise name+time targeting + done-block confirm (#334) ─────────────
@@ -10808,6 +10844,8 @@ export const useMew = create<MewState>((set, get) => {
     promptDraft: '',
     queuedSpeak: null,
     lastReferent: null,
+    lastDoneIds: [],
+    lastDoneSource: null,
     brainSidecar: 'off',
     restoreSnapshot: null,
     restoreEarlier: null,
@@ -11579,6 +11617,11 @@ export const useMew = create<MewState>((set, get) => {
          loader, which hydrate started, so what reads the grammar in this turn
          (the floor, the drift offer's chips) finds it in or knows it is out */
       await keyless.load()
+      const floorLine = keyless.ready()?.parseCommand(trimmed, new Date(get().nowMs))
+      const pluralReopen =
+        floorLine?.kind === 'uncomplete' &&
+        (floorLine.query === '@done-all' || floorLine.query === '@done-both')
+      if (floorLine && floorLine.kind !== 'complete' && !pluralReopen) clearDoneBatch()
       /* fresh cancel handle for this turn; .signal rides into the adapter so a
          user 'stop' aborts the live stream/fetch (#117) */
       const abort = new AbortController()
@@ -13437,9 +13480,14 @@ export const useMew = create<MewState>((set, get) => {
              over (it is MEW's no longer) and rejects with the installer's
              own words, a string. On Windows, an installer that fails to
              start after the exit routine restarts MEW at once (task 188),
-             and that start offers the update again. */
-          void writesSettled()
-            .then(() => applyUpdate())
+             and that start offers the update again. Task 278: while rows
+             are held, a copy of the window is written first, as the line's
+             own reload does, and the update goes once it has landed; a
+             refused copy keeps this version running, with that line */
+          void heldGoes(true)
+            .then((go) => {
+              if (go !== false) return applyUpdate()
+            })
             .catch((err) => {
               const why =
                 typeof err === 'string' && err
@@ -13551,12 +13599,20 @@ export const useMew = create<MewState>((set, get) => {
         case 'storage:download':
           void storage
             .exportJson()
-            .catch((err: unknown) => {
-              /* this device reads nothing either: the copy is the screen's */
-              log.warn('storage/export', { note: 'the copy comes from the screen' }, err)
-              return screenCopy()
+            .then(
+              (json) => [json, false] as const,
+              (err: unknown) => {
+                /* this device reads nothing either: the copy is the screen's */
+                log.warn('storage/export', { note: 'the copy comes from the screen' }, err)
+                return [screenCopy(), true] as const
+              }
+            )
+            .then(([json, screen]) => {
+              downloadJson(json, `mew-backup-${todayKey}.json`)
+              /* task 278: one line says what the copy holds; the browser
+                 names the file, so the line names none */
+              post([mewMsg(heldLines.downloaded(screen))])
             })
-            .then((json) => downloadJson(json, `mew-backup-${todayKey}.json`))
           /* task 109: the reload line's copy comes first, and its "reload
              MEW" stays live for the step after it */
           if (payload.leave) return
@@ -13573,30 +13629,8 @@ export const useMew = create<MewState>((set, get) => {
            line has landed; a refused copy keeps the page, and a line says so
            with the download (the web's line: its reload is the owner's call) */
         case 'storage:reload': {
-          const held = leaveOpen?.id === msgId && leaveOpen.held
-          const settled = async () => {
-            await writesSettled()
-            /* review M2: written again while a write went out after its
-               export began, three times at most; review M1: rows that land
-               meanwhile end the copy, and the page goes */
-            for (let round = 0; held && storage.keeper.held() && round < 3; round++) {
-              const sent = heldSends
-              void keepHeldWindow()
-              const name = await heldLanded()
-              if (!storage.keeper.held()) break
-              if (!name) {
-                const line = leaveNudge(null, heldLines.refused + heldLines.leave(null))
-                leaveOpen = { id: line.id, held: null }
-                post([line])
-                return false
-              }
-              if (heldSends === sent) break
-            }
-            /* review m2, round 2: rows that landed by now, during the way
-               out's backup included, end the copy as the page goes */
-            return heldLandedEnds()
-          }
-          void reloadMew(settled, undefined, true)
+          const held = leaveOpen?.id === msgId && !!leaveOpen.held
+          void reloadMew(() => heldGoes(held), undefined, true)
           break
         }
         case 'storage:retry-disconnect': {
