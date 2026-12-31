@@ -1,4 +1,4 @@
-/* Task 93, groups 1-3 (the day-one sentences, reviewer's table 1/2): the
+/* Task 93, groups 1-3 (the day-one sentences, the task's table 1/2): the
    keyless grammar reads what a new owner types first into kinds that exist.
    Group 3 (fitness, workout, exercise, partner and personal time are not
    work) is in the RC (parse.test.ts, ruling 3988's root tags). From NOW,
@@ -111,6 +111,17 @@ describe('task 93 round 1: talk is no block', () => {
     ['thanks, see you at 5', 'chat'],
     ['ok, lunch at 12:30', 'chat'],
     ['cool, see you tonight', 'chat'],
+    /* round 2: a chat word that is a whole word leads chat */
+    ['good morning, gym at 6', 'chat'],
+    ['hey, yoga at 7', 'chat'],
+    ['cool yoga at 7', 'chat'],
+    /* round 2, with the fix: a greeting said longer, then a pause */
+    ['hiya, gym at 6', 'chat'],
+    ['heyy, lunch at 12:30', 'chat'],
+    /* round 2: the whole line's own check reads as before */
+    ['goodnight', 'chat'],
+    ['hiya', 'chat'],
+    ['okk', 'chat'],
     ['see you at 5', 'capture'],
     ['talk to you tonight', 'capture'],
     ['catch you at 5', 'capture'],
@@ -150,6 +161,24 @@ describe('task 93 round 1: a name that only looks like a to-do places its block'
   })
 })
 
+/* review round 2 (M1-r2): a name whose first letters spell a chat word
+   ("yo" in yoga, "hi" in hike) is a name: the chat check reads whole words */
+describe("task 93 round 2: a name that starts with a chat word's letters places its block", () => {
+  it.each<[string, RegExp, number]>([
+    ['yoga at 7', /^yoga$/, 1140],
+    ['HIIT at 6pm', /^hiit$/i, 1080],
+    ['hike at 9', /^hike$/, 540],
+    ['cooldown at 6', /^cooldown$/, 1080],
+    ['OKR review at 3', /^okr review$/i, 900],
+    ['thanksgiving dinner at 6', /^thanksgiving dinner$/, 1080],
+  ])('"%s"', (text, title, startMin) => {
+    expect(read(text)).toMatchObject({
+      kind: 'plan',
+      places: [{ title: expect.stringMatching(title), startMin }],
+    })
+  })
+})
+
 /* review round 1 (m2): a negated, partial or conditional "done" completes
    nothing */
 describe('task 93 round 1: a "done" that is not yet done completes nothing', () => {
@@ -179,5 +208,12 @@ describe('task 93 round 1: the shared to-do reader in a plain ordering', () => {
   })
   it('"update the deck after standup", a to-do led by what to do, is no rule', () => {
     expect(read('update the deck after standup').kind).not.toBe('remember')
+  })
+  /* review round 2 (m1): a hyphenated lead is a name, so the ordering takes it */
+  it('"check-in after standup" is the ordering rule', () => {
+    expect(read('check-in after standup')).toMatchObject({
+      kind: 'remember',
+      pref: { kind: 'ordering', match: 'check-in' },
+    })
   })
 })
