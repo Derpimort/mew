@@ -140,11 +140,16 @@ function livedMemory(): MemoryEvent[] {
 }
 
 /** Boot the real store keyless on a fixture week — the floor must do it all. */
-async function fresh(blocks: Block[], memory: MemoryEvent[], start = TUE(8, 0)) {
+async function fresh(
+  blocks: Block[],
+  memory: MemoryEvent[],
+  start = TUE(8, 0),
+  settingsPatch: Partial<Settings> = {}
+) {
   fakeDb.reset()
   blocks.forEach((b) => fakeDb.blocks.set(b.id, b))
   memory.forEach((e) => fakeDb.memory.set(e.id, e))
-  fakeDb.settings = { ...pristine.settings }
+  fakeDb.settings = { ...pristine.settings, ...settingsPatch }
   vi.setSystemTime(start)
   useMew.setState(
     {
@@ -168,6 +173,15 @@ const blocks = () => useMew.getState().blocks
 const settle = async () => {
   await Promise.resolve()
   await Promise.resolve()
+}
+const linkedCalendar = {
+  id: 'stand-in-calendar',
+  name: 'Stand-in',
+  who: 'me',
+  provider: 'google' as const,
+  kind: 'live' as const,
+  defaultTag: 'work' as const,
+  readOnly: false,
 }
 
 beforeEach(() => {
@@ -277,14 +291,12 @@ describe('placing past the throughput line (#301)', () => {
             stated: 'fitness stays put',
           },
         },
-      ]
+      ],
+      TUE(8),
+      { calendars: [linkedCalendar] }
     )
     await useMew.getState().speak('block 30m for Design sync tomorrow at 18')
     await settle()
-    console.log(
-      'trim-debug-stays',
-      JSON.stringify({ blocks: blocks(), memory: useMew.getState().memory, offers: meterMsgs() })
-    )
     const offers = meterMsgs()
     expect(offers).toHaveLength(1)
     expect(offers[0].choices?.some((c) => c.id === 'trim') ?? false).toBe(false)
@@ -319,7 +331,9 @@ describe('placing past the throughput line (#301)', () => {
             spec: { t: 'anchor', atMin: 20 * 60 + 30, toleranceMin: 15 },
           },
         },
-      ]
+      ],
+      TUE(8),
+      { calendars: [linkedCalendar] }
     )
     await useMew.getState().speak('block 30m for Design sync tomorrow at 18')
     await settle()
@@ -340,11 +354,12 @@ describe('placing past the throughput line (#301)', () => {
           external: { calId: 'stand-in-calendar', eventId: 'stand-in-event' },
         }),
       ],
-      livedMemory()
+      livedMemory(),
+      TUE(8),
+      { calendars: [linkedCalendar] }
     )
     await useMew.getState().speak('block 30m for Design sync tomorrow at 18')
     await settle()
-    console.log('trim-debug-external', JSON.stringify({ blocks: blocks(), offers: meterMsgs() }))
     const offers = meterMsgs()
     expect(offers).toHaveLength(1)
     expect(offers[0].choices?.some((c) => c.id === 'trim') ?? false).toBe(false)
