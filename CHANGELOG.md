@@ -322,6 +322,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - The day-load "trim to my usual" chip names the block, day and time it moves, shows that move
   before the tap, and offers put-back and undo. It never trims a block the owner said stays put,
   an anchored block or a calendar event; the line names the overlap instead.
+- On the web, Brain says, "The desktop app reaches your gbrain; here MEW uses on-device memory"
+  when the desktop's own policy reaches that address, with its download one tap away. Any other
+  blocked address is named as outside this build's connection policy, and the page asks only an
+  address its own policy allows.
 - Passing remarks such as "back at 3" and "I have a check-up at 10" keep their ordinary capture
   or plan reading; only an actual move ask changes a block's time.
 - A meal you taught MEW is placed by that rule everywhere MEW places a meal, whichever way you
