@@ -72,6 +72,8 @@ export interface MemoryConsoleProps {
   /** a rule's text that carries a key is held, and its line comes back (task 234) */
   onSavePref: (pref: PrefPayload) => unknown
   onForgetPref: (pref: PrefPayload) => void
+  /** task 87: the console reads the sample week's history (stub) */
+  sample?: boolean
 }
 
 export function MemoryConsole({

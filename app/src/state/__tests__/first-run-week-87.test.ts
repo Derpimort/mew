@@ -39,6 +39,8 @@ import {
   SAMPLE_OWN_LINE,
   SAMPLE_SHOWN_LINE,
   WEEK_OPEN_LINE,
+  livedMemory,
+  ownHistory,
   useMew,
 } from '../store'
 
@@ -369,5 +371,57 @@ describe('task 87: the sample week, a tap away and gone in one', () => {
       'the owner’s words stay'
     ).toBe(true)
     expect(st().chat.at(-1)?.body).toBe(SAMPLE_KEPT_LINE)
+  })
+})
+
+describe('task 87: no line states the sample’s history as the owner’s', () => {
+  it('while the sample week is shown and untouched, its history is read, and every line the next start says from it is marked', async () => {
+    await seeded()
+    st().dismissOnboarding()
+    await flush()
+    await tap('show a sample week')
+    expect(
+      ownHistory(st()).filter(isSeedRow).length,
+      'the sample’s history is read while it is shown'
+    ).toBeGreaterThan(0)
+    expect(livedMemory(st()).some(isSeedRow), 'and lived through').toBe(true)
+
+    const before = st().chat.length
+    await relaunch()
+    const said = st().chat.slice(before)
+    expect(said.length, 'the next start says something (its brief)').toBeGreaterThan(0)
+    expect(
+      said.filter((m) => !m.sample).map((m) => m.body),
+      'each line marked as the sample’s'
+    ).toEqual([])
+  })
+
+  it('once the owner plans in the sample week, nothing MEW reads for a nudge, a brief or Settings draws on the sample’s history', async () => {
+    await seeded()
+    st().dismissOnboarding()
+    await flush()
+    await tap('show a sample week')
+    await say('block 1h for the dentist tomorrow at 15')
+    expect(
+      st().blocks.some((b) => !b.sample),
+      'the owner’s block is in'
+    ).toBe(true)
+    expect(st().memory.some(isSeedRow), 'the sample’s rows stay until it is cleared').toBe(true)
+
+    expect(ownHistory(st()).filter(isSeedRow), 'none of them is read as history').toEqual([])
+    expect(
+      livedMemory(st()).filter(isSeedRow),
+      'nor lived through, for the brief, the nudges and Settings'
+    ).toEqual([])
+
+    const before = st().chat.length
+    await relaunch()
+    expect(ownHistory(st()).filter(isSeedRow), 'the next start reads none of it either').toEqual([])
+    expect(
+      st()
+        .chat.slice(before)
+        .filter((m) => m.sample),
+      'and marks nothing it says as the sample’s, since it draws on none'
+    ).toEqual([])
   })
 })

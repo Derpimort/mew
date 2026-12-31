@@ -432,6 +432,10 @@ export const sampleShown = (
 ) =>
   untouchedSeed(s.settings.seedPrint, s) &&
   (s.blocks.some((b) => b.sample) || s.memory.some(isSeedRow))
+/** Task 87: the history MEW draws on (stub: the raw list, until the gate) */
+export const ownHistory = (
+  s: Pick<MewState, 'settings' | 'blocks' | 'captures' | 'chat' | 'memory'>
+): MemoryEvent[] => s.memory
 
 /** The settings an owner moved off their defaults: a late seed fills only the
     rest, so a choice made on a start without the seed is kept. */

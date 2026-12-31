@@ -15,7 +15,13 @@ const LABEL: CSSProperties = {
   letterSpacing: '.12em',
 }
 
-export function NoticedCard({ card }: { card: InsightsCardData | null }) {
+export function NoticedCard({
+  card,
+}: {
+  card: InsightsCardData | null
+  /** task 87: the card reads the sample week's history (stub) */
+  sample?: boolean
+}) {
   return (
     <div className="set-card" data-card="noticed">
       <h2>{card?.title ?? INSIGHTS_CARD_TITLE}</h2>
