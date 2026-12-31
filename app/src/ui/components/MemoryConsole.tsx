@@ -381,7 +381,7 @@ function TaskRuleRow({
   const [editing, setEditing] = useState(false)
   const [dur, setDur] = useState(r.rule.durationMin != null ? String(r.rule.durationMin) : '')
   const [win, setWin] = useState<TimeWindow | 'any'>(r.rule.window ?? 'any')
-  const { rowRef, editorRef, fieldRef, editRef } = useEditorLayer(editing, setEditing)
+  const { rowRef, editorRef, fieldRef, editRef } = useEditorLayer(editing, () => setEditing(false))
 
   const save = () => {
     const durationMin = dur.trim() ? Math.max(5, Math.round(Number(dur))) : undefined
@@ -526,9 +526,13 @@ function StandingRuleRow({
 }) {
   const [editing, setEditing] = useState(false)
   const [value, setValue] = useState(r.value)
-  const { rowRef, editorRef, fieldRef, editRef } = useEditorLayer(editing, setEditing)
   /* task 234: the line a held key comes back with; the edit stays open */
   const [held, setHeld] = useState('')
+  const closeEditor = () => {
+    setHeld('')
+    setEditing(false)
+  }
+  const { rowRef, editorRef, fieldRef, editRef } = useEditorLayer(editing, closeEditor)
   /* task 86: a note kept in your words says them once, in its title */
   const once = saysOnce(r.pref)
   const said =
@@ -588,16 +592,7 @@ function StandingRuleRow({
             <button type="button" className="mono" style={PRIMARY} onClick={save}>
               save
             </button>
-            <button
-              type="button"
-              className="mono"
-              style={BTN}
-              onClick={() => {
-                /* a held line belongs to the edit it came with */
-                setHeld('')
-                setEditing(false)
-              }}
-            >
+            <button type="button" className="mono" style={BTN} onClick={closeEditor}>
               cancel
             </button>
           </div>
@@ -644,14 +639,14 @@ function StandingRuleRow({
 /* a rule's editor is a layer (task 91): "edit" puts focus in its first field,
    Escape cancels it (ahead of Settings' own Escape), and a save or a cancel
    brings focus back to that rule's "edit" */
-function useEditorLayer(editing: boolean, setEditing: (on: boolean) => void) {
+function useEditorLayer(editing: boolean, close: () => void) {
   const rowRef = useRef<HTMLDivElement>(null)
   const editorRef = useRef<HTMLDivElement>(null)
   const fieldRef = useRef<HTMLInputElement>(null)
   const editRef = useRef<HTMLButtonElement>(null)
   useLayer(editing, {
     root: () => editorRef.current,
-    close: () => setEditing(false),
+    close,
     scope: () => [rowRef.current],
     initial: () => fieldRef.current,
     returnTo: () => editRef.current,
