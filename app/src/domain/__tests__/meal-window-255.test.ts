@@ -16,7 +16,8 @@
 
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_SUSTENANCE_MEALS, type Block, type PrefPayload, type PrefSpec } from '../types'
-import { taughtMeal } from '../mealRule'
+import { mealRoomNotes } from '../mealRoom'
+import { taughtMeal, taughtMealNext, taughtMealText } from '../mealRule'
 import { ownStarts } from '../mover'
 import { parseFlex, specValueText } from '../planPrefs'
 import { scoreSlots } from '../scheduler'
@@ -192,5 +193,65 @@ describe('task 255: a moved lunch’s window note reads the taught rule', () => 
       kind: 'window',
       text: "sits outside lunch's usual window, 12:00–14:00",
     })
+  })
+})
+
+describe('task 255: Settings’ meal row reads a taught time', () => {
+  /* a time holds no length: the row's own length knob stays, and a tap on
+     the time writes the same kind and name, in the keyless floor's words */
+  it('the row says the time, and keeps its own length', () => {
+    expect(taughtMealText(taughtMeal([TIME], 'lunch')!)).toEqual({
+      starts: 'at 11:00',
+      length: null,
+    })
+  })
+
+  it('a tap on the time writes the next time, its kind and name kept', () => {
+    expect(taughtMealNext(taughtMeal([TIME], 'lunch')!, 'lunch', 'starts')).toEqual({
+      kind: 'time-default',
+      match: 'lunch',
+      value: 'starts 11:30',
+      stated: 'lunch starts 11:30',
+      source: 'stated',
+    })
+  })
+})
+
+describe('task 255: the meal-room note names a taught time', () => {
+  const room = (prefs: PrefPayload[], startMin: number, endMin: number) => {
+    const placed = block('report', startMin, endMin)
+    return mealRoomNotes(placed, [placed], prefs, h(8)).map((n) => n.text)
+  }
+
+  it('an anchor with a length: a block near its time says so, and where lunch still fits', () => {
+    expect(room([ANCHOR], h(10, 45), h(11, 15))).toEqual([
+      'it sits near your usual 11:00 for lunch, and lunch still fits at 11:15–12:00',
+    ])
+  })
+
+  it('a time: the same, lunch at the length the morning pass gives it', () => {
+    expect(room([TIME], h(10, 45), h(11, 15))).toEqual([
+      'it sits near your usual 11:00 for lunch, and lunch still fits at 11:15–12:00',
+    ])
+  })
+
+  it('no room near the time: the note says so', () => {
+    expect(room([ANCHOR], h(10, 30), h(12))).toEqual([
+      'it sits near your usual 11:00 for lunch, and there is no room near it that day',
+    ])
+  })
+
+  it('(guard) a window: today’s words', () => {
+    expect(room([WINDOW], h(11), h(11, 30))).toEqual([
+      'it sits in your 11:00–11:45 window for lunch, and lunch still fits there at 11:30–12:15',
+    ])
+  })
+
+  it('(guard) no rule, a block away from the time, or a day that holds lunch: no note', () => {
+    expect(room([], h(10, 45), h(11, 15))).toEqual([])
+    expect(room([ANCHOR], h(14), h(15))).toEqual([])
+    const placed = block('report', h(10, 45), h(11, 15))
+    const lunch = block('Lunch', h(12), h(12, 45))
+    expect(mealRoomNotes(placed, [placed, lunch], [TIME], h(8))).toEqual([])
   })
 })
