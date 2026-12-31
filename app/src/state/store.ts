@@ -702,13 +702,18 @@ const closeJournal = () => following || writeJournal(storage.keeper.pending(), c
 /* task 109: the open line a reload's tap said while the journal is refused,
    and the name of the copy it kept on the desktop (review n1, M1) */
 let leaveOpen: { id: string; held: string | null } | null = null
+/** The copy with when it was written (review round 2, m1): the start's
+    offer names that time (backupCare.heldWhen reads it at the file's head,
+    so it goes first). A restore reads the tables alone. */
+const heldStamped = (json: string) =>
+  JSON.stringify({ heldAt: nowFn(), ...(JSON.parse(json) as Record<string, unknown>) })
 /** Task 109 (review M1): the window as it is now, with what the keeper
     holds, in a copy of its own on the desktop (`own`: the name the open
     line's copy has). Its name, or null when none was written. */
 const keepHeldWindow = (own?: string | null) =>
   storage
     .exportJson()
-    .then((json) => keepHeldCopy(json, own ?? undefined))
+    .then((json) => keepHeldCopy(heldStamped(json), own ?? undefined))
     .catch(() => null)
 const heardJournal = (e: StorageEvent) => e.key === JOURNAL_KEY && journalWaits()
 const notifier = createNotifier() // native on the desktop shell, browser API on web (#168)
@@ -3811,10 +3816,17 @@ export const useMew = create<MewState>((set, get) => {
      start (backupCare.answerHeld) */
   const offerHeldCopy = async () => {
     try {
-      const file = (await heldCopies()).at(-1)
-      if (!file) return
+      /* review round 2 (m1): every copy no answer has ended, the newest
+         first, each with when it was written: a newer copy starts from the
+         device's copy, so it holds none of an older one's changes */
+      const files = (await heldCopies()).reverse()
+      if (!files.length) return
       const care = await backupCareOrSay()
-      if (care) post([heldNudge(care.backupLines.heldOffer(backupPath(file)), file)])
+      if (!care) return
+      for (const file of files) {
+        const when = care.heldWhen(await readBackup(file).catch(() => null), file, nowFn())
+        post([heldNudge(care.backupLines.heldOffer(backupPath(file), when), file)])
+      }
     } catch (err) {
       log.warn('backup/held', { note: 'offered again at the next start' }, err)
     }

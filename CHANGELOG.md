@@ -334,8 +334,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   line says your latest changes live in this window and offers "download a copy", says how that copy
   comes back after the reload, and has its own "reload MEW" for when you choose. On the desktop a
   copy of its own is written first and named (`Documents/MEW/mew-backup-held-<day>.json`); every
-  backup leaves it as it is, and each start offers it back until you bring it back or keep it in the
-  folder.
+  backup leaves it as it is, and each start offers every such copy back, the newest first, each with
+  the time it was written, until you bring it back or keep it in the folder.
 - With your memory kept in the brain, a change still being saved as a restore or a put-back starts
   (a block ticked done a moment before, say) no longer lands in the copy that comes in.
 - A shape's piece put back by its chip is a set piece on its own day again, after a drag or a

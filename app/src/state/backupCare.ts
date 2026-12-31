@@ -30,6 +30,7 @@ import {
   writeRestoreSnapshot,
 } from '../adapters/desktop'
 import { logger } from '../adapters/logger'
+import { dayKey, fmtDow, fmtShortDate, fmtTime } from '../domain/time'
 import type { ChatChoice, ChatMessage, Settings } from '../domain/types'
 import { backupLines } from './backupLines'
 import type { ImportOutcome } from './store'
@@ -281,6 +282,22 @@ export interface HeldDoor {
     ("keep it in the folder") gives it a kept name now. A kept name is one
     no start offers. A restore that does not land, or a rename that does
     not, leaves the copy as it is, and the next start offers it again. */
+/** Task 109 (review round 2, m1): when a held copy was written, for its
+    offer: "today 9:00", or "Wed Dec 30 14:05" on another day. The time is
+    the copy's `heldAt`, first in the file (store.ts heldStamped); a copy
+    that holds none names the day in its name ("today", "Wed Dec 30"). */
+export function heldWhen(json: string | null, file: string, now: number): string {
+  const today = dayKey(new Date(now))
+  const day = (key: string) => (key === today ? 'today' : `${fmtDow(key)} ${fmtShortDate(key)}`)
+  const at = /^\{"heldAt":(\d+)[,}]/.exec(json ?? '')
+  if (at) {
+    const written = new Date(Number(at[1]))
+    return `${day(dayKey(written))} ${fmtTime(written.getHours() * 60 + written.getMinutes())}`
+  }
+  const named = /-held-(\d{4}-\d{2}-\d{2})/.exec(file)
+  return named ? day(named[1]) : 'an earlier start'
+}
+
 export async function answerHeld(action: string, file: string, door: HeldDoor): Promise<void> {
   const path = backupPath(file)
   if (action === 'keep') {
@@ -304,7 +321,9 @@ export async function answerHeld(action: string, file: string, door: HeldDoor): 
   /* another tab writes now (task 77): the copy is its to bring back */
   if (outcome === 'not-here') return
   if (outcome === 'restored') {
-    await endHeldCopy(file)
+    /* review round 2 (n1): a rename that did not land leaves the held name,
+       which the next start offers again: the line says so */
+    if (!(await endHeldCopy(file))) door.say(backupLines.heldStays(path))
     return
   }
   if (outcome === 'copy-waits' || outcome === 'needs-reload') door.waits(outcome)
