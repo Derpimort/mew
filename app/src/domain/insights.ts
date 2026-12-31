@@ -18,8 +18,6 @@ import {
   plannedDeepMin,
 } from './week'
 import { matchesPref, parseDurationValue, parseTimeValue } from './prefs'
-import { plannerTermsFor } from './plannerTerms'
-import { asPlannerPrefs } from './standing'
 import type { MemoryAggregates } from './memory'
 import { focusClassOf, type FocusClass } from './energy'
 
@@ -804,15 +802,23 @@ export interface TrimMove {
   reply: string
 }
 
-function trimHeld(
-  b: Block,
-  prefs: readonly PrefPayload[],
-  day: { dayKey: string; blocks: readonly Block[] }
-): boolean {
-  return (
-    isFixedTime(b, [...prefs]) ||
-    !!plannerTermsFor({ title: b.title, tag: b.tag }, asPlannerPrefs([...prefs], day))?.anchor
-  )
+function trimHeld(b: Block, prefs: readonly PrefPayload[]): boolean {
+  if (isFixedTime(b, [...prefs])) return true
+  return prefs.some((p) => {
+    if (!matchesPref(b.title, p.match)) return false
+    if (p.spec?.t === 'anchor') return true
+    if (p.kind !== 'time-default') return false
+    /* a usual time is an anchor when its owner gave it weight: a priority,
+       a budget, or "stays put" (standing.ts's weightOf, kept cycle-free) */
+    return prefs.some(
+      (x) =>
+        normTitle(x.match) === normTitle(p.match) &&
+        (x.kind === 'priority' ||
+          x.spec?.t === 'priority' ||
+          x.spec?.t === 'budget' ||
+          (x.kind === 'flexibility' && /stays|never moves/i.test(x.value)))
+    )
+  })
 }
 
 /** The one honest keyless trim for an over-line day: move ONE work block to
@@ -846,7 +852,7 @@ export function trimMove(
       !b.optional &&
       !isBackground(b) &&
       !isAllDay(b) &&
-      !trimHeld(b, prefs, { dayKey: overDayKey, blocks }) &&
+      !trimHeld(b, prefs) &&
       (overDayKey !== todayKey || b.startMin >= nowMin) &&
       base(b).length > 0 &&
       !/\bto\b/i.test(base(b)) &&
@@ -912,7 +918,7 @@ export function trimOverlap(
         !isBackground(b) &&
         !isAllDay(b) &&
         (overDayKey !== todayKey || b.startMin >= nowMin) &&
-        trimHeld(b, prefs, { dayKey: overDayKey, blocks })
+        trimHeld(b, prefs)
     )
     .map((b) => b.title.split('—')[0].trim())
 }
