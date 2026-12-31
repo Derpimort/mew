@@ -23,7 +23,13 @@
    the same memory map with holds on its device id and its read of the
    marks, and a brain MEW has moved into. The outbox chunk is NOT preloaded:
    row 1 is first in the file and holds the chunk's first load. The web
-   build: a restore's way back lives in this tab. */
+   build: a restore's way back lives in this tab.
+
+   Review M1: that load is real time, which fake timers cannot advance, so
+   a row waits for it in real time with the fake clock standing still
+   (`until`). Each row's leftovers end in that row: every gate it shut opens
+   at its end, and its clock runs on, so a restore it left waiting lands
+   before the next row starts. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BrainPage, BrainRecordPage } from '../../adapters/brain/types'
@@ -61,17 +67,24 @@ const h = vi.hoisted(() => ({
   waiting: 0,
   /* the memory rows each import left on the device, in order */
   imported: [] as string[][],
+  /* the chunk's load is under way, and it is in (once a file: the module
+     stays loaded) */
+  chunkLoading: false,
+  chunkIn: false,
 }))
 
 /* the chunk, as the app loads it: on first use, here held until let go */
 vi.mock('../brainOutbox', async (importOriginal) => {
+  h.chunkLoading = true
   const gate = h.chunk
   if (gate) {
     h.chunkWaiting = true
     await gate
     h.chunkWaiting = false
   }
-  return importOriginal()
+  const mod = await importOriginal()
+  Object.assign(h, { chunkLoading: false, chunkIn: true })
+  return mod
 })
 /* the backup shape: the week, captures, chat and memory; an import replaces
    them, and its settings come in as storage brings them (SEC 2) */
@@ -200,6 +213,7 @@ vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
 import { useMew } from '../store'
 import { setBrainRecords } from '../brainSync'
+import { outboxCopyReplaced } from '../pendingWrites'
 
 const pristine = useMew.getState()
 const WED = new Date(2026, 5, 10, 9, 40)
@@ -230,8 +244,22 @@ const BACKUP = JSON.stringify({
 })
 
 const run = (ms: number) => vi.advanceTimersByTimeAsync(ms)
-/* a module load is real time, which fake timers cannot advance */
+/* a row may wait in real time for the chunk's load (`until`) */
+vi.setConfig({ testTimeout: 20_000 })
+/* the real timer, kept before the fake timers take the globals */
+const realTimeout = setTimeout
+/** a module load is real time, which fake timers cannot advance: waits in
+    real time (5 s at most) until `ready`, stepping only the timers already
+    due, so the fake clock stands still meanwhile */
+const until = async (ready: () => boolean) => {
+  for (let i = 0; i < 1_000 && !ready(); i++) {
+    await run(0)
+    await new Promise((r) => realTimeout(r, 5))
+  }
+}
+/** the outbox chunk is in, and what waited for it has gone on */
 const loaded = async () => {
+  await until(() => h.chunkIn)
   await vi.dynamicImportSettled()
   await run(0)
 }
@@ -246,10 +274,13 @@ const boot = async (brainRecords: boolean) => {
   })
   await run(5_000)
 }
+/** every gate a row shut, opened at its end (afterEach) */
+const opens: (() => void)[] = []
 /** a gate a held call waits at, and the hand that opens it */
 const gate = () => {
   let open!: () => void
   const at = new Promise<void>((r) => (open = r))
+  opens.push(open)
   return { at, open }
 }
 /** what a promise came to, read without awaiting it (a held one would
@@ -259,10 +290,9 @@ const settled = <T>(p: Promise<T>) => {
   void p.then((value) => Object.assign(out, { done: true, value }))
   return out
 }
-/** a held call is reached through a few awaits: let them run */
-const reachHold = async () => {
-  for (let i = 0; i < 50 && h.waiting === 0; i++) await run(0)
-}
+/** a held call is reached through a few awaits, and a chunk's load: let
+    them run */
+const reachHold = () => until(() => h.waiting > 0)
 /** the owner ticks a block done: one memory row, saved through the outbox */
 const tick = (blockId: string) => {
   useMew.getState().toggleComplete(blockId)
@@ -303,16 +333,24 @@ beforeEach(() => {
   h.holdRead = null
   h.waiting = 0
   h.imported = []
+  /* the outbox writes on their way are this row's alone */
+  outboxCopyReplaced()
   setBrainRecords(true)
   /* a brain MEW has moved into */
   const meta = renderRecord({ rec: 'meta', format: RECORD_V, brainId: 'brain-one', migratedAt: 0 })
   h.pages.set(META_SLUG, { body: meta.body, updatedAt: 1, deletedAt: null })
 })
-afterEach(() => {
+afterEach(async () => {
+  /* review M1: what a row left on its way ends in that row, never in the
+     next: every gate it shut opens, a chunk it asked for comes in, and its
+     clock runs on, so a restore it left waiting lands here */
+  for (const open of opens.splice(0)) open()
+  await until(() => !h.chunkLoading && h.waiting === 0)
+  await run(10_000)
   setBrainRecords(false)
   vi.clearAllTimers()
   vi.useRealTimers()
-})
+}, 20_000)
 
 describe('task 137: an import waits for the writes on their way, so a row saved just before it is in the copy kept first', () => {
   /* first in the file: nothing has loaded the outbox chunk yet */
@@ -334,7 +372,7 @@ describe('task 137: an import waits for the writes on their way, so a row saved 
 
     /* the chunk comes; the save goes on to the ledger, and waits there */
     chunk.open()
-    await loaded()
+    /* the chunk's load is real time (review M1) */
     await reachHold()
     expect(h.waiting, 'SPEC: the save waits at its first step').toBeGreaterThan(0)
     await run(1_000)
