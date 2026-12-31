@@ -12,7 +12,7 @@
 
 import type { LanguageModelMiddleware } from 'ai'
 import type { ToolExecutor } from './types'
-import { PREF_KINDS, type PrefKind, type PrefSpec } from '../../domain/types'
+import { CLEAR_SCOPES, PREF_KINDS, type PrefKind, type PrefSpec } from '../../domain/types'
 import { normalizeSpec, specValueText } from '../../domain/planPrefs'
 import { normalizeRrule } from '../../domain/recurrence'
 import { addDaysKey, fmtDowLong, fmtShortDate, fmtTime } from '../../domain/time'
@@ -74,7 +74,7 @@ function dayName(offset: number | undefined, today?: string): string {
 }
 const onDay = (offset: number | undefined, today?: string) => {
   const d = dayName(offset, today)
-  return offset != null && offset > 1 ? `on ${d}` : d
+  return offset != null && (offset > 1 || offset < 0) ? `on ${d}` : d
 }
 /** a start the model gave to pick one of several blocks: a clock time as it
     reads, any other words in quotes */
@@ -195,6 +195,8 @@ export function offerLine(name: string, input: unknown, today?: string): string 
     }
     case 'complete_task':
       return join(['mark', target(o), 'done'])
+    case 'uncomplete_task':
+      return join(['reopen', target(o), onDay(int(o.fromDayOffset, -6, 6), today)])
     case 'move_task': {
       const day = dayName(int(o.toDayOffset, 0, 13), today)
       const at = hhmm(int(o.toStartMin, 0, 1439))
@@ -401,6 +403,13 @@ export function gate(
   exec: ToolExecutor
 ): { offered: string } | { input: unknown } | null {
   if (!exec.searched?.()) return null
+  /* task 78 (m7): a clear with no scope it reads clears nothing and asks
+     which, so it runs: an offer's line would name a clear the tap never makes */
+  if (
+    name === 'clear_blocks' &&
+    !CLEAR_SCOPES.includes((input as { scope?: unknown })?.scope as never)
+  )
+    return null
   if (changesSomething(name, input)) {
     const line = offerLine(name, input, exec.today?.())
     exec.offer?.({ name, input, line, body: offerBody(line) })

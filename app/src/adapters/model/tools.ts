@@ -7,7 +7,13 @@ import { gate } from './webGate'
 import { tapOffer as tap, type OfferHost } from './offerTap'
 export { offerDone } from './webGate'
 import { normalizeRrule, type Rrule } from '../../domain/recurrence'
-import { PREF_KINDS, type PlanMode, type PrefKind } from '../../domain/types'
+import {
+  CLEAR_SCOPES,
+  PREF_KINDS,
+  type ClearScope,
+  type PlanMode,
+  type PrefKind,
+} from '../../domain/types'
 import { normalizeSpec, PLANNER_KINDS, specValueText } from '../../domain/planPrefs'
 import { clampInt, optInt, parseListDay } from './ruleArgs'
 
@@ -264,6 +270,31 @@ export const MEW_TOOLS: NeutralTool[] = [
     },
   },
   {
+    name: 'uncomplete_task',
+    description:
+      'Open a done block again when the user asks to reopen it or undo its completion. Pass query with fromDayOffset or at as needed to identify exactly one. Its receipt counts the open block, and one undo_last_action call marks it done again.',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: {
+          type: 'string',
+          description: "A few words from the done block's title, with day or start if it repeats",
+        },
+        fromDayOffset: {
+          type: 'integer',
+          description: "The done block's day, days from today; past days use negative values",
+        },
+        at: {
+          type: 'string',
+          description:
+            'Start time of the intended done block ("9:00", "9am") — pins which when several share the title',
+        },
+      },
+      required: ['query'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'move_task',
     description:
       'Reschedule an existing block to another day and/or time when the user asks to move, push, or shift it. Omit the time to land in the first free slot.',
@@ -478,9 +509,9 @@ export const MEW_TOOLS: NeutralTool[] = [
       properties: {
         scope: {
           type: 'string',
-          enum: ['today', 'tomorrow', 'week', 'upcoming'],
+          enum: [...CLEAR_SCOPES],
           description:
-            '"week" = the rest of this week; "upcoming" = everything from today forward (default for "clean up my calendar")',
+            '"today"/"tomorrow" = that day; "week" = the rest of this week; "upcoming" = everything from today forward (default for "clean up my calendar"); "morning" = today before 12:00; "afternoon" = today from 12:00 to 17:00',
         },
       },
       required: ['scope'],
@@ -951,6 +982,15 @@ function callTool(name: string, input: unknown, exec: ToolExecutor): string | Pr
     }
     case 'complete_task':
       return exec.complete({ query: String(o.query ?? ''), at: atArg(o.at) })
+    case 'uncomplete_task': {
+      const query = String(o.query ?? '').trim()
+      if (!query) return 'to reopen, pass query'
+      return exec.uncomplete({
+        query,
+        at: atArg(o.at),
+        fromDayOffset: optInt(o.fromDayOffset, -6, 6),
+      })
+    }
     case 'move_task':
       return exec.move({
         query: String(o.query ?? ''),
@@ -1043,9 +1083,10 @@ function callTool(name: string, input: unknown, exec: ToolExecutor): string | Pr
       })
     }
     case 'clear_blocks': {
-      const scopes = ['today', 'tomorrow', 'week', 'upcoming'] as const
-      const scope = scopes.includes(o.scope as never) ? (o.scope as 'upcoming') : 'upcoming'
-      return exec.clear(scope)
+      /* task 78 (m7): a scope it cannot read clears nothing; the owner names it */
+      if (!CLEAR_SCOPES.includes(o.scope as never))
+        return 'Say which to clear: today, tomorrow, the rest of this week or everything upcoming.'
+      return exec.clear(o.scope as ClearScope)
     }
     case 'remember': {
       const kind = PREF_KINDS.includes(o.kind as PrefKind) ? (o.kind as PrefKind) : 'fact'

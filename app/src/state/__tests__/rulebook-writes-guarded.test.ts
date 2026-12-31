@@ -32,6 +32,21 @@ import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 
 const STORE = fileURLToPath(new URL('../store.ts', import.meta.url))
+/* PERF 25 (task 204): the executors and the helpers only they use moved, as
+   they were, to their own chunk; the store reaches them as `ex().execX(…)`.
+   The pin reads both files, and a call through `ex()` counts as the call. */
+const EXECUTORS = fileURLToPath(new URL('../executors.ts', import.meta.url))
+const SOURCES = [STORE, EXECUTORS]
+
+/** the name a call reaches: `name(…)`, or `ex().name(…)` into the executors */
+const calleeOf = (call: ts.CallExpression): string => {
+  const e = call.expression
+  return ts.isPropertyAccessExpression(e) &&
+    ts.isCallExpression(e.expression) &&
+    e.expression.getText() === 'ex()'
+    ? e.name.text
+    : e.getText()
+}
 
 /** the memory kinds the owner authors and can take back */
 const RULEBOOK = new Set(['learned_rule', 'dismissed_rule', 'preference'])
@@ -46,11 +61,27 @@ const RULEBOOK = new Set(['learned_rule', 'dismissed_rule', 'preference'])
       than the step's copy (a dismissal for a learned rule it let go, a fresh
       row for a rule or preference it put back). A snapshot of its own would
       make the next "undo that" take back the undo's bookkeeping.
+    - `undoAdoption` is a brain adoption's own undo (task 78, M10), as
+      `execUndo` is the owner's: the adoption keeps the rows it replaced, and
+      this puts them back. A snapshot of its own would take the owner's
+      pending undo, which is the bug M10 fixed.
     - `reopenDone` (task 88) deletes a `completed` event, MEW's own
       bookkeeping by kind, when a done block opens again. Its callers guard
       it one level up: the checkbox and the card take a snapshot and a mark
-      around it, and the floor's uncomplete runs through runChange. */
-const EXEMPT = ['execRemember', 'execUndo', 'keepUndoneHere', 'reopenDone']
+      around it, and the floor's uncomplete runs through runChange.
+    - `openFirstWeek` (task 87) lets the demo week go when onboarding ends on
+      a profile that holds nothing of the owner's own. It runs only while no
+      rule is theirs (`nothingOwn`), so what it deletes is the demo's history
+      and MEW's own bookkeeping about it, never a rule; and "undo that" must
+      not bring the demo back. */
+const EXEMPT = [
+  'execRemember',
+  'execUndo',
+  'keepUndoneHere',
+  'undoAdoption',
+  'reopenDone',
+  'openFirstWeek',
+]
 
 /** PLANNER slice 2: the shared cores behind forget and reorder. A core writes
     unguarded on purpose (its callers take the one snapshot for the whole
@@ -59,17 +90,29 @@ const EXEMPT = ['execRemember', 'execUndo', 'keepUndoneHere', 'reopenDone']
     core, or inside a tool-path function. `reorderCore` is the reorder and its
     reply, shared by reorder_priorities and a ranked remember (review #255).
     `keepObserved` (slice 8) keeps a rule the owner confirmed from an offer;
-    the offer's tap takes the one snapshot around it. */
-const CORES = ['forgetPrefCore', 'keepPrefs', 'applyPriorityOrder', 'reorderCore', 'keepObserved']
+    the offer's tap takes the one snapshot around it. `dropPrefRows` (task 86)
+    takes back exactly the rows one line wrote, for its "make it a to-do" tap. */
+const CORES = [
+  'forgetPrefCore',
+  'keepPrefs',
+  'applyPriorityOrder',
+  'reorderCore',
+  'keepObserved',
+  'dropPrefRows',
+]
 /** reached only through runChange from the executor wrapper (execRemember's
-    reason above); the pin checks that every call to the two new ones sits
+    reason above); the pin checks that every call to the pinned ones sits
     inside runChange. (execRemember itself is also called by the console's
     saveStandingPref and a nudge action, older paths this slice leaves as
     they are.) */
-const TOOL_PATH = ['execRemember', 'execForget', 'execReorderPriorities']
-const PINNED_TOOL_PATH = ['execForget', 'execReorderPriorities']
+const TOOL_PATH = ['execRemember', 'execForget', 'execReorderPriorities', 'execRuleToTodo']
+/* task 86: execRuleToTodo ("make it a to-do") takes back its line's row
+   through the core and captures the words, under the one snapshot its
+   wrapper takes */
+const PINNED_TOOL_PATH = ['execForget', 'execReorderPriorities', 'execRuleToTodo']
 
 interface Site {
+  file: string
   line: number
   kind: string
   owner: string
@@ -81,11 +124,9 @@ interface Site {
 function callSites(
   names: string[]
 ): { callee: string; owner: string; scope: string; viaRunChange: boolean }[] {
-  const src = readFileSync(STORE, 'utf8')
-  const sf = ts.createSourceFile(STORE, src, ts.ScriptTarget.Latest, true)
   const out: { callee: string; owner: string; scope: string; viaRunChange: boolean }[] = []
   const walk = (n: ts.Node): void => {
-    if (ts.isCallExpression(n) && names.includes(n.expression.getText())) {
+    if (ts.isCallExpression(n) && names.includes(calleeOf(n))) {
       const scope: string[] = []
       let owner = '(top level)'
       let up: ts.Node | undefined = n.parent
@@ -110,11 +151,12 @@ function callSites(
         if (owner !== '(top level)' && bounded) break
         up = up.parent
       }
-      out.push({ callee: n.expression.getText(), owner, scope: scope.join('\n'), viaRunChange })
+      out.push({ callee: calleeOf(n), owner, scope: scope.join('\n'), viaRunChange })
     }
     n.forEachChild(walk)
   }
-  walk(sf)
+  for (const file of SOURCES)
+    walk(ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true))
   return out
 }
 
@@ -134,9 +176,8 @@ const nameOf = (fn: ts.Node): string => {
 }
 
 function rulebookSites(): Site[] {
-  const src = readFileSync(STORE, 'utf8')
-  const sf = ts.createSourceFile(STORE, src, ts.ScriptTarget.Latest, true)
   const sites: Site[] = []
+  let sf: ts.SourceFile
 
   /* ancestors of the write, up to and INCLUDING the first case clause or
      function body — never past it, so sibling cases cannot vouch for it */
@@ -187,6 +228,7 @@ function rulebookSites(): Site[] {
           up = up.parent
         }
         sites.push({
+          file: sf.fileName.endsWith('executors.ts') ? 'executors.ts' : 'store.ts',
           line: sf.getLineAndCharacterOfPosition(n.getStart()).line + 1,
           kind,
           owner,
@@ -198,7 +240,10 @@ function rulebookSites(): Site[] {
     }
     n.forEachChild(walk)
   }
-  walk(sf)
+  for (const file of SOURCES) {
+    sf = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
+    walk(sf)
+  }
   return sites
 }
 
@@ -236,7 +281,7 @@ describe('#182 — every rulebook write is inside a snapshot and a mark', () => 
   it('no rulebook write is left unguarded', () => {
     const unguarded = rulebookSites()
       .filter((s) => !s.guarded && !EXEMPT.includes(s.owner) && !CORES.includes(s.owner))
-      .map((s) => `${s.owner} writes ${s.kind} at store.ts:${s.line} with no snapshot or no mark`)
+      .map((s) => `${s.owner} writes ${s.kind} at ${s.file}:${s.line} with no snapshot or no mark`)
     expect(unguarded).toEqual([])
   })
 

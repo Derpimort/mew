@@ -220,6 +220,7 @@ const EVENT_CASES: Record<MemoryKind, MemoryEvent> = {
   drift: ev('e-drift', 'drift'),
   interruption: ev('e-interruption', 'interruption'),
   nudge_outcome: ev('e-nudge', 'nudge_outcome', { nudgeType: 'guard', outcome: 'declined' }),
+  nudge_mute: ev('e-nudge-mute', 'nudge_mute', { nudgeType: 'morning-brief' }),
   rest_kept: ev('e-rest-kept', 'rest_kept'),
   rest_skipped: ev('e-rest-skipped', 'rest_skipped'),
   preference: ev('e-pref', 'preference', { pref: PREF_CASES['time-default'] }),
@@ -654,6 +655,7 @@ describe('records: a page carries only the rows that belong to it', () => {
       'completed',
       'drift',
       'interruption',
+      'nudge_mute',
       'nudge_outcome',
       'rest_kept',
       'rest_skipped',
@@ -1163,13 +1165,13 @@ describe('records: slugs', () => {
     expect(at('flexibility', '  Deep Work ')).toBe(plain)
     expect(at('flexibility', 'deep work!')).toBe(loud)
 
-    /* two 70-char matches sharing their first 64 chars */
+    /* two 70-char matches sharing their first 64 chars; their older pages
+       are told apart the same way, at the record's own slug (task 242) */
     const shared = 'a'.repeat(64)
     const long1 = at('fact', `${shared} first`)
     const long2 = at('fact', `${shared} second`)
-    expect(prefSlug(pref({ kind: 'fact', match: `${shared} first` }))).toBe(
-      prefSlug(pref({ kind: 'fact', match: `${shared} second` }))
-    )
+    expect(prefSlug(pref({ kind: 'fact', match: `${shared} first` }))).toBe(long1)
+    expect(prefSlug(pref({ kind: 'fact', match: `${shared} second` }))).toBe(long2)
     expect(long1).not.toBe(long2)
     expect(long1).toMatch(/^pref\/fact-a{64}--[0-9a-f]{6}$/)
 

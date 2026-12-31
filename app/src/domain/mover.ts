@@ -6,12 +6,25 @@
 
 import type { Block, ChatChoice, ChatMessage, PrefPayload } from './types'
 import { DEFAULT_PLANNABLE_HOURS, type PlannableHours } from './types'
-import { addDaysKey, fmtTime } from './time'
+import { addDaysKey, dayWord, fmtTime, fromDayKey } from './time'
 import { outranks, plannerTermsFor, rankFor } from './plannerTerms'
 import { mealClassOf, mealWindowFor } from './sustenance'
 import { flexOverride, matchesPref, parseTimeValue } from './prefs'
-import { conflictsWith, duration, findFreeSlot, isBackground, isFixedTime, move } from './week'
+import {
+  blocksForDay,
+  conflictsWith,
+  duration,
+  findFreeSlot,
+  isAllDay,
+  isBackground,
+  isFixedTime,
+  move,
+  nextDayStartMin,
+  onDay,
+} from './week'
 import { DEFAULT_WEIGHTS, scoreSlots, type SlotQuery } from './scheduler'
+import { asPlannerPrefs } from './standing'
+import { DAY_LOAD_GIVE, plannedWorkMin } from './insights'
 import {
   ghostOf,
   previewOf,
@@ -74,9 +87,9 @@ export interface CollisionDrift {
   /** #122: protected rest the placement runs over — never moved here (the
       protect-rest flow owns sacred rest), but named in the reply */
   rests: Block[]
-  /** task 105: own blocks an anchor rule holds at their usual time — never
-      moved to clear anything; the caller names the overlap. Present only when
-      one does */
+  /** task 105: own blocks an anchor rule holds, wherever they sit — never
+      moved to clear anything; the caller names the overlap (heldNote says
+      where each sits). Present only when one does */
   held?: Block[]
 }
 
@@ -101,14 +114,17 @@ function floatFor(title: string, prefs: readonly PrefPayload[]) {
     with a usual time is never moved to clear anything). A meal keeps to its
     windows; everything else keeps to the owner's hours, a flex rule's start
     window, a float's time, and work ends by the work stop. Empty = nowhere
-    its rules allow. */
+    its rules allow. The rules are read as the day proposal reads them
+    (task 252): a standing time with a length and a weight is an anchor, on
+    the days it stands on `day`. */
 export function ownStarts(
   b: Pick<Block, 'title' | 'tag' | 'startMin' | 'endMin'>,
   prefs: readonly PrefPayload[] = [],
-  hours: PlannableHours = DEFAULT_PLANNABLE_HOURS
+  hours: PlannableHours = DEFAULT_PLANNABLE_HOURS,
+  day?: { dayKey: string; blocks: readonly Block[] }
 ): StartRange[] | 'held' {
   const len = b.endMin - b.startMin
-  const terms = plannerTermsFor({ title: b.title, tag: b.tag }, prefs)
+  const terms = plannerTermsFor({ title: b.title, tag: b.tag }, asPlannerPrefs(prefs, day))
   if (terms?.anchor) return 'held'
   const meal = mealClassOf(b.title)
   let ranges: StartRange[] = meal
@@ -225,7 +241,7 @@ function driftSlot(
   const today = firstFree(flex.dayKey, Math.max(flex.startMin, placed.endMin))
   if (today != null) return { dayKey: flex.dayKey, startMin: today, viaScorer: false }
   const tomorrow = addDaysKey(flex.dayKey, 1)
-  const next = firstFree(tomorrow, 9 * 60)
+  const next = firstFree(tomorrow, nextDayStartMin(hours))
   return next != null ? { dayKey: tomorrow, startMin: next, viaScorer: false } : null
 }
 
@@ -284,8 +300,11 @@ export function driftCollisions(
       kept.push(c) // ranked above the new work: it keeps its time, the owner chooses
       continue
     }
-    /* task 105: it moves only where its own rules hold; an anchor never moves */
-    const starts = ownStarts(c, prefs, hours)
+    /* task 105: it moves only where its own rules hold; an anchor never moves.
+       Task 252: a standing time is an anchor on the days it stands on, so it
+       stays also under new work ranked above it: the time beats the rank, as
+       it does in the day proposal */
+    const starts = ownStarts(c, prefs, hours, { dayKey: c.dayKey, blocks: working })
     if (starts === 'held') {
       held.push(c)
       continue
@@ -324,14 +343,48 @@ export function driftCollisions(
 
 const baseOf = (b: Pick<Block, 'title'>) => b.title.split('—')[0].trim()
 
-/** driftReply's part for blocks an anchor holds: " — Lunch keeps its usual
-    time, so it shares that time" (a block with a usual time is never moved
-    to clear anything). */
-export function heldNote(held: readonly Block[]): string {
-  const heldNames = held.map(baseOf)
-  return heldNames.length
-    ? ` — ${heldNames.join(' and ')} ${heldNames.length === 1 ? 'keeps its' : 'keep their'} usual time, so ${heldNames.length === 1 ? 'it shares' : 'they share'} that time`
-    : ''
+/** driftReply's part for blocks an anchor holds (a block with a usual time
+    is never moved to clear anything), each said as it sits (task 262): at its
+    rule's time " — Lunch keeps its usual time, so it shares that time";
+    anywhere else where it stays. Past the rule's room it is " — gym stays at
+    10:00 (off its usual 9:00)", where and as a move's receipt says it (the
+    receipt's own test, ruleBentBy, review Y1); inside that room " — fitness
+    stays at 17:50, near its usual 17:45". The usual time is the anchor that
+    held it, read as ownStarts reads it. */
+export function heldNote(held: readonly Block[], prefs: readonly PrefPayload[]): string {
+  if (!held.length) return ''
+  const planner = asPlannerPrefs(prefs)
+  const atUsual: string[] = []
+  const elsewhere: string[] = []
+  for (const b of held) {
+    const anchor = plannerTermsFor({ title: b.title, tag: b.tag }, planner)?.anchor?.spec
+    if (anchor?.atMin === b.startMin) {
+      atUsual.push(baseOf(b))
+      continue
+    }
+    const stays = `${baseOf(b)} stays at ${fmtTime(b.startMin)}`
+    if (!anchor) {
+      elsewhere.push(stays)
+      continue
+    }
+    /* the receipt's test leaves a meal to its window's note, so a held meal
+       is read against its anchor's room */
+    const off = mealClassOf(b.title)
+      ? Math.abs(b.startMin - anchor.atMin) > anchor.toleranceMin
+      : ruleBentBy(b, b.startMin, prefs) != null
+    elsewhere.push(
+      off
+        ? `${stays} (off its usual ${fmtTime(anchor.atMin)})`
+        : `${stays}, near its usual ${fmtTime(anchor.atMin)}`
+    )
+  }
+  const parts = [
+    ...(atUsual.length
+      ? [`${atUsual.join(' and ')} ${atUsual.length === 1 ? 'keeps its' : 'keep their'} usual time`]
+      : []),
+    ...elsewhere,
+  ]
+  return ` — ${everyOf(parts)}, so ${held.length === 1 ? 'it shares' : 'they share'} that time`
 }
 
 /** What moving block `id` to `to` would move out of its way, from the
@@ -425,9 +478,9 @@ export function wayBack(
     const cur = now.get(g.blockId) ?? was
     /* no `left`: a drift's ghost (a drift changes the slot alone), or an
        offer an older session left in chat. It reads as a change of slot and
-       calendar link alone */
+       calendar link alone, and a shape's mark goes with the day (task 245) */
     const left: Block = g.left ?? {
-      ...was,
+      ...onDay(was, cur.dayKey),
       dayKey: cur.dayKey,
       startMin: cur.startMin,
       endMin: cur.endMin,
@@ -435,6 +488,11 @@ export function wayBack(
     }
     const out: Record<string, unknown> = {}
     for (const k of new Set([...Object.keys(was), ...Object.keys(left), ...Object.keys(cur)])) {
+      /* task 107: the reason goes back with the place, and is no edit */
+      if (k === 'why') {
+        if (was.why) out.why = was.why
+        continue
+      }
       const since = field(cur, k) !== field(left, k)
       const v = (since ? cur : was) as unknown as Record<string, unknown>
       if (v[k] !== undefined) out[k] = v[k]
@@ -676,4 +734,99 @@ export function dragMessage(d: {
   /* an order's or a held day's runner-up: its swap chip joins the row */
   for (const m of offers.alt ?? []) chips.push(...(m.choices ?? []).filter((c) => c.id === 'alt'))
   return { tail, chips }
+}
+
+export interface TrimMove {
+  blockId: string
+  /** base title, exactly as the reply speaks it */
+  title: string
+  toDayKey: string
+  toStartMin: number
+  toEndMin: number
+  /** a plain ask ruleParse executes verbatim (parse.ts `move` intent),
+      with the exact landing found below, so the tap works keylessly */
+  reply: string
+}
+
+/** The one honest keyless trim for an over-line day: move ONE work block to
+    a lighter weekday the floor can name. Preference order: the smallest
+    block that covers the whole excess (least disruption, lands the day at
+    its usual), else the largest that fits anywhere (closest to it). A
+    candidate must be MEW's to move (open, not external/fixed/anchored/background,
+    still ahead of the clock today) and addressable by words alone — a base
+    title that repeats on another non-rolled block, or one carrying " to "
+    (the move grammar's own separator), can't be targeted unambiguously and
+    is skipped. Targets keep the kinder-plan rules: weekdays only (weekend
+    moves are louder, not kinder), lightest first, never pushed over their
+    own line, with clear air inside the owner's hours and meeting buffer. Null =
+    nothing honest to offer — the tint still tells the density; no fake taps. */
+export function trimMove(
+  blocks: Block[],
+  overDayKey: string,
+  todayKey: string,
+  nowMin: number,
+  throughputMin: number,
+  prefs: readonly PrefPayload[] = [],
+  hours: PlannableHours = DEFAULT_PLANNABLE_HOURS,
+  bufferMin = 0
+): TrimMove | null {
+  const base = (b: Block) => b.title.split('—')[0].trim()
+  const excess = plannedWorkMin(blocks, overDayKey) - throughputMin
+
+  const movable = blocksForDay(blocks, overDayKey).filter(
+    (b) =>
+      b.tag === 'work' &&
+      b.status === 'open' &&
+      !b.external &&
+      !b.optional &&
+      !isBackground(b) &&
+      !isAllDay(b) &&
+      !isFixedTime(b, [...prefs]) &&
+      ownStarts(b, prefs, DEFAULT_PLANNABLE_HOURS, { dayKey: overDayKey, blocks }) !== 'held' &&
+      (overDayKey !== todayKey || b.startMin >= nowMin) &&
+      base(b).length > 0 &&
+      !/\bto\b/i.test(base(b)) &&
+      !blocks.some(
+        (o) =>
+          o.id !== b.id && o.status !== 'rolled' && base(o).toLowerCase() === base(b).toLowerCase()
+      )
+  )
+  const covering = movable
+    .filter((b) => duration(b) >= excess)
+    .sort((a, z) => duration(a) - duration(z))
+  const partial = movable
+    .filter((b) => duration(b) < excess)
+    .sort((a, z) => duration(z) - duration(a))
+
+  const isWeekday = (k: string) => (fromDayKey(k).getDay() + 6) % 7 < 5
+  const targets = Array.from({ length: 6 }, (_, i) => addDaysKey(todayKey, i + 1))
+    .filter((k) => k !== overDayKey && isWeekday(k))
+    .map((k) => ({ k, load: plannedWorkMin(blocks, k) }))
+    .sort((a, z) => a.load - z.load)
+
+  for (const cand of [...covering, ...partial]) {
+    for (const t of targets) {
+      if (t.load + duration(cand) > throughputMin * DAY_LOAD_GIVE) continue
+      const slot = findFreeSlot(
+        blocks.filter((b) => b.id !== cand.id),
+        t.k,
+        duration(cand),
+        hours.startMin,
+        hours.endMin,
+        bufferMin
+      )
+      if (!slot) continue
+      const word = dayWord(t.k, todayKey)
+      if (!word || word === 'today') continue
+      return {
+        blockId: cand.id,
+        title: base(cand),
+        toDayKey: t.k,
+        toStartMin: slot.startMin,
+        toEndMin: slot.endMin,
+        reply: `move the ${base(cand)} to ${word} at ${fmtTime(slot.startMin)}`,
+      }
+    }
+  }
+  return null
 }

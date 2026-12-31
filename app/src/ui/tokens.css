@@ -198,6 +198,7 @@
      arcs, week blocks) can't take an outline reliably, so they translate the
      same intent into a box-shadow/glow — see components.css. */
   --focus-ring: 2px solid var(--ice);
+  --focus-ring-strong: 3px solid var(--ice);
   --focus-offset: 4px;
 }
 
@@ -257,6 +258,16 @@ body,
 #root {
   margin: 0;
   height: 100%;
+}
+
+/* Task 235: the page's own background before the app mounts, in the theme
+   the boot script read (public/boot-theme.js): carbon's --bg, or white's
+   when the owner's choice is white */
+html {
+  background: #060708;
+}
+html.boot-white {
+  background: #fdfbf6;
 }
 
 .stl {

@@ -17,10 +17,18 @@
    fresh profile, no rules) it degrades to the honest floor — the soonest clear
    slot that fits — exactly the keyless "next fitting slot" the spec names. */
 
-import type { Block, InboxItem, MemoryEvent, PlannableHours, Tag, TimeWindow } from './types'
+import type {
+  Block,
+  InboxItem,
+  MemoryEvent,
+  PlannableHours,
+  PrefPayload,
+  Tag,
+  TimeWindow,
+} from './types'
 import { DEFAULT_PLANNABLE_HOURS } from './types'
 import { addDaysKey, dayKey, fmtDowLong, fmtTime, minOfDay } from './time'
-import { findFreeSlot, nextFreeSlot } from './week'
+import { findFreeSlot, freeWindows, nextFreeSlot } from './week'
 import { aggregates } from './memory'
 import {
   BAND_TO_WINDOW,
@@ -33,6 +41,8 @@ import {
 } from './energy'
 import { confirmedRulesFrom } from './learn'
 import { resolveTaskSpec } from './prefs'
+import { plannerTermsFor } from './plannerTerms'
+import { notesText, type Placement, placementTiers } from './placement'
 
 /** A quick-capture with no duration hint becomes a 30-min block — the same
     quick-slot contract the #171 capture path and the rail's place already use. */
@@ -108,6 +118,32 @@ function preferredWindows(cls: FocusClass, profile: EnergyProfile): TimeWindow[]
   return WINDOW_ORDER.filter((w) => winning.has(w))
 }
 
+/** Task 254: the words a typed ask uses for a time or a length the owner
+    said for the item ("held for gym (your standing rule)") */
+const STANDING = 'your standing rule'
+
+/** Task 254: the first day, today on, whose standing time is still ahead and
+    clear for the whole length. The offer keeps the time and moves the day,
+    where a typed "add gym" keeps the day: with today's time gone, it lands
+    today at the next free time and offers the standing time tomorrow as its
+    one tap (executors.ts, task 144) */
+function standingDay(
+  blocks: readonly Block[],
+  todayKey: string,
+  nowMin: number,
+  at: number,
+  durationMin: number,
+  bufferMin = 0
+): string | null {
+  for (let off = 0; off <= HORIZON_DAYS; off++) {
+    if (off === 0 && at < nowMin + NOW_GAP_MIN) continue
+    const key = addDaysKey(todayKey, off)
+    const free = freeWindows([...blocks], key, at, at + durationMin, bufferMin)
+    if (free.some((w) => w.startMin === at && w.endMin === at + durationMin)) return key
+  }
+  return null
+}
+
 /** The earliest clear slot of `durationMin` that starts inside one of the
     preferred windows, scanning today (from now+gap) forward. Returns null when
     no preferred window has room in the horizon — the caller then offers the
@@ -175,18 +211,42 @@ export function offerBody(title: string, offer: InboxOffer, todayKey: string): s
     first (then by id) so the caller's "offer one" pick is stable. Does NOT read
     lastOfferedDay — that once-per-day dedupe is the store's policy; this only
     answers "what fits now". `opts.energyFit` false omits the energy read (the
-    Settings.energyFit 'off' gear), leaving the honest floor. */
+    Settings.energyFit 'off' gear), leaving the honest floor. An item a planner
+    rule in `opts.prefs` speaks for is offered its clean placement from the
+    typed ask's ranking instead (task 83). A time or a length the owner said
+    for an item ("gym is always at 9am", "deck review takes 90 min") is read
+    with the typed ask's resolver: the offer is that time, on the first day
+    it is ahead and clear, for that length (task 254). Where the typed ask
+    keeps today and offers the time tomorrow, the offer goes to that day
+    (standingDay). */
 export function fitOffers(
   inbox: readonly InboxItem[],
   blocks: readonly Block[],
   memory: readonly MemoryEvent[],
   now: Date,
-  opts?: { energyFit?: boolean; hours?: PlannableHours }
+  opts?: {
+    energyFit?: boolean
+    hours?: PlannableHours
+    /** task 83: the owner's live rulebook; a rule that speaks for an item
+        places its offer the way a typed ask places it */
+    prefs?: readonly PrefPayload[]
+    /** task 251: how the typed ask reads that rulebook (the day planner's
+        asPlannerPrefs, with its chunk in): a work stop or a standing time
+        taught in plain talk is the anchor it reads */
+    read?: (prefs: readonly PrefPayload[]) => PrefPayload[]
+    /** MEW's meeting buffer, as the typed ask keeps it */
+    bufferMin?: number
+    /** task 254: only the items a rule the owner set speaks for (a time or a
+        length said for it, or a planner rule); an item none names gets no
+        offer here, so the caller keeps its own (the card, the rail's place) */
+    ruled?: boolean
+  }
 ): InboxOffer[] {
   const hours = opts?.hours ?? DEFAULT_PLANNABLE_HOURS // #22: the owner's plannable day
   const todayKey = dayKey(now)
   const nowMin = minOfDay(now)
   const learned = confirmedRulesFrom(memory)
+  const prefs = opts?.prefs && (opts.read ? opts.read(opts.prefs) : [...opts.prefs])
   const profile =
     opts?.energyFit === false ? null : energyProfile([...memory], aggregates([...memory], now), now)
 
@@ -194,24 +254,97 @@ export function fitOffers(
   for (const item of inbox) {
     if (item.status !== 'open') continue
 
-    /* the same resolver the executor uses at placement (#328): a confirmed rule
-       fills the duration/tag it left open, and a FIRM window it pins outranks
-       the learned profile (stated/confirmed word wins). Stated PrefPayloads and
-       history stay for the actual placement (placeCaptureAt); the OFFER reads
-       the confirmed rule + energy so the proposal already matches the owner. */
+    /* the same resolver the typed ask uses (#328): a time or a length the
+       owner said for it fills what the item left open, then a confirmed rule
+       fills the duration/tag and a FIRM window it pins outranks the learned
+       profile (stated/confirmed word wins). Task 254: the OFFER reads the
+       stated rules, so the owner sees them before the tap, and the tap
+       (placeCaptureAt) lands where the offer said. History stays out. */
     const res = resolveTaskSpec(
       item.title,
       { tag: item.tag, durationMin: item.durationMin },
-      [],
+      [...(opts?.prefs ?? [])],
       undefined,
       learned
     )
     const durationMin = res.spec.durationMin ?? item.durationMin ?? DEFAULT_DURATION_MIN
     const tag: Tag = res.spec.tag ?? item.tag ?? 'work'
     const cls = classify(item, tag, durationMin)
-
-    let preferred: TimeWindow[] = []
     const ruleFirm = res.spec.window != null && res.spec.windowFirm === true
+    /* task 254: a length the owner said for it, credited in the typed ask's words */
+    const lengthSaid = res.applied.some((p) => p.kind === 'duration-default')
+    const credit = (why: string) => (lengthSaid ? (why ? `${why} (${STANDING})` : STANDING) : why)
+    const at = res.spec.startMin
+    const day =
+      at != null ? standingDay(blocks, todayKey, nowMin, at, durationMin, opts?.bufferMin) : null
+    if (at != null && day) {
+      offers.push({
+        itemId: item.id,
+        dayKey: day,
+        startMin: at,
+        durationMin,
+        fitsEnergy: false,
+        reason: STANDING,
+      })
+      continue
+    }
+
+    /* task 83: a planner rule the owner set for this item (an order, an
+       anchor, a flex window, a budget, the work stop) places the offer through
+       the typed ask's own ranking, and its line says why. The offer is a clean
+       placement only, today or the nearest day with room: one that runs past
+       the owner's hours or shares their time waits for the owner to ask for
+       the item by name, where the reply says its cost. With no rule for the
+       item, the floor below runs as it always has. */
+    const q = {
+      title: item.title,
+      tag,
+      durationMin,
+      ...(ruleFirm ? { window: res.spec.window as TimeWindow, windowFirm: true } : {}),
+    }
+    const terms = prefs && plannerTermsFor(q, prefs)
+    if (terms && prefs) {
+      const [fits, , otherDay] = placementTiers(
+        [...blocks],
+        q,
+        { dayKey: todayKey },
+        {
+          todayKey,
+          nowMin: nowMin + NOW_GAP_MIN,
+          hours,
+          prefs,
+          bufferMin: opts?.bufferMin,
+        }
+      )
+      const inHours = (c: Placement) => !c.notes.some((n) => n.kind === 'past-hours')
+      const clean = fits.find(inHours) ?? otherDay.find(inHours)
+      /* a work stop (review m1): when every fit today runs past it, the
+         offer goes to another day, and its line says why */
+      const stop = terms.workStopMin
+      const pastStop =
+        stop != null && fits.length > 0 && fits.every((c) => c.endMin > stop)
+          ? `the free time today runs past your ${fmtTime(stop)} stop`
+          : ''
+      if (clean) {
+        const kept = clean.after != null || clean.before != null
+        offers.push({
+          itemId: item.id,
+          dayKey: clean.dayKey,
+          startMin: clean.startMin,
+          durationMin,
+          fitsEnergy: false,
+          reason: credit(
+            [kept || !clean.notes.length ? clean.why : '', notesText(clean.notes), pastStop]
+              .filter(Boolean)
+              .join('; ')
+          ),
+        })
+      }
+      continue
+    }
+
+    if (opts?.ruled && !lengthSaid) continue // no rule the owner set names it
+    let preferred: TimeWindow[] = []
     if (ruleFirm) preferred = [res.spec.window as TimeWindow]
     else if (profile) preferred = preferredWindows(cls, profile)
 
@@ -238,7 +371,7 @@ export function fitOffers(
       startMin: slot.startMin,
       durationMin,
       fitsEnergy,
-      reason: reasonFor(fitsEnergy, cls, window, ruleFirm, durationMin),
+      reason: credit(reasonFor(fitsEnergy, cls, window, ruleFirm, durationMin)),
     })
   }
 

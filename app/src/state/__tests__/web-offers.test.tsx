@@ -84,7 +84,6 @@ vi.mock('../../adapters/desktop', () => ({
     shell.answers.set(id, reply.body)
   },
   setMcpServerEnabled: async () => {},
-  setCaptureHotkey: async () => {},
 }))
 
 import { makeExecutor, turnInFlightNow, useMew } from '../store'
@@ -94,7 +93,7 @@ import { mewTools, runTool } from '../../adapters/model/tools'
 import { changesSomething } from '../../adapters/model/webGate'
 import { startMcpBridge } from '../../adapters/mcp/bridge'
 import { LogLine } from '../../ui/components/SessionLog'
-import type { Block, ChatMessage } from '../../domain/types'
+import type { Block, ChatMessage, MemoryEvent, PrefPayload } from '../../domain/types'
 
 const pristine = useMew.getState()
 const WED = new Date(2026, 5, 10, 9, 40)
@@ -167,7 +166,7 @@ const replyRow = () =>
     .at(-1) as ChatMessage
 const tap = (o: { msg: ChatMessage; choice: { id: string } }) =>
   useMew.getState().pickChoice(o.msg.id, o.choice.id)
-const undoOnce = () => runTool('undo_last_action', {}, makeExecutor())
+const undoOnce = async () => runTool('undo_last_action', {}, await makeExecutor())
 const lastLine = () => useMew.getState().chat.at(-1)?.body ?? ''
 
 /* ── the key route: the real AI SDK on a stubbed Anthropic wire ─────────── */
@@ -805,6 +804,136 @@ describe.each(['key', 'plan'] as const)('SEC 3 offers in use on the %s route', (
   })
 })
 
+/* where the offers' undo steps (B1) meet task 78's exact undo: a tap's undo takes
+   back the rows its own change wrote and leaves every row written since; a brain
+   adoption keeps a way back of its own */
+const GAMING: PrefPayload = {
+  kind: 'budget',
+  match: 'gaming',
+  value: 'gaming',
+  stated: 'gaming',
+  spec: { t: 'budget', unit: 'count', floor: 3, cap: 4 },
+  source: 'stated',
+}
+/* another device's edit of a rule, as the reconcile adopts it */
+const THEIRS = {
+  id: 'pref-theirs',
+  ts: new Date(2026, 5, 10, 8).getTime(),
+  kind: 'preference',
+  dayKey: '2026-06-10',
+  pref: { ...GAMING, spec: { t: 'budget', unit: 'count', floor: 1, cap: 2 } },
+} as MemoryEvent
+const adopt = () => {
+  /* the reconcile writes the row to disk, then the store shows it */
+  fakeDb.memory.set(THEIRS.id, THEIRS)
+  useMew.getState().adoptBrainRecords({
+    put: [THEIRS],
+    del: [],
+    receipt: 'From your brain: gaming now counts 1 to 2 a week.',
+  })
+}
+const memIds = () => useMew.getState().memory.map((e) => e.id)
+const diskIds = () => [...fakeDb.memory.keys()]
+const drain = () => new Promise((r) => setTimeout(r, 0))
+const deckAt = () => useMew.getState().blocks.find((b) => b.id === 'deck')!.startMin
+const MOVE_DECK: [string, unknown][] = [['move_task', { query: 'Q3 deck', toStartMin: 15 * 60 }]]
+
+describe.each(['key', 'plan'] as const)('SEC 3 offers meet task 78 on the %s route', (route) => {
+  it("a tap's undo takes back exactly the tap's change; a rule saved since stays, on disk too", async () => {
+    await boot(route)
+    searchedWith(route, MOVE_DECK)
+    await turn('when should the deck go?')
+    await tap(offerOf('move_task'))
+    expect(deckAt()).toBe(15 * 60)
+    useMew.getState().saveStandingPref(GAMING)
+    const rule = useMew.getState().memory.find((e) => e.pref?.match === 'gaming')!
+    expect(rule).toBeDefined()
+    await undoOnce()
+    expect(deckAt()).toBe(10 * 60)
+    expect(memIds()).toContain(rule.id)
+    await drain()
+    expect(diskIds()).toContain(rule.id)
+  })
+
+  it('an adoption in the turn that offers is what "undo that" takes back; the offers stay live, and a tap after it is a step of its own', async () => {
+    await boot(route)
+    searchedWith(route, MOVE_DECK)
+    /* the brain's edit lands while the turn runs */
+    if (route === 'key')
+      wire.onAsk = () => {
+        if (wire.bodies.length === 1) adopt()
+      }
+    else {
+      const act = shell.send.getMockImplementation()!
+      let landed = false
+      shell.send.mockImplementation(async (id: string, line?: string) => {
+        if (!landed) adopt()
+        landed = true
+        return act(id, line)
+      })
+    }
+    await turn('when should the deck go?')
+    expect(memIds()).toContain(THEIRS.id)
+    await undoOnce()
+    expect(memIds()).not.toContain(THEIRS.id)
+    await drain()
+    expect(diskIds()).not.toContain(THEIRS.id)
+    const o = offerOf('move_task')
+    expect(choicesActive(useMew.getState().chat, o.msg)).toBe(true)
+    await tap(o)
+    expect(deckAt()).toBe(15 * 60)
+    await undoOnce()
+    expect(deckAt()).toBe(10 * 60)
+    expect(memIds()).not.toContain(THEIRS.id)
+  })
+
+  it('a tap, then an adoption: "undo that" takes back the tap and keeps the adopted rule; its receipt\'s chip takes that back', async () => {
+    await boot(route)
+    searchedWith(route, MOVE_DECK)
+    await turn('when should the deck go?')
+    await tap(offerOf('move_task'))
+    adopt()
+    await undoOnce()
+    expect(deckAt()).toBe(10 * 60)
+    expect(memIds()).toContain(THEIRS.id)
+    await drain()
+    expect(diskIds()).toContain(THEIRS.id)
+    const receipt = useMew.getState().chat.find((m) => m.body.startsWith('From your brain'))!
+    await useMew.getState().pickChoice(receipt.id, 'adopt-back')
+    expect(memIds()).not.toContain(THEIRS.id)
+    expect(deckAt()).toBe(10 * 60)
+  })
+
+  it('"do all", a rule saved since, then one undo: the newest change comes back alone, and each undo after it keeps the rule', async () => {
+    await boot(route)
+    searchedWith(route, FIVE)
+    await turn('what should my afternoon hold?')
+    const [m] = offerMsgs()
+    const first = fiveState()
+    await useMew.getState().pickChoice(m.id, chipOf(m, 'offer-all-').id)
+    useMew.getState().saveStandingPref(GAMING)
+    const rule = useMew.getState().memory.find((e) => e.pref?.match === 'gaming')!
+    expect(rule).toBeDefined()
+    await undoOnce()
+    expect(fiveState()).toEqual({
+      plumber: true,
+      reading: true,
+      rule: true,
+      deck: 15 * 60,
+      paper: 'open',
+    })
+    expect(memIds()).toContain(rule.id)
+    await undoOnce()
+    expect(fiveState()).toMatchObject({ rule: true, deck: 10 * 60, paper: 'open' })
+    expect(memIds()).toContain(rule.id)
+    for (let i = 2; i < FIVE.length; i++) await undoOnce()
+    expect(fiveState()).toEqual(first)
+    expect(memIds()).toContain(rule.id)
+    await drain()
+    expect(diskIds()).toContain(rule.id)
+  })
+})
+
 /* B4: every changing tool's tap, with a call that acts and with one that names
    nothing (runTool's answer to that is written for the model): what reaches the
    chat is MEW's own, never the words the model reads */
@@ -820,6 +949,7 @@ const MODEL_WORDS = [
 const ACTING: Record<string, unknown> = {
   plan_blocks: { places: [{ title: 'reading', dayOffset: 0, startMin: 17 * 60, durationMin: 30 }] },
   complete_task: { query: 'Paperwork' },
+  uncomplete_task: { query: 'Paperwork' },
   move_task: { query: 'Q3 deck', toStartMin: 15 * 60 },
   capture_intention: { title: 'call the plumber' },
   edit_block: { query: 'Paperwork', title: 'Taxes', tag: 'private' },
@@ -848,10 +978,23 @@ describe('SEC 3 (B4): on every tool’s tap, what reaches the chat is MEW’s ow
   })
 
   it.each(CHANGING)('%s', async (name) => {
-    for (const input of [ACTING[name], name === 'propose_day' ? { apply: true } : {}]) {
+    const bare = name === 'propose_day' ? { apply: true } : {}
+    for (const input of [ACTING[name], bare]) {
       await boot('key')
-      const exec = makeExecutor()
+      const exec = await makeExecutor()
       exec.markSearched!()
+      /* task 78 (m7): a clear with no scope it reads is no offer: it runs,
+         clears nothing and asks which, so its bare call leaves no tap */
+      if (name === 'clear_blocks' && input === bare) {
+        const [before, rows] = [week(), useMew.getState().chat.length]
+        expect(await runTool(name, input, exec)).toBe(
+          'Say which to clear: today, tomorrow, the rest of this week or everything upcoming.'
+        )
+        expect(offers()).toEqual([])
+        expect(week()).toEqual(before)
+        expect(useMew.getState().chat.length).toBe(rows)
+        continue
+      }
       const forModel = await runTool(name, input, exec)
       expect(forModel).toContain('Offered to the owner')
       const rows = useMew.getState().chat.length
@@ -898,12 +1041,12 @@ describe('SEC 5b: a tap’s own line names the event as written', () => {
     await boot('key')
     onTheEvent()
     /* the model's copy of that reply, outside a searched turn: through the door, quoted */
-    const forModel = await runTool('move_task', MOVE, makeExecutor())
+    const forModel = await runTool('move_task', MOVE, await makeExecutor())
     expect(forModel).toContain('[calendar "Work"]')
     expect(forModel).not.toContain('</week>')
     /* the same call offered after a search, and tapped */
     onTheEvent()
-    const exec = makeExecutor()
+    const exec = await makeExecutor()
     exec.markSearched!()
     expect(await runTool('move_task', MOVE, exec)).toContain('Offered to the owner')
     const before = week()

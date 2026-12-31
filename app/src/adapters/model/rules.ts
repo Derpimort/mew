@@ -2,6 +2,7 @@
    still works through the grammar in domain/parse.ts; replies are templated.
    Ollama shares runIntent() so a weak local model gets the same composer. */
 
+import { consoleSummary } from '../../domain/console'
 import { evidenceAnswer } from '../../domain/evidence'
 import { insightsCard } from '../../domain/insights'
 import { ritualTasks } from '../../domain/nudges/weekly'
@@ -10,33 +11,65 @@ import { normalizeRrule } from '../../domain/recurrence'
 import { parseSplitAsk, type SplitAsk } from '../../domain/rescue'
 import { planGoesToPicker } from '../../domain/scenarios'
 import { RITUAL_ASK } from '../../domain/chipEffect' // #94: one home with the chip resolver
-import { weekdayOffset } from '../../domain/time'
+import { parseWeekAsk } from '../../domain/weekAsk'
+import { addDaysKey, fmtDowLong, weekdayOffset } from '../../domain/time'
 import {
+  CLEAR_SCOPES,
   PREF_KINDS,
+  type ClearScope,
   type PlanMode,
   type PrefKind,
   type ScheduleIntent,
   type Tag,
 } from '../../domain/types'
-import { movedOrder, priorityOrder } from '../../domain/planPrefs'
+import { budgetSpecOf, movedOrder, priorityOrder } from '../../domain/planPrefs'
+import { rulesLines } from '../../domain/rulesSummary'
+import { seriesNamed } from '../../domain/seriesNamed'
 import { CHOICES_POSTED } from './choicesPosted'
-import { after as readAfter, readLine } from './lineReads'
+import { CONNECT_TAIL, after as readAfter, readLine } from './lineReads'
 import { ownerView } from './modelNotes'
 import { clampInt, optInt, parseListDay } from './ruleArgs'
-import type { ChatTurn, ModelPort, ToolExecutor, WeekContext } from './types'
+import type { ChatTurn, ModelPort, ProposeWeekArgs, ToolExecutor, WeekContext } from './types'
+
+/* "what do you know about me?" (#330) — the memory console, spoken. The
+   SAME domain presenter the Settings console renders (store threads it in as
+   knownLines), so keyless the reply and the card are one summary. Task 256:
+   the series the owner made join it here, one line of blocks that repeat
+   (the card shows none), so a series alone is known too */
+const knownReply = (ctx: WeekContext) => {
+  const series = seriesNamed(ctx.blocks ?? [], ctx.todayKey)
+  const lines =
+    ctx.knownConsole && series.length
+      ? consoleSummary({ ...ctx.knownConsole, series, empty: false })
+      : ctx.knownLines
+  return lines?.length
+    ? lines.join('\n')
+    : `still getting to know you — I'll pick things up as we go.`
+}
+
+/* task 107: "what are my rules" — the standing rules by kind, each as the
+   memory console words it, then the series the owner made (task 256),
+   then the rules MEW learned and the owner confirmed */
+const rulesReply = (ctx: WeekContext) => {
+  const lines = rulesLines(
+    ctx.prefs ?? [],
+    ctx.learnedRules ?? [],
+    seriesNamed(ctx.blocks ?? [], ctx.todayKey)
+  )
+  return lines.length
+    ? lines.join('\n')
+    : `Your rulebook is ready for its first rule. Tell me one like "remember that paperwork is always at 20:30" and I'll keep it.`
+}
 
 const CHAT_REPLIES: [RegExp, (ctx: WeekContext) => string][] = [
+  /* placed ahead of the generic "what do you know" line so the about-me ask wins */
   [
-    /* "what do you know about me?" (#330) — the memory console, spoken. The
-       SAME domain presenter the Settings console renders (store threads it in
-       as knownLines), so keyless the reply and the card are one summary. Placed
-       ahead of the generic "what do you know" line so the about-me ask wins. */
     /what (?:do you|does mew|have you|did you) (?:know|learned?|remember|picked? ?up)\b[^?.!]*\babout (?:me|my)\b/i,
-    (ctx) =>
-      ctx.knownLines?.length
-        ? ctx.knownLines.join('\n')
-        : `still getting to know you — I'll pick things up as we go.`,
+    knownReply,
   ],
+  /* task 86: "what are my rules …" with more words after it; task 107
+     reads the rules by kind, as the parse's "what are my rules" does */
+  [/^what(?:'s|\s+is|\s+are)\s+(?:all\s+)?my\s+(?:standing\s+)?rules\b/i, rulesReply],
   [
     /how('s| is| does| did| was) (my |the )?(week|day|today)|what (do you|does mew) know|insights?|patterns?/i,
     (ctx) =>
@@ -136,11 +169,13 @@ export function runIntent(
             continues: p.continues,
             dated: p.dated,
             oneDay: p.oneDay,
+            standing: p.standing,
           })),
           frees: frees.map((f) => ({
             dayOffset: /^\d+$/.test(f.dayKey) ? Number(f.dayKey) : 0,
             startMin: f.startMin,
             endMin: f.endMin,
+            ...(f.part ? { part: f.part } : {}),
           })),
           ...(intent.left ? { left: intent.left } : {}),
         })
@@ -176,6 +211,8 @@ export function runIntent(
               ? Number(intent.toDayKey)
               : undefined,
           toStartMin: intent.toStartMin,
+          ...(intent.bareHour ? { bareHour: true } : {}),
+          morningStartMin: intent.morningStartMin,
           relStartMin: intent.relStartMin, // #320: a relative shift ("30 min earlier")
           at: intent.at, // #334: the target block's current start, pinning which of several
           // #49 allowOverlap is model-only — the keyless floor never grants one, so it is
@@ -187,12 +224,25 @@ export function runIntent(
         })
       )
     case 'capture':
+      /* task 86: "make it a to-do": the rule those words were kept as (a
+         note, an order said bare) goes as they go to the inbox, one step */
+      if (intent.letGo) return exec.ruleToTodo({ title: intent.title ?? '', rule: intent.letGo })
       return exec.capture(intent.title ?? '')
     case 'undo':
       /* #118: the same undo the keyed model calls — never a capture */
       return exec.undoLast()
     case 'clear':
       return exec.clear(intent.scope ?? 'upcoming')
+    case 'swap':
+      return quietIfChoices(
+        exec.swap({
+          ...(intent.swap ?? { first: '', second: '' }),
+          ...(intent.seriesScope === 'this' ? { scope: 'this' } : {}),
+          ...(intent.orCapture ? { orCapture: intent.orCapture } : {}),
+        })
+      )
+    case 'silence':
+      return exec.silence()
     case 'edit':
       // #343: a scope word ("just this one", "from now on") the parser lifted off
       // rides through; absent on a series block, the executor asks with chips.
@@ -223,22 +273,25 @@ export function runIntent(
         exec.duplicate({ query: intent.query ?? '', ...(intent.duplicate ?? {}), at: intent.at })
       )
     case 'split': {
-      /* #73: split a block around a clock range or another block. The same
-         executor the rescue chip's split runs, so an ambiguous name or a series
-         block asks with chips (CHOICES_POSTED) exactly as edit does. */
+      /* A gap split or a split in two reaches the same executor as the rescue
+         chip, so an ambiguous name or a series asks with chips exactly as edit
+         does. */
       const sp = intent.split ?? {}
-      const around =
-        sp.gapStartMin != null && sp.gapEndMin != null
+      const around = sp.into
+        ? undefined
+        : sp.gapStartMin != null && sp.gapEndMin != null
           ? { startMin: sp.gapStartMin, endMin: sp.gapEndMin }
           : { query: sp.aroundQuery ?? '', ...(sp.aroundAt ? { at: sp.aroundAt } : {}) }
       return quietIfChoices(
         exec.split({
           query: intent.query ?? '',
-          around,
+          ...(sp.into ? { into: sp.into } : around ? { around } : {}),
           at: intent.at,
           tailMin: sp.tailMin,
+          restApproved: sp.restApproved,
           dayOffset: sp.dayOffset,
           scope: intent.seriesScope,
+          ...(intent.orCapture ? { orCapture: intent.orCapture } : {}),
         })
       )
     }
@@ -298,10 +351,35 @@ export function runIntent(
          focus class up to how the kind really runs. Same executor the keyed
          give_room tool calls, so both floors answer the offer identically. */
       return exec.giveRoom(intent.focusClass ?? 'deep')
-    case 'remember':
-      return intent.pref
-        ? exec.remember(intent.pref)
-        : 'what should I remember? A rule needs a subject and a value'
+    case 'remember': {
+      if (!intent.pref) return 'what should I remember? A rule needs a subject and a value'
+      const out = intent.more?.length
+        ? exec.rememberAll({ prefs: [intent.pref, ...intent.more] })
+        : exec.remember(intent.pref)
+      /* task 86: a line that may be a to-do after all is kept as the rule it
+         reads as, with the to-do one tap away: (g) one that fits no kind, in
+         the owner's words; (f) an order said bare ("taxes before april") */
+      const todo = [
+        {
+          label: 'make it a to-do',
+          reply: `make it a to-do: ${intent.pref.stated}`,
+          family: 'todo' as const,
+        },
+      ]
+      if (intent.note)
+        return quietIfChoices(
+          exec.offerChoices({
+            prompt: `Kept in your words as a standing note: "${intent.pref.stated}". "undo that" takes it back.`,
+            options: todo,
+          })
+        )
+      if (!intent.plain || !out.startsWith('Remembered')) return out
+      /* task 86: a rule said in plain talk, as MEW read it, with the way back */
+      const said = `${out} "undo that" takes ${intent.more?.length ? 'both' : 'it'} back.`
+      return intent.pref.kind === 'ordering'
+        ? quietIfChoices(exec.offerChoices({ prompt: said, options: todo }))
+        : said
+    }
     case 'forget': {
       /* PLANNER slice 2: let a standing rule go (one undo step) */
       if (intent.forget) return exec.forget(intent.forget)
@@ -324,7 +402,13 @@ export function runIntent(
          the turn's rulebook and hands the executor the whole new order */
       const pr = intent.priorities ?? { op: 'show' as const }
       const current = priorityOrder(ctx.prefs ?? [])
-      if (pr.op === 'set') return exec.reorderPriorities({ order: pr.order, stated: rawText })
+      if (pr.op === 'set') {
+        const out = exec.reorderPriorities({ order: pr.order, stated: rawText, wholeList: true })
+        /* task 86: a ranked list said in plain talk carries the way back */
+        return intent.plain && out.startsWith('Priorities set')
+          ? `${out} "Undo that" puts them back as they were.`
+          : out
+      }
       if (pr.op === 'move') {
         /* a rank in words alone ("put dinner last") moves what is already
            ranked; anything else is offered, since it may be about the day */
@@ -374,6 +458,8 @@ export function runIntent(
         durationMin: p.durationMin,
         durationStated: p.durationMin != null || undefined,
         protected: p.protected,
+        /* task 90: "tonight: partner time" goes in the evening */
+        ...(p.window ? { window: p.window } : {}),
       }))
       return exec
         .proposeDay({
@@ -384,11 +470,15 @@ export function runIntent(
         .then(quietIfChoices)
     }
     case 'budgets':
-      /* PLANNER slice 3: "how is personal time this week?" — the ledger line */
-      return exec.planningContext({
-        reply: 'budgets',
-        ...(intent.budgets?.about ? { about: intent.budgets.about } : {}),
-      })
+      /* PLANNER slice 3: "how is personal time this week?" — the ledger line.
+         Task 102: one still short posts the line with its tap, which is the
+         reply */
+      return quietIfChoices(
+        exec.planningContext({
+          reply: 'budgets',
+          ...(intent.budgets?.about ? { about: intent.budgets.about } : {}),
+        })
+      )
     case 'remove':
       /* the executor may have asked "which one?" as clickable chips (#254), or
          surfaced a done-block removal confirm (#334), or (with no scope on a
@@ -402,11 +492,66 @@ export function runIntent(
         })
       )
     case 'chat': {
+      /* task 94: day-one help and corrections are working choices, not inbox
+         items. Each help chip is an ask that already works keyless */
+      if (intent.help) {
+        const options = [
+          { label: 'plan my day', reply: 'plan my day' },
+          { label: "what's on today?", reply: "what's on today?" },
+          { label: 'what are my rules?', reply: 'what are my rules?' },
+          { label: 'keep a rule', reply: 'show me how to keep a rule' },
+        ]
+        if (ctx.undoOpen) options.push({ label: 'undo that', reply: 'undo that' })
+        return quietIfChoices(
+          exec.offerChoices({
+            prompt:
+              'I can plan your day, show today, read your rules, and keep a rule. Pick one to try it.',
+            options,
+          })
+        )
+      }
+      if (intent.helpRule)
+        return 'Tell me a rule like "remember that fitness takes 40 min" and I\'ll keep it.'
+      if (intent.correction) {
+        if (!ctx.undoOpen)
+          return quietIfChoices(
+            exec.offerChoices({
+              prompt: 'Your week is as it stands. I can read today, or plan it with you.',
+              options: [
+                { label: "what's on today?", reply: "what's on today?" },
+                { label: 'plan my day', reply: 'plan my day' },
+              ],
+            })
+          )
+        const options = [{ label: 'undo that', reply: 'undo that' }]
+        if (intent.correction === 'day')
+          options.push(
+            { label: 'move it to tomorrow', reply: 'move it to tomorrow' },
+            { label: 'pick a day', reply: 'pick a day' }
+          )
+        return quietIfChoices(
+          exec.offerChoices({
+            prompt:
+              intent.correction === 'day'
+                ? 'I can take back the last change, or move it to tomorrow.'
+                : 'I can take back the last change.',
+            options,
+          })
+        )
+      }
+      if (intent.pickDay) {
+        const options = [1, 2, 3].map((offset) => {
+          const key = addDaysKey(ctx.todayKey, offset)
+          const label = offset === 1 ? 'tomorrow' : fmtDowLong(key).toLowerCase()
+          return { label, reply: `move it to ${label}` }
+        })
+        return quietIfChoices(exec.offerChoices({ prompt: 'Which day should it be?', options }))
+      }
       if (intent.reply) return intent.reply
       const hit = CHAT_REPLIES.find(([re]) => re.test(rawText))
       return hit
         ? hit[1](ctx)
-        : `I can place that for you — try "block thursday morning for the deck", "move the deck to friday", or "done with the walk". (Connect a key in Settings and I'll understand more.)`
+        : `I can place that for you — try "block thursday morning for the deck", "move the deck to friday", or "done with the walk". ${CONNECT_TAIL}`
     }
     case 'insights': {
       /* read-only, keyless by construction: the same presenter the Settings
@@ -422,7 +567,21 @@ export function runIntent(
          returns — one executor path, so keyless and keyed can't drift. The
          executor's listBlocks never mutates and never snapshots; the readout
          string is the reply the floor yields verbatim. */
-      return exec.listBlocks({ day: intent.list?.day ?? 0, tag: intent.list?.tag })
+      return exec.listBlocks({
+        day: intent.list?.day ?? 0,
+        tag: intent.list?.tag,
+        ...(intent.list?.next ? { next: true } : {}),
+        ...(intent.list?.at != null ? { at: intent.list.at } : {}),
+        ...(intent.list?.progress ? { progress: true } : {}),
+      })
+    case 'rules':
+      return rulesReply(ctx)
+    case 'why':
+      /* task 107: what placed a block, from the reason it keeps; the answer
+         that offers a way back again posts it as its chip */
+      return intent.why && exec.explainBlock
+        ? quietIfChoices(exec.explainBlock(intent.why))
+        : runIntent({ kind: 'chat' }, exec, ctx, rawText)
   }
 }
 
@@ -481,6 +640,28 @@ function runRitual(ctx: WeekContext, exec: ToolExecutor): string {
   return out.startsWith(CHOICES_POSTED) ? '' : out
 }
 
+/** Task 102: the week ask's route. The engine places what the owner asked
+    and what their budgets still ask, and the picker it posts is the reply. A
+    fall-through line (nothing to place) speaks. */
+async function runWeek(ask: ProposeWeekArgs, exec: ToolExecutor): Promise<string> {
+  const out = await exec.proposeWeek(ask)
+  return out.startsWith(CHOICES_POSTED) ? '' : out
+}
+
+/** whether the owner has taught the planner anything the week engine
+    places: a standing time with a length, a flexible piece, a float or a
+    budget. A time with no length (a work stop) marks the day and is the
+    ritual's to read. */
+const shapesTheWeek = (prefs: WeekContext['prefs']) =>
+  (prefs ?? []).some(
+    (p) =>
+      (p.spec?.t === 'anchor' && !!p.spec.durationMin) ||
+      p.spec?.t === 'flex' ||
+      p.spec?.t === 'float' ||
+      /* a budget kept with words only places by its words (task 256) */
+      !!budgetSpecOf(p)
+  )
+
 export function createRulesAdapter(now: () => Date, planMode: PlanMode = 'auto'): ModelPort {
   return {
     id: 'rules',
@@ -493,10 +674,21 @@ export function createRulesAdapter(now: () => Date, planMode: PlanMode = 'auto')
         yield ownerView(runSplit(split, exec, now()))
         return
       }
+      /* task 102: a week ask that names what goes in it ("plan my week:
+         paperwork 4h, gaming 3 sessions", "plan fitness this week") */
+      const week = parseWeekAsk(last)
+      if (week) {
+        yield ownerView(await runWeek(week, exec))
+        return
+      }
       /* the weekly ritual (#304) rides ahead of the grammar the same way —
-         to the block clause, "plan my week" reads as placing "my week" */
+         to the block clause, "plan my week" reads as placing "my week". An
+         owner who taught the planner their week gets it from those rules and
+         budgets (task 102); the ritual's defaults are for a week with none */
       if (RITUAL_ASK.test(last)) {
-        yield ownerView(runRitual(ctx, exec))
+        yield ownerView(
+          shapesTheWeek(ctx.prefs) ? await runWeek({ items: [] }, exec) : runRitual(ctx, exec)
+        )
         return
       }
       /* task 144: the floor's own reads of a line. A choice between two
@@ -702,8 +894,10 @@ export function sanitizeIntent(raw: unknown): ScheduleIntent | null {
     }
   }
   if (kind === 'clear') {
-    const scopes = ['today', 'tomorrow', 'week', 'upcoming'] as const
-    return { kind, scope: scopes.includes(o.scope as never) ? (o.scope as 'today') : 'upcoming' }
+    return {
+      kind,
+      scope: CLEAR_SCOPES.includes(o.scope as never) ? (o.scope as ClearScope) : 'upcoming',
+    }
   }
   if (kind === 'remember') {
     const pr = (o.pref && typeof o.pref === 'object' ? o.pref : {}) as Record<string, unknown>

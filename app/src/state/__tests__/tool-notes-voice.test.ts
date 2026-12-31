@@ -207,6 +207,7 @@ const CALLS: [string, Record<string, unknown>][] = [
   ['batch_blocks', { dayOffset: 0, tag: 'work', op: 'move_to_day', toDayOffset: 3 }],
   ['complete_task', { query: 'personal time' }],
   ['complete_task', { query: 'gardening' }],
+  ['uncomplete_task', { query: 'personal time' }],
   ['remove_blocks', { query: 'inbox sweep' }],
   ['remove_blocks', { query: 'gardening' }],
   ['remove_blocks', { query: 'review' }],
@@ -286,7 +287,7 @@ const CALLS: [string, Record<string, unknown>][] = [
 describe('PLANNER slice 7 — what tools return says what to do', () => {
   it('every tool, on the common paths and the edges', async () => {
     await boot(TUE(13, 0), WEEK())
-    const exec = makeExecutor()
+    const exec = await makeExecutor()
     const said: { from: string; text: string }[] = []
     const called = new Set<string>()
     for (const [name, args] of CALLS) {

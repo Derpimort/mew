@@ -5,7 +5,7 @@ import type { Block, Capture, ClearScope, PrefPayload, Tag } from './types'
 import { DEFAULT_PLANNABLE_HOURS, type PlannableHours } from './types'
 import { markOf } from './modelCopy'
 import { flexOverride, parseTimeValue } from './prefs'
-import { addDaysKey, fmtTime, fromDayKey, snapStart, uid } from './time'
+import { addDaysKey, fmtTime, fromDayKey, snapStart, uid, windowOf } from './time'
 
 /** Background holds the clock, not the user — a different axis from
     optional (which holds no time at all). Undefined ⇒ focus. */
@@ -39,6 +39,17 @@ export function allDayOn(blocks: Block[], dayKey: string): Block[] {
    it. Placement reads the plannable hours instead (#22) — the evening exists. */
 export const DAY_START = 8 * 60
 export const DAY_END = 18 * 60 + 30
+/** task 93: the span a place said with a part of the day lands inside ("add
+    paperwork this afternoon"): the morning until 12:00, the afternoon 13:00
+    to 17:00, as "block this afternoon" holds it. The evening starts where
+    the owner's day says (#117). The parser's parts of the day (parse.ts
+    PARTS) read the afternoon and the morning's end from here; its morning
+    starts at 9:00, where a block said for "the morning" is laid, and this
+    one at 0:00, since a placement inside the morning may start earlier. */
+export const PART_SPAN = {
+  morning: { from: 0, until: 12 * 60 },
+  afternoon: { from: 13 * 60, until: 17 * 60 },
+}
 export const LOAD_SCALE_MIN = 10 * 60 // week-rail bars are % of a 10h day
 
 export function blocksForDay(blocks: Block[], dayKey: string): Block[] {
@@ -166,8 +177,9 @@ export function conflictsWith(
     meetings inflate by bufferMin on both sides so MEW's own placements keep a
     prep/decompress margin around them; everything else (fixed non-external,
     tasks) stays exact. bufferMin 0 ⇒ the exact span, byte-identical. One home
-    for the inflation rule, shared by findFreeSlot and freeWindows. */
-function busySpan(b: Block, bufferMin: number): { startMin: number; endMin: number } {
+    for the inflation rule, shared by findFreeSlot, freeWindows and the line
+    where an order gives way (plannerTerms' orderGivesWayNote). */
+export function busySpan(b: Block, bufferMin: number): { startMin: number; endMin: number } {
   return bufferMin > 0 && b.external
     ? { startMin: b.startMin - bufferMin, endMin: b.endMin + bufferMin }
     : { startMin: b.startMin, endMin: b.endMin }
@@ -287,6 +299,14 @@ export function overlappingFocus(blocks: Block[], target: Block): Block[] {
   )
 }
 
+/** Whether a block holds its time when MEW looks for room (freeWindows):
+    an open block, unless it is optional and not fixed in time, a background
+    block or an all-day one. A line that says the hours are full reads the
+    same (tasks 83 and 237, plannerTerms' orderGivesWayNote). */
+export function holdsTime(b: Block): boolean {
+  return b.status === 'open' && (!b.optional || isFixedTime(b)) && !isBackground(b) && !isAllDay(b)
+}
+
 /** Every clear window within [fromMin, toMin) on the day — air that holds
     nothing busy. Busy = open blocks that hold time (optional ones only when
     fixed: a tentative interview is still an interview).
@@ -308,10 +328,7 @@ export function freeWindows(
   bufferMin = 0
 ): { startMin: number; endMin: number }[] {
   const busy = blocksForDay(blocks, dayKey)
-    .filter(
-      (b) =>
-        b.status === 'open' && (!b.optional || isFixedTime(b)) && !isBackground(b) && !isAllDay(b)
-    )
+    .filter(holdsTime)
     .map((b) => busySpan(b, bufferMin))
     .sort((a, b) => a.startMin - b.startMin)
   const out: { startMin: number; endMin: number }[] = []
@@ -346,6 +363,10 @@ export function tightMeetingJunction(
   return null
 }
 
+/** The first start a next-day search may take: the owner's hours, shared by
+    the mover and the shift chip. */
+export const nextDayStartMin = (hours: PlannableHours) => hours.startMin
+
 /** Where a block moves when it has to give way: the next free slot at or
     after BOTH its original start and `fromMin` — never earlier in the day
     (an evening block must not teleport to 8:00 am), else tomorrow morning. */
@@ -365,7 +386,7 @@ export function nextSlotAfter(
   )
   if (today) return { dayKey: b.dayKey, startMin: today.startMin }
   const tomorrow = addDaysKey(b.dayKey, 1)
-  const slot = findFreeSlot(blocks, tomorrow, duration(b), 9 * 60, hours.endMin)
+  const slot = findFreeSlot(blocks, tomorrow, duration(b), nextDayStartMin(hours), hours.endMin)
   return slot ? { dayKey: tomorrow, startMin: slot.startMin } : null
 }
 
@@ -447,6 +468,16 @@ export function uncomplete(blocks: Block[], id: string): Block[] {
   })
 }
 
+/** The block as it stands on `toDayKey`. A shape's mark means a shape laid
+    the piece on that day (task 245), so a block that changes day leaves the
+    mark behind: on its new day it is the owner's. A move inside the day
+    keeps it. */
+export function onDay(b: Block, toDayKey: string): Block {
+  if (!b.setBy || b.dayKey === toDayKey) return b
+  const { setBy: _laid, ...kept } = b
+  return kept
+}
+
 /** Graceful roll: original is kept (status 'rolled', linked), a fresh open block lands tomorrow. */
 export function roll(
   blocks: Block[],
@@ -457,7 +488,7 @@ export function roll(
   const src = blocks.find((b) => b.id === id)
   if (!src) return { blocks, rolled: null }
   const next: Block = {
-    ...src,
+    ...onDay(src, toDayKey),
     id: uid(),
     dayKey: toDayKey,
     startMin: toStartMin,
@@ -483,7 +514,7 @@ export function move(
   return blocks.map((b) =>
     b.id === id
       ? {
-          ...b,
+          ...onDay(b, toDayKey),
           dayKey: toDayKey,
           startMin: toStartMin,
           endMin: toStartMin + (durationMin ?? duration(b)),
@@ -835,11 +866,14 @@ export function nextFreeStartMin(nowMin: number): number {
     today, tomorrow, the rest of this week (to Sunday), or today on. Open or
     done is decided on top of this. */
 export function inClearDays(
-  b: Pick<Block, 'dayKey'>,
+  b: Pick<Block, 'dayKey' | 'startMin'>,
   scope: ClearScope | undefined,
   todayKey: string
 ): boolean {
   switch (scope) {
+    case 'morning':
+    case 'afternoon':
+      return b.dayKey === todayKey && windowOf(b.startMin) === scope
     case 'today':
       return b.dayKey === todayKey
     case 'tomorrow':

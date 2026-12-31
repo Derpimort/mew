@@ -15,6 +15,7 @@ import type { BaseRow, BrainSyncStore, ChatDigest, DirtyRow } from './brain/sync
 /* The contract now lives in storage-port.ts (Dexie-free, so MEW Core can
    import it). Re-exported here so existing callers are unchanged. */
 import {
+  BROUGHT_IN_KEY,
   CHAT_BOOT_PAGE,
   LEGACY_DIGESTS_MARKER,
   PUT_BACK_LANDED_KEY,
@@ -35,12 +36,14 @@ import type {
   StoragePort,
   ValidationError,
 } from './storage-port'
+import { SCHEMA_VERSION } from './storage-port'
+import { askToKeep } from './persistAnswer'
 export type { AuditEntry, PersistedState, StoragePort, ValidationError } from './storage-port'
 export { CHAT_BOOT_PAGE } from './storage-port'
 
-/** The Dexie schema version this file ships. A bump here adds a `.version(n)`
-    block below and is recorded in the audit log on the load that first sees it. */
-export const SCHEMA_VERSION = 4
+/* The Dexie schema version (storage-port.ts, where a close's journal reads
+   it too without this file): a bump adds a `.version(n)` block below */
+export { SCHEMA_VERSION }
 
 /* ── Schema validation ─────────────────────────────────────────────────────
    A pure check over already-loaded state. Industry migration tools (Flyway,
@@ -378,10 +381,8 @@ const unlessSeatMoved = (err: unknown) => {
 export function createDexieStorage(): StoragePort & BrainSyncStore {
   const db = new MewDb()
 
-  /* Ask the browser not to evict the user's week under storage pressure. */
-  if (typeof navigator !== 'undefined' && navigator.storage?.persist) {
-    navigator.storage.persist().catch(() => {})
-  }
+  /* Ask the browser to keep the owner's week under storage pressure. */
+  askToKeep()
 
   /* DATA-SAFETY M6: the database closed under a running app. That is a
      delete (devtools, a site-data clear), an eviction, or a newer MEW in
@@ -503,40 +504,54 @@ export function createDexieStorage(): StoragePort & BrainSyncStore {
       /* A bump can leave the DB at a higher version than this build last saw.
          Note it once per load so the trail shows which schema served the data.
          The note is the trail's, never the load's (DATA-SAFETY M5): a store
-         that refuses it (a full disk) is still read, and noted next time. */
-      try {
-        const seen = (await db.kv.get('schemaVersion'))?.value
-        if (seen !== SCHEMA_VERSION) {
-          await db.kv.put({ key: 'schemaVersion', value: SCHEMA_VERSION })
-          await audit(
-            'migrate',
-            `schema now at v${SCHEMA_VERSION}${typeof seen === 'number' ? ` (was v${seen})` : ' (first run on this version)'}`
-          )
+         that refuses it (a full disk) is still read, and noted next time.
+         PERF 10: it is noted while the tables are read, and done before
+         anything else is written to the trail */
+      const noted = (async () => {
+        try {
+          const seen = (await db.kv.get('schemaVersion'))?.value
+          if (seen !== SCHEMA_VERSION) {
+            await db.kv.put({ key: 'schemaVersion', value: SCHEMA_VERSION })
+            await audit(
+              'migrate',
+              `schema now at v${SCHEMA_VERSION}${typeof seen === 'number' ? ` (was v${seen})` : ' (first run on this version)'}`
+            )
+          }
+        } catch (err) {
+          /* a follower's read leaves the note to the writer (task 77) */
+          if (!isSeatMoved(err))
+            console.warn('[mew/storage] could not note the schema version', err)
         }
-      } catch (err) {
-        /* a follower's read leaves the note to the writer (task 77) */
-        if (!isSeatMoved(err)) console.warn('[mew/storage] could not note the schema version', err)
-      }
+      })()
 
       /* Chat hydrates as the newest window only (#250 phase 2): boot stays
          flat however long the profile has lived. `reverse().limit(n)` walks
          the (ts, id) index from the newest end; re-reversing restores the
          ascending order the full `orderBy('ts')` scan used to return. Older
          pages come through loadChatBefore on demand; exportJson still reads
-         the whole table. */
-      const [blocks, captures, chatWindow, memory, settingsRow] = await Promise.all([
+         the whole table. PERF 10: one row past the window says whether older
+         rows wait, in the same read (a count after it was a round trip). */
+      const [blocks, captures, chatWindow, memory, settingsRow, broughtIn] = await Promise.all([
         db.blocks.toArray(),
         db.captures.toArray(),
-        db.chat.orderBy('ts').reverse().limit(CHAT_BOOT_PAGE).toArray(),
+        db.chat
+          .orderBy('ts')
+          .reverse()
+          .limit(CHAT_BOOT_PAGE + 1)
+          .toArray(),
         db.memory.orderBy('ts').toArray(),
         db.kv.get('settings'),
+        db.kv.get(BROUGHT_IN_KEY),
       ])
+      await noted
       const state: PersistedState = {
         blocks,
         captures,
-        chat: chatWindow.reverse(),
+        chat: chatWindow.slice(0, CHAT_BOOT_PAGE).reverse(),
         memory,
         settings: (settingsRow?.value as Settings) ?? null,
+        ...(broughtIn ? { broughtIn: true as const } : {}),
+        chatHasEarlier: chatWindow.length > CHAT_BOOT_PAGE,
       }
 
       /* Validate the loaded state (chat: the hydrated window — rows outside
@@ -754,6 +769,9 @@ export function createDexieStorage(): StoragePort & BrainSyncStore {
             })
           }
           if (aside.length) await keepAside(aside, 'restore')
+          /* task 199: this profile has brought something in, so its empty
+             tables are the owner's and no start seeds them */
+          await db.kv.put({ key: BROUGHT_IN_KEY, value: true })
           /* MEMORY restore safety (M1): what landed on any brain is no guide
              to the restored copy, so it goes with the import, and the outbox
              finishes the restore whenever it next runs, whatever the switch */

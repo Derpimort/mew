@@ -6,7 +6,7 @@ mod secrets;
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{mpsc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -22,13 +22,162 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 struct PendingUpdate(Mutex<Option<(Update, Vec<u8>)>>);
 
 #[tauri::command]
-async fn apply_update(state: tauri::State<'_, PendingUpdate>) -> Result<(), String> {
+async fn apply_update(
+    app: AppHandle,
+    state: tauri::State<'_, PendingUpdate>,
+) -> Result<(), String> {
     let staged = state.0.lock().expect("update lock").take();
     match staged {
-        // install() hands off to the platform installer and exits the app
-        Some((update, bytes)) => update.install(bytes).map_err(|e| e.to_string()),
+        /* install() hands off to the platform installer and exits the app. On
+           Windows that exit is std::process::exit, with no RunEvent::Exit, so
+           the updater's on_before_exit hook (set in setup) runs shut_down
+           first. This async command runs off the main thread, so the hook's
+           wait for the webview's backup answer can end in that answer. */
+        Some((update, bytes)) => update.install(bytes).map_err(|e| {
+            /* the hook ran (the brain stopped, the tray and the single-instance
+               lock went with the updater's cleanup) and then the installer
+               failed to start: MEW starts again, whole, and its launch check
+               downloads the update and offers it again */
+            if app.state::<ExitState>().installing.load(Ordering::SeqCst) {
+                app.request_restart();
+            }
+            e.to_string()
+        }),
         None => Err("no update staged".into()),
     }
+}
+
+/* ── the way out (task 188) ─────────────────────────────────────────────
+   Every exit takes one routine, `shut_down`: it asks the webview to write the
+   backup that waits (FLUSH_WAIT at most), then stops the Claude child, the MCP
+   server and the brain sidecar. Its callers:
+   - the tray's "quit MEW" and the macOS app menu's Quit: both call app.exit,
+     and its ExitRequested holds the exit while the routine runs on a thread of
+     its own (the webview's answer travels through the main thread);
+   - an update's install on Windows: the updater's on_before_exit hook (an
+     installer that then fails to start restarts MEW, see apply_update);
+   - RunEvent::Exit, for every other end of the event loop (a Quit from the
+     macOS Dock, a Windows shutdown): the children stop there. The webview can
+     no longer answer at that point, so the flush is the one step it skips.
+   A hard end of MEW (End task, a crash) takes no route at all. On Windows the
+   brain and Claude Code sit in MEW's job (ProcessJob), which ends them with
+   MEW. On macOS and Linux they keep running until stopped: gbrain's own
+   parent watchdog covers its stdio mode alone, and MEW runs `serve --http`. */
+
+/// How long an exit waits for the webview to write the backup that waits.
+const FLUSH_WAIT: Duration = Duration::from_secs(3);
+
+#[derive(Default)]
+struct ExitState {
+    /// an exit is on its way: a second quit while it runs adds nothing
+    leaving: AtomicBool,
+    /// the updater's on_before_exit hook has run: an install that fails
+    /// after it restarts MEW (apply_update)
+    installing: AtomicBool,
+    /// the routine has run: the next ExitRequested lets MEW go
+    done: AtomicBool,
+    /// the webview's answer to mew://flush-backup, while one is awaited
+    answer: Mutex<Option<mpsc::Sender<()>>>,
+}
+
+/// On Windows, MEW's job (task 188): the brain and Claude Code go in it as
+/// they start, and closing it at MEW's end, however MEW ends, ends them.
+/// `None` elsewhere.
+struct ProcessJob(Option<mew_agent::KillOnClose>);
+
+/// The webview's answer to mew://flush-backup: the backup that waited is
+/// written, or none waited. The exit goes on at once.
+#[tauri::command]
+fn backup_flushed(exit: tauri::State<'_, ExitState>) {
+    let answer = exit.answer.lock().expect("exit lock").take();
+    if let Some(answer) = answer {
+        let _ = answer.send(());
+    }
+}
+
+/// Stops the Claude child, the MCP server and the brain sidecar. Safe to run
+/// any number of times.
+fn stop_children(app: &AppHandle) {
+    claude::kill_on_exit(app);
+    if let Ok(mut server) = app.state::<mcp::McpServerState>().0.try_lock() {
+        drop(server.take());
+    }
+    /* shutting_down first, so manage_brain starts no new brain and ends one
+       it stores after this point. The taken child is bound first so the
+       MutexGuard temporary drops at the end of its own statement, before
+       `state` (E0597 otherwise). */
+    let state = app.state::<BrainState>();
+    state.shutting_down.store(true, Ordering::SeqCst);
+    let child = state.child.lock().expect("child lock").take();
+    if let Some(child) = child {
+        let _ = child.kill();
+    }
+}
+
+/// The one shutdown routine. With `flush`, the webview is asked first for the
+/// backup that waits and answered within FLUSH_WAIT, so call it that way only
+/// off the main thread, where the answer can arrive. The children stop after,
+/// answered or not.
+fn shut_down(app: &AppHandle, flush: bool) {
+    let exit = app.state::<ExitState>();
+    let answered = mew_agent::exit_in_order(
+        |answer| {
+            if !flush {
+                return false;
+            }
+            *exit.answer.lock().expect("exit lock") = Some(answer);
+            app.emit("mew://flush-backup", ()).is_ok()
+        },
+        FLUSH_WAIT,
+        || stop_children(app),
+    );
+    exit.answer.lock().expect("exit lock").take();
+    /* review m1: a field report can tell a bound that ran out from a backup
+       that answered */
+    if flush && !answered {
+        eprintln!("mew: the exit went on with no backup answer within {FLUSH_WAIT:?}");
+    }
+}
+
+/// macOS: the app menu's Quit (and ⌘Q) takes the tray's way out. The default
+/// Quit is the system's terminate:, which ends the event loop at once (a
+/// RunEvent::Exit with no ExitRequested before it), where the webview can no
+/// longer write the backup that waits. The new item keeps the old one's name
+/// and shortcut, and sits where it sat, last in the app menu.
+#[cfg(target_os = "macos")]
+fn route_app_menu_quit(app: &tauri::App) -> tauri::Result<()> {
+    let Some(menu) = app.menu() else {
+        return Ok(());
+    };
+    let Some(first) = menu.items()?.into_iter().next() else {
+        return Ok(());
+    };
+    let Some(app_menu) = first.as_submenu() else {
+        return Ok(());
+    };
+    for item in app_menu.items()? {
+        let Some(quit) = item.as_predefined_menuitem() else {
+            continue;
+        };
+        let text = quit.text()?;
+        if text.starts_with("Quit") {
+            app_menu.remove(quit)?;
+            app_menu.append(&MenuItem::with_id(
+                app,
+                "app-quit",
+                text,
+                true,
+                Some("CmdOrCtrl+Q"),
+            )?)?;
+            app.on_menu_event(|app, event| {
+                if *event.id() == "app-quit" {
+                    app.exit(0);
+                }
+            });
+            break;
+        }
+    }
+    Ok(())
 }
 
 /* Clicking a native nudge toast must bring the week back: show (hidden),
@@ -110,8 +259,9 @@ fn build_tray(app: &tauri::App) -> tauri::Result<TrayIcon> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| {
             match event.id().as_ref() {
-                /* the real exit — routes through RunEvent::Exit below, which
-                   kills the gbrain sidecar; hide-to-tray never comes here */
+                /* the real exit: app.exit's ExitRequested (in run, below) runs
+                   shut_down, the backup that waits and then the brain and
+                   Claude Code, before MEW ends; hide-to-tray never comes here */
                 "quit" => app.exit(0),
                 "open" => {
                     focus_main(app);
@@ -185,29 +335,14 @@ fn set_capture_hotkey(
         None => None,
     };
     let mut current = state.0.lock().expect("hotkey lock");
-    let prev = current.take();
-    if let Some(p) = prev {
-        let _ = app.global_shortcut().unregister(p);
-    }
-    let Some(shortcut) = next else {
-        return Ok(()); // null = disabled; the in-app hotkey carries on
-    };
-    match register_capture(&app, shortcut) {
-        Ok(()) => {
-            *current = Some(shortcut);
-            Ok(())
-        }
-        Err(e) => {
-            /* best-effort rollback: "keeps the old binding" must be true at
-               the OS, not just in Settings */
-            if let Some(p) = prev {
-                if register_capture(&app, p).is_ok() {
-                    *current = Some(p);
-                }
-            }
-            Err(e)
-        }
-    }
+    /* null = disabled; the in-app hotkey carries on. The rollback makes
+       "keeps the old binding" true at the OS, not just in Settings */
+    mew_agent::rebind(
+        &mut *current,
+        next,
+        |p| app.global_shortcut().unregister(p).map_err(mew_agent::release_refused),
+        |s| register_capture(&app, s),
+    )
 }
 
 /* ── gbrain sidecar: the brain that ships invisibly ─────────────────────
@@ -331,6 +466,10 @@ async fn spawn_brain(
         .env("GBRAIN_HOME", home)
         .spawn()
         .map_err(|e| e.to_string())?;
+    /* on Windows, into MEW's job at once: End task on MEW ends this brain too */
+    if let Some(job) = app.state::<ProcessJob>().0.as_ref() {
+        job.adopt_pid(child.pid());
+    }
 
     /* handshake = the chosen port accepting; drain the event channel while
        waiting so the child's stdio pipes can never fill and stall it */
@@ -400,6 +539,15 @@ fn manage_brain(app: AppHandle) {
                 Err(e) => eprintln!("mew: brain sidecar unavailable: {e}"),
                 Ok((endpoint, child, mut rx)) => {
                     *state.child.lock().expect("child lock") = Some(child);
+                    /* an exit whose stop_children ran while this brain was
+                       starting: the brain ends here, as the exit asked */
+                    if state.shutting_down.load(Ordering::SeqCst) {
+                        let late = state.child.lock().expect("child lock").take();
+                        if let Some(late) = late {
+                            let _ = late.kill();
+                        }
+                        return;
+                    }
                     *state.endpoint.lock().expect("brain lock") = Some(endpoint.clone());
                     /* stored only, never a beat event: the endpoint handshake
                        below is the one connected signal (it carries the keys) */
@@ -474,8 +622,11 @@ pub fn run() {
         .manage(mcp::McpServerState::default())
         .manage(chatgpt::ChatGptState::default())
         .manage(claude::ClaudeState::default())
+        .manage(ExitState::default())
+        .manage(ProcessJob(mew_agent::KillOnClose::new()))
         .invoke_handler(tauri::generate_handler![
             apply_update,
+            backup_flushed,
             brain_endpoint,
             brain_status,
             claude::claude_probe,
@@ -512,12 +663,35 @@ pub fn run() {
             {
                 eprintln!("mew: ChatGPT plan sign-in is unavailable in this session");
             }
+            #[cfg(target_os = "macos")]
+            {
+                if let Err(e) = route_app_menu_quit(app) {
+                    eprintln!("mew: the app menu keeps the system's Quit: {e}");
+                }
+            }
             /* check-on-launch: download quietly in the background, then let
                the webview ask in MEW's voice (mew://update-ready). Install
-               happens only when the human accepts (apply_update above). */
+               happens only when the human accepts (apply_update above). On
+               Windows the install exits the process right after the installer
+               starts: the hook runs shut_down before that, then the updater's
+               own cleanup, which a hook set here replaces. */
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
-                let Ok(updater) = handle.updater() else { return };
+                let leaving = handle.clone();
+                let Ok(updater) = handle
+                    .updater_builder()
+                    .on_before_exit(move || {
+                        leaving
+                            .state::<ExitState>()
+                            .installing
+                            .store(true, Ordering::SeqCst);
+                        shut_down(&leaving, true);
+                        leaving.cleanup_before_exit();
+                    })
+                    .build()
+                else {
+                    return;
+                };
                 let Ok(Some(update)) = updater.check().await else { return };
                 let version = update.version.clone();
                 let Ok(bytes) = update.download(|_, _| {}, || {}).await else { return };
@@ -557,38 +731,46 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while launching MEW");
 
-    app.run(|handle, event| {
+    app.run(|handle, event| match event {
         /* macOS: opening MEW from the Dock or Finder while it runs starts no
            second process; the system asks this one to reopen. With the window
            hidden to the tray there is no visible window, and the system shows
            none by itself, so MEW brings it forward here, as a second launch
            does on Windows and Linux (task 187) */
         #[cfg(target_os = "macos")]
-        {
-            if let tauri::RunEvent::Reopen {
-                has_visible_windows: false,
-                ..
-            } = event
-            {
-                focus_main(handle);
+        tauri::RunEvent::Reopen {
+            has_visible_windows: false,
+            ..
+        } => focus_main(handle),
+        /* app.exit (the tray's quit, the macOS app menu's Quit): the exit
+           waits while shut_down runs on its own thread, then goes on with the
+           same code. A second quit meanwhile is held and adds nothing. */
+        tauri::RunEvent::ExitRequested { api, code, .. } => {
+            /* a restart (apply_update's, after an installer that failed to
+               start) goes straight on: the hook already ran shut_down, and
+               RunEvent::Exit stops anything left */
+            if code == Some(tauri::RESTART_EXIT_CODE) {
+                return;
             }
+            let exit = handle.state::<ExitState>();
+            if exit.done.load(Ordering::SeqCst) {
+                return;
+            }
+            api.prevent_exit();
+            if exit.leaving.swap(true, Ordering::SeqCst) {
+                return;
+            }
+            let app = handle.clone();
+            std::thread::spawn(move || {
+                shut_down(&app, true);
+                app.state::<ExitState>().done.store(true, Ordering::SeqCst);
+                app.exit(code.unwrap_or(0));
+            });
         }
-        if let tauri::RunEvent::Exit = event {
-            claude::kill_on_exit(handle);
-            if let Ok(mut server) = handle.state::<mcp::McpServerState>().0.try_lock() {
-                drop(server.take());
-            }
-            /* kill on exit — serve must not outlive the window. (gbrain's own
-               parent-process watchdog is the backstop for hard kills.) The
-               taken child is bound first so the MutexGuard temporary drops at
-               the end of its own statement, before `state` (E0597 otherwise:
-               a tail-position `if let` extends the temporary past the guard). */
-            let state = handle.state::<BrainState>();
-            state.shutting_down.store(true, Ordering::SeqCst);
-            let child = state.child.lock().expect("child lock").take();
-            if let Some(child) = child {
-                let _ = child.kill();
-            }
-        }
+        /* every end of the event loop: serve and Claude Code must not outlive
+           the window. After the routine above this finds nothing left to
+           stop; a Dock Quit or a Windows shutdown gets the stop alone. */
+        tauri::RunEvent::Exit => shut_down(handle, false),
+        _ => {}
     });
 }

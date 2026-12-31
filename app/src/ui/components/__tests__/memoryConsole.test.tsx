@@ -142,6 +142,61 @@ describe('MemoryConsole — PLANNER 8 round 3: a heading true for every rule, re
   })
 })
 
+describe('MemoryConsole — a planner rule whose words give no spec', () => {
+  it('keeps the words as a note and says so in the row’s one live region', () => {
+    const pref: PrefPayload = {
+      kind: 'budget',
+      match: 'fitness',
+      value: 'about three sessions a week',
+      stated: 'fitness about three sessions a week',
+    }
+    const html = renderToStaticMarkup(
+      <MemoryConsole
+        data={{
+          ...DATA,
+          standingRules: [{ match: pref.match, value: pref.value, stated: pref.stated, pref }],
+        }}
+        onConfirm={noop}
+        onForget={noop}
+        onReEnable={noop}
+        onSavePref={noop}
+        onForgetPref={noop}
+      />
+    )
+    expect(html).toContain('I read no weekly budget in these words, so I keep them as a note.')
+    expect(html.match(/role="status"/g)).toHaveLength(1)
+  })
+
+  it.each([
+    { kind: 'ordering', match: 'paperwork', value: 'after partner time' },
+    { kind: 'ordering', match: 'admin', value: 'batch my admin' },
+    { kind: 'ordering', match: 'paperwork', value: 'before partner time' },
+    { kind: 'priority', match: 'work', value: 'priority 1' },
+  ] as const)('the planner reads $kind by its words, so no note shows: $value', (pref) => {
+    const html = renderToStaticMarkup(
+      <MemoryConsole
+        data={{
+          ...DATA,
+          standingRules: [
+            {
+              match: pref.match,
+              value: pref.value,
+              stated: `${pref.match} ${pref.value}`,
+              pref: { ...pref, stated: `${pref.match} ${pref.value}` },
+            },
+          ],
+        }}
+        onConfirm={noop}
+        onForget={noop}
+        onReEnable={noop}
+        onSavePref={noop}
+        onForgetPref={noop}
+      />
+    )
+    expect(html).not.toContain('so I keep them as a note.')
+  })
+})
+
 describe('MemoryConsole — empty (#330)', () => {
   const html = renderToStaticMarkup(
     <MemoryConsole
@@ -447,5 +502,45 @@ describe('MemoryConsole — rules let go, kept for 30 days (MEMORY S6)', () => {
       />
     )
     expect(html).not.toContain('kept for 30 days')
+  })
+})
+
+describe('MemoryConsole — task 86 (round 2): a note kept in your words says them once', () => {
+  const NOTE = 'I always review the week on friday afternoons'
+  const note: PrefPayload = { kind: 'fact', match: NOTE, value: NOTE, stated: NOTE }
+  const html = renderToStaticMarkup(
+    <MemoryConsole
+      data={{
+        ...DATA,
+        standingRules: [{ match: NOTE, value: NOTE, stated: NOTE, pref: note }],
+      }}
+      onConfirm={noop}
+      onForget={noop}
+      onReEnable={noop}
+      onSavePref={noop}
+      onForgetPref={noop}
+    />
+  )
+
+  it('its row shows the words once, and where they came from', () => {
+    expect(html.split(`>${NOTE}<`).length - 1, 'the words, shown once').toBe(1)
+    expect(html).not.toContain(`&quot;${NOTE}&quot;`)
+    expect(html).toContain('margin-top:2px">you told me</div>')
+  })
+
+  it('a rule whose name and value differ keeps both, and the words it came from', () => {
+    const gym = renderToStaticMarkup(
+      <MemoryConsole
+        data={DATA}
+        onConfirm={noop}
+        onForget={noop}
+        onReEnable={noop}
+        onSavePref={noop}
+        onForgetPref={noop}
+      />
+    )
+    expect(gym).toContain('>gym<')
+    expect(gym).toContain('>starts 07:00<')
+    expect(gym).toContain('you told me: &quot;gym at 7am&quot;')
   })
 })

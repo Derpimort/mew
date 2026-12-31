@@ -40,6 +40,7 @@ import {
   wrapLabel,
 } from './orbitGeometry'
 import { BlockCard } from './BlockCard'
+import { neighbourOf, useLayer } from '../layers'
 import { DayPicker } from './DayPicker'
 import { ThreadRail } from './ThreadRail'
 import StaggeredText from '../react-bits/staggered-text'
@@ -49,6 +50,7 @@ import { clearFocusLit, letGoFocusLit, setFocusLit } from '../focus/focusLink'
 import { onFocusOpen } from '../focus/focusOpen'
 import { useReturnFocus } from '../focus/useReturnFocus'
 import { calloutId } from '../focus/revealSheet'
+import { dialHoverOff, dialHoverOn, dialStage } from './dialHover'
 import {
   dayLine,
   dayRelation,
@@ -279,6 +281,7 @@ export function FocusOrbit({
     }, 1000)
     return () => clearInterval(id)
   }, [nowMs])
+  useEffect(() => dialStage(stageRef.current), [])
 
   // `nowH`/`viewDayKey` derive from clockNow() each render, so the React Compiler
   // can't prove this memo's inputs are stable and bails out. The manual deps are
@@ -404,6 +407,22 @@ export function FocusOrbit({
     // move DOM focus on the next frame so the freshly-rendered tabindex=0 takes
     requestAnimationFrame(() => arcRefs.current.get(id)?.focus())
   }
+  /* the centred card is a layer that pins over the dial (task 91): Escape closes
+     it first (from the card or from an arc), ahead of the arc's own Escape
+     (demote), and focus goes back to what opened it, else to its arc, else,
+     when an action took the block away, to the nearest arc left */
+  const stageRef = useRef<HTMLDivElement>(null)
+  useLayer(!!cardId && blocks.some((b) => b.id === cardId), {
+    root: () => stageRef.current?.querySelector('.nx-card.center') ?? null,
+    close: () => setCardId(null),
+    scope: () => [stageRef.current],
+    returnTo: () => {
+      if (!cardId) return null
+      const there = (id: string) => !!arcRefs.current.get(id)?.isConnected
+      const to = neighbourOf(order, cardId, order.filter(there))
+      return to ? (arcRefs.current.get(to) ?? null) : null
+    },
+  })
   const promote = (id: string) => {
     setAttention(id, 'focus') // the inverse of the demote chip — id becomes the centre
     setKbFocus(id)
@@ -507,6 +526,7 @@ export function FocusOrbit({
 
   return (
     <div
+      ref={stageRef}
       className="nx-stage"
       style={{
         width: `calc(${OG.w}px * var(--dial-s, 1))`,
@@ -520,12 +540,8 @@ export function FocusOrbit({
       aria-label={dialAriaLabel(viewDayKey, todayKey)}
       aria-describedby="dial-hint"
       onClick={() => setCardId(null)}
-      onMouseEnter={(event) => {
-        event.currentTarget.dataset.dialHover = 'true'
-      }}
-      onMouseLeave={(event) => {
-        event.currentTarget.dataset.dialHover = 'false'
-      }}
+      onMouseEnter={(event) => dialHoverOn(event.currentTarget)}
+      onMouseLeave={(event) => dialHoverOff(event.currentTarget)}
     >
       {/* announced first on load so a screen-reader user has context before the
           arcs (visually hidden — the clock face IS the visible heading) */}

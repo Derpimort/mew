@@ -122,6 +122,13 @@ describe('task 105 — the mover keeps each block to its own rules (the two repo
           protected: true,
         }),
         block({ id: 'spec', title: 'Spec review', startMin: h(11, 30), endMin: h(18) }),
+        block({
+          id: 'tomorrow-early',
+          title: 'Offsite',
+          dayKey: TOMORROW,
+          startMin: h(8),
+          endMin: h(9),
+        }),
       ],
       [WORK_STOP]
     )
@@ -272,6 +279,13 @@ describe('task 105 — one tap puts the moved blocks back', () => {
         }),
         event('w', 'Workshop', h(12), h(18)),
         event('e', 'Dinner out', h(18), h(23, 55)),
+        block({
+          id: 'thu-early',
+          title: 'Offsite',
+          dayKey: THURSDAY,
+          startMin: h(8),
+          endMin: h(9),
+        }),
       ],
       [],
       TUE(15, 30),
@@ -316,6 +330,7 @@ describe('task 105 — one tap puts the moved blocks back', () => {
        paperwork is private and fitness is health, and neither clears) */
     await boot([
       block({ id: 'v2', title: 'Q3 deck v2', dayKey: TOMORROW, startMin: h(8), endMin: h(12) }),
+      block({ id: 'thu-early', title: 'Offsite', dayKey: THURSDAY, startMin: h(8), endMin: h(9) }),
       block({
         id: 'ws',
         title: 'Workshop',
@@ -602,7 +617,7 @@ describe('task 170 — the way back puts back the slot; what the owner changed s
     return chipMsg('drift-back')!
   }
   const edit = async (args: Record<string, unknown>) => {
-    await runTool('edit_block', { query: 'Lunch', at: '13:00', ...args }, makeExecutor())
+    await runTool('edit_block', { query: 'Lunch', at: '13:00', ...args }, await makeExecutor())
     await flush()
   }
   /* the receipt says the block is back in its slot and names what stays */
@@ -615,7 +630,14 @@ describe('task 170 — the way back puts back the slot; what the owner changed s
   const slotOnly = async (offer: ChatMessage, kept: string, title = 'Lunch') => {
     const live = byId('lunch')
     await pick(offer, 'drift-back')
-    expect(byId('lunch')).toEqual({ ...live, dayKey: TODAY, startMin: h(12), endMin: h(12, 45) })
+    /* task 107: the reason goes back with the place (none before the move) */
+    expect(byId('lunch')).toEqual({
+      ...live,
+      why: undefined,
+      dayKey: TODAY,
+      startMin: h(12),
+      endMin: h(12, 45),
+    })
     receipt(title, kept)
   }
 
@@ -667,14 +689,21 @@ describe('task 170 — the way back puts back the slot; what the owner changed s
     /* the rule comes from the settings panel, so no message supersedes the
        chip; the life pass runs when the next change completes (here a
        rename of report) and counts gaming apart from work */
-    await runTool('edit_block', { query: 'report', title: 'Report draft' }, makeExecutor())
+    await runTool('edit_block', { query: 'report', title: 'Report draft' }, await makeExecutor())
     await flush()
     const live = byId('gaming')
     expect(live.tag).not.toBe('work')
     expect(chipMsg('drift-back')).toBe(offer)
     const n = chat().length
     await pick(offer, 'drift-back')
-    expect(byId('gaming')).toEqual({ ...live, dayKey: TODAY, startMin: h(12), endMin: h(12, 45) })
+    /* task 107: the reason goes back with the place (none before the move) */
+    expect(byId('gaming')).toEqual({
+      ...live,
+      why: undefined,
+      dayKey: TODAY,
+      startMin: h(12),
+      endMin: h(12, 45),
+    })
     /* one true receipt; the life line is said once, before the tap */
     const lines = chat()
       .slice(n)
@@ -711,7 +740,7 @@ describe('task 170 — the way back puts back the slot; what the owner changed s
     await runTool(
       'edit_block',
       { query: 'Lunch', at: '13:00', title: 'Team lunch', scope: 'following' },
-      makeExecutor()
+      await makeExecutor()
     )
     await flush()
     const live = byId('lunch-1')
@@ -720,7 +749,14 @@ describe('task 170 — the way back puts back the slot; what the owner changed s
     expect(live.recurringBlockId).not.toBe('lunch-s')
     expect(byId('lunch-0').recurringBlockId).toBe('lunch-s')
     await pick(offer, 'drift-back')
-    expect(byId('lunch-1')).toEqual({ ...live, dayKey: TODAY, startMin: h(12), endMin: h(12, 45) })
+    /* task 107: the reason goes back with the place (none before the move) */
+    expect(byId('lunch-1')).toEqual({
+      ...live,
+      why: undefined,
+      dayKey: TODAY,
+      startMin: h(12),
+      endMin: h(12, 45),
+    })
     expect(byId('lunch-1').recurringBlockId).toBe(live.recurringBlockId)
     receipt('Team lunch', 'its new name and its series')
   })

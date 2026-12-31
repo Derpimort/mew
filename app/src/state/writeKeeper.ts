@@ -12,7 +12,14 @@
    so a copy taken meanwhile is the week on screen. A restore or a wipe
    replaces the copy: while it runs nothing held is retried over it, once it
    lands what was held for the copy before goes with it, and when it fails
-   the copy is as it was, so what is held stays held and is tried again. */
+   the copy is as it was, so what is held stays held and is tried again.
+
+   Task 111: a write that awaits before it reaches the store (the brain
+   ledger's save, and the plain save the store falls back to) reads which
+   copy it belongs to first (replaced) and asks before it writes whether
+   that copy is still the one here (same). A restore, a put-back or a wipe
+   that landed meanwhile, or a start that read the copy again, means no, and
+   the write is dropped with the copy it belonged to. */
 
 import { RETRY_EVERY_MS, RETRY_MS, stripSecrets, type StoragePort } from '../adapters/storage-port'
 import type { Settings } from '../domain/types'
@@ -42,17 +49,45 @@ export interface WriteHooks {
   /** a write of the owner's data went to the store (the backup queue).
       `settings`: the row a settings write puts */
   wrote(table: KeptTable, settings?: Settings): void
+  /** a write went out for these rows (task 139: a later write outdates the
+      row a close's journal holds). `rows`: what it put for each, by id (the
+      settings, for settings; null for a delete), task 239 */
+  sent?(table: KeptTable, ids: string[], rows: Record<string, unknown>): void
+  /** a restore or a wipe replaced the copy (task 139: a close's journal of
+      the copy before goes with it, as what was held does) */
+  replaced?(): void
 }
+
+/** What is on its way, per table: each row's newest version, or null for a
+    delete. Settings travel as the settings, under the id 'settings'. */
+export type Pending = Partial<Record<KeptTable, Record<string, unknown>>>
 
 export interface WriteKeeper {
   /** rows held for a retry */
   held(): number
   /** a start reads the screen from this device's copy: what was held for
-      the screen before it goes, and so does a line about it */
+      the screen before it goes, and so does a line about it. The copy it
+      reads counts as a new one (task 111: see `replaced`) */
   reset(): void
+  /** a tab that starts to follow lets go of what was held for its screen
+      (#291 M5), as a start does. It replaces no copy, so it counts none
+      (task 111 review m1): a save on its way meets the seat, which refuses
+      it, and the tab says the change is not in the week. */
+  forget(): void
   /** while closed (the copy has not been read), nothing is written: a write
       then would land over a copy MEW has not seen */
   close(closed: boolean): void
+  /** what is on its way (sent and not landed, or held for a retry), for
+      the journal a close writes (task 139) */
+  pending(): Pending
+  /** Task 111: how many times this device's copy was replaced (a restore,
+      a put-back or a wipe landed) or read again (a start). A write that
+      awaits before it lands reads this first. */
+  replaced(): number
+  /** Task 111: whether the copy is still the one `replaced()` counted, as
+      `copy`. While a replace runs the answer waits for it: one that fails
+      leaves the copy as it was. */
+  same(copy: number): Promise<boolean>
 }
 
 type Row = { id: string; ts?: number }
@@ -70,9 +105,9 @@ export function keepWrites<S extends StoragePort>(
 ): S & { keeper: WriteKeeper } {
   let seq = 0
   /* the newest write sent for each row, while it is on its way */
-  const sent = Object.fromEntries(TABLES.map((t) => [t, new Map<string, number>()])) as Record<
+  const sent = Object.fromEntries(TABLES.map((t) => [t, new Map<string, Intent>()])) as Record<
     KeptTable,
-    Map<string, number>
+    Map<string, Intent>
   >
   /* what failed and waits for a retry */
   const held = Object.fromEntries(TABLES.map((t) => [t, new Map<string, Intent>()])) as Record<
@@ -86,6 +121,10 @@ export function keepWrites<S extends StoragePort>(
   let closed = false
   /* a restore or a wipe is replacing the copy */
   let replacing = false
+  /* task 111: replaces landed and starts, and the replace under way (it
+     settles once the replace has, either way) */
+  let copies = 0
+  let underway: Promise<void> | null = null
   let lastErr: unknown = null
 
   const heldCount = () => TABLES.reduce((n, t) => n + held[t].size, 0)
@@ -99,12 +138,20 @@ export function keepWrites<S extends StoragePort>(
       ...puts.map((r): [string, Row] => [r.id, r]),
       ...dels.map((id): [string, null] => [id, null]),
     ]
-    for (const [id] of intents) {
-      sent[table].set(id, n)
+    for (const [id, row] of intents) {
+      sent[table].set(id, { seq: n, row })
       held[table].delete(id) // this write carries the newer intent
     }
     if (table === 'settings') hooks.wrote(table, settingsOf(puts[0]))
     else if (intents.length) hooks.wrote(table)
+    if (intents.length)
+      hooks.sent?.(
+        table,
+        intents.map(([id]) => id),
+        Object.fromEntries(
+          intents.map(([id, row]) => [id, row && table === 'settings' ? settingsOf(row) : row])
+        )
+      )
     let p: Promise<void>
     try {
       p = op()
@@ -113,11 +160,11 @@ export function keepWrites<S extends StoragePort>(
     }
     return p.then(
       () => {
-        for (const [id] of intents) if (sent[table].get(id) === n) sent[table].delete(id)
+        for (const [id] of intents) if (sent[table].get(id)?.seq === n) sent[table].delete(id)
       },
       (err: unknown) => {
         for (const [id, row] of intents) {
-          if (sent[table].get(id) !== n) continue // a later write took over
+          if (sent[table].get(id)?.seq !== n) continue // a later write took over
           sent[table].delete(id)
           held[table].set(id, { seq: n, row })
         }
@@ -210,18 +257,43 @@ export function keepWrites<S extends StoragePort>(
       retried over it. Once it lands, what was held for the copy before goes;
       when it fails, the copy is as it was, so what is held stays held and is
       tried again (DATA-SAFETY M5, review M1). */
-  async function replace<T>(op: () => Promise<T>): Promise<T> {
+  function replace<T>(op: () => Promise<T>): Promise<T> {
     if (timer) clearTimeout(timer)
     timer = null
     replacing = true
-    try {
-      const out = await op()
-      forget()
-      return out
-    } finally {
-      replacing = false
-      if (heldCount() && !timer && !retrying) schedule()
-    }
+    const landing = (async () => {
+      try {
+        const out = await op()
+        forget()
+        copies++
+        hooks.replaced?.()
+        return out
+      } finally {
+        replacing = false
+        if (heldCount() && !timer && !retrying) schedule()
+      }
+    })()
+    const settled = landing.then(
+      () => {},
+      () => {}
+    )
+    underway = settled
+    void settled.then(() => {
+      if (underway === settled) underway = null
+    })
+    return landing
+  }
+
+  /** A start reads the screen from the copy (task 111: a new copy). */
+  function reset() {
+    forget()
+    copies++
+  }
+
+  /** Task 111: once no replace runs, whether the copy is still `copy`. */
+  async function same(copy: number): Promise<boolean> {
+    while (underway) await underway
+    return copies === copy
   }
 
   /** The export with what is held laid over it. */
@@ -242,6 +314,16 @@ export function keepWrites<S extends StoragePort>(
     return JSON.stringify(state) // compact, as the export is (PERF 11)
   }
 
+  /** What is on its way: each row's one intent, held or sent (a send takes
+      its row out of held, and a failure moves it back: never both) */
+  function pending(): Pending {
+    const out: Pending = {}
+    for (const t of TABLES)
+      for (const [id, i] of [...held[t], ...sent[t]])
+        (out[t] ??= {})[id] = i.row && t === 'settings' ? settingsOf(i.row) : i.row
+    return out
+  }
+
   const fold = inner.foldMemory
   const wrapped: S & { keeper: WriteKeeper } = {
     ...inner,
@@ -260,10 +342,14 @@ export function keepWrites<S extends StoragePort>(
     wipe: () => replace(() => inner.wipe()),
     keeper: {
       held: heldCount,
-      reset: forget,
+      reset,
+      forget,
       close(c: boolean) {
         closed = c
       },
+      pending,
+      replaced: () => copies,
+      same,
     },
   }
   /* every row table's puts and deletes go through send */

@@ -22,14 +22,20 @@
    the lowest priority first, and names each one. A piece the day has no room
    for is named in `waits`.
 
+   A minutes budget with a daily floor gets its share of the day, after the
+   rules and meals (task 102): what the day and these pieces leave of the
+   floor, after (or before) what the owner's order names, else in the
+   earliest room inside the hours.
+
    With no planner preferences the proposal is the meal scaffold alone: the
    meals and breathers MEW used to place each morning, now offered. */
 
 import { aboutText, bentLine, fitCheck, unionMin, type FitReport } from './fit'
-import { dowOf, spanText } from './ledger'
+import { budgetTag, countsFor, dowOf, ledgerLine, minutesOn, spanText } from './ledger'
 import { inferTag } from './parseWords'
 import { lifeTag } from './lifeTag'
-import { heldOn, proposalDay, rankFor, workStopMin } from './plannerTerms'
+import { budgetSpecOf } from './planPrefs'
+import { followedOn, heldOn, orderFor, proposalDay, rankFor, workStopMin } from './plannerTerms'
 import { matchesPref, parseTimeValue, type LearnedRule } from './prefs'
 import { asPlannerPrefs, standingLine, weightOf } from './standing'
 import {
@@ -39,8 +45,8 @@ import {
   type OptionPreview,
   type PlacementNote,
 } from './preview'
-import { mealClassOf, scaffoldDay } from './sustenance'
-import { fmtTime } from './time'
+import { mealClassOf, olderMealRule, scaffoldDay } from './sustenance'
+import { fmtTime, fromDayKey, weekKeys } from './time'
 import type {
   Block,
   PlannableHours,
@@ -49,8 +55,10 @@ import type {
   ScaffoldMealId,
   ScaffoldMealPlan,
   Tag,
+  WeekAsk,
 } from './types'
 import { freeWindows, isAllDay } from './week'
+import { weekPlan, type WeekPlan } from './weekProposal'
 
 export interface DayCtx {
   todayKey: string
@@ -73,8 +81,9 @@ export interface DayPiece {
   tag: Tag
   startMin: number
   endMin: number
-  /** where it comes from: a planner rule, or the meal scaffold */
-  from: 'anchor' | 'flex' | 'float' | 'meal' | 'breather'
+  /** where it comes from: a planner rule, a budget's share of the day
+      (task 102), or the meal scaffold */
+  from: 'anchor' | 'flex' | 'float' | 'budget' | 'meal' | 'breather'
   range?: GhostBlock['range']
   float?: GhostBlock['float']
   /** the planner rule the piece stands for (anchor, flex, float); its ghost
@@ -111,6 +120,8 @@ export interface DayProposal {
 }
 
 type Rule = { p: PrefPayload; spec: PrefSpec; rank: number | null }
+/** a budget's daily floor, on a day it stands (task 102) */
+type Share = { match: string; dailyMin: number }
 
 const titleOf = (match: string) => match.charAt(0).toUpperCase() + match.slice(1)
 
@@ -200,7 +211,8 @@ function resolve(
   lengths: Map<PrefPayload, number>,
   ctx: DayCtx,
   prefs: readonly PrefPayload[],
-  withMeals: boolean
+  withMeals: boolean,
+  shares: readonly Share[] = []
 ): { pieces: DayPiece[]; notes: PlacementNote[]; waits: string[]; rooms: DayPiece[] } {
   const today = dayKey === ctx.todayKey
   const floor = today ? Math.ceil(ctx.nowMin / 5) * 5 : 0
@@ -301,6 +313,40 @@ function resolve(
       })
     }
   }
+  /* task 102 (review): a float is titled with its uses, and the ledger counts
+     it toward each. A use whose session budget the float would take past its
+     cap (the week as it stands, with this day's other pieces) leaves it, and
+     the title follows: the float's own name once none is left */
+  const capped = prefs.flatMap((b) => {
+    const spec = budgetSpecOf(b) // its words when it has no spec (task 256)
+    return spec?.unit === 'count' && spec.cap != null
+      ? [{ match: b.match, spec, cap: spec.cap }]
+      : []
+  })
+  const week = capped.length ? weekKeys(fromDayKey(dayKey)) : []
+  const pastCap = (use: string, i: number) =>
+    capped.some(({ match, spec, cap }) => {
+      const counts = countsFor(match)
+      if (!counts({ title: titleOf(use), tag: tagOf(use, prefs) })) return false
+      const onDay = pieces.filter((y, j) => j !== i && counts(y)).length
+      return ledgerLine(blocks, match, spec, week, dayKey).planned + onDay + 1 > cap
+    })
+  pieces.forEach((x, i) => {
+    if (!capped.length || x.from !== 'float' || !x.match) return
+    const spec = rules.find((r) => r.p.match === x.match)?.spec
+    if (spec?.t !== 'float') return
+    const given = spec.useByDay?.[dowOf(dayKey)]
+    if (given ? !pastCap(given, i) : !x.float?.uses.some((u) => pastCap(u, i))) return
+    const uses = spec.uses.filter((u) => !pastCap(u, i))
+    const title = uses.length ? titleOf(uses.join(' or ')) : titleOf(x.match)
+    pieces[i] = { ...x, title, tag: tagOf(x.match, prefs), float: { uses } }
+    /* the day's working copy, and the line that names its room, follow */
+    working[blocks.length + i] = { ...working[blocks.length + i], title }
+    notes.forEach((n, k) => {
+      if (n.text.startsWith(`${x.title} holds `))
+        notes[k] = { ...n, text: title + n.text.slice(x.title.length) }
+    })
+  })
   if (withMeals && ctx.meals) {
     const meals = scaffoldDay(working, dayKey, {
       prefs: [...prefs],
@@ -342,6 +388,94 @@ function resolve(
         from: m.tag === 'rest' ? 'breather' : 'meal',
       })
     }
+  }
+  /* task 102: each budget's share of the day, once the rules and meals
+     stand: the daily floor less what the day holds for it and what these
+     pieces give it (a float whose use is still open gives none) */
+  for (const sh of shares) {
+    const counts = countsFor(sh.match)
+    const given =
+      minutesOn(blocks, dayKey, sh.match) +
+      pieces.filter((x) => !x.float && counts(x)).reduce((n, x) => n + x.endMin - x.startMin, 0)
+    const owed = sh.dailyMin - given
+    if (owed <= 0) continue
+    const lo = Math.max(ctx.hours.startMin, floor)
+    const room = free()
+      .map((w) => ({ s: Math.max(w.startMin, lo), e: Math.min(w.endMin, ctx.hours.endMin) }))
+      .filter((w) => w.e > w.s)
+    const ws = room.filter((w) => w.e - w.s >= owed)
+    const order = orderFor(sh.match, prefs)
+    const y = order ? followedOn(working, dayKey, order) : null
+    const after =
+      y && order?.after != null ? ws.find((w) => w.e - Math.max(w.s, y.endMin) >= owed) : null
+    const before =
+      y && order?.before != null
+        ? ws.filter((w) => Math.min(w.e, y.startMin) - w.s >= owed).at(-1)
+        : null
+    let s =
+      after != null
+        ? Math.max(after.s, y!.endMin)
+        : before != null
+          ? Math.min(before.e, y!.startMin) - owed
+          : null
+    if (s == null && y && order) {
+      /* the order has no stretch that holds the share: the room nearest to
+         it, and the line says so, as the float's and the meals' bends do */
+      const isAfter = order.after != null
+      const word = order.after ?? order.before
+      s = nearest(free(), owed, lo, ctx.hours.endMin - owed, isAfter ? y.endMin : y.startMin - owed)
+      const side = isAfter ? 'after' : 'before'
+      const longest = Math.max(
+        0,
+        ...room.map((w) =>
+          isAfter ? w.e - Math.max(w.s, y.endMin) : Math.min(w.e, y.startMin) - w.s
+        )
+      )
+      /* why that side holds no room, as the meals' bend says it: the hours'
+         edge only when the order's block meets it, else what holds the side
+         (each by its own span), else the day's past */
+      const [from, to] = isAfter
+        ? [Math.max(y.endMin, lo), ctx.hours.endMin]
+        : [lo, Math.min(y.startMin, ctx.hours.endMin)]
+      const holders = working
+        .filter(
+          (b) =>
+            b.dayKey === dayKey &&
+            b.status !== 'rolled' &&
+            !isAllDay(b) &&
+            b.startMin < to &&
+            b.endMin > from
+        )
+        .sort((a, b) => a.startMin - b.startMin)
+        .map((b) => `${named(b)} holds ${fmtTime(b.startMin)}–${fmtTime(b.endMin)}`)
+      const why =
+        longest > 0
+          ? `the longest stretch ${side} ${word} is ${spanText(longest)}`
+          : isAfter && y.endMin >= ctx.hours.endMin
+            ? `${word} runs to the end of your hours`
+            : !isAfter && y.startMin <= ctx.hours.startMin
+              ? `${word} starts as your hours begin`
+              : holders.length
+                ? holders.join(' and ')
+                : `the time ${side} ${word} is already past`
+      if (s != null)
+        notes.push({
+          kind: 'window',
+          text: `${sh.match} holds ${fmtTime(s)}–${fmtTime(s + owed)}, as near ${side} ${word} as the day allows; ${why}`,
+        })
+    } else if (s == null) s = ws[0]?.s ?? null
+    if (s == null) {
+      waits.push(`${sh.match} needs ${spanText(owed)} inside your hours, and the day is full`)
+      continue
+    }
+    add({
+      title: titleOf(sh.match),
+      tag: tagOf(sh.match, prefs),
+      startMin: s,
+      endMin: s + owed,
+      from: 'budget',
+      match: sh.match,
+    })
   }
   pieces.sort((a, b) => a.startMin - b.startMin)
   for (const h of held) {
@@ -398,12 +532,28 @@ export function proposeDay(
   const day = proposalDay(blocks, dayKey)
   /* the rules the fit check counts as still to come on this day */
   const open = new Set(fit.parts.map((x) => x.match))
+  /* task 102: a session budget at its cap this week leaves out the pieces
+     that would count for it */
+  const week = weekKeys(fromDayKey(dayKey))
+  const atCap = (match: string) =>
+    prefs.some((b) => {
+      const spec = budgetSpecOf(b) // its words when it has no spec (task 256)
+      return (
+        spec?.unit === 'count' &&
+        spec.cap != null &&
+        countsFor(b.match)({ title: titleOf(match), tag: tagOf(match, prefs) }) &&
+        ledgerLine(blocks, b.match, spec, week, dayKey).planned >= spec.cap
+      )
+    })
   const rules: Rule[] = prefs
     .flatMap((p) =>
       p.spec &&
       (p.spec.t === 'anchor' || p.spec.t === 'flex' || p.spec.t === 'float') &&
       open.has(p.match) &&
-      !heldOn(day, p.match)
+      !heldOn(day, p.match) &&
+      !atCap(p.match) &&
+      /* task 255 (review F1): a meal's older rule is no piece; its taught rule is */
+      !olderMealRule(p, prefs)
         ? [
             {
               p,
@@ -444,8 +594,20 @@ export function proposeDay(
       minutes: cut,
     })
   }
+  /* task 102: each minutes budget's share of the day, on its days, while
+     the fit check still counts it to come (what the day and its own flex
+     pieces cover is out already) */
+  const shares: Share[] = prefs.flatMap((p) => {
+    const spec = budgetSpecOf(p) // its words when it has no spec (task 256)
+    return spec?.unit === 'min' &&
+      spec.dailyFloorMin &&
+      !budgetTag(p.match) &&
+      fit.parts.some((x) => x.kind === 'budget' && x.match === p.match)
+      ? [{ match: p.match, dailyMin: spec.dailyFloorMin }]
+      : []
+  })
   const withMeals = ctx.meals != null
-  const rec = resolve(blocks, dayKey, rules, longest, ctx, prefs, true)
+  const rec = resolve(blocks, dayKey, rules, longest, ctx, prefs, true, shares)
   if (!rec.pieces.length) return null
   /* the time to spare is the shape's own: what it places is counted (meals
      and breathers too), what waits is left out (round of #298, check 7) */
@@ -539,7 +701,7 @@ export function proposeDay(
   const alternates: DayOption[] = []
   /* every flex piece at its shortest (a skippable one rests) */
   const shortest = new Map(flex.map((r) => [r.p, r.spec.skippable ? 0 : r.spec.minMin]))
-  const min = resolve(blocks, dayKey, rules, shortest, ctx, prefs, true)
+  const min = resolve(blocks, dayKey, rules, shortest, ctx, prefs, true, shares)
   if (min.pieces.length && !sameDay(min.pieces, rec.pieces))
     alternates.push(option('day-min', 'at your minimums', min))
   /* the meals and breathers alone; a meal the owner gave a shape ("lunch
@@ -573,6 +735,64 @@ export function proposeDay(
   }
 }
 
+/** Task 84: a day already set holds the pieces a shape laid (`setBy`):
+    open blocks on that day, still ahead, each named as a piece of a shape.
+    The planner reads them as its own (movable): it names the pieces from a
+    draw without them, then draws the shapes with only those pieces out, so
+    every other block on the day stands in the draw. It gives the shapes
+    other than the one those pieces make, with the pieces, which each shape
+    takes back first. What the owner placed stays put, also a block of
+    theirs that MEW rolled onto the day, and a piece carried or moved here
+    from another day (it leaves the mark behind, week.onDay). Null when the
+    day holds none of them, or no other shape. */
+export function otherShapes(
+  blocks: readonly Block[],
+  dayKey: string,
+  stored: readonly PrefPayload[],
+  ctx: DayCtx
+): { set: Block[]; shapes: DayOption[] } | null {
+  const ahead = dayKey > ctx.todayKey ? 0 : ctx.nowMin
+  const mine = blocks.filter(
+    (b) =>
+      b.dayKey === dayKey &&
+      b.status === 'open' &&
+      b.setBy === 'shape' &&
+      !b.external &&
+      b.startMin >= ahead
+  )
+  if (!mine.length) return null
+  const without = (out: readonly Block[]) => {
+    const ids = new Set(out.map((b) => b.id))
+    return proposeDay(
+      blocks.filter((b) => !ids.has(b.id)),
+      dayKey,
+      stored,
+      ctx
+    )
+  }
+  const first = without(mine)
+  if (!first) return null
+  const named = new Set(
+    [first.recommended, ...first.alternates].flatMap((o) =>
+      o.pieces.map((x) => x.title.toLowerCase())
+    )
+  )
+  const set = mine.filter((b) => named.has(b.title.toLowerCase()))
+  /* a laid block no shape names now (the owner renamed it) stays in the
+     day's draw, so no shape lays a piece across it */
+  const pr = set.length === mine.length ? first : without(set)
+  if (!pr) return null
+  const all = [pr.recommended, ...pr.alternates]
+  const shape = (xs: readonly { title: string; startMin: number; endMin: number }[]) =>
+    xs
+      .map((x) => `${x.title.toLowerCase()} ${x.startMin} ${x.endMin}`)
+      .sort()
+      .join('|')
+  const now = shape(set)
+  const shapes = all.filter((o) => shape(o.pieces) !== now)
+  return set.length && shapes.length ? { set, shapes } : null
+}
+
 /* the pieces' one line lives in plannerTerms, which the store reads without
    loading this module (it loads lazily: the morning pass and propose_day) */
 export { piecesLine } from './plannerTerms'
@@ -582,9 +802,12 @@ export * from './mover'
 export { habitFree, statedTimeTurns, usualStart } from './timeAsk'
 /* the store reads these through the loaded planner, so they stay off main */
 export { asPlannerPrefs, standingTimes, standingChange } from './standing'
-/* task 132: a series' receipts and where it lands on another standing thing */
+/* task 132: a series' receipts and where it lands on another standing thing;
+   task 186: the first fill's line and what its tap says */
 export {
   breatherNotes,
+  endFillLine,
+  fillLine,
   followingLine,
   namedStill,
   oneOffLine,
@@ -596,4 +819,20 @@ export {
 } from './seriesWords'
 /* task 101: where an over-full day's ask lands, and whether an offer is real */
 export { bendsFor, isReal, orderAsk, realOffers, yieldBackOffer } from './askOrder'
+/* task 90: a block placed in a taught meal window says why the meal still fits */
+export { mealRoomNotes } from './mealRoom'
 export { weekFitReply } from './weekFit'
+/* task 106: the blocks a changed rule leaves outside it, and the tap that fits them */
+export { ruleFitMove, ruleFitOffer } from './ruleFit'
+
+/** Task 102: the week a week ask places, from today to Sunday
+    (domain/weekProposal.ts), each day shaped by this module's proposeDay. */
+export function proposeWeek(
+  blocks: readonly Block[],
+  stored: readonly PrefPayload[],
+  ctx: DayCtx,
+  ask: WeekAsk
+): WeekPlan {
+  return weekPlan(blocks, stored, ctx, ask, { proposeDay, tagOf })
+}
+export type { WeekLine, WeekPiece, WeekPlan } from './weekProposal'

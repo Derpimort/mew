@@ -241,3 +241,48 @@ describe("a disconnect deletes each of MEW's events in that calendar once", () =
     expect(remote.gone).toBe(0)
   })
 })
+
+/* Task 198: the events of the weeks before this one stay on the calendar as
+   its history, and a disconnect says it leaves them. A past week's row leaves
+   the ledger only at the first sync after its week has ended, so a disconnect
+   in between (the week has just turned, or this device's syncs have been
+   failing) still finds it there: the disconnect deletes only from the
+   window's Monday on. */
+describe('task 198: a disconnect leaves the events of the weeks before this one', () => {
+  it("a past week's row still in the ledger: its event stays, the window's go (from Monday on), and the ledger forgets both", async () => {
+    await pushedToWork()
+    const pushed = (blockId: string, title: string, dayKey: string) => {
+      remote.events = [
+        ...remote.events,
+        {
+          eventId: `ev-${blockId}`,
+          calId: WORK,
+          title,
+          dayKey,
+          startMin: 540,
+          endMin: 600,
+          mewBlockId: blockId,
+        },
+      ]
+      ledger.rows = [
+        ...ledger.rows,
+        {
+          id: `${blockId}:${WORK}`,
+          blockId,
+          calId: WORK,
+          eventId: `ev-${blockId}`,
+          hash: `${title}|${dayKey}|540|600`,
+        },
+      ]
+    }
+    pushed('b0', 'Weekly review', '2026-06-07') // last Sunday, the day before the window
+    pushed('b4', 'Standup', '2026-06-08') // this Monday, the window's first day
+
+    await st().disconnectCalendar(WORK)
+    await workForgotten()
+    expect(remote.deletes.toSorted(), "the window's events go, last week's stays").toEqual(
+      [...eachOnce, `${WORK}/ev-b4`].toSorted()
+    )
+    expect(remote.events.map((e) => e.eventId)).toEqual(['ev-b0'])
+  })
+})

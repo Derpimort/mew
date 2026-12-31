@@ -40,6 +40,14 @@ const forms: Record<keyof typeof backupLines | keyof typeof heldLines, () => str
   freshCopyNext: () => [backupLines.freshCopyNext(PATH)],
   held: () => [heldLines.held(PATH), heldLines.held(null)],
   saved: () => [heldLines.saved],
+  /* task 109: the reload's line while the close journal is refused too */
+  leave: () => [heldLines.leave(PATH), heldLines.leave(null)],
+  heldOffer: () => [
+    backupLines.heldOffer(PATH, 'today 9:00'),
+    backupLines.heldOffer(PATH, 'Wed Dec 30'),
+  ],
+  heldKept: () => [backupLines.heldKept(KEPT)],
+  heldStays: () => [backupLines.heldStays(PATH)],
   openFailed: () => [heldLines.openFailed],
   cleared: () => [backupLines.cleared('Documents/MEW'), backupLines.cleared(null)],
   restoreUnread: () => [backupLines.restoreUnread],
@@ -59,6 +67,11 @@ const forms: Record<keyof typeof backupLines | keyof typeof heldLines, () => str
   restoreKeptThere: () => [backupLines.restoreKeptThere],
   bringBackThere: () => [backupLines.bringBackThere],
   putBackThere: () => [backupLines.putBackThere],
+  earlierKept: () => [
+    backupLines.earlierKept('Documents/MEW/mew-backup-before-earlier-restore.json'),
+    backupLines.earlierKept(null),
+  ],
+  earlierReplaced: () => [backupLines.earlierReplaced],
 }
 
 describe('what MEW says about this device and its backups is positive', () => {

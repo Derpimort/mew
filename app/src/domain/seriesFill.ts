@@ -21,7 +21,13 @@
    The same reading holds for a series with a mark: once its fill has reached
    today, nothing open from today on means it is over (everything ahead was
    cleared, or it ended), and it stays as it is. A mark behind today (MEW was
-   closed past its last day) still fills. Pure. */
+   closed past its last day) still fills.
+
+   Task 186: an older MEW made a series through 52 weeks from its first day
+   (a split's tail with the series it was split from), so a series with no
+   mark counts as filled through that day at least: an occurrence the owner
+   removed in it, one of the last ones too, stays removed, and the fill goes
+   on after it. Pure. */
 
 import { wordsMark } from './outsideText'
 import { expandRrule, RRULE_DEFAULT_WEEKS } from './recurrence'
@@ -45,6 +51,9 @@ export interface SeriesFillResult {
   blocks: Block[]
   /** the occurrences this pass made */
   added: Block[]
+  /** task 186: the ones it made on a start that found no mark at all (an
+      older MEW's profile, or its backup restored), which that start says */
+  fresh: Block[]
   /** every live series' mark after the pass; series with no block left drop out */
   fill: Record<string, SeriesFill>
   /** the marks differ from the ones passed in */
@@ -72,9 +81,25 @@ export function fillSeries(
   }
   const ids = new Set(blocks.map((b) => b.id))
   const added: Block[] = []
+  const fresh: Block[] = []
   const next: Record<string, SeriesFill> = {}
+  /* a split's head ends the day before its tail's first day */
+  const heads = new Map<string, string>()
   for (const [sid, members] of series) {
     members.sort(byDay)
+    const until = members.find((b) => b.rrule!.until)?.rrule!.until
+    if (until) heads.set(addDaysKey(until, 1), sid)
+  }
+  const firstOf = (sid: string, hops = 9): string => {
+    const day = series.get(sid)![0].dayKey
+    const head = heads.get(day)
+    return head && head !== sid && hops ? firstOf(head, hops - 1) : day
+  }
+  /* review M1: an older MEW kept no mark at all. Once any series has one,
+     this MEW made or filled them, and one with none is a split's tail made
+     here ("this & following" gives it a new id), so nothing is fresh */
+  const older = !fill || !Object.keys(fill).length
+  for (const [sid, members] of series) {
     const mark = fill?.[sid]
     const openAhead = members.some((b) => b.status === 'open' && b.dayKey >= todayKey)
     if (!mark && !openAhead) continue
@@ -89,7 +114,9 @@ export function fillSeries(
        copies removed) stays as it is. */
     const latest = members.filter((b) => b.status !== 'rolled').pop()
     const from = mark?.from ?? (latest && latest.rrule!.count == null ? latest : members[0]).dayKey
-    const through = mark?.through ?? members[members.length - 1].dayKey
+    const last = members[members.length - 1].dayKey
+    const made = addDaysKey(firstOf(sid), SERIES_AHEAD_WEEKS * 7)
+    const through = mark?.through ?? (last > made ? last : made)
     if (!latest || through >= horizon) {
       next[sid] = { from, through }
       continue
@@ -106,7 +133,7 @@ export function fillSeries(
     )) {
       const id = occurrenceId(sid, occ.dayKey)
       if (taken.has(occ.dayKey) || ids.has(id)) continue
-      const made = place(blocks, {
+      const placed = place(blocks, {
         title: latest.title,
         tag: latest.tag,
         dayKey: occ.dayKey,
@@ -119,9 +146,10 @@ export function fillSeries(
         rrule: latest.rrule,
         ...wordsMark(latest),
       })
-      if (!made) continue
-      const block = { ...made, id }
+      if (!placed) continue
+      const block = { ...placed, id }
       added.push(block)
+      if (older) fresh.push(block)
       ids.add(id)
     }
     next[sid] = { from, through: horizon }
@@ -132,5 +160,11 @@ export function fillSeries(
     Object.entries(next).some(
       ([sid, m]) => before[sid]?.from !== m.from || before[sid]?.through !== m.through
     )
-  return { blocks: added.length ? [...blocks, ...added] : blocks, added, fill: next, changed }
+  return {
+    blocks: added.length ? [...blocks, ...added] : blocks,
+    added,
+    fresh,
+    fill: next,
+    changed,
+  }
 }

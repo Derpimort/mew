@@ -10,6 +10,7 @@ import { fmtTime } from '../../domain/time'
 import {
   META_SLUG,
   RECORD_TAG,
+  hash64,
   RECORD_V,
   readFence,
   ruleDims,
@@ -139,21 +140,6 @@ export function canonicalJson(v: unknown): string {
     .sort()
     .map((k) => `${JSON.stringify(k)}:${canonicalJson(o[k])}`)
     .join(',')}}`
-}
-
-/** 64-bit non-cryptographic hash (cyrb53's mixing, both lanes kept), as 16
-    hex chars. It detects change; it guards nothing. */
-function hash64(s: string): string {
-  let h1 = 0xdeadbeef
-  let h2 = 0x41c6ce57
-  for (let i = 0; i < s.length; i++) {
-    const c = s.charCodeAt(i)
-    h1 = Math.imul(h1 ^ c, 2654435761)
-    h2 = Math.imul(h2 ^ c, 1597334677)
-  }
-  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909)
-  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909)
-  return (h2 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(8, '0')
 }
 
 /** The hash covers what a record says, not which device rendered it: the
@@ -333,6 +319,8 @@ function eventLine(e: MemoryEvent): string {
       return `${at}interruption${title}`
     case 'nudge_outcome':
       return `nudge${e.nudgeType ? ` ${e.nudgeType}` : ''}: ${OUTCOME[e.outcome ?? 'ignored']}`
+    case 'nudge_mute':
+      return `nudge${e.nudgeType ? ` ${e.nudgeType}` : ''}: muted`
     case 'rest_kept':
       return 'rest day kept'
     case 'rest_skipped':

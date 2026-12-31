@@ -301,6 +301,29 @@ describe('task 101 — a lower-ranked or skippable piece yields, named, with one
     expect(blocks().find((b) => b.id === review.id)!.dayKey).toBe(THU)
   })
 
+  /* task 107, review Y1: a piece comes back as it stood, so one placed
+     before reasons were kept has no reason stamped on its way back */
+  it('task 107, review Y1: the walk given back is the walk from before it rested, with no reason stamped on it', async () => {
+    await boot(week([['walk', at(14, 45), at(15, 15), { tag: 'health' }]]), [...RULES, walk])
+    const was = one(
+      'walk',
+      blocks().filter((b) => b.dayKey === FRI)
+    )
+    expect(was.why, '(premise) placed before reasons were kept').toBeUndefined()
+    await say('plan friday: report 2h, budget review 2h')
+    expect(
+      blocks().some((b) => b.id === was.id),
+      '(premise) the walk rested'
+    ).toBe(false)
+    const ask = chat().find((m) => m.body.startsWith('budget review is held'))!
+    await useMew.getState().pickChoice(ask.id, 'alt')
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    expect(
+      blocks().find((b) => b.id === was.id),
+      'CLAIM: back as it stood'
+    ).toEqual(was)
+  })
+
   it('the lowest priority yields first; swap the two ranks and the other piece yields', async () => {
     const pieces: [string, number, number, Partial<Block>?][] = [
       ['journaling', at(13), at(13, 30), { tag: 'private' }],

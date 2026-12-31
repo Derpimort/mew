@@ -81,7 +81,10 @@ const rows: Row[] = [
     name: '#287 7a: the held deep work is never sent past the work stop',
     own: mk({ title: 'Q3 deck — deep work', startMin: h(9), endMin: h(11, 30), protected: true }),
     placed: mk({ title: 'paperwork', startMin: h(9), endMin: h(10) }),
-    around: [mk({ title: 'Spec review', startMin: h(11, 30), endMin: h(18) })],
+    around: [
+      mk({ title: 'Spec review', startMin: h(11, 30), endMin: h(18) }),
+      mk({ title: 'Early offsite', dayKey: NEXT, startMin: h(8), endMin: h(9) }),
+    ],
     prefs: [WORK_STOP],
     expect: { to: { dayKey: NEXT, startMin: h(9) } },
   },
@@ -180,11 +183,30 @@ const rows: Row[] = [
   },
   {
     kind: 'hours',
-    name: 'a moved block stays inside the owner’s hours (the next day when today has none left)',
+    name: 'hours from 08:00, tomorrow free only 08:00-09:00: it moves to 08:00',
     own: mk({ title: 'errand', tag: 'private', startMin: h(16), endMin: h(17) }),
     placed: mk({ title: 'review', startMin: h(16), endMin: h(17, 30) }),
+    around: [mk({ title: 'Offsite', dayKey: NEXT, startMin: h(9), endMin: h(18) })],
     hours: { startMin: h(8), endMin: h(18) },
-    expect: { to: { dayKey: NEXT, startMin: h(9) } },
+    expect: { to: { dayKey: NEXT, startMin: h(8) } },
+  },
+  {
+    kind: 'hours',
+    name: 'hours from 07:00, tomorrow free only 07:00-08:00: it moves to 07:00',
+    own: mk({ title: 'errand', tag: 'private', startMin: h(16), endMin: h(17) }),
+    placed: mk({ title: 'review', startMin: h(16), endMin: h(17, 30) }),
+    around: [mk({ title: 'Offsite', dayKey: NEXT, startMin: h(8), endMin: h(18) })],
+    hours: { startMin: h(7), endMin: h(18) },
+    expect: { to: { dayKey: NEXT, startMin: h(7) } },
+  },
+  {
+    kind: 'hours',
+    name: 'hours from 10:00 with tomorrow free from 09:00: the mover and chip agree at 10:00',
+    own: mk({ title: 'errand', tag: 'private', startMin: h(16), endMin: h(17) }),
+    placed: mk({ title: 'review', startMin: h(16), endMin: h(17, 30) }),
+    around: [mk({ title: 'Offsite', dayKey: NEXT, startMin: h(11), endMin: h(18) })],
+    hours: { startMin: h(10), endMin: h(18) },
+    expect: { to: { dayKey: NEXT, startMin: h(10) } },
   },
   {
     kind: 'hours',
@@ -420,5 +442,29 @@ describe('task 170 — wayBack reads each field three ways', () => {
     const { back, since } = wayBack([live], drift)
     expect(back.get('plan')).toEqual({ ...was, protected: true })
     expect(since).toBe(' Your changes since stay: its protection.')
+  })
+
+  /* task 245: a shape's mark stays on the day the shape laid it, so a move to
+     another day leaves it behind, and the way back brings it home with the slot */
+  it('a shape’s piece moved to another day comes back with its mark, with or without `left`, and names no edit', () => {
+    const piece = mk({
+      id: 'piece',
+      title: 'Paperwork',
+      startMin: h(9),
+      endMin: h(10),
+      setBy: 'shape',
+    })
+    const { setBy: _mark, ...unmarked } = piece
+    const moved: Block = { ...unmarked, dayKey: NEXT, startMin: h(11), endMin: h(12) }
+    const ghosts245 = restoreGhosts([piece], [moved])
+    const drift = ghosts245.map(({ left: _l, ...g }) => g)
+    for (const [why, gs] of [
+      ['with `left`', ghosts245],
+      ['a drift, no `left`', drift],
+    ] as const) {
+      const { back, since } = wayBack([moved], gs)
+      expect(back.get('piece'), why).toEqual(piece)
+      expect(since, why).toBe('')
+    }
   })
 })

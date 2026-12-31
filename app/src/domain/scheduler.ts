@@ -10,7 +10,7 @@
    slice 2 — see the ADR's impl plan. */
 import type { Block, PrefPayload, Tag, TimeWindow } from './types'
 import { DEFAULT_PLANNABLE_HOURS, type PlannableHours } from './types'
-import { addDaysKey, fmtTime, roundness, snapStart, START_GRID_MIN } from './time'
+import { addDaysKey, fmtTime, roundness, snapStart, START_GRID_MIN, windowOf } from './time'
 import type { PlacementNote } from './preview'
 import { spanText } from './ledger'
 import { anchorTerm, budgetTerm, flexTerm, followOrder, plannerTermsFor } from './plannerTerms'
@@ -27,6 +27,7 @@ import {
 } from './week'
 
 export type { TimeWindow }
+export { windowOf } from './time'
 
 export interface SlotQuery {
   title: string
@@ -58,6 +59,10 @@ export interface SlotCandidate {
   /** PLANNER 8: the block this slot follows by the owner's "X after Y" rule,
       on the one slot that keeps that order (the first after Y ends) */
   after?: string
+  /** task 83: the block this slot comes before by the owner's "X before Y"
+      rule, on the one slot that keeps that order (the last that ends as Y
+      starts) */
+  before?: string
 }
 
 export interface ScoreWeights {
@@ -70,15 +75,6 @@ export const DEFAULT_WEIGHTS: ScoreWeights = { timeOfDay: 0.4, rest: 0.35, prefe
 /** continuous-work minutes beyond which a back-to-back placement is penalised (#79) */
 const REST_RUN_CAP = 90
 const STEP = 30
-const MORNING_END = 12 * 60
-const AFTERNOON_END = 17 * 60
-
-/** exported for the scenario engine's stated-window rule (#292) — one home for the band edges */
-export function windowOf(startMin: number): TimeWindow {
-  if (startMin < MORNING_END) return 'morning'
-  if (startMin < AFTERNOON_END) return 'afternoon'
-  return 'evening'
-}
 /** the query's preferred window, or a tag default (deep work → mornings) */
 function preferredWindow(q: SlotQuery): TimeWindow | null {
   return q.window ?? (q.tag === 'work' ? 'morning' : null)
@@ -139,12 +135,13 @@ export function candidateSlots(
 
 /** spacing factor [0,1]: 1 = breathing room; lower when the slot sits
     back-to-back with adjacent work, worse when it extends a continuous run past
-    the rest cap (#79). Rest blocks don't count as work to space around. */
-function restScore(
-  blocks: Block[],
+    the rest cap (#79). Rest blocks don't count as work to space around.
+    `day` is the candidate's day, as blocksForDay reads it. */
+export function restScore(
+  day: readonly Block[],
   cand: { dayKey: string; startMin: number; endMin: number }
 ): number {
-  const work = blocksForDay(blocks, cand.dayKey).filter(
+  const work = day.filter(
     (b) => b.status === 'open' && !isBackground(b) && b.tag !== 'rest' && !isAllDay(b)
   )
   const before = work
@@ -267,6 +264,14 @@ export function scoreSlots(
       budgetByDay.set(dayKey, budgetTerm(terms.budget, blocks, dayKey, q.durationMin))
     return budgetByDay.get(dayKey)!
   }
+  /* PERF 10: each day's blocks are read once per call. Read per candidate,
+     every slot of a week filtered the whole history again */
+  const days = new Map<string, Block[]>()
+  const dayOf = (dayKey: string) => {
+    let day = days.get(dayKey)
+    if (!day) days.set(dayKey, (day = blocksForDay(blocks, dayKey)))
+    return day
+  }
   const scored = candidateSlots(
     blocks,
     q,
@@ -278,7 +283,8 @@ export function scoreSlots(
     hours.startMin
   ).map((c): SlotCandidate => {
     const inWin = mealWins ? inMealWindow(mealWins, c) : false
-    /* a flex window holds the start when no meal or firm window speaks */
+    /* a flex window holds the start when no meal or firm window speaks (a
+       meal's own flex rule is its meal window, through mealWindowFor: task 255) */
     const flex = terms?.flex && !mealWins && !firmWindow ? flexTerm(terms.flex, c.startMin) : null
     const tod = mealWins
       ? inWin
@@ -287,7 +293,7 @@ export function scoreSlots(
       : flex?.inside
         ? 1
         : timeOfDayScore(q, c.startMin)
-    const rest = restScore(blocks, c)
+    const rest = restScore(dayOf(c.dayKey), c)
     const notes: PlacementNote[] = []
     /* an anchor generalises the time-default rule: full inside its
          tolerance, fading over two hours past it */
@@ -297,7 +303,7 @@ export function scoreSlots(
     let score = weights.timeOfDay * tod + weights.rest * rest + weights.preference * pref
     const reasons: string[] = []
     if (meal && mealWins) {
-      const adj = mealAdjacencyPenalty(meal, c.startMin, blocksForDay(blocks, c.dayKey))
+      const adj = mealAdjacencyPenalty(meal, c.startMin, dayOf(c.dayKey))
       if (!inWin) score *= OFF_WINDOW
       score *= adj
       reasons.push(inWin ? `${meal} window fit` : `outside the usual ${meal} window`)
@@ -346,7 +352,18 @@ export function scoreSlots(
   })
   /* PLANNER 8: on a day that holds what the owner does first, the item goes
      into the first slot after it */
-  return (terms?.order ? followOrder(scored, blocks, terms.order) : scored).sort(
+  return (
+    terms?.order
+      ? followOrder(scored, blocks, terms.order, {
+          dayKey: todayKey,
+          nowMin,
+          dayStartMin: hours.startMin,
+          dayEndMin: hours.endMin,
+          bufferMin,
+          ...(q.due != null ? { due: q.due } : {}),
+        })
+      : scored
+  ).sort(
     (a, b) =>
       b.score - a.score ||
       a.dayKey.localeCompare(b.dayKey) ||

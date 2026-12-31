@@ -1,18 +1,47 @@
 import { rArc, rPolar } from '../components/dialGeometry'
 import { OG } from '../components/orbitGeometry'
+import type { DialTextMode } from './focusLayout'
 import type { DialGhost, PreviewItem } from './ghostModel'
+import { numeralBoxes, placeReveal, REVEAL_TITLE_PX } from './revealPlacement'
 
 /* VIEW 5's drawing: the dial's ghost arcs and the panel's line. They ride the
    ghost chunk (ghostDrawing.ts). */
 
-/** The label a touched block wears, just outside its arc at the arc's middle. */
-function labelAt(ghost: DialGhost): [number, number] {
+/** The label a touched block wears, just outside its arc at the arc's middle,
+    placed by the same reader as the dial's own reveals: real numeral sizes,
+    the top bar and the readout all stay clear. Its one line is drawn at the
+    title's size, so it is placed at that size, and it runs from the anchor
+    toward the side it was placed on (`right`): placing may move the anchor
+    across the dial's axis. */
+function labelAt(
+  ghost: DialGhost,
+  scale: number,
+  textMode: DialTextMode
+): { x: number; y: number; right: boolean } {
   const end = ghost.d1 < ghost.d0 ? ghost.d1 + 360 : ghost.d1
-  return rPolar(OG.cx, OG.cy, ghost.r + 16, (ghost.d0 + end) / 2)
+  const [x, y] = rPolar(OG.cx, OG.cy, ghost.r + 16, (ghost.d0 + end) / 2)
+  const right = x >= OG.cx
+  const place = placeReveal(
+    { x, y, right },
+    '',
+    `${ghost.title}: ${ghost.label ?? ''}`,
+    scale,
+    numeralBoxes(scale, textMode),
+    REVEAL_TITLE_PX
+  )
+  return { x: place.anchor, y: place.centerY, right }
 }
 
 /** The arcs and labels themselves (pure: the ghosts in, the svg out). */
-export function DialGhostLayer({ ghosts }: { ghosts: DialGhost[] }) {
+export function DialGhostLayer({
+  ghosts,
+  scale = 1,
+  textMode = 'all',
+}: {
+  ghosts: DialGhost[]
+  scale?: number
+  textMode?: DialTextMode
+}) {
   if (!ghosts.length) return null
   return (
     /* a wrapper, so `.nx-stage > svg` stays the dial's own svg for the
@@ -31,15 +60,16 @@ export function DialGhostLayer({ ghosts }: { ghosts: DialGhost[] }) {
         {ghosts
           .filter((ghost) => ghost.label)
           .map((ghost) => {
-            const [x, y] = labelAt(ghost)
+            const { x, y, right } = labelAt(ghost, scale, textMode)
             return (
               <text
                 key={`label:${ghost.key}`}
                 className="focus-ghost-label"
                 data-ghost-label={ghost.label}
+                fontSize={REVEAL_TITLE_PX / scale}
                 x={x}
                 y={y}
-                textAnchor={x < OG.cx ? 'end' : 'start'}
+                textAnchor={right ? 'start' : 'end'}
                 dominantBaseline="central"
               >
                 {`${ghost.title}: ${ghost.label}`}

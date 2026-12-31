@@ -9,10 +9,13 @@ import { googleAccount } from '../adapters/calendar/google'
 import { seatedAccount } from '../adapters/calendar/seated'
 import { icsToRemoteEvents } from '../adapters/calendar/ics'
 import { dropCalendar, mergePull, syncWindow } from '../adapters/calendar/merge'
-import type { RemoteCalendar } from '../adapters/calendar/types'
+import { ledgerDay } from '../adapters/calendar/sync'
+import { ReauthRequiredError, type RemoteCalendar } from '../adapters/calendar/types'
 import type { StoragePort } from '../adapters/storage'
 import { NEW_CALENDAR_DEFAULTS } from '../domain/project'
-import { fromDayKey } from '../domain/time'
+import { sampleIds } from '../domain/sampleWeek'
+import { shortName } from '../domain/calendarLinks'
+import { fmtDowLong, fmtShortDate, fmtTime, fromDayKey } from '../domain/time'
 import type { Block, Settings, VisibleTag } from '../domain/types'
 import type { MewState } from './store'
 
@@ -22,6 +25,8 @@ export interface CalendarDeps {
   set: (patch: Partial<MewState>) => void
   /** posts one line of MEW's in the chat */
   say: (body: string) => void
+  /** offers the cleanup choices for a calendar whose events could not be removed */
+  offer: (body: string, calId: string, signedOut?: boolean) => void
   persistSettings: (settings: Settings) => void
   persistBlocks: (blocks: Block[]) => void
   dismissedSet: () => Set<string>
@@ -125,10 +130,33 @@ export function importIcs(d: CalendarDeps, fileName: string, text: string): void
   const inWeek = merged.blocks.filter(
     (b) => b.calendarRefs?.includes(calId) && b.dayKey >= win.startKey && b.dayKey < win.endKey
   ).length
+  /* task 99: an event of this file that another calendar's block already
+     holds joins that block, and the line says so */
+  const { added, joined, removed } = merged
+  const updated = merged.updated - joined
+  const joins = `joined ${joined === 1 ? 'a meeting' : 'meetings'} already in the week`
   const landed =
-    merged.added || merged.updated || merged.removed || !inWeek
-      ? `${merged.added} event${merged.added === 1 ? '' : 's'} in this window landed in the week${merged.updated ? `, ${merged.updated} updated` : ''}${merged.removed ? `, ${merged.removed} gone since last import` : ''}`
-      : `its ${inWeek} event${inWeek === 1 ? ' in this window is' : 's in this window are'} already in the week, up to date`
+    added || updated || removed || !inWeek
+      ? `${added} event${added === 1 ? '' : 's'} in this window landed in the week${joined ? `, ${joined} ${joins}` : ''}${updated ? `, ${updated} updated` : ''}${removed ? `, ${removed} gone since last import` : ''}`
+      : joined
+        ? `its ${joined} event${joined === 1 ? '' : 's'} in this window ${joins}${inWeek > joined ? `, the rest up to date` : ''}`
+        : `its ${inWeek} event${inWeek === 1 ? ' in this window is' : 's in this window are'} already in the week, up to date`
+  /* task 99 (round 2): a moved copy leaves the meeting's other copies at
+     their time, and the line says where each stays until it moves too, with
+     its day when the moved copy went to another one */
+  const cals = d.get().settings.calendars
+  const where = merged.stayed.map(({ block: b, movedTo }) => {
+    const on = cals.filter((c) => b.calendarRefs.includes(c.id)).map(shortName)
+    const day = b.dayKey === movedTo ? '' : `on ${fmtDowLong(b.dayKey)}, ${fmtShortDate(b.dayKey)}`
+    const time = b.allDay ? day || 'where it was' : `at ${fmtTime(b.startMin)}${day && ` ${day}`}`
+    return `its copy on ${on.join(' and ')} stays ${time}`
+  })
+  const staysAt =
+    where.length === 1
+      ? `; ${where[0]}`
+      : where.length
+        ? `; ${where.length} of them keep a copy at the old time on your other calendars`
+        : ''
   /* and the ones the owner took off the week stay off (round 3) */
   const off = d.dismissedSet()
   const keptOff = new Set(
@@ -138,7 +166,7 @@ export function importIcs(d: CalendarDeps, fileName: string, text: string): void
     ? `; ${keptOff} stay${keptOff === 1 ? 's' : ''} off the week as you chose`
     : ''
   d.say(
-    `Imported ${sourceName} — ${landed}${stays}${optionalCount ? `, ${optionalCount} tentative/free (thin tint — they don't hold time)` : ''}${allDayCount ? `, ${allDayCount} all-day (a label on the day — no time held)` : ''}${skipped}. They're calendar facts: I plan around them, never over them.`
+    `Imported ${sourceName} — ${landed}${staysAt}${stays}${optionalCount ? `, ${optionalCount} tentative/free (thin tint — they don't hold time)` : ''}${allDayCount ? `, ${allDayCount} all-day (a label on the day — no time held)` : ''}${skipped}. They're calendar facts: I plan around them, never over them.`
   )
 }
 
@@ -197,11 +225,23 @@ export function addGoogleCalendar(d: CalendarDeps, cal: RemoteCalendar): void {
     lastSyncAt: 0, // sync on the next tick
   })
   d.persistSettings(settings)
+  /* task 233: what the first sync sends, said at the add while a block of
+     the sample week stands in the window a sync reads */
+  if (!cal.readOnly) {
+    const win = syncWindow(new Date(s.nowMs))
+    const standing = s.blocks.filter((b) => b.dayKey >= win.startKey && b.dayKey < win.endKey)
+    if (sampleIds(standing, win.startKey).size > 0) d.say(sampleStaysLine(entry.name))
+  }
 }
+
+/** Task 233: the line at the add. What is true first (the sample is sent
+    nowhere), then what the calendar does get, a sample block the owner
+    changes among it, so nothing is held back unsaid. */
+const sampleStaysLine = (name: string) =>
+  `The sample week stays on this device, so none of its blocks go to ${name}. Each block you add goes there as Busy, and so does a sample block once you change it.`
 
 export function disconnectCalendar(d: CalendarDeps, calId: string): void {
   const s = d.get()
-  const wasLiveGoogle = s.settings.calendars.find((c) => c.id === calId)?.kind === 'live'
   const settings: Settings = {
     ...s.settings,
     calendars: s.settings.calendars.filter((c) => c.id !== calId),
@@ -215,19 +255,104 @@ export function disconnectCalendar(d: CalendarDeps, calId: string): void {
   d.set({ settings, blocks, ...(liveLeft ? {} : { needsReconnect: false }) })
   d.persistSettings(settings)
   d.persistBlocks(blocks)
-  if (!wasLiveGoogle) return // .ics imports have nothing remote to clean up
-  /* best-effort: remove the events MEW pushed there, then forget the ledger */
-  void (async () => {
-    try {
-      const map = (await d.storage.loadSyncMap()).filter((e) => e.calId === calId)
-      /* task 77 (H5): each delete is made only by the tab that writes */
-      const acct = seatedAccount(googleAccount(d.get().settings.googleClientId.trim()), d.seatHeld)
-      await acct.authorize(false)
-      for (const e of map) await acct.deleteEvent(e.calId, e.eventId).catch(() => {})
-    } catch {
-      /* signed out — events stay on the remote calendar, harmless */
-    } finally {
+  void cleanupCalendarEvents(d, calId, false)
+}
+
+async function cleanupCalendarEvents(
+  d: CalendarDeps,
+  calId: string,
+  interactive: boolean
+): Promise<void> {
+  /* best-effort: remove the events MEW pushed there from the sync window's
+     Monday on, then forget the ledger. Earlier ones stay as the calendar's
+     history (task 198): a past week's row is in the ledger until the first
+     sync after its week has ended, so a disconnect before that skips it */
+  const { startKey } = syncWindow(new Date(d.get().nowMs))
+  let failure: unknown = null
+  let stage: 'read' | 'check' | 'remove' = 'read'
+  let count = 0
+  try {
+    const map = (await d.storage.loadSyncMap()).filter(
+      (e) => e.calId === calId && ledgerDay(e.hash) >= startKey
+    )
+    count = map.length
+    stage = 'check'
+    if (!count) {
       await d.storage.deleteSyncForCalendar(calId).catch(() => {})
+      return
     }
-  })()
+    /* task 77 (H5): each delete is made only by the tab that writes */
+    const acct = seatedAccount(googleAccount(d.get().settings.googleClientId.trim()), d.seatHeld)
+    await acct.authorize(interactive)
+    stage = 'remove'
+    for (const e of map)
+      await acct.deleteEvent(e.calId, e.eventId).catch((e) => {
+        failure ??= e
+      })
+  } catch (e) {
+    failure = e
+  }
+  if (
+    (failure instanceof ReauthRequiredError && !interactive) ||
+    (interactive && stage === 'check')
+  ) {
+    d.offer(
+      `Signed out — ${count} ${count === 1 ? 'event stays' : 'events stay'} on the calendar. The record is kept on this device — "sign in and remove" deletes ${count === 1 ? 'it' : 'them'}; "leave them" forgets the record.`,
+      calId,
+      true
+    )
+    return
+  } else if (failure) {
+    /* A failed sign-in or delete is not proof that every event is gone: keep
+       every row so the owner's interactive retry can finish the cleanup. */
+    const reason =
+      failure instanceof Error && failure.name === 'SeatMoved'
+        ? 'MEW is open in another tab'
+        : stage === 'remove'
+          ? 'removal did not finish'
+          : stage === 'check'
+            ? 'sign-in cannot be checked'
+            : 'the calendar record could not be read'
+    d.offer(
+      `${count ? `${count} ${count === 1 ? 'event stays' : 'events stay'}` : 'Any events MEW sent there stay'} on the calendar because ${reason}. The record is kept on this device — "try again" removes it.`,
+      calId
+    )
+    return
+  }
+  await d.storage.deleteSyncForCalendar(calId).catch(() => {})
+}
+
+export function retryCalendarDisconnect(d: CalendarDeps, calId: string): void {
+  if (d.get().settings.calendars.some((c) => c.id === calId)) {
+    d.say(
+      'This calendar is connected again, so its sync holds the record. Nothing is disconnected.'
+    )
+    return
+  }
+  void cleanupCalendarEvents(d, calId, true)
+}
+
+export async function leaveCalendarDisconnect(d: CalendarDeps, calId: string): Promise<void> {
+  if (d.get().settings.calendars.some((c) => c.id === calId)) {
+    d.say('This calendar is connected again, so its sync holds the record. Nothing is forgotten.')
+    return
+  }
+  const otherTab = 'The record is kept on this device because MEW is open in another tab.'
+  if (!(await d.seatHeld())) {
+    d.say(otherTab)
+    return
+  }
+  try {
+    await d.storage.deleteSyncForCalendar(calId)
+  } catch {
+    d.say('The record is kept on this device because it could not be forgotten.')
+    return
+  }
+  if (!(await d.seatHeld())) {
+    d.say(otherTab)
+    return
+  }
+  d.say(
+    'The events MEW sent stay on the calendar, as you chose. Their record on this device is forgotten.'
+  )
 }

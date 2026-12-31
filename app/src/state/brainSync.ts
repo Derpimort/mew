@@ -187,6 +187,10 @@ export interface BrainSyncDeps {
   joining?: () => Promise<void>
   /** MEMORY S6: what Settings shows, after every change to it */
   status?: (status: BrainRecordsStatus) => void
+  /** Task 111: whether this device's copy is still the one numbered `copy`
+      (the write keeper's replaced()): a memory write read before a restore,
+      a put-back, a wipe or a start that landed since is dropped */
+  sameCopy?: (copy: number) => Promise<boolean>
 }
 
 /** PERF 9: one day of the store's memory, as the outbox's pass grouped it
@@ -240,12 +244,16 @@ export interface BrainSync {
       while the switch is off or before the outbox knows the device; a row
       without `by` counts as this device's own. */
   origin(): { by?: string }
-  /** Write memory rows and mark their pages, in one transaction. */
-  save(events: MemoryEvent[]): Promise<void>
-  /** Delete memory rows and mark their pages, in one transaction. */
-  remove(ids: string[]): Promise<void>
-  /** Fold summaries and remove raw/absorbed rows in one local transaction. */
-  fold(events: MemoryEvent[], removeIds: string[]): Promise<void>
+  /** Write memory rows and mark their pages, in one transaction. `copy`:
+      the copy the rows belong to (task 111, deps.sameCopy); a copy
+      replaced since drops the write. */
+  save(events: MemoryEvent[], copy?: number): Promise<void>
+  /** Delete memory rows and mark their pages, in one transaction (`copy`
+      as for save). */
+  remove(ids: string[], copy?: number): Promise<void>
+  /** Fold summaries and remove raw/absorbed rows in one local transaction
+      (`copy` as for save). */
+  fold(events: MemoryEvent[], removeIds: string[], copy?: number): Promise<void>
   /** Whether this install writes the row's day/week page (own or adopted). */
   canFold(event: MemoryEvent): boolean
   /** Send what is due now; `all` (a reconnect, the window closing) sends
@@ -274,16 +282,27 @@ export interface BrainSync {
       record's page; with `ifChanged`, only where that page does not already
       read as it. `rows` are rules this device writes back for the brain
       (an undo's copy of what only the brain held), rendered as this device's.
+      `sent` hears each ref whose page went (task 114: a restore's replay
+      notes what it sent, for its put-back), and `stop`, asked before each
+      page goes, ends the writes there (a put-back stops that replay).
       Resolves to how many pages went (0 when a newer MEW keeps the brain), or
       null for a brain MEW has not moved into: the caller writes the older
       pages there, as before. Rejects when the brain does not answer. */
   offWrite(
     refs: StateRef[],
-    opts?: { ifChanged?: boolean; rows?: readonly MemoryEvent[] }
+    opts?: {
+      ifChanged?: boolean
+      rows?: readonly MemoryEvent[]
+      sent?: (ref: StateRef) => void
+      stop?: () => boolean
+    }
   ): Promise<number | null>
   /** MEMORY S6b: the ledger's retire and change times now, kept with a
       restore's snapshot (empty while the switch is off). */
   times(): Promise<LedgerTimes>
+  /** Task 197: a later restore keeps the way back to snapshot `id`, so the
+      pages it brings are let go too when that one is put back. */
+  keepBrought(id: string): Promise<void>
   /** MEMORY S6b: plan putting back snapshot `id`, whose local copy is
       `before` and whose ledger times are `times`; kept until it is done. */
   planPutBack(id: string, before: readonly MemoryEvent[], times: LedgerTimes): Promise<void>
@@ -348,9 +367,9 @@ export function createBrainSync(deps: BrainSyncDeps): BrainSync {
     ))
   return {
     origin: () => (recordsOn && outbox ? outbox.origin() : {}),
-    save: async (events) => (await load()).save(events),
-    remove: async (ids) => (await load()).remove(ids),
-    fold: async (events, ids) => (await load()).fold(events, ids),
+    save: async (events, copy) => (await load()).save(events, copy),
+    remove: async (ids, copy) => (await load()).remove(ids, copy),
+    fold: async (events, ids, copy) => (await load()).fold(events, ids, copy),
     canFold: (event) => outbox?.canFold(event) ?? false,
     drain: async (all) => (await load()).drain(all),
     restored: async () => (await load()).restored(),
@@ -367,6 +386,7 @@ export function createBrainSync(deps: BrainSyncDeps): BrainSync {
       return (await load()).offWrite(refs, opts)
     },
     times: async () => (recordsOn ? (await load()).times() : { changed: {}, retired: {} }),
+    keepBrought: async (id) => (await load()).keepBrought(id),
     planPutBack: async (id, before, times) => (await load()).planPutBack(id, before, times),
     putBackImported: async () => (await load()).putBackImported(),
     putBackLanded: async () => (await load()).putBackLanded(),

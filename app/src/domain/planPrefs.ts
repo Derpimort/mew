@@ -46,17 +46,17 @@ export function clockMin(raw: string): number | null {
 }
 
 /** minutes as the owner says them: "45 min", "2h", "1.5h" */
-function lengthText(min: number): string {
+export function lengthText(min: number): string {
   if (min < 60) return `${min} min`
   const h = min / 60
   return `${Number.isInteger(h) ? h : Number(h.toFixed(1))}h`
 }
 
-const UNIT_MIN = (n: number, unit: string): number =>
+export const UNIT_MIN = (n: number, unit: string): number =>
   /^h/i.test(unit) ? Math.round(n * 60) : Math.round(n)
 
 /** the subject of a rule, without "my" / "the" in front */
-const subject = (raw: string): string =>
+export const subject = (raw: string): string =>
   raw
     .trim()
     .replace(/^(?:my|the|some)\s+/i, '')
@@ -79,9 +79,15 @@ export function prefValueText(p: PrefPayload): string {
 export type RuleRead = { name: (p: PrefPayload) => string; value: (p: PrefPayload) => string }
 export const AS_SAID: RuleRead = { name: (p) => p.match, value: (p) => prefValueText(p) }
 
-/** One rule as the model reads it: "match → value". */
+/** Task 86: a rule whose name is its own words (a note kept as said) says
+    them once, where "match → value" would say them twice */
+export const saysOnce = (p: Pick<PrefPayload, 'match' | 'value'>): boolean =>
+  p.match.trim().toLowerCase() === p.value.trim().toLowerCase()
+
+/** One rule as the model reads it: "match → value", or a note's words once
+    (its name, which carries where they came from). */
 export const prefLine = (p: PrefPayload, read: RuleRead = AS_SAID): string =>
-  `${read.name(p)} → ${read.value(p)}`
+  saysOnce(p) ? read.name(p) : `${read.name(p)} → ${read.value(p)}`
 
 /** A priority rule's rank: its spec, else the first number in its words. */
 export function rankOf(p: PrefPayload): number | null {
@@ -90,11 +96,66 @@ export function rankOf(p: PrefPayload): number | null {
   return n ? Number(n[0]) : null
 }
 
-/** The priority rules in rank order. `prefs` comes newest first (the merged
-    rulebook), so of two rules on one rank the newer one leads. */
+/** words that put a priority first: "matters most", "my top priority",
+    "comes first", "my number one", "above all", "nothing matters more" */
+const FIRST_WORDS = /\b(?:most|top|first|number one|above all|nothing (?:else )?matters more)\b/i
+/** words that take a first place back: "not", "no longer", "never", "cannot" */
+const NOT_WORDS = /(?:\b(?:not|no longer|never|cannot)\b|n['’]t\b)/i
+/** last place also reads the phrases that take "least" itself back */
+const LAST_NOT_WORDS = /(?:\b(?:not|never|cannot|no longer|by no means|in no way)\b|n['’]t\b)/i
+/** words that put it last: "matters least" (and not "at least twice") */
+const LEAST_WORDS = /(?<!\bat )\bleast\b/i
+
+function negatedInOwnPart(value: string, index: number, words = NOT_WORDS): boolean {
+  const before = value.slice(0, index)
+  const part = before.split(/[,;:.!?—–]|\bbut\b/i).at(-1) ?? ''
+  return words.test(part)
+}
+
+/** Any first-word phrase with no negation in its own part puts it first. */
+function saysFirst(value: string): boolean {
+  for (const first of value.matchAll(new RegExp(FIRST_WORDS.source, 'gi')))
+    if (!negatedInOwnPart(value, first.index)) return true
+  return false
+}
+
+/** A last-place phrase with no negation in its own part denies the lead;
+    "at (the) (very) least" is no rank word. */
+function saysLast(value: string): boolean {
+  for (const last of value.matchAll(new RegExp(LEAST_WORDS.source, 'gi'))) {
+    if (/\bat\s+(?:the\s+)?(?:very\s+)?$/i.test(value.slice(0, last.index))) continue
+    if (!negatedInOwnPart(value, last.index, LAST_NOT_WORDS)) return true
+  }
+  return false
+}
+
+/** The words deny the lead (review G3): first words taken back ("is not my
+    top priority"), or words that put it last ("matters least"). */
+const deniesLead = (value: string): boolean =>
+  (FIRST_WORDS.test(value) && !saysFirst(value)) || saysLast(value)
+
+/** A priority rule's rank in its rulebook (task 256): its own; else, when
+    its words hold no number, 1 for words that put it first ("matters
+    most"), or the next rank, one past the highest numbered one ("is a
+    priority", "no longer matters most"). On rank 1 beside a numbered 1 it
+    ties, as two numbered 1s do. Words that deny the lead with no numbered
+    one to follow hold no rank (review G3): the rule stays a note the lists
+    do not rank. */
+export function rankIn(p: PrefPayload, prefs: readonly PrefPayload[]): number | null {
+  const own = rankOf(p)
+  if (own != null || p.kind !== 'priority') return own
+  if (saysFirst(p.value)) return 1
+  const top = Math.max(0, ...prefs.map((x) => (x.kind === 'priority' ? (rankOf(x) ?? 0) : 0)))
+  return top === 0 && deniesLead(p.value) ? null : top + 1
+}
+
+/** The priority rules in rank order, each at the rank the planner reads
+    (rankIn: a rule kept with words only too, task 256). `prefs` comes newest
+    first (the merged rulebook), so of two rules on one rank the newer one
+    leads. */
 export function prioritiesFrom(prefs: readonly PrefPayload[]): PrefPayload[] {
   return prefs
-    .map((p, i) => ({ p, i, rank: p.kind === 'priority' ? rankOf(p) : null }))
+    .map((p, i) => ({ p, i, rank: p.kind === 'priority' ? rankIn(p, prefs) : null }))
     .filter((x): x is { p: PrefPayload; i: number; rank: number } => x.rank != null)
     .sort((a, b) => a.rank - b.rank || a.i - b.i)
     .map((x) => x.p)
@@ -132,13 +193,15 @@ export function priorityPref(match: string, rank: number, stated: string, tag?: 
     spelling and tag; `tags` (by lowercase match) gives one its tag anew.
     `named` is what the owner's words named (all of `order` when absent): a
     named or joining entry is recorded as told, with `stated`; an entry only
-    renumbered keeps its own words and where it came from. */
+    renumbered keeps its own words and where it came from. `wholeList` is true
+    only for a list the owner said; moves and model reorders keep unranked rules. */
 export function priorityChanges(
   current: readonly PrefPayload[],
   order: readonly string[],
   stated: string,
   tags: Readonly<Record<string, Tag>> = {},
-  named?: readonly string[]
+  named?: readonly string[],
+  wholeList = false
 ): { set: PrefPayload[]; forget: PrefPayload[] } {
   const ranked = prioritiesFrom(current)
   const key = (m: string) => prefKey({ kind: 'priority', match: m })
@@ -161,7 +224,9 @@ export function priorityChanges(
         : { ...priorityPref(had.match, i + 1, had.stated, tag), source: had.source ?? 'stated' }
     )
   })
-  const forget = ranked.filter((p) => !seen.has(prefKey(p)))
+  const forget = (wholeList ? current.filter((p) => p.kind === 'priority') : ranked).filter(
+    (p) => !seen.has(prefKey(p))
+  )
   return { set, forget }
 }
 
@@ -340,13 +405,26 @@ export function parseFlex(text: string, stated = text, needRange = false): PrefP
       /^(.+?)\s+(?:starts?\s+|starting\s+)?(?:anywhere\s+)?between\s+(\S+(?:\s*[ap]m)?)\s+and\s+(\S+(?:\s*[ap]m)?)\s+for\s+(\d+(?:\.\d+)?)(?:\s*(?:-|–|to)\s*(\d+(?:\.\d+)?))?\s*(h|hrs?|hours?|m|mins?|minutes?)$/i
     )
   if (!m || (needRange && m[5] == null)) return null
-  const from = clockMin(m[2])
-  const to = clockMin(m[3])
+  return flexRule(m[1], m[2], m[3], [m[4], m[5], m[6]], stated)
+}
+
+/** a flex rule from its said parts: the name, the window's two ends, and the
+    length (one, or a range) with its unit (parseFlex here, and task 86's
+    plain form in plainRules.ts) */
+export function flexRule(
+  name: string,
+  fromRaw: string,
+  toRaw: string,
+  [aRaw, bRaw, unit]: [string, string | undefined, string],
+  stated: string
+): PrefPayload | null {
+  const from = clockMin(fromRaw)
+  const to = clockMin(toRaw)
   if (from == null || to == null || to < from) return null
-  const a = UNIT_MIN(Number(m[4]), m[6])
-  const b = m[5] != null ? UNIT_MIN(Number(m[5]), m[6]) : a
+  const a = UNIT_MIN(Number(aRaw), unit)
+  const b = bRaw != null ? UNIT_MIN(Number(bRaw), unit) : a
   const [minMin, maxMin] = a <= b ? [a, b] : [b, a]
-  const match = subject(m[1])
+  const match = subject(name)
   if (!match || !(minMin > 0)) return null
   return {
     kind: 'flex',
@@ -459,3 +537,100 @@ export function normalizeSpec(kind: PrefKind, raw: unknown, value: string): Pref
       return undefined
   }
 }
+
+/* ── a rule kept with words only (task 256) ────────────────────────────── */
+
+const countUnit = (unit: string): boolean => /^(?:sessions?|times)$/i.test(unit)
+
+/** a length range's two ends in minutes, low first ("45-60 min", "1 to 2h") */
+export function rangeMinutes(aRaw: string, aUnit: string | undefined, bRaw: string, bUnit: string) {
+  const a = UNIT_MIN(Number(aRaw), aUnit ?? bUnit)
+  const b = UNIT_MIN(Number(bRaw), bUnit)
+  return a <= b ? ([a, b] as const) : ([b, a] as const)
+}
+
+/** A weekly budget read from its words ("3 sessions a week", "at least 4h a
+    week", "2–3 sessions a week, at least 30 min each weekday"): the console's
+    edit reader (task 253), and the planner's read of a budget kept with words
+    only (task 256). Undefined when the words hold none. */
+export function budgetFromWords(value: string): Extract<PrefSpec, { t: 'budget' }> | undefined {
+  let unit: 'min' | 'count' = 'min'
+  const raw: {
+    unit: 'min' | 'count'
+    floor?: number
+    target?: number
+    cap?: number
+    dailyFloorMin?: number
+    days?: Dow[]
+  } = { unit }
+  const amount = (n: string, rawUnit: string) =>
+    unit === 'count' ? Math.round(Number(n)) : UNIT_MIN(Number(n), rawUnit)
+  const readUnit = (rawUnit: string) => {
+    unit = countUnit(rawUnit) ? 'count' : 'min'
+    raw.unit = unit
+  }
+  const range = value.match(
+    /(\d+(?:\.\d+)?)(?:\s*(h|hrs?|hours?|m|mins?|minutes?|sessions?|times))?\s*(?:-|–|to)\s*(\d+(?:\.\d+)?)\s*(h|hrs?|hours?|m|mins?|minutes?|sessions?|times)\s+(?:a|per|each|every)\s+week\b/i
+  )
+  if (range) {
+    readUnit(range[4])
+    const [floor, cap] = rangeMinutes(range[1], range[2], range[3], range[4])
+    raw.floor = floor
+    raw.cap = cap
+  }
+  const floor = value.match(
+    /\bat least\s+(\d+(?:\.\d+)?)\s*(h|hrs?|hours?|m|mins?|minutes?|sessions?|times)\s+(?:a|per|each|every)\s+week\b/i
+  )
+  if (floor) {
+    readUnit(floor[2])
+    raw.floor = amount(floor[1], floor[2])
+  }
+  const cap = value.match(
+    /\bat most\s+(\d+(?:\.\d+)?)\s*(h|hrs?|hours?|m|mins?|minutes?|sessions?|times)\s+(?:a|per|each|every)\s+week\b/i
+  )
+  if (cap) {
+    readUnit(cap[2])
+    raw.cap = amount(cap[1], cap[2])
+  }
+  const target = value.match(
+    /\b(?:about|around)\s+(\d+(?:\.\d+)?)\s*(h|hrs?|hours?|m|mins?|minutes?|sessions?|times)\s+(?:a|per|each|every)\s+week\b/i
+  )
+  const bare = value.match(
+    /^\s*(\d+(?:\.\d+)?)\s*(h|hrs?|hours?|m|mins?|minutes?|sessions?|times)\s+(?:a|per|each|every)\s+week\b/i
+  )
+  const aiming = value.match(
+    /\baiming for\s+(\d+(?:\.\d+)?)\s*(h|hrs?|hours?|m|mins?|minutes?|sessions?|times)/i
+  )
+  const weeklyTarget = target ?? bare
+  if (weeklyTarget) {
+    readUnit(weeklyTarget[2])
+    raw.target = amount(weeklyTarget[1], weeklyTarget[2])
+  }
+  if (aiming) {
+    readUnit(aiming[2])
+    raw.target = amount(aiming[1], aiming[2])
+  }
+  const daily = value.match(
+    /\bat least\s+(\d+(?:\.\d+)?)\s*(h|hrs?|hours?|m|mins?|minutes?)\s+each\s+(weekday|(?:mon|tue|wed|thu|fri|sat|sun)(?:\s*,\s*(?:mon|tue|wed|thu|fri|sat|sun))*)\b/i
+  )
+  if (daily) {
+    raw.dailyFloorMin = UNIT_MIN(Number(daily[1]), daily[2])
+    if (daily[3].toLowerCase() !== 'weekday') {
+      raw.days = daily[3]
+        .split(',')
+        .map((d) => d.trim().toLowerCase())
+        .filter((d): d is Dow => DOWS.includes(d as Dow))
+    }
+  }
+  const spec = normalizeSpec('budget', raw, value)
+  return spec?.t === 'budget' ? spec : undefined
+}
+
+/** A budget rule's spec: the one it carries, else the one its words hold
+    (task 256: the remember tool can keep a budget with words only). */
+export const budgetSpecOf = (p: PrefPayload): Extract<PrefSpec, { t: 'budget' }> | undefined =>
+  p.spec?.t === 'budget'
+    ? p.spec
+    : p.kind === 'budget' && !p.spec
+      ? budgetFromWords(p.value)
+      : undefined

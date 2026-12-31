@@ -8,7 +8,9 @@
 import type { InboxItem } from '../../domain/types'
 import type { InboxOffer } from '../../domain/inbox'
 import { fmtDowLong, fmtTime } from '../../domain/time'
+import { useRef } from 'react'
 import { Button } from '../primitives'
+import { useLayer } from '../layers'
 
 /** A waiting item paired with its current fitting-slot offer (null ⇒ the horizon
     holds no slot that fits yet — it simply waits). */
@@ -37,6 +39,7 @@ function metaLine(item: InboxItem): string {
 export function InboxView({
   rows,
   draft,
+  note,
   todayKey,
   onDraftChange,
   onCapture,
@@ -47,6 +50,8 @@ export function InboxView({
 }: {
   rows: InboxRow[]
   draft: string
+  /** the capture box's own line (task 234: a key it held) */
+  note?: string
   todayKey: string
   onDraftChange: (v: string) => void
   onCapture: () => void
@@ -57,11 +62,24 @@ export function InboxView({
   onRemove: (itemId: string) => void
   onBack: () => void
 }) {
+  /* the inbox is a page and a layer (task 91), as Settings is: focus lands on
+     its heading, Escape goes back to the week, onto the "inbox" link */
+  const rootRef = useRef<HTMLDivElement>(null)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  useLayer(true, {
+    root: () => rootRef.current,
+    scope: 'page',
+    close: onBack,
+    initial: () => headingRef.current,
+    returnTo: () => document.querySelector('.navlink[data-nav="inbox"]'),
+  })
   return (
-    <div className="inbox-page">
+    <div className="inbox-page" ref={rootRef}>
       <div className="inbox-head">
         <div>
-          <h1 className="disp inbox-title">Inbox</h1>
+          <h1 ref={headingRef} tabIndex={-1} className="disp inbox-title">
+            Inbox
+          </h1>
           <p className="inbox-sub">
             Captured intents that hold no time. gbrain offers a slot when one fits — you say when.
           </p>
@@ -90,6 +108,11 @@ export function InboxView({
           add
         </Button>
       </form>
+      {/* a live region stands from the first paint, empty until it speaks
+          (a region that mounts with its words is often read by none) */}
+      <p className="inbox-sub" role="status">
+        {note}
+      </p>
 
       {rows.length === 0 ? (
         <p className="inbox-empty">Your inbox is clear.</p>

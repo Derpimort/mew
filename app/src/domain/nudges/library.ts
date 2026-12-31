@@ -39,7 +39,10 @@ export interface NudgeCtx {
   /* event payloads (set only on the matching event) */
   justCompleted: Block | null
   newCapture: Capture | null
-  captureProposal: { dayKey: string; startMin: number } | null
+  /** where the new capture can live: the Inbox's offer when a rule the owner
+      set speaks for it (its length and its reason with it, task 254), else
+      the first free half hour */
+  captureProposal: { dayKey: string; startMin: number; durationMin?: number; why?: string } | null
   justCleared: { scope: string; count: number } | null
   /** finishing early: minutes reclaimed inside the completed block's window */
   earlyGapMin: number
@@ -329,8 +332,10 @@ export const NUDGES: NudgeDef[] = [
       const cap = c.newCapture!
       const p = c.captureProposal
       const where = p
-        ? `${p.dayKey === c.todayKey ? 'Today' : fmtDowLong(p.dayKey)} at ${fmtTime(p.startMin)} has room.`
+        ? `${p.dayKey === c.todayKey ? 'Today' : fmtDowLong(p.dayKey)} at ${fmtTime(p.startMin)} has room${p.why ? ` — ${p.why}` : ''}.`
         : `The week is full — want me to look at next week?`
+      /* the length the offer holds, so the tap lands what the card offered */
+      const len = p?.durationMin ?? cap.durationMin
       return {
         body: `Got it — '${cap.title}.' When should it live? ${where}`,
         footnote: `An if-then plan with a when and a where raises follow-through, d = .65 across 94 studies. (Gollwitzer & Sheeran, 2006)`,
@@ -347,6 +352,7 @@ export const NUDGES: NudgeDef[] = [
         payload: {
           captureId: cap.id,
           ...(p ? { dayKey: p.dayKey, startMin: p.startMin } : {}),
+          ...(p && len != null ? { durationMin: len } : {}),
         } as Record<string, string | number>,
         key: cap.id,
       }

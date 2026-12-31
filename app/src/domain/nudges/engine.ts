@@ -12,6 +12,8 @@ import {
   prefContradictions,
   prefKey,
   weekReview,
+  type Insights,
+  type PrefContradiction,
 } from '../insights'
 import {
   blocksForDay,
@@ -78,6 +80,12 @@ export interface TickInputs {
   /** Pre-meeting recall, keyed by block id — fetched ahead by the store (the
       engine stays pure); a block with lines here has a person the brain knows. */
   personRecall?: Record<string, string[]>
+  /** PERF 10: the insights of `events` for this day, when the caller holds
+      them already (the store folds them once a day); absent ⇒ read here */
+  insights?: Insights
+  /** PERF 10: which of `prefs` the last two weeks contradict, when the
+      caller holds them already; absent ⇒ read here */
+  drifts?: PrefContradiction[]
 }
 
 /** Heaviest day in the next 3 days whose planned deep work exceeds 1.2× realistic best. */
@@ -213,19 +221,22 @@ export function buildCtx(
   event?: {
     justCompleted?: Block
     newCapture?: Capture
+    /** task 254: the Inbox's offer for the new capture, when a rule the owner
+        set speaks for it; the card offers it in place of the first free slot */
+    captureAt?: NonNullable<NudgeCtx['captureProposal']>
     justCleared?: { scope: string; count: number }
   }
 ): NudgeCtx {
   const live: LiveNow = liveNow(t.blocks, t.todayKey, t.nowMin)
   const events = t.events ?? []
-  const insights = computeInsights(events, t.agg, new Date(t.nowMs))
+  const insights = t.insights ?? computeInsights(events, t.agg, new Date(t.nowMs))
   const dowMon0 = (fromDayKey(t.todayKey).getDay() + 6) % 7
 
   /* drift candidates: a kept-but-still-contradicting rule sits in its
      stretched cooldown — it must not starve the drifted rules behind it.
      Surface the first candidate that isn't the cooling key; fire() then
      applies the per-key cooldown exactly as it does for start-by. */
-  const drifts = prefContradictions(t.prefs ?? [], events, new Date(t.nowMs))
+  const drifts = t.drifts ?? prefContradictions(t.prefs ?? [], events, new Date(t.nowMs))
   const coolingPrefKey = engine.lastFired['pref-drift']?.key
   const restAsked = (rest: Block) => engine.lastFired[restFiredKey(rest)] != null
   const restTonight =
@@ -280,7 +291,8 @@ export function buildCtx(
     : null
 
   const captureProposal = event?.newCapture
-    ? proposeCaptureSlot(t.blocks, t.todayKey, t.nowMin, event.newCapture.durationMin)
+    ? (event.captureAt ??
+      proposeCaptureSlot(t.blocks, t.todayKey, t.nowMin, event.newCapture.durationMin))
     : null
 
   /* a big fixed event that wrapped in the last 12 minutes, with the user not

@@ -210,7 +210,9 @@ describe('#80 m12 — one meeting on two calendars, through the store', () => {
     expect(st().settings.dismissedEvents ?? []).not.toContain(`${FAMILY.id}:b1`)
     await st().syncNow()
     expect(reviews()).toHaveLength(1)
-    expect(reviews()[0].external?.alsoOn).toEqual([{ calId: FAMILY.id, eventId: 'b1' }])
+    expect(reviews()[0].external?.alsoOn).toEqual([
+      { calId: FAMILY.id, eventId: 'b1', iCalUID: 'meet-1' },
+    ])
   })
 
   it('disconnecting one calendar keeps the meeting on the other', () => {
@@ -250,7 +252,7 @@ describe('task 170 B2 — the way back after a split, then the next sync', () =>
     await runTool(
       'edit_block',
       { query: 'design review', at: '10:00', title: 'Roadmap review' },
-      makeExecutor()
+      await makeExecutor()
     )
     await tick()
     await pickBack()

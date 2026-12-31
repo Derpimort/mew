@@ -10,12 +10,13 @@ import type { Block } from '../../domain/types'
 import { addDaysKey, fmtDowLong, fmtTime } from '../../domain/time'
 import { blocksForDay, duration, isAllDay } from '../../domain/week'
 import { layoutAllDay, type LaneChip } from './allDayLane'
-import { snapMin } from './dragGeometry'
+import { SNAP_MIN, snapMin } from './dragGeometry'
 import { DAY_MIN } from './orbitGeometry'
 
 /** One Shift+arrow nudges this many minutes (the issue's 15-min step). */
 export const NUDGE_STEP_MIN = 15
-/** One Alt+arrow grows/shrinks the block's end by this many minutes. */
+/** One Alt+arrow grows/shrinks the block's end by this many minutes, and one
+    Shift+Alt+arrow moves its start by as many (task 92). */
 export const RESIZE_STEP_MIN = 15
 /** A block never resizes below this — the same floor execEdit keeps. */
 export const MIN_BLOCK_MIN = 15
@@ -23,9 +24,11 @@ export const MIN_BLOCK_MIN = 15
 /* ── the grammar: key + modifiers → intent (APG Application pattern) ────────
    Plain arrows move FOCUS between blocks (roving tabindex — #253's dial
    grammar on a grid); Shift+↑/↓ nudge the block ±15 min, Shift+←/→ hop it a
-   day; Alt+↑/↓ resize its end. Alt+←/→ stay unclaimed — they are browser
-   history keys and MEW never hijacks those. Shift+Alt chords, Tab, characters
-   all return null so the event keeps bubbling (no keyboard trap, §2.1.2). */
+   day; Alt+↑/↓ resize its end, Shift+Alt+↑/↓ move its start (task 92: the
+   top grip's key pair; the end stays where it is). Alt+←/→ and Shift+Alt+←/→
+   stay unclaimed — they are browser history keys and MEW never hijacks those.
+   Tab and characters return null so the event keeps bubbling (no keyboard
+   trap, §2.1.2). */
 
 export interface WeekKeyMods {
   shift?: boolean
@@ -38,6 +41,7 @@ export type WeekKeyIntent =
   | { kind: 'focus-move'; dir: FocusDir }
   | { kind: 'nudge'; deltaMin: number; deltaDay: number } // one axis per press; the other is 0
   | { kind: 'resize'; deltaMin: number }
+  | { kind: 'resize-start'; deltaMin: number } // the start moves; the end stays
   | null
 
 const ARROW_DIRS: Record<string, FocusDir> = {
@@ -52,7 +56,11 @@ export function weekKeyIntent(key: string, mods: WeekKeyMods): WeekKeyIntent {
   if (!dir) return null // only arrows are claimed; Enter/Space stay the open-card keys
   const shift = !!mods.shift
   const alt = !!mods.alt
-  if (shift && alt) return null // an ambiguous chord is nobody's — let it bubble
+  if (shift && alt) {
+    if (dir === 'up') return { kind: 'resize-start', deltaMin: -RESIZE_STEP_MIN }
+    if (dir === 'down') return { kind: 'resize-start', deltaMin: RESIZE_STEP_MIN }
+    return null // with ←/→ the chord is the browser's — let it bubble
+  }
   if (shift) {
     switch (dir) {
       case 'up':
@@ -84,7 +92,10 @@ export function weekKeyIntent(key: string, mods: WeekKeyMods): WeekKeyIntent {
    names the edge that stopped it — so the attempt is ALWAYS announceable and
    a keypress is never a silent no-op. */
 
-export type MutIntent = Extract<NonNullable<WeekKeyIntent>, { kind: 'nudge' | 'resize' }>
+export type MutIntent = Extract<
+  NonNullable<WeekKeyIntent>,
+  { kind: 'nudge' | 'resize' | 'resize-start' }
+>
 
 export type WeekEdge =
   | 'day-start' // nudged up against 0:00
@@ -98,7 +109,11 @@ export type WeekEdge =
 export type WeekKeyCommand =
   | { kind: 'move'; toDayKey: string; toStartMin: number }
   | { kind: 'resize'; toDurationMin: number }
+  | { kind: 'resize-start'; toStartMin: number; toDurationMin: number }
   | { kind: 'edge'; edge: WeekEdge }
+
+/** a clock-minute on the drag's 5-min grid, unclamped */
+const gridMin = (min: number): number => Math.round(min / SNAP_MIN) * SNAP_MIN
 
 export function weekKeyCommand(
   b: Block,
@@ -117,6 +132,19 @@ export function weekKeyCommand(
     const ceiling = DAY_MIN - b.startMin // the end never runs past midnight (same as drag)
     if (dur >= ceiling) return { kind: 'edge', edge: 'max-length' }
     return { kind: 'resize', toDurationMin: Math.min(ceiling, dur + intent.deltaMin) }
+  }
+  if (intent.kind === 'resize-start') {
+    /* the top grip by keys (task 92): the start moves on the drag's 5-min
+       grid and the end stays, so the length changes by what the start moved.
+       Later never passes the 15-min floor; earlier never passes 0:00 */
+    if (intent.deltaMin > 0) {
+      if (duration(b) <= MIN_BLOCK_MIN) return { kind: 'edge', edge: 'min-length' }
+      const start = Math.min(b.endMin - MIN_BLOCK_MIN, gridMin(b.startMin + intent.deltaMin))
+      return { kind: 'resize-start', toStartMin: start, toDurationMin: b.endMin - start }
+    }
+    if (b.startMin <= 0) return { kind: 'edge', edge: 'day-start' }
+    const start = Math.max(0, gridMin(b.startMin + intent.deltaMin))
+    return { kind: 'resize-start', toStartMin: start, toDurationMin: b.endMin - start }
   }
   if (intent.deltaDay !== 0) {
     /* day hops stay inside the visible week — exactly the reach a drag has
@@ -242,8 +270,17 @@ export function blockAriaLabel(b: Block): string {
 
 const spokenTitle = (b: Block): string => b.title.split('—')[0].trim()
 
-/** What the live region says when an intent stopped at an edge. */
-export function edgeAnnouncement(b: Block, edge: WeekEdge): string {
+const dow = (key: string): string => fmtDowLong(key).toLowerCase()
+
+/** The week a day hop past the shown week's edge goes to (task 92). */
+export type WeekEdgeCross = Extract<WeekEdge, 'week-start' | 'week-end'>
+const crossDir = (edge: WeekEdgeCross): 1 | -1 => (edge === 'week-end' ? 1 : -1)
+const crossWhere = (b: Block, edge: WeekEdgeCross): string =>
+  `${dow(addDaysKey(b.dayKey, crossDir(edge)))} ${edge === 'week-end' ? 'next' : 'last'} week`
+
+/** What the live region says when an intent stopped at an edge. With
+    `offersCross`, a week's edge says what the same key does next (task 92). */
+export function edgeAnnouncement(b: Block, edge: WeekEdge, offersCross = false): string {
   const t = spokenTitle(b)
   switch (edge) {
     case 'day-start':
@@ -251,9 +288,10 @@ export function edgeAnnouncement(b: Block, edge: WeekEdge): string {
     case 'day-end':
       return `${t} is already at the end of the day`
     case 'week-start':
-      return `that's the start of this week — ${t} stays on ${fmtDowLong(b.dayKey).toLowerCase()}`
-    case 'week-end':
-      return `that's the edge of this week — ${t} stays on ${fmtDowLong(b.dayKey).toLowerCase()}`
+    case 'week-end': {
+      const line = `that's the ${edge === 'week-end' ? 'edge' : 'start'} of this week — ${t} stays on ${dow(b.dayKey)}`
+      return offersCross ? `${line}; the same key again moves it to ${crossWhere(b, edge)}` : line
+    }
     case 'min-length':
       return `${t} is already at its smallest — ${MIN_BLOCK_MIN} minutes`
     case 'max-length':
@@ -277,25 +315,87 @@ export function commitAnnouncement(
   const span = `${fmtTime(b.startMin)} to ${fmtTime(b.endMin)}`
   switch (outcome) {
     case 'moved': {
-      const to = cmd.kind === 'move' ? cmd : { toDayKey: b.dayKey, toStartMin: b.startMin }
+      const to =
+        cmd.kind === 'move'
+          ? cmd
+          : {
+              toDayKey: b.dayKey,
+              toStartMin: cmd.kind === 'resize-start' ? cmd.toStartMin : b.startMin,
+            }
       const where =
         to.toDayKey === b.dayKey
           ? fmtTime(to.toStartMin)
-          : `${fmtDowLong(to.toDayKey).toLowerCase()} at ${fmtTime(to.toStartMin)}`
+          : `${dow(to.toDayKey)} at ${fmtTime(to.toStartMin)}`
       return `${t}, ${span}, moved to ${where}`
     }
     case 'resized': {
-      const dur = cmd.kind === 'resize' ? cmd.toDurationMin : duration(b)
-      return `${t}, now ${fmtTime(b.startMin)} to ${fmtTime(b.startMin + dur)}`
+      const start = cmd.kind === 'resize-start' ? cmd.toStartMin : b.startMin
+      const dur = cmd.kind === 'move' ? duration(b) : cmd.toDurationMin
+      return `${t}, now ${fmtTime(start)} to ${fmtTime(start + dur)}`
     }
     case 'external':
       return `${t}, this one's from your calendar — it stays`
     case 'conflict':
       return cmd.kind === 'move'
         ? `${t} stays at ${fmtTime(b.startMin)} — that slot is taken`
-        : `${t} stays ${span} — the room past ${fmtTime(b.endMin)} is taken`
+        : cmd.kind === 'resize-start'
+          ? `${t} stays ${span} — the room before ${fmtTime(b.startMin)} is taken`
+          : `${t} stays ${span} — the room past ${fmtTime(b.endMin)} is taken`
     case 'noop':
       return `${t} is already there`
+  }
+}
+
+/** An action the dock's card takes on its block (task 92). */
+export type DockAct =
+  | 'done'
+  | 'reopen'
+  | 'interrupt'
+  | 'start'
+  | 'move'
+  | 'hold'
+  | 'release'
+  | 'remove'
+  | 'copy'
+  | 'split'
+
+/** What the Week's status says after a dock action (task 92): read from the
+    block before the tap and the store's block after it, so the line never
+    claims more than the store did. The store's chat line says the rest. */
+export function dockAnnouncement(before: Block, after: Block | undefined, act: DockAct): string {
+  const t = spokenTitle(before)
+  if (!after) return `${t}, removed`
+  const placed = after.dayKey !== before.dayKey || after.startMin !== before.startMin
+  const changed = placed || after.endMin !== before.endMin || after.status !== before.status
+  switch (act) {
+    case 'done':
+      return after.status === 'done' ? `${t}, done — a mew` : `${t} stays open`
+    case 'reopen':
+      return after.status === 'done' ? `${t} stays done` : `${t}, open again — its mew taken back`
+    case 'start':
+      return after.startedAt != null && after.startedAt !== before.startedAt
+        ? `${t}, started at ${fmtTime(after.startMin)}`
+        : `${t} is already running`
+    case 'interrupt':
+      return changed ? `${t}, paused — the rest goes to the next free slot` : `${t} stays open`
+    case 'move': {
+      if (!placed) return `${t} stays at ${fmtTime(before.startMin)}`
+      const where =
+        after.dayKey === before.dayKey
+          ? fmtTime(after.startMin)
+          : `${fmtDowLong(after.dayKey).toLowerCase()} at ${fmtTime(after.startMin)}`
+      return `${t}, moved to ${where}`
+    }
+    case 'hold':
+      return after.protected ? `${t}, held` : `${t} stays as it was`
+    case 'release':
+      return after.protected ? `${t} stays held` : `${t}, hold released`
+    case 'remove':
+      return `${t} stays`
+    case 'copy':
+      return after.external ? `${t} stays on your calendar` : `${t}, your own copy`
+    case 'split':
+      return changed ? `${t}, split in two` : `${t} stays whole`
   }
 }
 
@@ -316,6 +416,16 @@ export interface WeekKeyDeps {
   moveFocus: (id: string | null) => void
   /** feed the polite live region — every attempt speaks, never a silent no-op */
   announce: (line: string) => void
+  /** Task 92: past the shown week's edge. A day hop that stops there arms
+      the block and says the same key moves it on; the armed press moves it to
+      the next (or previous) week's first (or last) day and pages the view
+      there. The view owns the arm, and any other key (or a blur) drops it.
+      Without this, an edge only speaks. */
+  crossWeek?: {
+    armed: (id: string, edge: WeekEdgeCross) => boolean
+    arm: (id: string, edge: WeekEdgeCross) => void
+    page: (dir: 1 | -1) => void
+  }
 }
 
 export function applyWeekKey(
@@ -331,14 +441,67 @@ export function applyWeekKey(
   }
   const cmd = weekKeyCommand(b, intent, weekDayKeys)
   if (cmd.kind === 'edge') {
-    deps.announce(edgeAnnouncement(b, cmd.edge))
+    const crossEdge = cmd.edge === 'week-start' || cmd.edge === 'week-end' ? cmd.edge : null
+    const cross = crossEdge ? deps.crossWeek : undefined
+    if (crossEdge && cross?.armed(b.id, crossEdge)) {
+      const toDayKey = addDaysKey(b.dayKey, crossDir(crossEdge))
+      const outcome = deps.dragMove(b.id, toDayKey, b.startMin)
+      if (outcome === 'moved') {
+        deps.announce(
+          `${spokenTitle(b)}, ${fmtTime(b.startMin)} to ${fmtTime(b.endMin)}, moved to ${crossWhere(b, crossEdge)} at ${fmtTime(b.startMin)}`
+        )
+        cross.page(crossDir(crossEdge))
+        deps.moveFocus(b.id)
+      } else {
+        deps.announce(
+          commitAnnouncement(b, { kind: 'move', toDayKey, toStartMin: b.startMin }, outcome)
+        )
+      }
+      return
+    }
+    if (crossEdge && cross) cross.arm(b.id, crossEdge)
+    deps.announce(edgeAnnouncement(b, cmd.edge, !!cross))
     return
   }
   const outcome =
     cmd.kind === 'move'
       ? deps.dragMove(b.id, cmd.toDayKey, cmd.toStartMin)
-      : deps.dragMove(b.id, b.dayKey, b.startMin, cmd.toDurationMin)
+      : cmd.kind === 'resize-start'
+        ? deps.dragMove(b.id, b.dayKey, cmd.toStartMin, cmd.toDurationMin)
+        : deps.dragMove(b.id, b.dayKey, b.startMin, cmd.toDurationMin)
   deps.announce(commitAnnouncement(b, cmd, outcome))
   // a committed day hop remounts the tile in its new column — focus follows it
   if (outcome === 'moved' || outcome === 'resized') deps.moveFocus(b.id)
+}
+
+/* ── the dock card's 'longer' and 'shorter' (task 89) ───────────────────────
+   On a laptop Week an hour is about 23 px tall, so the dock's card is the
+   pointer's other way to resize. One tap moves the block's end by the keys'
+   15-minute step through the same dragMove door: one 'undo that' takes the last
+   step back. Only midnight and the 15-minute floor hold it. A neighbour shares
+   the time as the owner asked, with the drag's receipt and way back. */
+
+export type DockStep =
+  | { kind: 'resize'; toDurationMin: number }
+  /** `why` is the card's own short line; `line` is what the live region says */
+  | { kind: 'hold'; why: string; line: string }
+
+export function dockStep(b: Block, dir: 1 | -1, _blocks: Block[]): DockStep {
+  const hold = (edge: WeekEdge, why: string): DockStep => ({
+    kind: 'hold',
+    why,
+    line: edgeAnnouncement(b, edge),
+  })
+  if (isAllDay(b)) return hold('all-day', 'it covers the whole day')
+  if (dir < 0) {
+    if (duration(b) <= MIN_BLOCK_MIN)
+      return hold('min-length', `already at its smallest, ${MIN_BLOCK_MIN} min`)
+    return {
+      kind: 'resize',
+      toDurationMin: Math.max(MIN_BLOCK_MIN, duration(b) - RESIZE_STEP_MIN),
+    }
+  }
+  if (b.endMin >= DAY_MIN) return hold('max-length', 'it runs to the end of the day')
+  const end = Math.min(DAY_MIN, b.endMin + RESIZE_STEP_MIN)
+  return { kind: 'resize', toDurationMin: end - b.startMin }
 }

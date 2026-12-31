@@ -93,7 +93,6 @@ vi.mock('../../adapters/desktop', () => ({
     shell.answers.set(id, reply.body)
   },
   setMcpServerEnabled: async () => {},
-  setCaptureHotkey: async () => {},
 }))
 
 import { makeExecutor, useMew } from '../store'
@@ -626,7 +625,11 @@ describe('SEC 5: what the owner reads stays as written', () => {
   it("query_brain gives the model the brain's lines quoted; the owner's own question reads them as written", async () => {
     brain.lines = ['Gym on Mondays went well']
     await boot('key', true)
-    const forModel = await runTool('query_brain', { question: 'how did gym go?' }, makeExecutor())
+    const forModel = await runTool(
+      'query_brain',
+      { question: 'how did gym go?' },
+      await makeExecutor()
+    )
     expect(forModel).toContain('[brain] "Gym on Mondays went well"')
     const asOwner = await useMew.getState().queryBrain('how did gym go?')
     expect(asOwner).toContain('Gym on Mondays went well')

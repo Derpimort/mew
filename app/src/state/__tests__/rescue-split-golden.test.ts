@@ -286,6 +286,8 @@ const GOLDEN = [
     status: 'open',
     calendarRefs: [],
     estimateSource: 'user',
+    /* task 107: a block new to the week keeps the day it came */
+    why: { act: 'placed', on: '2026-06-09', day: '2026-06-09', start: 615 },
   },
   {
     id: 'NEW',
@@ -298,6 +300,8 @@ const GOLDEN = [
     status: 'open',
     calendarRefs: [],
     estimateSource: 'user',
+    /* task 107: a block new to the week keeps the day it came */
+    why: { act: 'placed', on: '2026-06-09', day: '2026-06-09', start: 660 },
     /* #123: the pacing pass marks its breather as MEW's own (the only field
        added since the golden was captured) */
     placedBy: 'pacing',

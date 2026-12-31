@@ -10,10 +10,42 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { aiAdapterMock, brainMock, fakeDb, notifyMock, storageMock } from './storeHarness'
 
-/* a desktop whose Documents/MEW holds a backup from an earlier install */
-const disk = vi.hoisted(() => ({ backup: null as string | null }))
+/* a desktop whose Documents/MEW holds a backup from an earlier install;
+   `tables`: an export and an import that read and write the tables (task
+   197's row: a restore reads the chat for the way back it still offers) */
+const disk = vi.hoisted(() => ({ backup: null as string | null, tables: false }))
 
-vi.mock('../../adapters/storage', () => storageMock())
+vi.mock('../../adapters/storage', () => {
+  const real = storageMock()
+  const tables = ['blocks', 'captures', 'chat', 'memory'] as const
+  return {
+    ...real,
+    createDexieStorage: () => {
+      const base = real.createDexieStorage()
+      return {
+        ...base,
+        exportJson: async () =>
+          disk.tables
+            ? JSON.stringify({
+                blocks: [...fakeDb.blocks.values()],
+                captures: [...fakeDb.captures.values()],
+                chat: fakeDb.chatAsc(),
+                memory: [...fakeDb.memory.values()],
+                settings: fakeDb.settings,
+              })
+            : base.exportJson(),
+        importJson: async (json: string) => {
+          if (!disk.tables) return base.importJson()
+          const state = JSON.parse(json) as Record<(typeof tables)[number], { id: string }[]>
+          for (const t of tables) {
+            fakeDb[t].clear()
+            for (const row of state[t] ?? []) fakeDb[t].set(row.id, row)
+          }
+        },
+      }
+    },
+  }
+})
 vi.mock('../../adapters/notify', () => notifyMock())
 vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
@@ -22,7 +54,6 @@ vi.mock('../../adapters/desktop', async () => {
   return {
     ...desktopMock(),
     isTauri: () => true,
-    setCaptureHotkey: async () => true,
     readBackup: async () => disk.backup,
     hasBackup: async () => disk.backup !== null,
     latestBackupDate: async () => 'Tuesday',
@@ -35,10 +66,10 @@ import { NOT_LOADED } from '../firstUse'
 /* the chunk, counted, with a switch that makes its next load fail the way a
    browser fails to fetch a chunk while offline. Registered per test (doMock,
    after resetModules), so each test's first import runs it afresh. */
-const chunk = { loads: 0, failNext: false }
+const chunk = { loads: 0, failNext: false, failAll: false }
 const countedChunk = async (importOriginal: () => Promise<unknown>) => {
   chunk.loads++
-  if (chunk.failNext) {
+  if (chunk.failNext || chunk.failAll) {
     chunk.failNext = false
     throw new TypeError('Failed to fetch dynamically imported module')
   }
@@ -60,8 +91,10 @@ beforeEach(async () => {
   vi.doMock('../backupCare', countedChunk)
   chunk.loads = 0
   chunk.failNext = false
+  chunk.failAll = false
   fakeDb.reset()
   disk.backup = JSON.stringify({ blocks: [], captures: [], chat: [], memory: [] })
+  disk.tables = false
   ;({ useMew } = await import('../store'))
 })
 afterEach(() => {
@@ -133,7 +166,7 @@ describe('#291 J7 — the backup chunk, cold', () => {
     })
     const putBackRow = {
       ...row,
-      body: 'Put back: your data is as it was before the restore. What changed since is kept while this tab stays open, and one tap brings it back.',
+      body: 'Put back: your data is as it was before the restore. What changed since is kept until this tab is reloaded or closed, and one tap brings it back.',
       choices: [{ id: 'bring-back-p1', label: 'bring it back', reply: 'bring it back' }],
     }
     expect(wayBackHere(putBackRow, elsewhere).body).toBe(
@@ -141,13 +174,25 @@ describe('#291 J7 — the backup chunk, cold', () => {
     )
     const askRow = {
       ...row,
-      body: 'Putting it back sets aside what changed here since the restore. I keep a copy of that first, for as long as this tab stays open, and one tap brings it back.',
+      body: 'Putting it back sets aside what changed here since the restore. I keep a copy of that first, until this tab is reloaded or closed, and one tap brings it back.',
       choices: [{ id: 'set-aside-r1', label: 'put it back', reply: 'put it back' }],
     }
     expect(wayBackHere(askRow, elsewhere).body).toBe(
       'Putting it back sets aside what changed here since the restore. I keep a copy of that first.'
     )
-    for (const r of [row, putBackRow, askRow])
+    /* task 97 (written with the fix): the ask before a bring-back keeps
+       its copy in the tab that holds the put-back's */
+    const bringAskRow = {
+      ...row,
+      id: 'putback-bring-p1-x1',
+      body: 'Bringing it back sets aside what changed here since the put-back: 1 capture. I keep a copy of that first, until this tab is reloaded or closed, and one tap puts it back.',
+      choices: [{ id: 'bring-back-p1', label: 'bring it back', reply: 'bring it back' }],
+    }
+    expect(wayBackHere(bringAskRow, elsewhere).body).toBe(
+      'Bringing it back sets aside what changed here since the put-back: 1 capture. I keep a copy of that first.'
+    )
+    expect(wayBackHere(bringAskRow, { ...elsewhere, putBack: 'p1' })).toEqual(bringAskRow)
+    for (const r of [row, putBackRow, askRow, bringAskRow])
       expect(wayBackHere(r, elsewhere).body, 'cold, no word of this tab').not.toMatch(
         /this tab|one tap/i
       )
@@ -160,5 +205,52 @@ describe('#291 J7 — the backup chunk, cold', () => {
       'Restored your backup from Tuesday. One tap in the tab where you restored it puts it back.'
     )
     expect(chunk.loads).toBe(2)
+  })
+
+  /* task 197: keeping an earlier restore's way back rides this chunk; with
+     it out, a later restore waits, so the first way back stays whole */
+  it("a second restore while the first one's way back is offered, with the chunk out: nothing imports, the reload line says so, and the next try keeps the first way back", async () => {
+    disk.backup = null
+    disk.tables = true
+    const backup = (title: string) =>
+      JSON.stringify({
+        blocks: [
+          {
+            id: title,
+            title,
+            dayKey: '2026-06-09',
+            startMin: 600,
+            endMin: 660,
+            tag: 'work',
+            status: 'open',
+            kind: 'block',
+          },
+        ],
+        captures: [],
+        chat: [],
+        memory: [],
+      })
+    chunk.failAll = true
+    await st().hydrate()
+    /* the first restore offers no earlier way back, so it needs no chunk */
+    expect(await st().importData(backup('First'))).toBe('restored')
+    const first = st().restoreSnapshot!
+    expect(first).not.toBeNull()
+
+    expect(await st().importData(backup('Second'))).toBe('not-here')
+    expect(st().blocks.map((b) => b.title)).toContain('First')
+    expect(st().blocks.map((b) => b.title)).not.toContain('Second')
+    expect(st().restoreSnapshot).toBe(first)
+    expect(st().restoreEarlier).toBeNull()
+    expect(st().chat.at(-1)).toMatchObject({ body: NOT_LOADED.backupLines, nudgeType: 'reload' })
+
+    chunk.failAll = false
+    expect(await st().importData(backup('Second'))).toBe('restored')
+    expect(st().restoreEarlier).toEqual(first)
+    const line = st().chat.findLast((m) => m.body.startsWith('Restored'))!
+    expect(line.choices!.map((c) => [c.id, c.label])).toEqual([
+      [`put-back-${st().restoreSnapshot!.id}`, 'put it back'],
+      [`put-back-${first.id}`, 'put back the earlier copy'],
+    ])
   })
 })

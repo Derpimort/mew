@@ -108,7 +108,6 @@ vi.mock('../../adapters/desktop', () => ({
     shell.answers.set(id, reply.body)
   },
   setMcpServerEnabled: async () => {},
-  setCaptureHotkey: async () => {},
 }))
 
 import { useMew } from '../store'
@@ -814,6 +813,7 @@ const PER_TITLE: Record<string, (title: string, i: number) => Record<string, unk
     ],
   }),
   complete_task: (t) => ({ query: t }),
+  uncomplete_task: (t) => ({ query: t }),
   move_task: (t, i) => ({ query: t, toDayOffset: 2, toStartMin: 9 * 60 + i * 30 }),
   edit_block: (t) => ({ query: t, durationMin: 45 }),
   remove_blocks: (t) => ({ query: t }),
