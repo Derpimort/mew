@@ -201,7 +201,11 @@ console.log(
 )
 
 /* 4 · #19: the rolled block moved on. The reopened review no longer carries
-   it, so it can never roll twice, and every other carried block is still there */
+   it, so it can never roll twice. Task 87 (review B2): this week is the
+   sample's, and the roll is the owner's first act in it, so from the roll the
+   week is theirs: the reopened review reads their week alone, and none of the
+   sample's blocks is carried as theirs. (That every other carried block stays
+   on an owner's own week is the unit suite's: roll-forward.test.ts.) */
 phase = 'reopen'
 await page.evaluate(() => window.__mewOpenReview?.())
 await page.waitForSelector('.wkr', { timeout: 5000 })
@@ -210,8 +214,8 @@ const reopened = await page.$$eval('.wkr-carry input[type="checkbox"]', (els) =>
 )
 assert(!reopened.includes(pickedLabel), `the rolled block is still carried: ${pickedLabel}`)
 assert(
-  reopened.length === surface.carried - 1,
-  `carried went ${surface.carried}→${reopened.length}, expected exactly one fewer`
+  reopened.length === 0,
+  `the sample's blocks are carried as the owner's: carried went ${surface.carried}→${reopened.length}`
 )
 console.log(
   'reopen:',
