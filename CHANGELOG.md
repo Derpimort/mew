@@ -22,6 +22,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ## [Unreleased]
 
+### Fixed
+
+- With your memory kept on this device and a brain connected, "put it back" after a restore also
+  takes back a rule the restore sent once MEW had restarted, and a rule the brain took while its
+  answer was lost. So a rule only the backup had stops shaping your week on those paths too.
+
 ## [2026.12.1] — 2026-12-31
 
 ### Added
