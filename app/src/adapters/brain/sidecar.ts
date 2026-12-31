@@ -80,16 +80,6 @@ export const WEB_ORIGINS =
     ' '
   )
 
-function policyAllows(url: string, desktop: boolean): boolean {
-  if (desktop) return true
-  try {
-    const { origin } = new URL(url)
-    return WEB_ORIGINS.includes(origin) || origin === location.origin
-  } catch {
-    return false
-  }
-}
-
 /** Where MEW's brain actually points: the user's configured endpoint when
     they opted in, else the shell's sidecar when one announced itself, else
     nowhere (the keyless floor carries the week). On the web, `on` also means
@@ -107,9 +97,14 @@ export function effectiveBrain(
   on: boolean
 } {
   const b = s.brainEnabled ? { url: s.brainUrl, token: s.brainToken } : current
-  return {
-    url: b?.url ?? s.brainUrl,
-    token: b?.token ?? s.brainToken,
-    on: !!b && policyAllows(b.url, desktop),
+  let on = !!b
+  if (b && !desktop) {
+    try {
+      const { origin } = new URL(b.url)
+      on = WEB_ORIGINS.includes(origin) || origin === location.origin
+    } catch {
+      on = false
+    }
   }
+  return { url: b?.url ?? s.brainUrl, token: b?.token ?? s.brainToken, on }
 }

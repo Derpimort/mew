@@ -49,7 +49,11 @@ function brainRow(settings: Partial<Settings>) {
   return html.slice(start, end)
 }
 
-const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
+const text = (html: string) =>
+  html
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&#x27;/g, "'")
+    .replace(/\s+/g, ' ')
 
 afterEach(() => {
   useMew.setState({ settings: initial })
