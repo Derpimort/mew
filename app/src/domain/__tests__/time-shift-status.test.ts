@@ -52,3 +52,27 @@ describe('a time said in passing is not a move', () => {
     expect(parseCommand(line, NOW)).toEqual({ kind: 'move', query, relStartMin })
   })
 })
+
+describe('a move reads the amount beside its direction', () => {
+  it.each([
+    ['push Sprint 2 review back 30', 'Sprint 2 review', 30],
+    ['push the 3 back 30', '@at:900', 30],
+    ['push it back 2 hrs', '@referent', 120],
+    ['push Sprint review 2 back 30', 'Sprint review 2', 30],
+    ['push the 1:1 with Dana back 30', '1:1 with Dana', 30],
+  ] as const)('%s keeps its whole target and amount', (line, query, relStartMin) => {
+    expect(parseCommand(line, NOW)).toEqual({ kind: 'move', query, relStartMin })
+  })
+
+  it('a number that names the target is not an amount', () => {
+    expect(parseCommand('push the 3 later', NOW)).toEqual({
+      kind: 'relmove',
+      query: '@at:900',
+      relmove: { direction: 'later' },
+    })
+  })
+
+  it('a clock-like title without a move lead is not a bare shift', () => {
+    expect(parseCommand('1:1 with Dana back 30', NOW)).toEqual({ kind: 'chat' })
+  })
+})
