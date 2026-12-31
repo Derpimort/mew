@@ -411,6 +411,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   copy, which each backup brings up to date while changes wait; once everything is saved, the copy
   moves to a kept name in the folder and its lines read "saved on this device". When a restore
   lands or another tab takes over first, the copy stays in the folder, and the next start offers it.
+- On the desktop, "restart now" on an update keeps that copy first while this device refuses
+  writes, and the update goes once the copy is written; when this device refuses the copy too, the
+  page stays with the same line and "download a copy". After "download a copy", one line says what
+  the copy holds.
 - With your memory kept in the brain, a change still being saved as a restore or a put-back starts
   (a block ticked done a moment before, say) no longer lands in the copy that comes in.
 - A shape's piece put back by its chip is a set piece on its own day again, after a drag or a
