@@ -111,7 +111,7 @@ describe("task 245: a shape's mark stays on the day the shape laid it", () => {
       piece('p', 'Paperwork', 14 * 60, 15 * 60),
       { ...piece('meeting', 'Team sync', 14 * 60, 15 * 60), dayKey: FRI, protected: true },
     ])
-    await say('move paperwork to friday')
+    await say('move paperwork to friday at 2pm')
     expect(at('p')).toEqual([FRI, 14 * 60, undefined])
     await pick('put it back')
     expect(at('p')).toEqual([TODAY, 14 * 60, 'shape'])
@@ -134,7 +134,7 @@ describe("task 245: a shape's mark stays on the day the shape laid it", () => {
       { ...piece('p', 'Paperwork', 14 * 60, 15 * 60), setBy: undefined },
       { ...piece('meeting', 'Team sync', 14 * 60, 15 * 60), dayKey: FRI, protected: true },
     ])
-    await say('move paperwork to friday')
+    await say('move paperwork to friday at 2pm')
     await pick('put it back')
     expect(at('p')).toEqual([TODAY, 14 * 60, undefined])
   })
