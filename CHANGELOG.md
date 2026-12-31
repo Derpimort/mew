@@ -373,8 +373,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   the Week and keeps both the edited words and the new rule's shape.
 - Disconnecting a calendar whose sign-in or event deletes fail keeps MEW's record of the events it
   sent there and offers a one-tap "try again" that signs in and retries only the cleanup. A true
-  sign-out says how many events stay on the calendar; with no events to remove, disconnect skips the
-  sign-in and its messages.
+  sign-out keeps the record too and offers "sign in and remove", or "leave them" to leave the
+  events and forget the record; with no events to remove, disconnect skips the sign-in and its
+  messages.
 - Ask MEW about your plan before you add a model key. "What are my rules" lists them by kind
   (priorities, fixed times, flexible pieces, budgets, floats, then the rest), each as the memory
   console words it. "Why is paperwork there?" or "why is budget review at 21:15 on friday?" says
