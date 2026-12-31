@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { boot } from './helpers'
 
 test('at 1280x720 the companion shrinks first and the conversation keeps 360 px', async ({
@@ -75,6 +75,47 @@ test('at 1440x900 the stage keeps 330 px and the pet keeps 188 px', async ({ pag
   expect.soft(orb.orb, 'the larger non-cat companion stays 188 px').toBe(188)
 })
 
+/* The pet floats (petFloat, 7 s, components.css .stage-pet): at its 50% frame
+   it is 7 px up and drawn at scale 1.012 about its centre. A live read lands on
+   any frame, so each read pauses the float where that claim is at its worst:
+   the gap below the tag and the live row at the peak (3500 ms), the gap above
+   the name at rest (0 ms). The cat's framing shares are read at rest, where
+   the drawn box is the laid-out box (scale 1), so they are exact. */
+async function floatAt(page: Page, ms: number) {
+  const frame = await page.evaluate((ms) => {
+    const float = document
+      .querySelector('.stage-pet')
+      ?.getAnimations()
+      .find((a) => (a as CSSAnimation).animationName === 'petFloat')
+    if (!float) return null
+    float.pause()
+    float.currentTime = ms
+    return {
+      name: (float as CSSAnimation).animationName,
+      state: float.playState,
+      at: Number(float.currentTime),
+    }
+  }, ms)
+  expect(frame, `SPEC: the pet's float is paused at ${ms} ms`).toEqual({
+    name: 'petFloat',
+    state: 'paused',
+    at: ms,
+  })
+}
+
+/** the picture as drawn, on the paused frame: the pet's box, and the cat
+    image wherever the box lets it show past its edge (a box that clips shows
+    none of it) */
+const pictureOf = (page: Page) =>
+  page.evaluate(() => {
+    const pet = document.querySelector('.stage-pet')!
+    const box = pet.getBoundingClientRect()
+    const img = pet.querySelector('img')
+    const clips = getComputedStyle(pet).overflow === 'hidden'
+    const over = img && !clips ? img.getBoundingClientRect() : box
+    return { top: Math.min(box.top, over.top), bottom: Math.max(box.bottom, over.bottom), clips }
+  })
+
 for (const themeMode of ['carbon', 'white'] as const) {
   for (const pet of ['cat', 'dog'] as const) {
     test(`at 1280x720 the ${pet} clears the tag and live row in ${themeMode}`, async ({
@@ -90,20 +131,14 @@ for (const themeMode of ['carbon', 'white'] as const) {
       if (pet === 'cat') await expect(page.locator('.stage-pet img')).toHaveCount(1)
       else await expect(page.locator('.stage-orb')).toHaveCount(1)
 
-      const boxes = await page.evaluate(() => {
-        const box = (selector: string) => {
-          const r = document.querySelector(selector)?.getBoundingClientRect()
-          return { top: r?.top ?? 0, bottom: r?.bottom ?? 0 }
-        }
-        return {
-          tag: box('.stage-tag'),
-          live: box('.stage-live'),
-          pet: box('.stage-pet'),
-          info: box('.stage-info'),
-        }
-      })
-      const gap = Math.min(boxes.pet.top - boxes.tag.bottom, boxes.pet.top - boxes.live.bottom)
-      const bottomGap = boxes.info.top - boxes.pet.bottom
+      /* at rest: the name's gap, and the cat's framing */
+      await floatAt(page, 0)
+      const rest = {
+        picture: await pictureOf(page),
+        info: await page.evaluate(
+          () => document.querySelector('.stage-info')?.getBoundingClientRect().top ?? 0
+        ),
+      }
       if (pet === 'cat') {
         const framing = await page.evaluate(() => {
           const img = document.querySelector('.stage-pet img')!
@@ -124,14 +159,37 @@ for (const themeMode of ['carbon', 'white'] as const) {
           .soft(framing.top, 'the cat keeps the base vertical offset share')
           .toBeCloseTo(-26 / 188, 3)
       }
-      const shot = testInfo.outputPath(`companion-${themeMode}-${pet}.png`)
-      await page.screenshot({ path: shot })
-      await testInfo.attach(shot, { contentType: 'image/png' })
+      const restShot = testInfo.outputPath(`companion-${themeMode}-${pet}-rest.png`)
+      await page.screenshot({ path: restShot })
+      await testInfo.attach(restShot, { contentType: 'image/png' })
+
+      /* at the peak: the gap below the tag and the live row */
+      await floatAt(page, 3500)
+      const peak = {
+        picture: await pictureOf(page),
+        ...(await page.evaluate(() => {
+          const bottom = (selector: string) =>
+            document.querySelector(selector)?.getBoundingClientRect().bottom ?? 0
+          return { tag: bottom('.stage-tag'), live: bottom('.stage-live') }
+        })),
+      }
+      const peakShot = testInfo.outputPath(`companion-${themeMode}-${pet}-peak.png`)
+      await page.screenshot({ path: peakShot })
+      await testInfo.attach(peakShot, { contentType: 'image/png' })
+
+      const gap = Math.min(peak.picture.top - peak.tag, peak.picture.top - peak.live)
+      const bottomGap = rest.info - rest.picture.bottom
       expect
-        .soft(gap, `the pet starts below both labels (measured gap ${gap.toFixed(2)} px)`)
+        .soft(
+          gap,
+          `the pet starts below both labels at the float's peak (measured gap ${gap.toFixed(2)} px)`
+        )
         .toBeGreaterThanOrEqual(5)
       expect
-        .soft(bottomGap, `the name starts below the pet (measured gap ${bottomGap.toFixed(2)} px)`)
+        .soft(
+          bottomGap,
+          `the name starts below the picture at rest (measured gap ${bottomGap.toFixed(2)} px; the box ${rest.picture.clips ? 'clips' : 'shows'} the image)`
+        )
         .toBeGreaterThanOrEqual(4)
     })
   }
