@@ -10,7 +10,7 @@
    slice 2 — see the ADR's impl plan. */
 import type { Block, PrefPayload, Tag, TimeWindow } from './types'
 import { DEFAULT_PLANNABLE_HOURS, type PlannableHours } from './types'
-import { addDaysKey, fmtTime, roundness, snapStart, START_GRID_MIN } from './time'
+import { addDaysKey, fmtTime, roundness, snapStart, START_GRID_MIN, windowOf } from './time'
 import type { PlacementNote } from './preview'
 import { spanText } from './ledger'
 import { anchorTerm, budgetTerm, flexTerm, followOrder, plannerTermsFor } from './plannerTerms'
@@ -27,6 +27,7 @@ import {
 } from './week'
 
 export type { TimeWindow }
+export { windowOf } from './time'
 
 export interface SlotQuery {
   title: string
@@ -74,15 +75,6 @@ export const DEFAULT_WEIGHTS: ScoreWeights = { timeOfDay: 0.4, rest: 0.35, prefe
 /** continuous-work minutes beyond which a back-to-back placement is penalised (#79) */
 const REST_RUN_CAP = 90
 const STEP = 30
-const MORNING_END = 12 * 60
-const AFTERNOON_END = 17 * 60
-
-/** exported for the scenario engine's stated-window rule (#292) — one home for the band edges */
-export function windowOf(startMin: number): TimeWindow {
-  if (startMin < MORNING_END) return 'morning'
-  if (startMin < AFTERNOON_END) return 'afternoon'
-  return 'evening'
-}
 /** the query's preferred window, or a tag default (deep work → mornings) */
 function preferredWindow(q: SlotQuery): TimeWindow | null {
   return q.window ?? (q.tag === 'work' ? 'morning' : null)
