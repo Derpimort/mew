@@ -26,8 +26,14 @@ import { memStorage } from './memStorage'
 /* storage: block and settings writes refuse while `io.refuse` is set, as a
    full disk does. A page gone (a later start made its own port) writes
    nothing more. The export holds every table, as a backup does (settings
-   without the brain's token). */
-const io = vi.hoisted(() => ({ refuse: false, page: 0 }))
+   without the brain's token). Task 276: while `io.gate` is set, those writes
+   wait at the port, ahead of their transaction (`io.waiting` counts them). */
+const io = vi.hoisted(() => ({
+  refuse: false,
+  page: 0,
+  gate: null as Promise<void> | null,
+  waiting: 0,
+}))
 vi.mock('../../adapters/storage', () => {
   const real = storageMock()
   return {
@@ -47,6 +53,10 @@ vi.mock('../../adapters/storage', () => {
             if (page !== io.page) return new Promise(() => {})
             if (io.refuse && /^(putBlocks|deleteBlocks|putSettings)$/.test(k))
               throw new DOMException('the disk is full', 'QuotaExceededError')
+            if (io.gate && /^(putBlocks|deleteBlocks|putSettings)$/.test(k)) {
+              io.waiting++
+              await io.gate
+            }
             return (v as (...x: unknown[]) => unknown)(...a)
           }
       return port
@@ -350,6 +360,8 @@ beforeEach(() => {
   ls = memStorage()
   vi.stubGlobal('localStorage', ls)
   io.refuse = false
+  io.gate = null
+  io.waiting = 0
   files.got = () => {}
   reloads = 0
   onReload = () => {}
@@ -367,6 +379,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   io.refuse = false
+  io.gate = null
   io.page++ // the last page writes nothing more
   vi.unstubAllGlobals()
   vi.useRealTimers()
@@ -769,5 +782,70 @@ describe('task 273: writes that work keep no held copy', () => {
     ).not.toBe('saved on this device')
     clockRuns()
     expect(offersIn(await start()).map((m) => m.body)).toEqual([OFFER(HELD, 'today 9:00')])
+  })
+})
+
+describe("task 276: rows still on their way keep the held copy, past the exit's share too", () => {
+  /** the trouble line's copy, then the keeper's next round, sent: its writes
+      wait at the port, so its rows are on their way and none is held */
+  async function roundOnItsWay() {
+    const a = await start()
+    clockMoves()
+    moveRefused(a)
+    const line = await troubleLine(a)
+    expect(heldFiles(), 'SPEC: the trouble line kept a copy').toEqual([HELD])
+    io.refuse = false
+    io.gate = new Promise<void>(() => {}) // the round never reaches the copy
+    await vi.advanceTimersByTimeAsync(30_000) // the keeper's next round
+    expect(io.waiting, 'SPEC: the round is on its way').toBeGreaterThan(0)
+    return { a, line }
+  }
+  /** when the held copy (its text) was written */
+  const heldAtOf = () =>
+    (JSON.parse(sh.disk.get(HELD_PATH) ?? '{}') as { heldAt?: number }).heldAt ?? 0
+  /** how many writes the shell is asked for at `path` from here */
+  function writesTo(path: string): () => number {
+    const fs = sh.win.__TAURI__.fs
+    const write = fs.writeTextFile
+    let n = 0
+    fs.writeTextFile = (...a: Parameters<typeof write>) => {
+      if (a[0] === path) n++
+      return write(...a)
+    }
+    return () => n
+  }
+
+  it('(review M1) the shell\'s exit with the round still on its way when the share runs out: the copy keeps its held name, no line says "saved on this device", and the next start offers the copy', async () => {
+    const { a, line } = await roundOnItsWay()
+    let answered = false
+    void sh.exit().then(() => (answered = true))
+    await vi.advanceTimersByTimeAsync(1_500) // the exit's share for writes on their way
+    await vi.waitFor(() => expect(answered, 'SPEC: the exit answers').toBe(true))
+    expect(heldFiles(), 'the copy keeps its held name').toEqual([HELD])
+    expect(
+      a.getState().chat.find((m) => m.id === line.id)?.resolved,
+      'the trouble line, whose rows are on their way'
+    ).not.toBe('saved on this device')
+    bothMoved(sh.disk.get(HELD_PATH))
+    io.gate = null
+    clockRuns()
+    const b = await start()
+    expect(offersIn(b).map((m) => m.body)).toEqual([OFFER(HELD, 'today 9:00')])
+  })
+
+  it('(review M1) the backup the round asked for, 30 s on, with that round still on its way: the copy is written again under its held name, and no line says "saved on this device"', async () => {
+    const { a, line } = await roundOnItsWay()
+    const at = heldAtOf()
+    const backups = writesTo(`${LATEST}.tmp`)
+    await vi.advanceTimersByTimeAsync(30_000) // the backup the round's send queued
+    await vi.waitFor(() => expect(backups(), 'SPEC: that backup is written').toBeGreaterThan(0))
+    await vi.waitFor(() =>
+      expect(heldAtOf(), 'the copy, written again under its held name').toBeGreaterThan(at)
+    )
+    expect(heldFiles()).toEqual([HELD])
+    expect(
+      a.getState().chat.find((m) => m.id === line.id)?.resolved,
+      'the trouble line, whose rows are on their way'
+    ).not.toBe('saved on this device')
   })
 })
