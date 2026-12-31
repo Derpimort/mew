@@ -536,6 +536,10 @@ export function runIntent(
         ...(intent.list?.at != null ? { at: intent.list.at } : {}),
         ...(intent.list?.progress ? { progress: true } : {}),
       })
+    case 'rules':
+    case 'why':
+      /* task 107: RED stub; the parse does not read these asks yet */
+      return ''
   }
 }
 
