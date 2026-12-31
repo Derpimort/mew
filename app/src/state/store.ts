@@ -11245,7 +11245,11 @@ export const useMew = create<MewState>((set, get) => {
         if (importing || following || relaunching) return
         /* a failed or late chunk leaves one keyed pass for the first load that lands */
         if (!dayPlanner) {
-          afterPlanner.set('closed-carry', () => void closedCarry())
+          afterPlanner.set('closed-carry', () => {
+            void closedCarry().then(() => {
+              if (get().queuedNudges.some((m) => m.nudgeType === 'close-loop')) get().tick()
+            })
+          })
           return
         }
         /* a closed night has no in-memory queue: rebuild the live close-loop's

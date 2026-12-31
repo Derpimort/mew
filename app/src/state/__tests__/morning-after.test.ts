@@ -24,6 +24,7 @@ vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
 import { useMew } from '../store'
+import { writesSettled } from '../pendingWrites'
 import { dayKey } from '../../domain/time'
 import type { Block, ChatMessage, MemoryEvent } from '../../domain/types'
 
@@ -404,6 +405,7 @@ describe('the morning after: what MEW queued overnight is true at 08:30', () => 
 
   /* A closed app keeps the stored week and chat, but not its in-memory queue. */
   async function closedAndOpened(d: Date) {
+    await writesSettled()
     vi.setSystemTime(d)
     useMew.setState(
       {

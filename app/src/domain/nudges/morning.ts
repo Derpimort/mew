@@ -56,43 +56,21 @@ const MADE_AGAIN_SAME_DAY: ReadonlySet<string> = new Set<NudgeId>([
 /** The queue as it should post now, in the order it was made. A carry-over's
    slot search sees the spans the earlier carry-overs just offered. */
 export function settleQueued(queued: ChatMessage[], ctx: NudgeCtx): ChatMessage[] {
-  const offered: Block[] = []
   const made = queued.flatMap((m) => {
-    const settledCtx = offered.length ? { ...ctx, blocks: [...ctx.blocks, ...offered] } : ctx
     const ended = dayKey(new Date(m.ts)) < ctx.todayKey
-    let out: ChatMessage[]
-    if (ended && DAY_BOUND.has(m.nudgeType ?? '')) out = []
-    else if (MOMENT.has(m.nudgeType ?? '')) {
-      const now = stillNow(m, settledCtx)
-      out = now ? [now] : []
-    } else if (!ended && !MADE_AGAIN_SAME_DAY.has(m.nudgeType ?? '')) out = [m]
-    else {
-      const again = remade(m, settledCtx)
-      out = again === undefined ? [m] : again ? [again] : []
+    if (ended && DAY_BOUND.has(m.nudgeType ?? '')) return []
+    if (MOMENT.has(m.nudgeType ?? '')) {
+      const now = stillNow(m, ctx)
+      return now ? [now] : []
     }
-    for (const card of out) {
-      const p = card.payload ?? {}
-      const b = ctx.blocks.find((item) => item.id === p.blockId)
-      if (
-        card.nudgeType === 'close-loop' &&
-        b &&
-        typeof p.toDayKey === 'string' &&
-        typeof p.toStartMin === 'number'
-      ) {
-        offered.push({
-          ...b,
-          id: `carry-offer-${card.id}`,
-          dayKey: p.toDayKey,
-          startMin: p.toStartMin,
-          endMin: p.toStartMin + (b.endMin - b.startMin),
-        })
-      }
-    }
-    return out
+    if (m.nudgeType === 'close-loop') return [m]
+    if (!ended && !MADE_AGAIN_SAME_DAY.has(m.nudgeType ?? '')) return [m]
+    const again = remade(m, ctx)
+    return again === undefined ? [m] : again ? [again] : []
   })
   /* one per kind and subject, the latest standing */
   const seen = new Set<string>()
-  return made
+  const kept = made
     .reverse()
     .filter((m) => {
       const id = `${m.role}:${m.nudgeType ?? ''}:${subject(m)}`
@@ -101,6 +79,25 @@ export function settleQueued(queued: ChatMessage[], ctx: NudgeCtx): ChatMessage[
       return true
     })
     .reverse()
+  const offered: Block[] = []
+  return kept.flatMap((m) => {
+    if (m.nudgeType !== 'close-loop') return [m]
+    const ended = dayKey(new Date(m.ts)) < ctx.todayKey
+    const again = ended ? remade(m, { ...ctx, blocks: [...ctx.blocks, ...offered] }) : m
+    if (!again) return []
+    const p = again.payload ?? {}
+    const b = ctx.blocks.find((item) => item.id === p.blockId)
+    if (b && typeof p.toDayKey === 'string' && typeof p.toStartMin === 'number') {
+      offered.push({
+        ...b,
+        id: `carry-offer-${again.id}`,
+        dayKey: p.toDayKey,
+        startMin: p.toStartMin,
+        endMin: p.toStartMin + (b.endMin - b.startMin),
+      })
+    }
+    return [again]
+  })
 }
 
 function subject(m: ChatMessage): string {
