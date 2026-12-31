@@ -7,7 +7,13 @@
    no keys, no jsdom. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Block, ChatMessage, MemoryEvent, Settings } from '../../domain/types'
+import {
+  DEFAULT_PLANNABLE_HOURS,
+  type Block,
+  type ChatMessage,
+  type MemoryEvent,
+  type Settings,
+} from '../../domain/types'
 import { addDaysKey, dayKey } from '../../domain/time'
 import { chatOrder } from '../../adapters/storage-port'
 
@@ -98,7 +104,8 @@ vi.mock('../../adapters/brain/gbrainHttp', () => ({
   }),
 }))
 
-import { useMew } from '../store'
+import { activePrefsFrom, useMew } from '../store'
+import { ownStarts } from '../../domain/mover'
 
 /* ── harness ──────────────────────────────────────────────────────── */
 
@@ -425,7 +432,25 @@ describe('placing past the throughput line (#301)', () => {
             spec: { t: 'priority', rank: 1 },
           },
         },
-      ]
+      ],
+      TUE(8),
+      { calendars: [linkedCalendar] }
+    )
+    const standingPrefs = activePrefsFrom(useMew.getState().memory, null)
+    console.log(
+      'trim-debug-standing-rules',
+      JSON.stringify({
+        standingPrefs,
+        starts: ownStarts(
+          blocks().find((b) => b.id === 'deep-work')!,
+          standingPrefs,
+          DEFAULT_PLANNABLE_HOURS,
+          {
+            dayKey: TOMORROW,
+            blocks: blocks(),
+          }
+        ),
+      })
     )
     await useMew.getState().speak('block 30m for Design sync tomorrow at 18')
     await settle()
