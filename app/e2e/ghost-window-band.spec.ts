@@ -394,7 +394,13 @@ test.describe('VIEW 5: a ranged option is drawn as its window at each width (#34
               [...document.querySelectorAll('.nx-stage svg text')].find(
                 (t) => t.textContent?.trim() === n
               ) ?? null
+            const text = document.querySelector<SVGTextElement>('.focus-ghost-label')
+            const matrix = text?.getScreenCTM()
             return {
+              fontPx:
+                text && matrix
+                  ? parseFloat(getComputedStyle(text).fontSize) * Math.hypot(matrix.a, matrix.b)
+                  : null,
               label: r(document.querySelector('.focus-ghost-label')) as Box,
               arc: r(document.querySelector('.focus-dial-ghosts path[data-ghost-shape="range"]')),
               pane: r(document.querySelector('.focus-view')) as Box,
@@ -403,6 +409,12 @@ test.describe('VIEW 5: a ranged option is drawn as its window at each width (#34
               view: { left: 0, top: 0, right: innerWidth, bottom: innerHeight } as Box,
             }
           })
+          expect
+            .soft(
+              geo.fontPx ?? 0,
+              `${at}: the dial's label is at least 10 px as drawn (${geo.fontPx?.toFixed(2)} px)`
+            )
+            .toBeGreaterThanOrEqual(10 - 0.05)
           expect
             .soft(inside(geo.label, geo.view), `${at}: the dial's label is in the window`)
             .toBe(true)
