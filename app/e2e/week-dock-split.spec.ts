@@ -243,12 +243,12 @@ test('the dock takes over an imported block in place, with the drag receipt and 
   await expect(
     page
       .getByText(
-        'Imported review is your own copy now, still tomorrow at 10:00; your calendar keeps the original. Handing it back to your calendar is one tap away.'
+        'Imported review is your own copy now, still Thursday at 10:00; your calendar keeps the original. Handing it back to your calendar is one tap away.'
       )
       .last()
   ).toBeVisible()
   await expect(
-    page.getByText('Imported review stood tomorrow at 10:00 as a calendar event before.').last()
+    page.getByText('Imported review stood tomorrow 10:00–11:00 as a calendar event before.').last()
   ).toBeVisible()
 
   await page
@@ -311,10 +311,14 @@ for (const length of [45, 120] as const) {
     const words =
       length === 45
         ? 'Walk runs 45 min, not two 30 min blocks. Split it 30 min, then the rest (15 min)?'
-        : 'Walk runs 2h, not two 30 min blocks. Split it 30 min, then the rest (1h)?'
+        : 'Walk runs 2h, not two 30 min blocks. Split it 30 min, then the rest (1.5h)?'
     await expect(page.getByText(words).last()).toBeVisible()
-    await expect(page.getByRole('button', { name: 'leave it whole', exact: true })).toBeVisible()
-    await page.getByRole('button', { name: 'split 30 min, then the rest', exact: true }).click()
+    await expect(
+      page.getByRole('button', { name: 'choose leave it whole', exact: true })
+    ).toBeVisible()
+    await page
+      .getByRole('button', { name: 'choose split 30 min, then the rest', exact: true })
+      .click()
 
     expect(await byId(page, 'dock-walk')).toMatchObject({ startMin: H(12), endMin: H(12, 30) })
     expect(await byTitle(page, 'Walk (part 2)')).toMatchObject({
