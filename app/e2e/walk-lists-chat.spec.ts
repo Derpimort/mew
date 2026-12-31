@@ -257,7 +257,11 @@ test('a list led by its day lands each task on that day at its length, and one u
     .toEqual([`fitness on ${THU}, 40 min`, `paperwork on ${THU}, 60 min`])
 
   await sayFor(page, 'undo that', UNDONE)
-  const left = await settle(() => addedSince(page, before), (v) => v.length === 0, 10_000)
+  const left = await settle(
+    () => addedSince(page, before),
+    (v) => v.length === 0,
+    10_000
+  )
   expect.soft(left.map(label), 'CLAIM 1b: one undo takes back all the line added').toEqual([])
 
   clean(run)
@@ -271,7 +275,11 @@ test('a question led by its day is answered as chat and adds no block', async ({
   const before = await ids(page)
 
   const said = await sayFor(page, 'tomorrow: what do I have?', ANSWER)
-  const added = await settle(() => addedSince(page, before), (v) => v.length > 0, 3_000)
+  const added = await settle(
+    () => addedSince(page, before),
+    (v) => v.length > 0,
+    3_000
+  )
   expect
     .soft(await said.innerText(), "CLAIM 2a: answered with the keyless floor's chat line")
     .toMatch(/I can place that for you/)
@@ -290,7 +298,11 @@ test('a sign-off adds no block and sets no day', async ({ page, context }) => {
   const setBefore = await setRows.count()
 
   const said = await sayFor(page, "I've got to run, thanks!", ANSWER)
-  const added = await settle(() => addedSince(page, before), (v) => v.length > 0, 3_000)
+  const added = await settle(
+    () => addedSince(page, before),
+    (v) => v.length > 0,
+    3_000
+  )
   test.info().annotations.push({ type: 'answer', description: await said.innerText() })
   expect.soft(added.map(label), 'CLAIM 3a: no block added').toEqual([])
   const marked = (await blocks(page))
