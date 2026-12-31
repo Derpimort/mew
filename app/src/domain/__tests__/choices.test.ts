@@ -162,11 +162,13 @@ describe('typedChipLabel (#139)', () => {
     expect(typedChipLabel([ask], 'keep it')).toBeNull()
   })
 
-  it('only the newest chips, and only while they are live', () => {
+  it('only while they are live: a pick or a newer user turn retires them', () => {
     const older = mew('m1', CHOICES)
     const newer = mew('m2', [{ id: 'd1', label: 'do it', reply: 'go ahead' }])
-    /* the older ask is superseded by the newer one, so its labels are spent */
-    expect(typedChipLabel([older, newer], 'the 7:00')).toBeNull()
+    /* task 257: no line of the owner's came after the older ask, so its chips
+       are live on screen, and their labels answer as a tap does (this row read
+       null here while only the newest chips message was read) */
+    expect(typedChipLabel([older, newer], 'the 7:00')).toEqual({ msgId: 'm1', choiceId: 'c1' })
     expect(typedChipLabel([older, newer], 'do it')).toEqual({ msgId: 'm2', choiceId: 'd1' })
     const picked = mew('m3', [{ id: 'e1', label: 'do it', reply: 'go ahead', picked: true }])
     expect(typedChipLabel([picked], 'do it')).toBeNull()
@@ -175,6 +177,67 @@ describe('typedChipLabel (#139)', () => {
        afterwards, the owner's own words would supersede the chips they name and
        no label could ever match */
     expect(typedChipLabel([newer, user('u1')], 'do it')).toBeNull()
+    expect(typedChipLabel([older, newer, user('u1')], 'the 7:00')).toBeNull()
+  })
+})
+
+/* Task 257: the chips on screen are every live chip, not only the newest
+   message's. A lasting way back stays tappable under newer chips (the sample's
+   "send them too", a series' "end it where it was", a close's "bring them
+   in"), so its words reach it too */
+describe('typedChipLabel: every live chip on screen, newest first (task 257)', () => {
+  const SEND = { id: 'sample-send', label: 'send them too', reply: 'send them too', lasting: true }
+  const DO_IT = [{ id: 'd1', label: 'do it', reply: 'go ahead' }]
+
+  it('a lasting chip under a newer chips message is reached by its words', () => {
+    const sample = mew('sample', [SEND])
+    const later = mew('m2', DO_IT)
+    expect(typedChipLabel([sample, later], 'send them too')).toEqual({
+      msgId: 'sample',
+      choiceId: 'sample-send',
+    })
+    /* it lasts through the owner's own lines, so their words reach it after one */
+    expect(typedChipLabel([sample, user('u1'), later], 'Send them too.')).toEqual({
+      msgId: 'sample',
+      choiceId: 'sample-send',
+    })
+    /* the newer message's words still answer for its own chip */
+    expect(typedChipLabel([sample, user('u1'), later], 'do it')).toEqual({
+      msgId: 'm2',
+      choiceId: 'd1',
+    })
+  })
+
+  it('two live chips that read the same resolve to the newest; a spent one is passed over', () => {
+    const back = (id: string, picked = false) =>
+      mew(id, [
+        { id: `${id}-back`, label: 'put it back', reply: 'put it back', lasting: true, picked },
+      ])
+    expect(typedChipLabel([back('m1'), back('m2')], 'put it back')).toEqual({
+      msgId: 'm2',
+      choiceId: 'm2-back',
+    })
+    expect(typedChipLabel([back('m1'), back('m2', true)], 'put it back')).toEqual({
+      msgId: 'm1',
+      choiceId: 'm1-back',
+    })
+  })
+
+  it('the exact label first, across the screen: a looser reading on a newer message never beats it (#139 slice 2)', () => {
+    const older = mew('m1', [{ id: 'exactly', label: '8:30', reply: 'x', lasting: true }])
+    const newer = mew('m2', [{ id: 'loose', label: 'the 8:30 (Wednesday)', reply: 'y' }])
+    expect(typedChipLabel([older, newer], '8:30')).toEqual({ msgId: 'm1', choiceId: 'exactly' })
+    /* with no exact label on screen, the looser reading answers, newest first */
+    expect(typedChipLabel([older, newer], 'the 8:30')).toEqual({ msgId: 'm2', choiceId: 'loose' })
+  })
+
+  it('GUARD: two chips of the newest message that read the same answer for neither, an older one aside', () => {
+    const older = mew('m1', [{ id: 'o1', label: 'tomorrow 9:00', reply: 'x', lasting: true }])
+    const twins = mew('m2', [
+      { id: 'c1', label: 'tomorrow 9:00', reply: 'move the deck to tomorrow at 9:00' },
+      { id: 'c2', label: 'tomorrow 9:00', reply: 'move the notes to tomorrow at 9:00' },
+    ])
+    expect(typedChipLabel([older, twins], 'tomorrow 9:00')).toBeNull()
   })
 })
 

@@ -41,7 +41,7 @@ import { backupPath, isTauri, openBackupFolder } from '../../adapters/desktop'
 import { backupDownloadName, downloadJson } from '../../adapters/download'
 import { usePetPalette } from '../components/petPalette'
 import { NoticedCard } from '../components/NoticedCard'
-import { MemoryConsole } from '../components/MemoryConsole'
+import { FitInPlace, MemoryConsole } from '../components/MemoryConsole'
 import {
   keptRules,
   ownDismissals,
@@ -54,6 +54,7 @@ import { keyProvider } from '../../adapters/keyProvider'
 import { reloadMew } from '../../state/reloadMew'
 import { writesSettled } from '../../state/pendingWrites'
 import { memoryConsole } from '../../domain/console'
+import { MEAL_LENGTHS, taughtMeal, taughtMealNext, taughtMealText } from '../../domain/mealRule'
 import { ApiKeySetupFlow } from '../components/ApiKeySetupFlow'
 import { OfferedKeySetup, OfferedServeKey } from '../components/KeyOfferFields'
 import { BRAIN_KEY_WAITS, settleKeyOffer } from '../components/keyOffer'
@@ -205,6 +206,9 @@ export function SettingsPage() {
     initial: () => headingRef.current,
     returnTo: () => document.querySelector('.navlink[data-nav="settings"]'),
   })
+  /* task 106 (review M2): a count shown in place goes with the page */
+  const pickRuleFitHere = useMew((s) => s.pickRuleFitHere)
+  useEffect(() => () => pickRuleFitHere('keep'), [pickRuleFitHere])
   return (
     <div
       ref={rootRef}
@@ -332,6 +336,9 @@ function MemoryConsoleFromStore() {
   const reEnableRule = useMew((s) => s.reEnableRule)
   const saveStandingPref = useMew((s) => s.saveStandingPref)
   const forgetStandingPref = useMew((s) => s.forgetStandingPref)
+  /* task 106 (review M2): a rule saved here counts the blocks outside it here */
+  const ruleFitHere = useMew((s) => s.ruleFitHere)
+  const pickRuleFitHere = useMew((s) => s.pickRuleFitHere)
   /* PERF 25 (task 204): a save or a bring-back made while the executors'
      chunk stayed out says so here, where the tap was, with the chip */
   const consoleReload = useMew((s) => s.consoleReload)
@@ -412,6 +419,8 @@ function MemoryConsoleFromStore() {
         onReEnable={reEnableRule}
         onSavePref={saveStandingPref}
         onForgetPref={forgetStandingPref}
+        fitHere={ruleFitHere?.place === 'console' ? ruleFitHere : null}
+        onFitHere={pickRuleFitHere}
       />
     </div>
   )
@@ -1134,10 +1143,7 @@ const MEAL_WINDOW_PRESETS: Record<ScaffoldMealId, { startMin: number; endMin: nu
     { startMin: 19 * 60, endMin: 21 * 60 },
   ],
 }
-const MEAL_DURATION_PRESETS: Record<ScaffoldMealId, number[]> = {
-  lunch: [30, 45, 60],
-  dinner: [45, 60, 90],
-}
+const MEAL_DURATION_PRESETS: Record<ScaffoldMealId, number[]> = MEAL_LENGTHS
 
 /** One meal's scaffold row: window cycles its preset pairs, duration its
     minutes. Unlisted stored values (a future migration, a hand-edited
@@ -1180,6 +1186,70 @@ function MealCycle({ meal }: { meal: ScaffoldMealId }) {
         </button>
       </span>
     </>
+  )
+}
+
+/* Task 106 (item 2, from task 90 item 5): a meal the owner taught is read
+   from that rule, the one the day planner places the meal by: when it starts
+   and how long it holds, said as the owner's, and a tap writes the same rule
+   again (its kind and name kept, so the chat and the planner read the edit).
+   Elsewhere the row's own knobs hold. */
+function MealRow({ meal, t, s }: { meal: ScaffoldMealId; t: string; s: string }) {
+  const memory = useMew((x) => x.memory)
+  const settings = useMew((x) => x.settings)
+  const brainPrefs = useMew((x) => x.brainPrefs)
+  const saveStandingPref = useMew((x) => x.saveStandingPref)
+  const here = useMew((x) => x.ruleFitHere)
+  const pick = useMew((x) => x.pickRuleFitHere)
+  const taught = useMemo(
+    () => taughtMeal(standingRulebook({ memory, settings, brainPrefs }).prefs, meal),
+    [memory, settings, brainPrefs, meal]
+  )
+  if (!taught)
+    return (
+      <SetRow t={t} s={s}>
+        <MealCycle meal={meal} />
+      </SetRow>
+    )
+  const words = taughtMealText(taught)
+  /* the key door's held line is dropped here: the text this tap writes is the
+     taught rule's own name, which went past a door when it was taught, and
+     MEW's own words for its times, so the door has nothing new to read */
+  const tap = (which: 'starts' | 'length') =>
+    void saveStandingPref(taughtMealNext(taught, meal, which), 'meal')
+  return (
+    <SetRow
+      t={t}
+      s="When it starts and how long it holds, as you told me. A tap here changes that rule."
+      /* review M2: the count of the blocks outside the changed rule, here */
+      under={
+        <FitInPlace
+          fit={here?.place === 'meal' && here.match === taught.match ? here : null}
+          onPick={pick}
+        />
+      }
+    >
+      <span className="segc">
+        <button
+          type="button"
+          className="on"
+          title="click to cycle when it starts"
+          onClick={() => tap('starts')}
+        >
+          {words.starts}
+        </button>
+      </span>
+      <span className="segc">
+        <button
+          type="button"
+          className="on"
+          title="click to cycle the length"
+          onClick={() => tap('length')}
+        >
+          {words.length}
+        </button>
+      </span>
+    </SetRow>
   )
 }
 
@@ -1300,15 +1370,12 @@ function NudgesCard() {
       </SetRow>
       {settings.sustenance !== 'off' && (
         <>
-          <SetRow t="Lunch" s="The window it may land in, and how long it holds.">
-            <MealCycle meal="lunch" />
-          </SetRow>
-          <SetRow
+          <MealRow meal="lunch" t="Lunch" s="The window it may land in, and how long it holds." />
+          <MealRow
+            meal="dinner"
             t="Dinner"
             s="Same knobs — a time you say once (“dinner at 19:00”) outranks them."
-          >
-            <MealCycle meal="dinner" />
-          </SetRow>
+          />
         </>
       )}
       <SetRow

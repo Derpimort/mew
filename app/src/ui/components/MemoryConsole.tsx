@@ -14,9 +14,9 @@ import type { MemoryConsoleData, StandingRuleView, TaskRuleView } from '../../do
 import { ruleSource } from '../../domain/console'
 import { saysOnce } from '../../domain/planPrefs'
 import type { LearnedRule } from '../../domain/prefs'
-import type { PrefPayload, TimeWindow } from '../../domain/types'
+import type { ChatChoice, PrefPayload, TimeWindow } from '../../domain/types'
 import { neighbourOf, useLayer } from '../layers'
-import { Tgl } from '../primitives'
+import { Button, Tgl } from '../primitives'
 import { focusAfterBringBack, type KeptRuleView, type RecordsView } from './memoryRecords'
 
 const LABEL: CSSProperties = {
@@ -30,6 +30,7 @@ const LABEL: CSSProperties = {
 /* PLANNER 8 round 3: the small source lines and the row buttons read 4.5:1 or
    better in every theme (--muted; --faint measured 2.6-3.1:1 at this size) */
 const SRC: CSSProperties = { fontSize: 10.5, color: 'var(--muted)', marginTop: 2 }
+const FIT: CSSProperties = { fontSize: 12, marginTop: 8 }
 const BTN: CSSProperties = { fontSize: 10.5, color: 'var(--muted)' }
 const PRIMARY: CSSProperties = { fontSize: 10.5, color: 'var(--gold)' }
 
@@ -74,6 +75,60 @@ export interface MemoryConsoleProps {
   /** a rule's text that carries a key is held, and its line comes back (task 234) */
   onSavePref: (pref: PrefPayload) => unknown
   onForgetPref: (pref: PrefPayload) => void
+  /** Task 106 (review M2): the count of the placed blocks outside a rule
+      saved here, shown under that rule, with its two taps */
+  fitHere?: FitHereView | null
+  onFitHere?: (choiceId: string) => void
+}
+
+/** A count in place: the line, and the chat's taps for it (none once a tap
+    has answered; the line then says what it did). */
+export interface FitHereView {
+  match: string
+  body: string
+  choices: ChatChoice[]
+}
+
+/** Task 106 (review M2): the count of the placed blocks outside a rule the
+    owner changed here, in place, with the chat's two taps as tinted rounded
+    chips; the tap's line takes its place. A live region that stands empty
+    until it speaks. The week's drawing on hover stays in chat, where the
+    week is on screen beside it.
+
+    A rule in the memory console speaks in this one region: the line a held
+    key comes back with (task 234, `held`) is said here too. A held save keeps
+    no rule, so it brings no count; while an edit holds a line, that line is
+    what the region says, and a count from an earlier save waits until the
+    edit ends. */
+export function FitInPlace({
+  fit,
+  onPick,
+  held,
+}: {
+  fit?: FitHereView | null
+  onPick?: (choiceId: string) => void
+  held?: string
+}) {
+  if (held)
+    return (
+      <div role="status" style={SRC}>
+        {held}
+      </div>
+    )
+  return (
+    <div role="status" style={fit ? FIT : undefined}>
+      {fit?.body}
+      {fit && fit.choices.length > 0 && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+          {fit.choices.map((c) => (
+            <Button key={c.id} variant="chip" size="sm" onClick={() => onPick?.(c.id)}>
+              {c.label}
+            </Button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
 }
 
 export function MemoryConsole({
@@ -86,6 +141,8 @@ export function MemoryConsole({
   onReEnable,
   onSavePref,
   onForgetPref,
+  fitHere,
+  onFitHere,
 }: MemoryConsoleProps) {
   /* a bring-back takes its row away: focus moves on once the card shows it */
   const card = useRef<HTMLDivElement>(null)
@@ -201,6 +258,8 @@ export function MemoryConsole({
                     leaving(from)
                     onForgetPref(pref)
                   }}
+                  fit={fitHere?.match === r.match ? fitHere : null}
+                  onFit={onFitHere}
                 />
               ))}
             </>
@@ -322,7 +381,7 @@ function TaskRuleRow({
   const [editing, setEditing] = useState(false)
   const [dur, setDur] = useState(r.rule.durationMin != null ? String(r.rule.durationMin) : '')
   const [win, setWin] = useState<TimeWindow | 'any'>(r.rule.window ?? 'any')
-  const { rowRef, editorRef, fieldRef, editRef } = useEditorLayer(editing, setEditing)
+  const { rowRef, editorRef, fieldRef, editRef } = useEditorLayer(editing, () => setEditing(false))
 
   const save = () => {
     const durationMin = dur.trim() ? Math.max(5, Math.round(Number(dur))) : undefined
@@ -456,16 +515,24 @@ function StandingRuleRow({
   r,
   onSave,
   onForget,
+  fit,
+  onFit,
 }: {
   r: StandingRuleView
   onSave: (pref: PrefPayload) => unknown
   onForget: (pref: PrefPayload, from: Element) => void
+  fit?: FitHereView | null
+  onFit?: (choiceId: string) => void
 }) {
   const [editing, setEditing] = useState(false)
   const [value, setValue] = useState(r.value)
-  const { rowRef, editorRef, fieldRef, editRef } = useEditorLayer(editing, setEditing)
   /* task 234: the line a held key comes back with; the edit stays open */
   const [held, setHeld] = useState('')
+  const closeEditor = () => {
+    setHeld('')
+    setEditing(false)
+  }
+  const { rowRef, editorRef, fieldRef, editRef } = useEditorLayer(editing, closeEditor)
   /* task 86: a note kept in your words says them once, in its title */
   const once = saysOnce(r.pref)
   const said =
@@ -525,16 +592,7 @@ function StandingRuleRow({
             <button type="button" className="mono" style={PRIMARY} onClick={save}>
               save
             </button>
-            <button
-              type="button"
-              className="mono"
-              style={BTN}
-              onClick={() => {
-                /* a held line belongs to the edit it came with */
-                setHeld('')
-                setEditing(false)
-              }}
-            >
+            <button type="button" className="mono" style={BTN} onClick={closeEditor}>
               cancel
             </button>
           </div>
@@ -547,11 +605,11 @@ function StandingRuleRow({
             </div>
           </>
         )}
-        {/* the held line's live region stands from the first paint, empty
-            until it speaks, so a screen reader is listening before it does */}
-        <div role="status" style={held ? SRC : undefined}>
-          {held}
-        </div>
+        {/* the row's one live region stands from the first paint, empty
+            until it speaks, so a screen reader is listening before it does:
+            the held line (task 234) or the count in place (task 106). The
+            same element either way, so it is never mounted afresh */}
+        <FitInPlace fit={fit} onPick={onFit} held={held} />
       </div>
       {!editing && (
         <div className="rc" style={{ gap: 10 }}>
@@ -581,14 +639,14 @@ function StandingRuleRow({
 /* a rule's editor is a layer (task 91): "edit" puts focus in its first field,
    Escape cancels it (ahead of Settings' own Escape), and a save or a cancel
    brings focus back to that rule's "edit" */
-function useEditorLayer(editing: boolean, setEditing: (on: boolean) => void) {
+function useEditorLayer(editing: boolean, close: () => void) {
   const rowRef = useRef<HTMLDivElement>(null)
   const editorRef = useRef<HTMLDivElement>(null)
   const fieldRef = useRef<HTMLInputElement>(null)
   const editRef = useRef<HTMLButtonElement>(null)
   useLayer(editing, {
     root: () => editorRef.current,
-    close: () => setEditing(false),
+    close,
     scope: () => [rowRef.current],
     initial: () => fieldRef.current,
     returnTo: () => editRef.current,

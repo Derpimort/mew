@@ -21,7 +21,8 @@
    - React runs a child's effects before its parent's, so a layer can open
      around one that is already open: Settings mounting with the key offer's
      field or its key setup in it. It goes under the open layers that sit inside
-     it, and under an open dialog, and leaves focus where they put it (openAt).
+     it, and under an open dialog it is not inside, leaving focus where they put it
+     (openAt). A popover inside a dialog stays above that dialog.
 
    The rules are pure functions below (escapeTarget, trapStep, neighbourOf, openAt), so
    they are tested without a browser; the browser proof is e2e/keys-focus.spec.ts. */
@@ -290,7 +291,10 @@ export function openLayer(spec: () => LayerSpec): () => void {
   const root = s.root()
   const at = openAt(stack, (l) => {
     const inner = l.spec().root()
-    return (!!root && !!inner && inner !== root && root.contains(inner)) || (l.modal && !s.modal)
+    return (
+      (!!root && !!inner && inner !== root && root.contains(inner)) ||
+      (l.modal && !s.modal && !(inner && root && inner.contains(root)))
+    )
   })
   stack.splice(at, 0, layer)
   /* a layer that went under one already open leaves focus where that one put it */

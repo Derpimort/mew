@@ -691,6 +691,13 @@ test.describe('task 194: a key typed or pasted into the chat box is held (the ke
       page.getByRole('button', { name: /test key/i }).first(),
       "the test is the owner's tap"
     ).toBeVisible()
+    const setup = page.getByRole('dialog', { name: 'Set up AI', exact: true })
+    await setup.locator('input[aria-label="OpenAI API key"]').press('Escape')
+    await expect(setup, 'Escape closes the key setup').toHaveCount(0)
+    await expect(
+      backToTheWeek(page),
+      'Settings, which mounted around the dialog, stays open'
+    ).toBeVisible()
     await page.waitForTimeout(2_000)
     expect(await storedTraces(page, TRACE), 'the tap saves nothing').toEqual([])
     expect(sent, 'nothing goes to a model').toEqual([])
@@ -808,6 +815,7 @@ test.describe('task 194: a key typed or pasted into the chat box is held (the ke
     await expect(storedShown(page), '(a) the row shows the stored key').toHaveText(
       masked(STORED_SERVE)
     )
+    await expect(storedShown(page), '(a) focus returns to the stored key').toBeFocused()
     await storedKeyStays(page, brain.calls, '(a) Escape')
 
     /* (c) closing Settings, the draft in its field */
