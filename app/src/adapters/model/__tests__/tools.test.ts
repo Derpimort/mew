@@ -133,10 +133,10 @@ describe('undo_last_action tool', () => {
 })
 
 describe('uncomplete_task tool', () => {
-  it('is registered with exact-id and title/day targeting', () => {
+  it('is registered with title, day and start targeting', () => {
     const tool = MEW_TOOLS.find((t) => t.name === 'uncomplete_task')
     expect(tool).toBeDefined()
-    expect((tool!.parameters as { required: string[] }).required).toEqual([])
+    expect((tool!.parameters as { required: string[] }).required).toEqual(['query'])
     expect(
       Object.keys((tool!.parameters as { properties: Record<string, unknown> }).properties).sort()
     ).toEqual(['at', 'fromDayOffset', 'query'])
