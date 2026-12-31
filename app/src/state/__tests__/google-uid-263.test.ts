@@ -147,15 +147,29 @@ function connectGoogle(routed = false) {
   })
 }
 
-/** a store whose saved week holds `old`, its calendar connected; the client
-    id comes last, so no sync runs before the test's */
-async function bootWithOld(routed = false) {
+/** an open work block under `old`'s span: a meeting that lands there lands on it */
+const deep: Block = {
+  id: 'deep',
+  title: 'Deep work',
+  tag: 'work',
+  dayKey: THU,
+  startMin: 10 * 60,
+  endMin: 11 * 60,
+  protected: false,
+  status: 'open',
+  calendarRefs: [],
+  estimateSource: 'user',
+}
+
+/** a store whose saved week holds `old` (and `more`), its calendar
+    connected; the client id comes last, so no sync runs before the test's */
+async function bootWithOld(routed = false, more: Block[] = []) {
   const { calendars, matrix } = pristine.settings
   google.events = []
   google.writes = []
   await freshStore(useMew, {
     at: WED,
-    blocks: [call, old],
+    blocks: [call, old, ...more],
     pristine,
     settings: {
       sustenance: 'off',
@@ -249,8 +263,11 @@ describe('task 263 — a Google block stored before this change', () => {
   })
 
   it('the next pull fills its UID in and moves nothing; then a file of another UID stays apart', async () => {
+    const chat = st().chat
     google.events = [pulled({ iCalUID: OTHER })]
     await st().syncNow()
+    /* the fill-in says nothing: no chat line */
+    expect(st().chat).toEqual(chat)
     expect(syncs()).toHaveLength(1)
     expect(syncs()[0]).toMatchObject({
       id: 'old-g',
@@ -267,6 +284,39 @@ describe('task 263 — a Google block stored before this change', () => {
     })
     await imp('Work', file('Work'))
     expect(syncs()).toHaveLength(2)
+  })
+
+  it('the fill-in over an open work block posts no chat line and offers no rescue; a renamed meeting does (CONTROL)', async () => {
+    /* an open work block under the meeting: a pull that changes the meeting lands on it */
+    await bootWithOld(false, [deep])
+    const rescues = () => Object.keys(st().engine.lastFired).filter((k) => k.startsWith('rescue:'))
+    const chat = st().chat
+    expect(rescues()).toEqual([])
+
+    google.events = [pulled({ iCalUID: OTHER })]
+    await st().syncNow()
+    /* the fill-in ran: the link holds the UID, and the block stayed where it was */
+    expect.soft(syncs()).toMatchObject([
+      {
+        id: 'old-g',
+        startMin: 10 * 60,
+        endMin: 10 * 60 + 30,
+        external: { calId: GCAL, eventId: 'g-77', iCalUID: OTHER },
+      },
+    ])
+    expect(st().chat).toEqual(chat)
+    expect(rescues()).toEqual([])
+
+    /* CONTROL: the next pull renames the meeting, a change a landing is made of,
+       and the rescue is offered: the check is live on this block */
+    google.events = [pulled({ iCalUID: OTHER, title: 'Team sync (room 2)' })]
+    await st().syncNow()
+    const posted = st().chat.slice(chat.length)
+    expect(posted.map((m) => m.body)).toEqual([
+      expect.stringMatching(/^heads up — Team sync \(room 2\) at 10:00 .*landed on Deep work\./),
+    ])
+    expect(posted[0].choices?.length).toBeGreaterThan(0)
+    expect(rescues()).toHaveLength(1)
   })
 })
 
