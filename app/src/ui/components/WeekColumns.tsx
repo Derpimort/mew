@@ -157,7 +157,7 @@ export function WeekColumns() {
 
   /* PERF 13: each day's timed blocks and their lanes, worked out once per
      change of the blocks or the week, not in every render */
-  const byDay = useMemo(() => blocksByDay(blocks), [blocks])
+  const byDay = useMemo(() => blocksByDay(blocks), [])
   const dayLanes = useMemo(
     () =>
       new Map(
