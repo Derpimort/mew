@@ -534,7 +534,13 @@ import { mealClassOf } from '../../domain/sustenance'
 import { TOOL_ERROR_NOTE } from '../../domain/toolCard'
 import { scenariosActive } from '../../domain/choices'
 import { validateScenario } from '../../domain/scenarios'
-import { activePrefsFrom, isAcknowledgmentOnly, runToolWithCard, useMew } from '../store'
+import {
+  activePrefsFrom,
+  isAcknowledgmentOnly,
+  loadDayPlanner,
+  runToolWithCard,
+  useMew,
+} from '../store'
 import { ownersWeek } from './storeHarness'
 import { confirmedRulesFrom, dismissedMatchesFrom } from '../../domain/learn'
 import type { LearnedRule } from '../../domain/prefs'
@@ -1039,6 +1045,53 @@ describe('a seeded Tuesday morning', () => {
         external: { calId: 'cal-a', eventId: 'evt-1' },
       })
       expect(useMew.getState().settings.dismissedEvents ?? []).not.toContain('cal-a:evt-1')
+    })
+
+    it('the dock takes over a calendar block in place, with the drag receipt and put-back', async () => {
+      await fresh(TUE(9, 40))
+      const tue = dayKey(TUE(0))
+      const ext = {
+        id: 'ext-own',
+        title: 'Synced review',
+        tag: 'work' as const,
+        dayKey: tue,
+        startMin: 20 * 60,
+        endMin: 20 * 60 + 30,
+        protected: true,
+        status: 'open' as const,
+        calendarRefs: [],
+        estimateSource: 'user' as const,
+        external: { calId: 'cal-a', eventId: 'evt-own' },
+      }
+      useMew.setState({ blocks: [...useMew.getState().blocks, ext] })
+      await loadDayPlanner()
+      useMew.getState().makeOwnCopy('ext-own')
+      expect(useMew.getState().blocks.find((b) => b.id === ext.id)).toMatchObject({
+        dayKey: tue,
+        startMin: 20 * 60,
+        endMin: 20 * 60 + 30,
+        external: undefined,
+      })
+      expect(useMew.getState().settings.dismissedEvents).toContain('cal-a:evt-own')
+      expect(
+        chat()
+          .filter((m) => m.role === 'mew')
+          .at(-1)!.body
+      ).toBe(
+        'Synced review is your own copy now, still today at 20:00; your calendar keeps the original. Handing it back to your calendar is one tap away.'
+      )
+      await settle()
+      const offer = chat()
+        .filter((m) => m.choices?.some((c) => c.id === 'back'))
+        .at(-1)!
+      expect(offer, `the take-over has a put-back row: ${JSON.stringify(chat())}`).toBeDefined()
+      const back = offer.choices!.find((c) => c.id === 'back')!
+      expect(back.label).toBe('put it back')
+      expect(back.preview!.ghosts[0].relinks).toEqual(ext.external)
+      await useMew.getState().pickChoice(offer.id, back.id)
+      await settle()
+      expect(useMew.getState().blocks.find((b) => b.id === ext.id)).toEqual(ext)
+      expect(useMew.getState().settings.dismissedEvents ?? []).not.toContain('cal-a:evt-own')
     })
 
     it('a drop back onto the same slot is a no-op (a click, not a move)', async () => {
@@ -3063,6 +3116,7 @@ describe('calendar agency — chat takes over imported events', () => {
     expect(b!.external).toBeUndefined() // taken over — no longer the calendar's
     expect(b!.dayKey).not.toBe(dayKey(TUE(10, 0)))
     expect(useMew.getState().settings.dismissedEvents).toContain('work@acme:ev-standup')
+    expect(chat().filter((m) => m.choices?.some((c) => c.label === 'put it back'))).toEqual([])
   })
 
   it('deleting an imported event removes it and tombstones it', async () => {

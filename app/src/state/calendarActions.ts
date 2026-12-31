@@ -10,7 +10,7 @@ import { seatedAccount } from '../adapters/calendar/seated'
 import { icsToRemoteEvents } from '../adapters/calendar/ics'
 import { dropCalendar, mergePull, syncWindow } from '../adapters/calendar/merge'
 import { ledgerDay } from '../adapters/calendar/sync'
-import type { RemoteCalendar } from '../adapters/calendar/types'
+import { ReauthRequiredError, type RemoteCalendar } from '../adapters/calendar/types'
 import type { StoragePort } from '../adapters/storage'
 import { NEW_CALENDAR_DEFAULTS } from '../domain/project'
 import { sampleIds } from '../domain/sampleWeek'
@@ -25,6 +25,8 @@ export interface CalendarDeps {
   set: (patch: Partial<MewState>) => void
   /** posts one line of MEW's in the chat */
   say: (body: string) => void
+  /** offers a one-tap retry for a calendar whose events could not be removed */
+  offer: (body: string, calId: string) => void
   persistSettings: (settings: Settings) => void
   persistBlocks: (blocks: Block[]) => void
   dismissedSet: () => Set<string>
@@ -240,7 +242,6 @@ const sampleStaysLine = (name: string) =>
 
 export function disconnectCalendar(d: CalendarDeps, calId: string): void {
   const s = d.get()
-  const wasLiveGoogle = s.settings.calendars.find((c) => c.id === calId)?.kind === 'live'
   const settings: Settings = {
     ...s.settings,
     calendars: s.settings.calendars.filter((c) => c.id !== calId),
@@ -254,25 +255,71 @@ export function disconnectCalendar(d: CalendarDeps, calId: string): void {
   d.set({ settings, blocks, ...(liveLeft ? {} : { needsReconnect: false }) })
   d.persistSettings(settings)
   d.persistBlocks(blocks)
-  if (!wasLiveGoogle) return // .ics imports have nothing remote to clean up
+  void cleanupCalendarEvents(d, calId, false)
+}
+
+async function cleanupCalendarEvents(
+  d: CalendarDeps,
+  calId: string,
+  interactive: boolean
+): Promise<void> {
   /* best-effort: remove the events MEW pushed there from the sync window's
      Monday on, then forget the ledger. Earlier ones stay as the calendar's
      history (task 198): a past week's row is in the ledger until the first
      sync after its week has ended, so a disconnect before that skips it */
-  const { startKey } = syncWindow(new Date(s.nowMs))
-  void (async () => {
-    try {
-      const map = (await d.storage.loadSyncMap()).filter(
-        (e) => e.calId === calId && ledgerDay(e.hash) >= startKey
-      )
-      /* task 77 (H5): each delete is made only by the tab that writes */
-      const acct = seatedAccount(googleAccount(d.get().settings.googleClientId.trim()), d.seatHeld)
-      await acct.authorize(false)
-      for (const e of map) await acct.deleteEvent(e.calId, e.eventId).catch(() => {})
-    } catch {
-      /* signed out — events stay on the remote calendar, harmless */
-    } finally {
+  const { startKey } = syncWindow(new Date(d.get().nowMs))
+  let failure: unknown = null
+  let stage: 'read' | 'check' | 'remove' = 'read'
+  let count = 0
+  try {
+    const map = (await d.storage.loadSyncMap()).filter(
+      (e) => e.calId === calId && ledgerDay(e.hash) >= startKey
+    )
+    count = map.length
+    stage = 'check'
+    if (!count) {
       await d.storage.deleteSyncForCalendar(calId).catch(() => {})
+      return
     }
-  })()
+    /* task 77 (H5): each delete is made only by the tab that writes */
+    const acct = seatedAccount(googleAccount(d.get().settings.googleClientId.trim()), d.seatHeld)
+    await acct.authorize(interactive)
+    stage = 'remove'
+    for (const e of map)
+      await acct.deleteEvent(e.calId, e.eventId).catch((e) => {
+        failure ??= e
+      })
+  } catch (e) {
+    failure = e
+  }
+  if (failure instanceof ReauthRequiredError && !interactive) {
+    d.say(`Signed out — ${count} ${count === 1 ? 'event stays' : 'events stay'} on the calendar.`)
+  } else if (failure) {
+    /* A failed sign-in or delete is not proof that every event is gone: keep
+       every row so the owner's interactive retry can finish the cleanup. */
+    const reason =
+      failure instanceof Error && failure.name === 'SeatMoved'
+        ? 'MEW is open in another tab'
+        : stage === 'remove'
+          ? 'removal did not finish'
+          : stage === 'check'
+            ? 'sign-in cannot be checked'
+            : 'the calendar record could not be read'
+    d.offer(
+      `${count ? `${count} ${count === 1 ? 'event stays' : 'events stay'}` : 'Any events MEW sent there stay'} on the calendar because ${reason}. The record is kept on this device — "try again" removes it.`,
+      calId
+    )
+    return
+  }
+  await d.storage.deleteSyncForCalendar(calId).catch(() => {})
+}
+
+export function retryCalendarDisconnect(d: CalendarDeps, calId: string): void {
+  if (d.get().settings.calendars.some((c) => c.id === calId)) {
+    d.say(
+      'This calendar is connected again, so its sync holds the record. Nothing is disconnected.'
+    )
+    return
+  }
+  void cleanupCalendarEvents(d, calId, true)
 }

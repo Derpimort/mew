@@ -171,10 +171,21 @@
   animation: petFloat 7s ease-in-out infinite;
 }
 .stage-pet img {
-  width: 252px;
+  width: 134.04%;
   display: block;
-  margin-left: -32px;
-  margin-top: -26px;
+  margin-left: -17.02%;
+  margin-top: -13.83%;
+}
+@media (min-width: 861px) and (max-height: 800px) {
+  .stage {
+    height: 210px;
+  }
+  .stage-pet {
+    width: 104px;
+    height: 104px;
+    bottom: 60px;
+    border-radius: 24px;
+  }
 }
 /* the static companion orb (and the cat's behind-the-face aura). Pixie state
    arrives via inline style: --orb-a/--orb-b are the mood gradient's stops,
