@@ -276,28 +276,38 @@ export interface HeldDoor {
   waits(outcome: ImportOutcome): void
 }
 
-/** Task 109 (review M1): the answer to a start's offer of a copy a reload's
-    line kept (`file`, in Documents/MEW): `accept` ("bring them back")
-    restores it, and once that lands the copy takes a kept name; `keep`
-    ("keep it in the folder") gives it a kept name now. A kept name is one
-    no start offers. A restore that does not land, or a rename that does
-    not, leaves the copy as it is, and the next start offers it again. */
+/** Task 109 (review round 3, n1): when a held copy was written, from the
+    `heldAt` first in the file (store.ts heldStamped), or null when it holds
+    none. The start offers the copies by it, the newest first: a name an
+    answered copy freed is taken again, so the name's order is not the
+    writing order. */
+export function heldAt(json: string | null): number | null {
+  const at = /^\{"heldAt":(\d+)[,}]/.exec(json ?? '')
+  return at ? Number(at[1]) : null
+}
+
 /** Task 109 (review round 2, m1): when a held copy was written, for its
     offer: "today 9:00", or "Wed Dec 30 14:05" on another day. The time is
-    the copy's `heldAt`, first in the file (store.ts heldStamped); a copy
-    that holds none names the day in its name ("today", "Wed Dec 30"). */
+    the copy's `heldAt`; a copy that holds none names the day in its name
+    ("today", "Wed Dec 30"). */
 export function heldWhen(json: string | null, file: string, now: number): string {
   const today = dayKey(new Date(now))
   const day = (key: string) => (key === today ? 'today' : `${fmtDow(key)} ${fmtShortDate(key)}`)
-  const at = /^\{"heldAt":(\d+)[,}]/.exec(json ?? '')
-  if (at) {
-    const written = new Date(Number(at[1]))
+  const at = heldAt(json)
+  if (at != null) {
+    const written = new Date(at)
     return `${day(dayKey(written))} ${fmtTime(written.getHours() * 60 + written.getMinutes())}`
   }
   const named = /-held-(\d{4}-\d{2}-\d{2})/.exec(file)
   return named ? day(named[1]) : 'an earlier start'
 }
 
+/** Task 109 (review M1): the answer to a start's offer of a copy a reload's
+    line kept (`file`, in Documents/MEW): `accept` ("bring them back")
+    restores it, and once that lands the copy takes a kept name; `keep`
+    ("keep it in the folder") gives it a kept name now. A kept name is one
+    no start offers. A restore that does not land, or a rename that does
+    not, leaves the copy as it is, and the next start offers it again. */
 export async function answerHeld(action: string, file: string, door: HeldDoor): Promise<void> {
   const path = backupPath(file)
   if (action === 'keep') {

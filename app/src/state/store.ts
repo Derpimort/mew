@@ -3809,7 +3809,8 @@ export const useMew = create<MewState>((set, get) => {
     return false
   })
   /* Task 109 (review M1): a copy a reload's line kept on the desktop. Each
-     start offers the newest back in one line, until it is answered:
+     start offers every such copy back, one line each, the newest first,
+     until it is answered (review rounds 2 and 3):
      "bring them back" restores it through the restore door, with its way
      back, and "keep it in the folder" renames it to a kept name; either
      ends the offer, and a restore that does not land leaves it for the next
@@ -3818,15 +3819,26 @@ export const useMew = create<MewState>((set, get) => {
     try {
       /* review round 2 (m1): every copy no answer has ended, the newest
          first, each with when it was written: a newer copy starts from the
-         device's copy, so it holds none of an older one's changes */
-      const files = (await heldCopies()).reverse()
+         device's copy, so it holds none of an older one's changes. Review
+         round 3 (n1): the newest by when each was written, since a name an
+         answered copy freed is taken again; a copy that holds no time goes
+         after those that do, in the shell's order (by day, then number) */
+      const files = await heldCopies()
       if (!files.length) return
       const care = await backupCareOrSay()
       if (!care) return
+      const copies: { file: string; at: number; when: string }[] = []
       for (const file of files) {
-        const when = care.heldWhen(await readBackup(file).catch(() => null), file, nowFn())
-        post([heldNudge(care.backupLines.heldOffer(backupPath(file), when), file)])
+        const json = await readBackup(file).catch(() => null)
+        const at = care.heldAt(json) ?? -Infinity
+        copies.push({ file, at, when: care.heldWhen(json, file, nowFn()) })
       }
+      /* newest first: by time, then later in the shell's order */
+      const newestFirst = copies
+        .map((c, i) => ({ ...c, i }))
+        .sort((a, b) => (a.at === b.at ? b.i - a.i : b.at - a.at))
+      for (const { file, when } of newestFirst)
+        post([heldNudge(care.backupLines.heldOffer(backupPath(file), when), file)])
     } catch (err) {
       log.warn('backup/held', { note: 'offered again at the next start' }, err)
     }

@@ -292,8 +292,9 @@ function freeName(names: Set<string>, stem: string): string {
 /** Task 109: the copy a reload's line keeps while this device refuses its
     writes and the close journal too, as mew-backup-held-<day>.json (a second
     that day takes -2, -3, …), written whole. `own`, the name the line's copy
-    has already, is written over. Each start offers the newest back until it
-    is answered (endHeldCopy). The name written, or null when none could be
+    has already, is written over. Each start offers every held copy back,
+    the newest first by when it was written, until it is answered
+    (endHeldCopy). The name written, or null when none could be
     (in a plain browser too). */
 export async function keepHeldCopy(json: string, own?: string): Promise<string | null> {
   const t = api()
