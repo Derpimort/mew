@@ -310,6 +310,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- When new work lands on a block MEW never moves to make room (a standing time such as "gym is
+  always at 9am"), the block stays where it is and MEW's reply says where it sits. At 9:00 the reply
+  says "gym keeps its usual time". Anywhere else it says "gym stays at 10:00 (off its usual 9:00)",
+  as a moved block's reply names the usual time it leaves. A block whose rule gives it room either
+  side, sitting inside that room, gets "fitness stays at 17:50, near its usual 17:45".
 - A card's button typed while the card is open does what the button does ("not now", "yes,
   always", "Done", "bring it back"), and MEW says which card the words answered; with two open
   cards that share a button, the newest answers and the others stay open. A plan's shape typed
