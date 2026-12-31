@@ -3734,8 +3734,10 @@ describe("task 268 — what the brain's pass brings back after a restore is no c
    restore's way back is on disk, and offered, when the second keeps it as
    the earlier copy (task 197), and its chip still brings back the week from
    before the first. Every write of the way back's copies goes in one line,
-   the earlier copy's read and write too. The second restore starts inside
-   the first one's import, once it shows its tables and before its line */
+   the earlier copy's read and write too. A second file can start once the
+   first one's import shows its tables, before its line; a card or a chip
+   goes with the chat that import replaces, so a tap on one starts while
+   the first one's way back is still being written */
 describe('task 272 — one restore at a time, and the way back from before the first stays', () => {
   /* file B, the one the second restore brings */
   const OTHER = JSON.stringify({
@@ -3765,6 +3767,24 @@ describe('task 272 — one restore at a time, and the way back from before the f
     await expect(landing, 'SPEC: restore 1 lands').resolves.toBe('restored')
     await lands()
     expect(first, 'SPEC: the second restore started inside restore 1').not.toBe('')
+    return first
+  }
+  /** restore 1 (`file`, from Settings), with `second` started while its
+      first copy waits at the disk, before its import; the id of its way
+      back */
+  const restoreWithSecondAtCopy = async (second: () => unknown, file = BACKUP) => {
+    let open!: () => void
+    h.restoreGate = new Promise<void>((resolve) => (open = resolve))
+    const landing = useMew.getState().importData(file)
+    for (let i = 0; i < 50 && !h.restoreWaiting; i++) await run(0)
+    expect(h.restoreWaiting, "SPEC: restore 1's first copy waits at the disk").toBe(1)
+    const first = idOf(h.heldWrite)
+    void second()
+    await run(1_000)
+    open()
+    await lands()
+    await expect(landing, 'SPEC: restore 1 lands').resolves.toBe('restored')
+    await lands()
     return first
   }
   /** what the owner finds of restore 1's way back once both are done: the
@@ -3833,7 +3853,9 @@ describe('task 272 — one restore at a time, and the way back from before the f
     expect(offer, 'SPEC: the start offers mew-backup.json').toBeDefined()
     const before = await exported()
     h.calls.length = 0
-    const first = await restoreWithSecond(() => useMew.getState().nudgeAction(offer!.id, 'accept'))
+    const first = await restoreWithSecondAtCopy(() =>
+      useMew.getState().nudgeAction(offer!.id, 'accept')
+    )
     expect(
       useMew.getState().blocks.map((b) => b.title),
       'SPEC: the offered backup came in'
@@ -3854,7 +3876,9 @@ describe('task 272 — one restore at a time, and the way back from before the f
     expect(card, 'SPEC: the start offers the held copy').toBeDefined()
     const before = await exported()
     h.calls.length = 0
-    const first = await restoreWithSecond(() => useMew.getState().nudgeAction(card!.id, 'accept'))
+    const first = await restoreWithSecondAtCopy(() =>
+      useMew.getState().nudgeAction(card!.id, 'accept')
+    )
     expect(
       memory().map((e) => e.id),
       'SPEC: the held copy came in'
@@ -3892,7 +3916,7 @@ describe('task 272 — one restore at a time, and the way back from before the f
     expect(yes, 'SPEC: the change since the put-back is asked about first').toBeDefined()
     const before = await exported()
     h.calls.length = 0
-    const first = await restoreWithSecond(
+    const first = await restoreWithSecondAtCopy(
       () => useMew.getState().pickChoice(bringAsk.id, yes!.id),
       OTHER
     )
@@ -3906,16 +3930,17 @@ describe('task 272 — one restore at a time, and the way back from before the f
     )
   })
 
-  /* review of the plan: an id check. A restore's copy with what changes
-     since is written only while that restore holds the way back, so once a
-     second restore's copy is on disk, no write of the first one's lands */
+  /* the manager's note on the task: an id check. A restore's copy with what
+     changes since is written only while that restore holds the way back,
+     so once a second restore's copy is on disk, no write of the first
+     one's lands over it */
   it("a restore's last copy is written only while it holds the way back", async () => {
     await boot(false)
     const first = await restoreWithSecond(() => useMew.getState().importData(OTHER))
-    const second = idOf(h.file)
-    expect(second, 'SPEC: the second restore holds the way back').not.toBe(first)
+    const second = h.wrote.find((id) => id !== first)
+    expect(second, 'SPEC: the second restore wrote a copy of its own').toBeDefined()
     expect(
-      h.wrote.slice(h.wrote.indexOf(second)),
+      h.wrote.slice(h.wrote.indexOf(second!)),
       "no copy of the first restore's is written once the second's is on disk"
     ).not.toContain(first)
   })
