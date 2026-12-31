@@ -110,7 +110,7 @@ export function WeekColumns() {
   /* PERF 13: the week's days change with the anchor's day, not with each
      tick or pointer move, so everything keyed on them holds between */
   const anchorKey = dayKey(anchor)
-  const keys = useMemo(() => weekKeys(fromDayKey(anchorKey)), [anchorKey])
+  const keys = useMemo(() => weekKeys(fromDayKey(anchorKey)), [])
   /* selection: explicit pick if it's in this week; else today; else Monday */
   const selectedKey =
     focusedDayKey && keys.includes(focusedDayKey)
