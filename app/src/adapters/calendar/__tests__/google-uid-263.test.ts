@@ -140,3 +140,76 @@ describe('task 263 — a Google block pulled before this change', () => {
     expect(alone([sync(WORK.id)], [WORK], pulled.blocks).blocks).toHaveLength(2)
   })
 })
+
+describe('saved joins whose UIDs disagree', () => {
+  it("comes apart once, keeping the owner's fields on the followed block", () => {
+    const joined: Block = {
+      ...old(),
+      title: 'Moved by owner',
+      dayKey: '2026-06-12',
+      startMin: 12 * 60,
+      endMin: 12 * 60 + 30,
+      status: 'done',
+      why: {
+        by: 'owner',
+        act: 'moved',
+        on: '2026-06-10',
+        from: { day: '2026-06-11', startMin: 10 * 60 },
+      },
+      external: {
+        calId: GOOGLE.id,
+        eventId: 'g-77',
+        iCalUID: UID,
+        alsoOn: [{ calId: WORK.id, eventId: 'other@home', iCalUID: 'other@home' }],
+      },
+    }
+    const split = alone([sync(GOOGLE.id, elsewhere)], [GOOGLE], [joined])
+    expect(split.blocks).toHaveLength(2)
+    const followed = split.blocks.find((b) => b.id === 'old-g')!
+    expect(followed).toMatchObject({
+      title: 'Moved by owner',
+      dayKey: '2026-06-12',
+      startMin: 12 * 60,
+      endMin: 12 * 60 + 30,
+      status: 'done',
+    })
+    const other = split.blocks.find((b) => b.id !== 'old-g')!
+    expect(other).toMatchObject({ title: 'Moved by owner', status: 'open' })
+    expect(other.external).toMatchObject({
+      calId: WORK.id,
+      eventId: 'other@home',
+      iCalUID: 'other@home',
+    })
+
+    const again = alone([sync(GOOGLE.id, elsewhere)], [GOOGLE], split.blocks)
+    expect(again.blocks).toEqual(split.blocks)
+  })
+
+  it('a true pair with one UID stays joined', () => {
+    const joined: Block = {
+      ...old(),
+      external: {
+        calId: GOOGLE.id,
+        eventId: 'g-77',
+        iCalUID: UID,
+        alsoOn: [{ calId: WORK.id, eventId: UID, iCalUID: UID }],
+      },
+    }
+    const one = alone([sync(WORK.id)], [WORK], [joined])
+    expect(one.blocks).toHaveLength(1)
+  })
+
+  it('a saved join with a side that has no UID stays joined', () => {
+    const joined: Block = {
+      ...old(),
+      external: {
+        calId: GOOGLE.id,
+        eventId: 'g-77',
+        iCalUID: UID,
+        alsoOn: [{ calId: GOOGLE.id, eventId: 'g-other' }],
+      },
+    }
+    const one = alone([sync(GOOGLE.id)], [GOOGLE], [joined])
+    expect(one.blocks).toHaveLength(1)
+  })
+})

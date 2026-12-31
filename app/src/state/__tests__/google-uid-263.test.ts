@@ -163,13 +163,13 @@ const deep: Block = {
 
 /** a store whose saved week holds `old` (and `more`), its calendar
     connected; the client id comes last, so no sync runs before the test's */
-async function bootWithOld(routed = false, more: Block[] = []) {
+async function bootWithOld(routed = false, more: Block[] = [], base: Block = old) {
   const { calendars, matrix } = pristine.settings
   google.events = []
   google.writes = []
   await freshStore(useMew, {
     at: WED,
-    blocks: [call, old, ...more],
+    blocks: [call, base, ...more],
     pristine,
     settings: {
       sustenance: 'off',
@@ -359,5 +359,54 @@ describe('task 263 — with Google routed', () => {
     expect.soft(syncs()).toHaveLength(2)
     expect(ofMeeting()).toEqual([])
     expect(routedCall()).toBe(true)
+  })
+})
+
+describe('saved joins with different UIDs', () => {
+  it("the next pull comes apart once and keeps the owner's move on the followed block", async () => {
+    const joined: Block = {
+      ...old,
+      title: 'Moved by owner',
+      dayKey: '2026-06-12',
+      startMin: 12 * 60,
+      endMin: 12 * 60 + 30,
+      status: 'done',
+      why: {
+        by: 'owner',
+        act: 'moved',
+        on: '2026-06-10',
+        from: { day: THU, startMin: 10 * 60 },
+      },
+      external: {
+        calId: GCAL,
+        eventId: 'g-77',
+        iCalUID: UID,
+        alsoOn: [{ calId: 'ics:Work', eventId: 'other@home', iCalUID: 'other@home' }],
+      },
+    }
+    await bootWithOld(false, [], joined)
+    google.events = [pulled({ iCalUID: OTHER })]
+    await st().syncNow()
+    expect(syncs()).toHaveLength(2)
+    const followed = syncs().find((b) => b.id === 'old-g')!
+    expect(followed).toMatchObject({
+      title: 'Moved by owner',
+      dayKey: '2026-06-12',
+      startMin: 12 * 60,
+      endMin: 12 * 60 + 30,
+      status: 'done',
+    })
+    const other = syncs().find((b) => b.id !== 'old-g')!
+    expect(other).toMatchObject({ title: 'Moved by owner', status: 'open' })
+    expect(other.external).toMatchObject({
+      calId: 'ics:Work',
+      eventId: 'other@home',
+      iCalUID: 'other@home',
+    })
+    expect(google.writes).toEqual([])
+
+    const week = st().blocks
+    await st().syncNow()
+    expect(st().blocks).toEqual(week)
   })
 })
