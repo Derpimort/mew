@@ -642,7 +642,7 @@
 .pri-arc:focus-visible {
   outline: none; /* SVG path: indicator is drawn, not a box outline */
   stroke: var(--ice);
-  stroke-width: 6;
+  stroke-width: 10;
   opacity: 1 !important;
   filter: drop-shadow(0 0 0 4px var(--bg)) drop-shadow(0 0 7px var(--ice));
 }
@@ -995,7 +995,7 @@
   pointer-events: auto;
 }
 .nx-task:focus-visible {
-  outline: var(--focus-ring);
+  outline: 3px solid var(--ice);
   outline-offset: var(--focus-offset);
   border-radius: 8px;
 }
@@ -1157,13 +1157,12 @@
   min-height: min(12px, calc(100% / 48 - 1px));
 }
 /* a focusable time block (tabbable in WeekColumns; Enter/Space opens its card).
-   Blocks pack tightly in a lane, so the ring is a crisp 2px outline at a small
-   offset — visible against the solid S1 fill on either theme, but never reaching
-   far enough to read as a neighbour's. (overflow:hidden clips the block's own
-   text, never its outline, so the ring is fully drawn.) */
+   Blocks pack tightly in a lane, so the ring is a crisp 2px inset outline:
+   visible against the solid S1 fill on either theme, and a neighbour cannot
+   paint over it. (overflow:hidden clips the block's own text, not this ring.) */
 .nxb-blk:focus-visible {
   outline: var(--focus-ring);
-  outline-offset: 1px;
+  outline-offset: -2px;
 }
 .nxb-blk .t {
   font-family: 'Hanken Grotesk', sans-serif;
