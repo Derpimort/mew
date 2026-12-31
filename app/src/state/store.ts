@@ -10626,7 +10626,7 @@ export const useMew = create<MewState>((set, get) => {
         .toLowerCase()
         .replace(/[.!?]+$/, '')
         .replace(/\s+/g, ' ')
-      const spent = spentChipLabel(get().chat, trimmed)
+      const spent = opts?.tap ? null : spentChipLabel(get().chat, trimmed)
       if (spent) {
         const { choice } = spent
         const answered = choice.label === 'roll to tomorrow' || SPENT_SERIES.has(spentText)
