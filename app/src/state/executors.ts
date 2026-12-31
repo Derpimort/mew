@@ -84,6 +84,7 @@ import {
   type LearnedRule,
   batchAdminRule,
   deepWorkAnytime,
+  parseDurationValue,
   parseTimeValue,
   resolveTaskSpec,
 } from '../domain/prefs'
@@ -95,6 +96,7 @@ import {
 } from '../domain/energy'
 import {
   type BatchArgs,
+  type RuleToTodoArgs,
   CHOICES_POSTED,
   type ChoiceOption,
   type CompleteArgs,
@@ -111,6 +113,7 @@ import {
   type ProposeDayArgs,
   type ProposeScenariosArgs,
   type RelativeMoveArgs,
+  type RememberAllArgs,
   type RemoveArgs,
   type ReorderPrioritiesArgs,
   type ResizeArgs,
@@ -121,6 +124,7 @@ import {
 } from '../adapters/model'
 import { type ScenarioTask, generateScenarios, validateScenario } from '../domain/scenarios'
 import {
+  lengthText,
   movedOrder,
   namedIn,
   prefValueText,
@@ -132,7 +136,7 @@ import {
 import { budgetsReply, fitReply, planningContextText } from '../domain/planningContext'
 import { REMOVE_NAMED, choicePicked } from '../domain/choices'
 import type { DayCtx, DayProposal } from '../domain/dayProposal'
-import { orderKeptText, piecesLine, plainWorkStop } from '../domain/plannerTerms'
+import { keptOrderText, piecesLine, plainWorkStop } from '../domain/plannerTerms'
 import {
   type PlacementNote,
   editedSpan,
@@ -243,6 +247,7 @@ export interface ExecCtx {
   dayProposalMsg: (pr: DayProposal, todayKey: string, applied?: Block[] | null) => ChatMessage
   dismissExternal: (blocks: Block[]) => void
   dropBlocks: (named: Block[], wholeSeries: boolean, todayKey: string) => string
+  dropPrefRows: (ids: readonly string[]) => void
   endSeries: (blocks: Block[], removed: Block[]) => Block[]
   fireEventNudges: (event: {
     justCompleted?: Block
@@ -350,11 +355,23 @@ export interface ExecCtx {
   pendingAltMsgs: ChatMessage[]
   pendingEstimateMsgs: ChatMessage[]
   preMutationSnapshot: UndoSnapshot | null
+  ruleToTodoLine: UndoSnapshot | null
   restTap: boolean
   snapFromOffer: boolean
   snapshotHolds: boolean
   turnInFlight: boolean
   undoLeft: WeekMark | null
+}
+
+/* task 86 (e): a weekly series' days, said in full */
+const DAY_LONG: Record<string, string> = {
+  MO: 'Monday',
+  TU: 'Tuesday',
+  WE: 'Wednesday',
+  TH: 'Thursday',
+  FR: 'Friday',
+  SA: 'Saturday',
+  SU: 'Sunday',
 }
 
 export function createExecutors(ctx: ExecCtx) {
@@ -374,6 +391,7 @@ export function createExecutors(ctx: ExecCtx) {
     dayProposalMsg,
     dismissExternal,
     dropBlocks,
+    dropPrefRows,
     endSeries,
     fireEventNudges,
     forgetPrefCore,
@@ -752,6 +770,11 @@ export function createExecutors(ctx: ExecCtx) {
     const s = get()
     const now = new Date(s.nowMs)
     const todayKey = dayKey(now)
+    /* task 86 (e): a weekly time said as a standing fact that already stands
+       (a series of that name, on those days, at that time) makes nothing new */
+    const stands = places.map((p) => (p.standing ? standsAlready(s.blocks, p) : null))
+    if (places.length && !frees?.length && stands.every(Boolean)) return stands.join(' ')
+    let standingMade = false
     let blocks = s.blocks
     const lines: string[] = []
     const mealNotes: string[] = [] // #323: one aside per meal the guardrail moved or named
@@ -989,6 +1012,15 @@ export function createExecutors(ctx: ExecCtx) {
         if (p.oneDay) typedSeries.push({ seriesId, ...p.oneDay })
         const cadence = describeRrule(prefd.rrule, key)
         const through = occs[occs.length - 1].dayKey
+        /* task 86 (e): said as a standing fact, the receipt says in plain
+           words what was made, the length named; its way back ends the reply */
+        if (p.standing) {
+          standingMade = true
+          lines.push(
+            `${p.title} repeats each ${weeklyDays(prefd.rrule, key)} at ${fmtTime(anchorStart)} for ${lengthText(durationMin)}${prefd.durationMin == null ? ', the length a weekly block takes when none is said' : ''}: ${placedCount} block${placedCount === 1 ? '' : 's'} through ${fmtShortDateFrom(through, todayKey)}`
+          )
+          continue
+        }
         lines.push(
           `${p.title} repeats ${cadence} ${fmtTime(anchorStart)}–${fmtTime(anchorStart + durationMin)} — ${placedCount} block${placedCount === 1 ? '' : 's'} through ${fmtShortDateFrom(through, todayKey)}${credit ? ` — ${credit}` : applied.length ? ' (your standing rule)' : ''}`
         )
@@ -1065,7 +1097,7 @@ export function createExecutors(ctx: ExecCtx) {
       let pickNotes: PlacementNote[] = []
       let pickAlt: Placement | null = null
       /* PLANNER 8: the block MEW's pick follows by the owner's "X after Y" */
-      let pickAfter: string | undefined
+      let pickKept: string | undefined // the kept order's words, either side (task 83)
       /* a time the owner named (in this message, or by a standing time rule) */
       const named = start != null && !bg
       let ordered: AskOrder | null = null
@@ -1111,7 +1143,7 @@ export function createExecutors(ctx: ExecCtx) {
           habit != null &&
           !existing &&
           p.window == null &&
-          !pick?.after &&
+          !keptOrderText(pick) &&
           !pick?.notes?.length &&
           !!dayPlanner?.habitFree(habit, {
             title: p.title,
@@ -1126,7 +1158,7 @@ export function createExecutors(ctx: ExecCtx) {
           ? { dayKey: key, startMin: habit!, after: undefined, notes: undefined }
           : pick
         if (best) start = best.startMin
-        pickAfter = best?.after
+        pickKept = keptOrderText(best)
         if (best?.notes?.length) {
           pickNotes = best.notes
           const clean = slots.find((c) => !c.notes?.length)
@@ -1220,7 +1252,7 @@ export function createExecutors(ctx: ExecCtx) {
           })
         const back = putBacks.at(-1)?.id === moved.id && dayWord(existing.dayKey, todayKey)
         lines.push(
-          `moved ${p.title.split('—')[0].trim()} to ${dayInWords(key, todayKey)} ${fmtTime(moved.startMin)}–${fmtTime(moved.endMin)}${pickAfter && !named ? ` — ${orderKeptText(pickAfter)}` : ''}${orderAlt ? ` — ${orderAlt.note.text}` : ''}${clashPart}${mealAlt ? `; the other option is ${dayWord(mealAlt.alternative.dayKey, todayKey) ? 'one tap away on screen' : placementLabel(mealAlt.alternative, todayKey)}` : ''}${orderAlt?.alternative ? `; the other option is ${dayWord(orderAlt.alternative.dayKey, todayKey) ? 'one tap away on screen' : placementLabel(orderAlt.alternative, todayKey)}` : ''}${back ? `; putting it back at ${fmtTime(existing.startMin)} is one tap away on screen` : ''}`
+          `moved ${p.title.split('—')[0].trim()} to ${dayInWords(key, todayKey)} ${fmtTime(moved.startMin)}–${fmtTime(moved.endMin)}${pickKept && !named ? ` — ${pickKept}` : ''}${orderAlt ? ` — ${orderAlt.note.text}` : ''}${clashPart}${mealAlt ? `; the other option is ${dayWord(mealAlt.alternative.dayKey, todayKey) ? 'one tap away on screen' : placementLabel(mealAlt.alternative, todayKey)}` : ''}${orderAlt?.alternative ? `; the other option is ${dayWord(orderAlt.alternative.dayKey, todayKey) ? 'one tap away on screen' : placementLabel(orderAlt.alternative, todayKey)}` : ''}${back ? `; putting it back at ${fmtTime(existing.startMin)} is one tap away on screen` : ''}`
         )
         continue
       }
@@ -1275,7 +1307,7 @@ export function createExecutors(ctx: ExecCtx) {
          costs, and the runner-up waits as a one-tap alternative */
       let landNotes: PlacementNote[] = pick ? pick.notes : pickNotes
       let alternative: Placement | null = ordered ? ordered.alternative : pickAlt
-      if (pick) pickAfter = pick.after
+      if (pick) pickKept = keptOrderText(pick)
       if (!placed && auto && q) {
         const evening = p.window != null // #117: an evening ask is bound to its own day
         const found = placementsFor(
@@ -1306,7 +1338,7 @@ export function createExecutors(ctx: ExecCtx) {
               : []),
             ...found.best.notes,
           ]
-          pickAfter = found.best.after
+          pickKept = keptOrderText(found.best)
           alternative = found.alternative
         }
       }
@@ -1389,6 +1421,18 @@ export function createExecutors(ctx: ExecCtx) {
             ? dayPlanner.bendsFor(bent, tag, planHours, prefs, landNotes)
             : bendNotes(bent, planHours, tag === 'work' ? plainWorkStop(prefs) : null, landNotes)
       if (bends.length) landNotes = [...landNotes, ...bends]
+      /* task 90: inside a meal window the owner taught, the line says so and
+         where the meal still fits (the planner chunk says it) */
+      const mealRoom =
+        bg || p.continues
+          ? []
+          : (dayPlanner?.mealRoomNotes(
+              placed,
+              blocks,
+              prefs,
+              landKey === todayKey ? minOfDay(now) : 0
+            ) ?? [])
+      if (mealRoom.length) landNotes = [...landNotes, ...mealRoom]
       /* a stated time's turns and their one tap: gone by today, "next friday"
          on a Friday, a bare "at 7" read as 19:00 (the planner chunk says them) */
       const turns = dayPlanner?.statedTimeTurns(placed, {
@@ -1417,7 +1461,7 @@ export function createExecutors(ctx: ExecCtx) {
         })
       if (twin) twins.push([placed.id, twin.id])
       lines.push(
-        `${dayInWords(landKey, todayKey, p.dated)} ${fmtTime(placed.startMin)}–${fmtTime(placed.endMin)} is held for ${p.title}${week.isBackground(placed) ? ' (running in the background)' : ''}${credit ? ` — ${credit}` : applied.length ? ' (your standing rule)' : atHabit || (usual && habit == null) ? ' (your usual)' : usual ? ' (your usual length)' : ''}${placed.due != null ? ` · due ${fmtTime(placed.due)}` : ''}${pickAfter && !named ? ` — ${orderKeptText(pickAfter)}` : ''}${landNotes.length ? ` — ${notesText(landNotes)}` : ''}${twin ? ` — ${p.title} already sits ${placementLabel(twin, todayKey)}` : ''}${clashPart}`
+        `${dayInWords(landKey, todayKey, p.dated)} ${fmtTime(placed.startMin)}–${fmtTime(placed.endMin)} is held for ${p.title}${week.isBackground(placed) ? ' (running in the background)' : ''}${credit ? ` — ${credit}` : applied.length ? ' (your standing rule)' : atHabit || (usual && habit == null) ? ' (your usual)' : usual ? ' (your usual length)' : ''}${placed.due != null ? ` · due ${fmtTime(placed.due)}` : ''}${pickKept && !named ? ` — ${pickKept}` : ''}${landNotes.length ? ` — ${notesText(landNotes)}` : ''}${twin ? ` — ${p.title} already sits ${placementLabel(twin, todayKey)}` : ''}${clashPart}`
       )
       altLines.push({ at: lines.length - 1, placedId: placed.id })
     }
@@ -1580,7 +1624,38 @@ export function createExecutors(ctx: ExecCtx) {
           ` "${l.said}" ${l.again ? 'is one tap away on screen' : 'stays here as you said it'}.`
       )
       .join('')
-    return `Done — ${joinHuman(lines)}.${observation}${pacing}${mealAside}${choiceAside}${leftAside}`
+    const seriesBack = standingMade ? ' "undo that" takes the series back.' : ''
+    return `Done — ${joinHuman(lines)}.${observation}${pacing}${mealAside}${choiceAside}${leftAside}${seriesBack}`
+  }
+
+  /** Task 86 (e): a weekly series' days, as the owner says them */
+  function weeklyDays(rule: { byday?: readonly string[] }, anchorKey: string): string {
+    const days = rule.byday?.length
+      ? rule.byday.map((d) => DAY_LONG[d] ?? d)
+      : [fmtDowLong(anchorKey)]
+    return days.length > 1 ? `${days.slice(0, -1).join(', ')} and ${days.at(-1)}` : days[0]
+  }
+
+  /** Task 86 (e): the line for a weekly time said as a standing fact when a
+      series of that name already stands on those days at that time, or null */
+  function standsAlready(blocks: readonly Block[], p: PlanArgs['places'][number]): string | null {
+    const rule = p.rrule
+    if (!rule || p.startMin == null) return null
+    const name = p.title.trim().toLowerCase()
+    const days = (r: { byday?: readonly string[] }) => [...(r.byday ?? [])].sort().join(',')
+    const there = blocks.find(
+      (b) =>
+        b.recurringBlockId != null &&
+        b.rrule != null &&
+        b.title.trim().toLowerCase() === name &&
+        b.startMin === p.startMin &&
+        b.rrule.freq === rule.freq &&
+        b.rrule.interval === rule.interval &&
+        days(b.rrule) === days(rule)
+    )
+    return there
+      ? `${p.title} already repeats each ${weeklyDays(rule, there.dayKey)} at ${fmtTime(p.startMin)}, so the week stays as it is.`
+      : null
   }
 
   /** task 88, finding B: several done blocks answer a reopen; the chips name
@@ -2557,7 +2632,12 @@ export function createExecutors(ctx: ExecCtx) {
       if (!m) return ownerMarked(b)
       return m.tag
         ? { ...b, tag: m.tag, tagBy: 'owner' as const }
-        : ownCopy({ ...b, dayKey: m.dayKey, startMin: m.startMin, endMin: m.endMin })
+        : ownCopy({
+            ...week.onDay(b, m.dayKey), // task 245: a shape's mark stays on its day
+            dayKey: m.dayKey,
+            startMin: m.startMin,
+            endMin: m.endMin,
+          })
     })
     /* the blocks that stay put which each move would share time with (a retag
        moves nothing, so it shares nothing new) */
@@ -3072,6 +3152,45 @@ export function createExecutors(ctx: ExecCtx) {
     return `Captured "${clean}".${CAPTURE_NUDGE_NOTE}`
   }
 
+  /** Task 86: "make it a to-do": the record the words were kept as goes,
+      exactly the row their line wrote, so what stood under that name before
+      the line decides again, as after "undo that" (round 2, m2), and the
+      words go to the inbox, in the one step the wrapper's snapshot holds */
+  function execRuleToTodo(args: RuleToTodoArgs): string {
+    const lineSnap = ctx.ruleToTodoLine
+    const r = args.rule
+    const key = prefKey(r)
+    const row = get().memory.findLast(
+      (e) =>
+        e.kind === 'preference' &&
+        e.pref != null &&
+        prefKey(e.pref) === key &&
+        e.pref.value === r.value &&
+        e.pref.stated === r.stated
+    )
+    if (row) {
+      /* the chip ends at the next typed line, so the snapshot the wrapper just
+         replaced is the line's own when its row is live now and was absent
+         then. Its brain list holds what only the brain held before the line */
+      const beforeLine = lineSnap && !lineSnap.memory.some((e) => e.id === row.id) ? lineSnap : null
+      dropPrefRows([row.id])
+      /* with the switch off, the brain's mirror holds the line's copy: it is
+         put back as the undo puts it back (with records on, the outbox
+         carries the delete) */
+      if (brainOn() && !brainRecordsOn())
+        undoOffMirror(
+          {
+            memory: get().memory,
+            brainPrefs:
+              beforeLine?.brainPrefs ?? (brainPrefs ?? []).filter((p) => prefKey(p) !== key),
+          },
+          new Map([[key, r]])
+        )
+      else refreshBrainPrefs()
+    }
+    return execCapture(args.title)
+  }
+
   /** The scope word each chip's re-issued ask carries — parsed back by the
       keyless floor (extractSeriesScope) and understood by the keyed model, so a
       pick applies the scope without re-triggering the offer. */
@@ -3314,10 +3433,13 @@ export function createExecutors(ctx: ExecCtx) {
     return before && after && dayPlanner ? dayPlanner.standingChange(before, after) : ''
   }
 
-  function execRemember(said: PrefPayload): string {
+  function execRemember(said: PrefPayload, more: readonly PrefPayload[] = []): string {
     /* SEC 5b: a match that repeats outside text keeps where its words came from */
-    const marks = marksFor(said.match)
-    const pref = marks.takenFrom == null && !marks.fromBrain ? said : { ...said, ...marks }
+    const marked = (p: PrefPayload): PrefPayload => {
+      const marks = marksFor(p.match)
+      return marks.takenFrom == null && !marks.fromBrain ? p : { ...p, ...marks }
+    }
+    const pref = marked(said)
     /* the standing times before the change, for its receipt (task 100) */
     const before = standingNow()
     /* a priority at a rank is a move: the others shift around it in the same
@@ -3336,12 +3458,45 @@ export function createExecutors(ctx: ExecCtx) {
     }
     /* the local memory is the always-on home (single-device floor); the
        brain mirrors it when connected, and a restated rule upserts both
-       sides (slug = kind+match in the brain; newest event wins locally) */
-    logMemory({ kind: 'preference', dayKey: dayKey(new Date(get().nowMs)), pref })
-    if (brainOn() && !brainRecordsOn()) {
-      void mirrorOff([prefRef(pref)], (k) => [k.prefPage(pref)]).then(() => refreshBrainPrefs())
+       sides (slug = kind+match in the brain; newest event wins locally).
+       Task 86: the records one line wrote land in this one call, so one
+       "undo that" takes them all back */
+    const also = more.map(marked)
+    for (const p of [pref, ...also]) {
+      logMemory({ kind: 'preference', dayKey: dayKey(new Date(get().nowMs)), pref: p })
+      if (brainOn() && !brainRecordsOn()) {
+        void mirrorOff([prefRef(p)], (k) => [k.prefPage(p)]).then(() => refreshBrainPrefs())
+      }
     }
-    return `Remembered — ${pref.match} ${pref.value}.${standingSaid(before)}`
+    return `Remembered — ${rememberedText(pref, also)}.${standingSaid(before)}`
+  }
+
+  /** Task 86 (d): the records one line said, kept in one step; the first
+      leads the receipt */
+  function execRememberAll(args: RememberAllArgs): string {
+    const [first, ...rest] = args.prefs
+    return first
+      ? execRemember(first, rest)
+      : 'what should I remember? A rule needs a subject and a value'
+  }
+
+  /** Task 86: what a remember's receipt names. A note kept in the owner's
+      words says them once (the keyless note's name is its own first words),
+      and a length kept with a count of the same thing reads "40 min a
+      session". */
+  function rememberedText(pref: PrefPayload, also: readonly PrefPayload[]): string {
+    const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
+    const head =
+      pref.kind === 'fact' && pref.value.toLowerCase().startsWith(pref.match.toLowerCase())
+        ? pref.value
+        : `${pref.match} ${pref.value}`
+    const rest = also.map((p) => {
+      const len = p.kind === 'duration-default' ? parseDurationValue(p.value) : null
+      return len != null && pref.kind === 'budget' && same(p.match, pref.match)
+        ? `${lengthText(len)} a session`
+        : `${p.match} ${p.value}`
+    })
+    return [head, ...rest].join(', ')
   }
 
   /** M11 (task 72): an undo with the switch off and the brain on. The step's
@@ -4713,6 +4868,8 @@ export function createExecutors(ctx: ExecCtx) {
     execQueryBrainForModel,
     execRelativeMove,
     execRemember,
+    execRememberAll,
+    execRuleToTodo,
     execRemove,
     execReorderPriorities,
     execResize,
