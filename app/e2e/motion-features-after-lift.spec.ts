@@ -285,14 +285,22 @@ const featuresEntry = (p: Page) =>
 /** a tap on the first screen: Q3 deck's row opens its card (the dial's, at this width), and the
     card's own "close" closes it (FocusOrbit's BlockCard onClose). Not Escape: from a focused row
     nothing closes the dial's card on Escape, features or not (rowKeyAction maps Enter and Space;
-    the dial's Escape lives on its arcs) */
+    the dial's Escape lives on its arcs).
+    Task 248: the card sits inside the dial's stage, so the close click puts the stage in its hover
+    look (data-dial-hover, from React's enter), and the card goes from under the pointer. A jump
+    away from there carries no leave: the node the pointer left is gone, so no mouseout comes
+    (e2e 52860207087's trace). The pointer first moves 1 px where it is, over the stage the card
+    left, then leaves for (1, 1): that mouseout carries the stage's leave. */
 async function tapWorks(page: Page) {
   await page.locator('.focus-row-hit[aria-label^="Q3 deck,"]').first().click()
   const card = page.locator('.nx-card.center').first()
   await expect(card, "Q3 deck's card opens").toBeVisible()
   const at = await page.evaluate(() => performance.now())
-  await card.getByRole('button', { name: 'close', exact: true }).click()
+  const close = card.getByRole('button', { name: 'close', exact: true })
+  const box = (await close.boundingBox())!
+  await close.click()
   await expect(page.locator('.nx-card.center'), "the card's close closes it").toHaveCount(0)
+  await page.mouse.move(box.x + box.width / 2 + 1, box.y + box.height / 2)
   await page.mouse.move(1, 1)
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
   await expect(page.locator('.focus-row.lit'), 'nothing lit after the tap').toHaveCount(0)
@@ -427,6 +435,12 @@ test.describe('task 209: the animation features load after the curtain has lifte
     expect(entry.responseEnd, 'it arrives after the record').toBeGreaterThan(s1.at)
     expect(entry.responseEnd, 'and after the tap').toBeGreaterThan(tapped)
 
+    /* task 248: the pointer is off the dial, so the settled record is the dial at rest, as the
+       record at the lift is */
+    await expect(
+      page.locator('.nx-stage[data-dial-hover="true"]'),
+      "(precondition) the pointer has left the dial: the stage's hover look is off"
+    ).toHaveCount(0)
     /* settled with the features in: the record at the lift looked the same */
     const end = await settled(page)
     expect(
