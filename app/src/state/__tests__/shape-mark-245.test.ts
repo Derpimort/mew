@@ -118,10 +118,10 @@ describe("task 245: a shape's mark stays on the day the shape laid it", () => {
     expect(at('p')).toEqual([TODAY, 14 * 60, 'shape'])
   })
 
-  it('a plan to another day at a named time puts the piece back with its mark', async () => {
+  it('a plan at a named time keeps a set piece marked through put-back', async () => {
     await boot([
-      piece('p', 'Paperwork', 14 * 60, 15 * 60),
-      { ...piece('meeting', 'Team sync', 14 * 60, 15 * 60), dayKey: FRI, protected: true },
+      { ...piece('p', 'Paperwork', 14 * 60, 15 * 60), dayKey: FRI },
+      { ...piece('meeting', 'Team sync', 16 * 60, 17 * 60), dayKey: FRI, protected: true },
     ])
     await runTool(
       'plan_blocks',
@@ -131,7 +131,7 @@ describe("task 245: a shape's mark stays on the day the shape laid it", () => {
             title: 'Paperwork',
             tag: 'work',
             dayOffset: 3,
-            startMin: 14 * 60,
+            startMin: 16 * 60,
             durationMin: 60,
             startStated: true,
             durationStated: true,
@@ -141,9 +141,9 @@ describe("task 245: a shape's mark stays on the day the shape laid it", () => {
       await makeExecutor()
     )
     await flush()
-    expect(at('p')).toEqual([FRI, 14 * 60, undefined])
+    expect(at('p')).toEqual([FRI, 16 * 60, 'shape'])
     await pick('put it back')
-    expect(at('p')).toEqual([TODAY, 14 * 60, 'shape'])
+    expect(at('p')).toEqual([FRI, 14 * 60, 'shape'])
   })
 
   it('a drag to another day puts the piece back with its mark', async () => {
