@@ -136,6 +136,7 @@ const block = (id: string): Block => ({
   estimateSource: 'user',
 })
 const realTimeout = setTimeout
+const opens: (() => void)[] = []
 const run = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 const until = async (ready: () => boolean) => {
   for (let i = 0; i < 1_000 && !ready(); i++) {
@@ -146,6 +147,7 @@ const until = async (ready: () => boolean) => {
 const gate = () => {
   let open!: () => void
   const at = new Promise<void>((r) => (open = r))
+  opens.push(open)
   return { at, open }
 }
 const settled = <T>(p: Promise<T>) => {
@@ -268,6 +270,7 @@ beforeEach(() => {
   h.pages.set(META_SLUG, { body: meta.body, updatedAt: 1, deletedAt: null })
 })
 afterEach(async () => {
+  for (const open of opens.splice(0)) open()
   h.chunk = null
   h.holdRead = null
   await until(() => !h.chunkLoading && h.waiting === 0)
@@ -302,10 +305,10 @@ async function exercise(
 }
 
 describe('task 271: each way out waits for the outbox, then says what a wait past 3 s may lose', () => {
-  for (const late of [false, true]) {
+  for (const late of [true, false]) {
     const suffix = late ? 'past the bound, with a warning' : 'with the save landed first'
     it(`the reload chip: ${suffix}`, async () => {
-      const chunk = late ? null : gate()
+      const chunk = late ? gate() : null
       if (chunk) h.chunk = chunk.at
       await boot()
       if (chunk) {
@@ -313,13 +316,17 @@ describe('task 271: each way out waits for the outbox, then says what a wait pas
         await until(() => h.chunkWaiting)
         expect(onDisk(), 'SPEC: the save has not landed').not.toContain(row.id)
         const result = settled(reloadMew(writesSettled))
-        await run(0)
-        expect(result.done, 'the door waits for the save').toBe(false)
+        await run(2_900)
+        expect(result.done, 'the door still waits at 2.9 s').toBe(false)
+        await run(100)
+        expect(result.done, 'a chunk that never answers holds the door only until 3 s').toBe(true)
+        expect(warning(), 'the log says the change may be lost').toContain(
+          'memory change may be lost'
+        )
         chunk.open()
         await until(() => h.chunkIn)
         await land()
         expect(result.done, 'the door finished').toBe(true)
-        expect(onDisk(), 'the memory row landed before the door went on').toContain(row.id)
       } else await exercise(late, () => reloadMew(writesSettled))
       expect(h.reloads, 'the reload went through').toBe(1)
     })

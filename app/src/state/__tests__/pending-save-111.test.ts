@@ -5,10 +5,11 @@
    With memory kept in the brain, a memory row is saved through the brain
    ledger (the outbox's save), which awaits before it writes: the outbox
    chunk, the device id, the ledger's marks. When the ledger refuses, the
-   store saves the row the plain way instead. Either write can land after a
-   restore has replaced the copy, and then a row of the copy before sits in
-   the restored one. The rows here hold a save at one of those awaits, let
-   the replace land, then let the save go on, and read where its row went.
+   store saves the row the plain way instead. Task 137's import wait changes
+   the two read-gate rows: the restore or put-back waits, the save lands in
+   the copy kept first, and the imported copy still holds none of it. The
+   remaining replace rows let the replace land first, then let the save go
+   on, and read where its row went.
    (The day pages on the brain carry the history of the copy before back
    into a restored one by design, a restore retiring none of them, so the
    rows read the held row alone, and the week to see the replace landed.)
