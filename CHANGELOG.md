@@ -151,6 +151,16 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Changed
 
+- With a year of history, MEW's 5-second clock stays light. The numbers your week reads (your
+  realistic best, the carry-over, the insights, and which of your rules the last two weeks run
+  against) are worked out once a day, and again when your history or your rules change, for the
+  clock, the Week, the dial and Settings alike. The look for a habit or a week shape to offer runs
+  again once something it reads has changed. The Inbox's offers are found once a minute, so each
+  keystroke in the Inbox reads the list already made, and the clock's Inbox offer looks for a slot
+  only while an item still waits for today's offer.
+- With a year of history, "plan my week" and the Inbox's offers read each day of the week once
+  as they look for a slot, so they stay quick however long your history grows. A start reads MEW's
+  tables in one round: whether older chat waits comes from the same read as the newest chat.
 - On a laptop-sized window the conversation keeps its room, and the companion's stage gives way
   first: a smaller picture, framed as at every other size with the whole face in view, clear of its
   tag, the live row and its name. On the Focus dial, the label an option draws while you point at
