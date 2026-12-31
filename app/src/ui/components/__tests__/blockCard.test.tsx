@@ -190,6 +190,13 @@ describe('BlockCard — the Week dock takes a calendar copy and splits a block',
     expect(render(mk({}))).not.toContain('>split in two<')
   })
 
+  it('an all-day calendar entry does not offer the timed take-over control', () => {
+    const html = dock(
+      mk({ allDay: true, startMin: 0, endMin: 24 * 60, external: { calId: 'g', eventId: 'e' } })
+    )
+    expect(html).not.toContain('>make it my own copy<')
+  })
+
   it('a done block and an all-day label do not offer a timed split', () => {
     expect(dock(mk({ status: 'done' }))).not.toContain('>split in two<')
     expect(dock(mk({ allDay: true, startMin: 0, endMin: 24 * 60 }))).not.toContain('>split in two<')

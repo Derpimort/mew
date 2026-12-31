@@ -337,6 +337,26 @@ describe('#73 — split the deck around the 1pm call', () => {
     expect(undo.startsWith('Undone')).toBe(true)
   })
 
+  it.each([
+    [60, 45],
+    [30, 40],
+  ])(
+    'two %i min blocks on a %i min block refuses without offering a split',
+    async (head, length) => {
+      const target = block({ id: 'walk', title: 'Walk', startMin: 720, endMin: 720 + length })
+      await fresh([target])
+      const before = snapshot()
+      const offers = chipMsgs().length
+      await say(`split walk into two ${head} min blocks`)
+      await settle()
+      expect(lastMew()).toBe(
+        `Walk runs 12:00–${length === 45 ? '12:45' : '12:40'}; a split in two needs at least 15 min on each side, so it stays whole.`
+      )
+      expect(chipMsgs(), 'no chip offers a split the geometry refuses').toHaveLength(offers)
+      expect(snapshot()).toBe(before)
+    }
+  )
+
   it.each([45, 120])(
     'two 30 min blocks on a %i min block asks before changing it, then the confirmed first piece and rest lands',
     async (length) => {
@@ -402,6 +422,45 @@ describe('#73 — split the deck around the 1pm call', () => {
       [TODAY, 570, 660],
       [WED, 570, 660],
     ])
+  })
+
+  it('after the remainder ask, the scope ask names a differently sized occurrence it keeps whole', async () => {
+    const walk = (id: string, dayKey: string, length = 120) =>
+      block({
+        id,
+        title: 'Walk',
+        dayKey,
+        startMin: 9 * 60,
+        endMin: 9 * 60 + length,
+        recurringBlockId: 'walk-series',
+        rrule: { freq: 'WEEKLY', interval: 1 },
+      })
+    await fresh([walk('walk-tue', TODAY), walk('walk-wed', WED, 90)])
+    const before = snapshot()
+    await say('split walk into two 30 min blocks')
+    await settle()
+    const remainder = chipMsgs().at(-1)!
+    expect(remainder.body).toContain('Split it 30 min, then the rest (1.5h)?')
+    await useMew.getState().pickChoice(remainder.id, remainder.choices![0].id)
+    await settle()
+
+    expect(snapshot(), 'the scope is still an open question after the remainder approval').toBe(
+      before
+    )
+    const scope = chipMsgs().at(-1)!
+    expect(scope.body).toBe('"Walk" repeats — which do you mean?')
+    const whole = scope.choices!.find((c) => c.label === 'the whole series')!
+    expect(whole.reply).toContain('across the whole series, then the rest')
+    await useMew.getState().pickChoice(scope.id, whole.id)
+    await settle()
+
+    expect(byId('walk-tue')).toMatchObject({ startMin: 540, endMin: 570 })
+    expect(part2('Walk (part 2)')).toMatchObject({ dayKey: TODAY, startMin: 570, endMin: 660 })
+    expect(byId('walk-wed'), 'the 90-minute occurrence stays whole').toMatchObject({
+      startMin: 540,
+      endMin: 630,
+    })
+    expect(lastMew()).toContain("Wednesday's Walk runs 90 min, so it stays whole.")
   })
 
   it('the dock splits its resolved block in two, with one receipt and undo', async () => {
