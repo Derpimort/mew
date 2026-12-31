@@ -306,6 +306,7 @@ import { lazyBrain, type BrainStack } from './lazyBrain'
 import {
   beforeLeave,
   checkBeforeLeave,
+  outboxCopyReplaced,
   outboxWritesSettled,
   trackWrites,
   writesInFlight,
@@ -672,7 +673,11 @@ const writeHooks: WriteHooks = {
   sent: (table, ids, rows) => {
     if (seated() && !journalDoor) journalSent(table, ids, rows)
   },
-  replaced: journalReplaced,
+  /* task 137: the outbox writes on their way belong to the copy replaced */
+  replaced: () => {
+    journalReplaced()
+    outboxCopyReplaced()
+  },
 }
 const storage: SeatedWrites<StoragePort & BrainSyncStore> & { keeper: WriteKeeper } = keepWrites(
   trackWrites(writerOnly(createDexieStorage())),

@@ -100,3 +100,10 @@ export async function outboxWritesSettled(): Promise<boolean> {
     clearTimeout(timer)
   }
 }
+
+/** Task 137: an import or a wipe replaced the copy. Every outbox write on
+    its way belongs to the copy before, and task 111's check drops each
+    once it goes on, so an import waits for none of them. */
+export function outboxCopyReplaced(): void {
+  outboxWrites.clear()
+}
