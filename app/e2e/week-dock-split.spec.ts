@@ -127,6 +127,7 @@ async function weekOf(page: Page, context: BrowserContext) {
   await wednesday(context)
   await boot(page, { at: '' })
   await page.goto('/__blank')
+  await page.waitForTimeout(1_000)
   await page.evaluate(
     ({ seeded, day }) =>
       new Promise<void>((resolve, reject) => {
@@ -219,6 +220,11 @@ test('the dock takes over an imported block in place, with the drag receipt and 
   context,
 }) => {
   await weekOf(page, context)
+  await expect
+    .poll(async () => (await byId(page, 'dock-import'))?.external, {
+      message: '(premise) the connected calendar keeps the block external after hydration',
+    })
+    .toEqual({ calId: 'c', eventId: 'import-1' })
   await tile(page, 'Imported review').click()
   await expect(dock(page)).toContainText('Imported review')
   await dock(page).getByRole('button', { name: 'make it my own copy', exact: true }).click()
