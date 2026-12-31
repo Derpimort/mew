@@ -844,10 +844,16 @@ describe('(B) a typed reopen reaches a done block on a past day of this week', (
 
   it('the day turn clears a plural reopen referent', async () => {
     await boot()
+    useMew.setState((s) => ({
+      blocks: s.blocks.map((b) => (b.id === 'notes' ? { ...b, dayKey: TODAY } : b)),
+    }))
     await say('done with spec review')
     vi.advanceTimersByTime(5_000)
     await say('done with notes tidy')
+    expect([of('spec').status, of('notes').status]).toEqual(['done', 'done'])
     vi.setSystemTime(new Date(2026, 5, 11, 9, 40))
+    st().tick()
+    expect(st().lastDoneIds).toEqual([])
     await say('reopen both')
     expect([of('spec').status, of('notes').status]).toEqual(['done', 'done'])
     expect(chooser().body).toContain('Which ones?')
@@ -875,11 +881,16 @@ describe('(B) a typed reopen reaches a done block on a past day of this week', (
 
   it('an unrelated command clears a plural reopen referent', async () => {
     await boot(false, [block({ id: 'gym', title: 'Gym', startMin: 12 * 60, endMin: 13 * 60 })])
+    useMew.setState((s) => ({
+      blocks: s.blocks.map((b) => (b.id === 'notes' ? { ...b, dayKey: TODAY } : b)),
+    }))
     await say('done with spec review')
     vi.advanceTimersByTime(5_000)
     await say('done with notes tidy')
+    expect([of('spec').status, of('notes').status]).toEqual(['done', 'done'])
     await say('move gym to 5')
     expect(of('gym').startMin).toBe(17 * 60)
+    expect(st().lastDoneIds).toEqual([])
 
     await say('reopen both')
     expect([of('spec').status, of('notes').status]).toEqual(['done', 'done'])
