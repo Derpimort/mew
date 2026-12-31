@@ -84,8 +84,9 @@ export function placeReveal(
       REVEAL_TIME_PX * REVEAL_TIME_LINE +
       2 * REVEAL_PAD_Y) *
     unit
+  const reserve = timeNote.length * REVEAL_TIME_PX * unit * 0.6
   const layout = (anchor: number, centerY: number): RevealPlacement => {
-    const lines = wrapLabel(title, labelBudget(anchor, label.right, font))
+    const lines = wrapLabel(title, labelBudget(anchor, label.right, font, reserve))
     const textW = Math.max(
       Math.max(...lines.map((line) => line.length)) * font * 0.58,
       timeNote.length * REVEAL_TIME_PX * unit * 0.6
@@ -107,7 +108,7 @@ export function placeReveal(
     return centerY === place.centerY ? place : layout(place.anchor, centerY)
   }
 
-  let place = bounded(layout(revealAnchor(label.x, label.y, label.right, font), label.y))
+  let place = bounded(layout(revealAnchor(label.x, label.y, label.right, font, reserve), label.y))
   const [twelve, three, six, nine] = numerals
   for (const numeral of [twelve, six]) {
     if (!numeral || !overlaps(place.box, numeral, clear)) continue
