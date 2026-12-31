@@ -476,6 +476,37 @@ export function ownHistory(
   }
   return c.out
 }
+/** Task 87 (review B2): the week's blocks whose story is the owner's. The
+    week's review (what to celebrate, what to carry) and the day's debrief,
+    which a brain keeps on the day page, are told from blocks, not memory.
+    The sample's blocks are in them only while the sample week is shown and
+    untouched, when post() marks what MEW says; once the owner acts, they
+    stay on the week, marked, until "clear the sample", and no story tells
+    them as the owner's. One array per block list and per shown state, as
+    ownHistory's, so the review's memo holds across a tick. */
+let weekCache: {
+  blocks: Block[]
+  sampled: boolean
+  shown: boolean | null
+  out: Block[]
+} | null = null
+export function ownWeek(
+  s: Pick<MewState, 'settings' | 'blocks' | 'captures' | 'chat' | 'memory'>
+): Block[] {
+  let c = weekCache
+  if (!c || c.blocks !== s.blocks) {
+    c = { blocks: s.blocks, sampled: s.blocks.some(isSampleBlock), shown: null, out: s.blocks }
+    weekCache = c
+  }
+  /* a week with no block of the sample's reads as it is */
+  if (!c.sampled) return s.blocks
+  const shown = sampleShown(s)
+  if (c.shown !== shown) {
+    c.shown = shown
+    c.out = shown ? s.blocks : s.blocks.filter((b) => !isSampleBlock(b))
+  }
+  return c.out
+}
 
 /** The settings an owner moved off their defaults: a late seed fills only the
     rest, so a choice made on a start without the seed is kept. */
@@ -7600,7 +7631,7 @@ export const useMew = create<MewState>((set, get) => {
       return
     }
     const prefs = activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
-    const review = weeklyReview(s.blocks, ownHistory(s), wk, prefs) // task 87
+    const review = weeklyReview(ownWeek(s), ownHistory(s), wk, prefs) // task 87: the owner's week and history
     /* burn whether or not the week had anything — once per week either way;
        the held mark, if any, goes with it */
     markReview(s.nowMs, wk, null)
@@ -7681,6 +7712,7 @@ export const useMew = create<MewState>((set, get) => {
         nowMin: minOfDay(now),
         todayKey,
         blocks: s.blocks,
+        ownBlocks: ownWeek(s), // task 87: the day's story is the owner's week
         agg: aggregates(lived, now),
         events: lived,
         captures: s.captures,
@@ -7764,6 +7796,7 @@ export const useMew = create<MewState>((set, get) => {
         nowMin: minOfDay(now),
         todayKey: dayKey(now),
         blocks: s.blocks,
+        ownBlocks: ownWeek(s), // task 87
         agg: aggregates(livedMemory(s), now),
         events: livedMemory(s),
         captures: s.captures,
@@ -12823,7 +12856,7 @@ export const useMew = create<MewState>((set, get) => {
     openWeeklyReview() {
       const s = get()
       const prefs = activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
-      const review = weeklyReview(s.blocks, ownHistory(s), weekKey(new Date(s.nowMs)), prefs)
+      const review = weeklyReview(ownWeek(s), ownHistory(s), weekKey(new Date(s.nowMs)), prefs)
       set({ weeklyReviewOpen: true })
       return review
     },

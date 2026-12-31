@@ -8,7 +8,7 @@
    WeeklyReviewFromStore below (the MemoryConsoleFromStore pattern). */
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { useMew, activePrefsFrom, ownHistory, sampleShown } from '../../state/store'
+import { useMew, activePrefsFrom, ownHistory, ownWeek, sampleShown } from '../../state/store'
 import { weeklyReview, type WeeklyReview as WeeklyReviewData } from '../../domain/review'
 import type { Block, Tag } from '../../domain/types'
 import { addDaysKey, fmtDowLong, fmtShortDate, fmtTime, weekKey } from '../../domain/time'
@@ -202,9 +202,10 @@ export function WeeklyReview({
    Mounted once in MainPage; renders nothing until openWeeklyReview flips it on. */
 export function WeeklyReviewFromStore() {
   const open = useMew((s) => s.weeklyReviewOpen)
-  const blocks = useMew((s) => s.blocks)
+  /* task 87: the week and the history the review reads; the sample's only
+     while it is shown (review B2: its blocks too, once the owner acts) */
+  const blocks = useMew(ownWeek)
   const memory = useMew((s) => s.memory)
-  /* task 87: the history the review reads; the sample's only while it is shown */
   const history = useMew(ownHistory)
   const sample = useMew(sampleShown)
   const nowMs = useMew((s) => s.nowMs)

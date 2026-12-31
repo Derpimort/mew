@@ -50,6 +50,12 @@ export interface TickInputs {
   nowMin: number
   todayKey: string
   blocks: Block[]
+  /** The week's blocks whose story is the owner's (task 87, review B2): the
+      day's debrief, which a brain keeps on the day page, is told from these.
+      The store leaves the sample week's blocks out once the owner acts in
+      it; absent (fixtures), the week's blocks. What the tick schedules
+      around (the day's end, the open thread, a slot) reads `blocks`. */
+  ownBlocks?: Block[]
   agg: MemoryAggregates
   /** Raw memory events — pattern analyses + outcome learning read these. */
   events?: MemoryEvent[]
@@ -365,7 +371,10 @@ export function buildCtx(
         : null,
     insights,
     delegations: t.brainLinks?.length ? delegationCandidates(events, t.brainLinks, t.nowMs) : [],
-    debriefLines: pastDayEnd ? dayDebrief(t.blocks, events, t.todayKey, t.agg, t.nowMin) : [],
+    /* the day's story is the owner's week alone (task 87) */
+    debriefLines: pastDayEnd
+      ? dayDebrief(t.ownBlocks ?? t.blocks, events, t.todayKey, t.agg, t.nowMin)
+      : [],
     weekReview:
       dowMon0 === 0
         ? weekReview(
