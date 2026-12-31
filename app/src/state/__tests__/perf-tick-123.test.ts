@@ -209,12 +209,12 @@ afterEach(() => {
 describe('PERF 10: the tick and the Inbox stop growing with history', () => {
   it('a tick later in the same day, with the history as it was, folds no aggregates, no insights and no drift check', async () => {
     await boot(YEARS.folded)
-    expect(await steady()).toBe(true)
+    expect.soft(await steady()).toBe(true)
     letLearnLook()
     const before = lastId()
     const was = { ...calls }
     await tickOnce()
-    expect(lastId()).toBe(before) // the tick posted nothing
+    expect.soft(lastId()).toBe(before) // the tick posted nothing
     expect.soft(calls.aggregates - was.aggregates).toBe(0)
     expect.soft(calls.insights - was.insights).toBe(0)
     expect.soft(calls.drifts - was.drifts).toBe(0)
@@ -222,10 +222,10 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
 
   it('a tick later in the same day, with nothing new to offer, looks for no habit and no week shape again', async () => {
     await boot(YEARS.folded)
-    expect(await steady()).toBe(true)
+    expect.soft(await steady()).toBe(true)
     /* the premise: the last tick looked, and found nothing to offer */
-    expect(st().engine.lastFired['learn-offer']?.key).not.toBe(TODAY)
-    expect(st().engine.lastFired['scaffold-week']).toBeUndefined()
+    expect.soft(st().engine.lastFired['learn-offer']?.key).not.toBe(TODAY)
+    expect.soft(st().engine.lastFired['scaffold-week']).toBeUndefined()
     letLearnLook()
     const was = { ...calls }
     await tickOnce()
@@ -235,7 +235,7 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
 
   it('the passes look again, and the day folds again, once what they read changes', async () => {
     await boot(YEARS.folded)
-    expect(await steady()).toBe(true)
+    expect.soft(await steady()).toBe(true)
     /* `same`: the other reads of the keys a change is for, each of which
        the change leaves as it was (the premise of a step for one read) */
     const looks = async (change: () => void, same?: () => Record<string, unknown>) => {
@@ -243,7 +243,7 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
       change()
       if (same && kept)
         for (const [what, read] of Object.entries(same()))
-          expect(read === kept[what], `the premise: ${what} as it was`).toBe(true)
+          expect.soft(read === kept[what], `the premise: ${what} as it was`).toBe(true)
       letLearnLook()
       const was = { ...calls }
       await tickOnce()
@@ -267,17 +267,17 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
       endMin: 8 * 60 + 30,
     }
     const logged = await looks(() => useMew.setState({ memory: [...st().memory, done] }))
-    expect(logged.folds).toBeGreaterThan(0)
-    expect(logged.drifts).toBeGreaterThan(0)
-    expect(logged.habits).toBeGreaterThan(0)
-    expect(logged.shapes).toBeGreaterThan(0)
+    expect.soft(logged.folds).toBeGreaterThan(0)
+    expect.soft(logged.drifts).toBeGreaterThan(0)
+    expect.soft(logged.habits).toBeGreaterThan(0)
+    expect.soft(logged.shapes).toBeGreaterThan(0)
     /* a line in the chat: the learn pass reads what it has offered there */
     const said = await looks(() =>
       useMew.setState({
         chat: [...st().chat, { id: 'm-new', role: 'user', body: 'thanks', ts: st().nowMs }],
       })
     )
-    expect(said.habits).toBeGreaterThan(0)
+    expect.soft(said.habits).toBeGreaterThan(0)
     /* a meeting next week: the scaffold reads the coming week */
     const meeting: Block = {
       id: 'c-next',
@@ -293,16 +293,16 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
       external: { calId: 'cal-a', eventId: 'ev-next' },
     }
     const met = await looks(() => useMew.setState({ blocks: [...st().blocks, meeting] }))
-    expect(met.shapes).toBeGreaterThan(0)
+    expect.soft(met.shapes).toBeGreaterThan(0)
     /* the next day: every pass, and the fold */
     const next = await looks(() => vi.setSystemTime(new Date(`${addDaysKey(TODAY, 1)}T10:00:00`)))
-    expect(next.folds).toBeGreaterThan(0)
-    expect(next.drifts).toBeGreaterThan(0)
-    expect(next.habits).toBeGreaterThan(0)
-    expect(next.shapes).toBeGreaterThan(0)
+    expect.soft(next.folds).toBeGreaterThan(0)
+    expect.soft(next.drifts).toBeGreaterThan(0)
+    expect.soft(next.habits).toBeGreaterThan(0)
+    expect.soft(next.shapes).toBeGreaterThan(0)
     /* the owner's hours: the scaffold reads them, and nothing else it reads
        moves with them */
-    expect(st().engine.lastFired['scaffold-week'], 'the premise: no week shape offered').toBe(
+    expect.soft(st().engine.lastFired['scaffold-week'], 'the premise: no week shape offered').toBe(
       undefined
     )
     const hours = await looks(
@@ -319,7 +319,7 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
         }
       }
     )
-    expect(hours.shapes).toBeGreaterThan(0)
+    expect.soft(hours.shapes).toBeGreaterThan(0)
     /* the brain's rules. Ten of the year's rules are forgotten first, so a
        brain's rule has room in the rulebook (PREF_CAP), and the brain comes
        on; the passes look at what that leaves until the tick goes quiet */
@@ -334,7 +334,7 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
           dayKey: dayKey(new Date(st().nowMs)),
           pref: e.pref,
         }))
-      expect(forgets.length, 'ten rules to forget').toBe(10)
+      expect.soft(forgets.length, 'ten rules to forget').toBe(10)
       useMew.setState({
         memory: [...st().memory, ...forgets],
         settings: {
@@ -345,7 +345,7 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
         },
       })
     })
-    expect(await steady(), 'the premise: the tick goes quiet with the brain on').toBe(true)
+    expect.soft(await steady(), 'the premise: the tick goes quiet with the brain on').toBe(true)
     /* the records switch as the store reads it (this start's module) */
     const { brainRecordsOn } = await import('../brainSync')
     /* a brain's rule arrives: a time for the walk that every walk of the
@@ -369,10 +369,10 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
         }
       }
     )
-    expect(arrived.habits).toBeGreaterThan(0)
-    expect(arrived.drifts).toBeGreaterThan(0)
+    expect.soft(arrived.habits).toBeGreaterThan(0)
+    expect.soft(arrived.drifts).toBeGreaterThan(0)
     const handed = engineSide.seen as TickInputs[]
-    expect(
+    expect.soft(
       handed.some((t) => t.drifts?.some((d) => d.pref.match === 'walk')),
       'the tick hands the engine the brain’s rule as the last two weeks contradict it'
     ).toBe(true)
@@ -380,23 +380,23 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
 
   it('with every waiting item offered today, a tick runs no slot search', async () => {
     await boot(YEARS.folded)
-    expect(await steady()).toBe(true)
-    expect(st().captures.every((c) => c.status !== 'open' || c.lastOfferedDay === TODAY)).toBe(true)
+    expect.soft(await steady()).toBe(true)
+    expect.soft(st().captures.every((c) => c.status !== 'open' || c.lastOfferedDay === TODAY)).toBe(true)
     letLearnLook()
     const was = calls.fitOffers
     await tickOnce()
-    expect(calls.fitOffers - was).toBe(0)
+    expect.soft(calls.fitOffers - was).toBe(0)
   }, 60_000)
 
   it('the Inbox reads one list for what it reads: five keystrokes run no slot search', async () => {
     await boot(YEARS.folded)
     const first = st().inboxOffers()
-    expect(first.length).toBeGreaterThan(5)
+    expect.soft(first.length).toBeGreaterThan(5)
     const was = calls.fitOffers
     /* InboxPage reads the list in its render, and the draft is the page's
        own state: each keystroke renders it again */
-    for (let k = 0; k < 5; k++) expect(st().inboxOffers()).toEqual(first)
-    expect(calls.fitOffers - was).toBe(0)
+    for (let k = 0; k < 5; k++) expect.soft(st().inboxOffers()).toEqual(first)
+    expect.soft(calls.fitOffers - was).toBe(0)
   }, 60_000)
 
   it('the list is made again when what it reads changes, and equals a list made fresh', async () => {
@@ -407,7 +407,7 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
       return st().inboxOffers()
     }
     let before = st().inboxOffers()
-    expect(before).toEqual(fresh())
+    expect.soft(before).toEqual(fresh())
     const firstOffer = () => st().inboxOffers()[0]
     const titleOf = (itemId: string) =>
       st()
@@ -500,7 +500,7 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
               dayKey: dayKey(new Date(st().nowMs)),
               pref: e.pref,
             }))
-          expect(forgets.length, 'ten rules to forget').toBe(10)
+          expect.soft(forgets.length, 'ten rules to forget').toBe(10)
           useMew.setState({ memory: [...st().memory, ...forgets] })
         },
         false,
@@ -568,7 +568,7 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
           const o = st()
             .inboxOffers()
             .find((x) => x.itemId === 'cap-late')
-          expect(o?.startMin, 'the premise: the item is offered at its standing time').toBe(
+          expect.soft(o?.startMin, 'the premise: the item is offered at its standing time').toBe(
             22 * 60 + 30
           )
           if (!o) return
@@ -601,8 +601,8 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
       change()
       const after = st().inboxOffers()
       /* the premise: this change moves the list */
-      if (moves) expect(JSON.stringify(after) === JSON.stringify(before), what).toBe(false)
-      expect(after, what).toEqual(fresh())
+      if (moves) expect.soft(JSON.stringify(after) === JSON.stringify(before), what).toBe(false)
+      expect.soft(after, what).toEqual(fresh())
       before = after
     }
   }, 60_000)
@@ -660,12 +660,12 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
         ],
         blocks: [...year.blocks, ...holds],
       })
-      expect(store.dayPlanner !== null, 'the premise: the planner is in').toBe(true)
-      expect(store.dayPlanner?.asPlannerPrefs === undefined, 'the premise: its reader is out').toBe(
+      expect.soft(store.dayPlanner !== null, 'the premise: the planner is in').toBe(true)
+      expect.soft(store.dayPlanner?.asPlannerPrefs === undefined, 'the premise: its reader is out').toBe(
         true
       )
       const before = st().inboxOffers()
-      expect(
+      expect.soft(
         before.some((o) => o.itemId === item.id),
         'the premise: the item is offered'
       ).toBe(true)
@@ -688,16 +688,16 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
       }
       const was = reads()
       reader.in = true
-      expect(store.dayPlanner?.asPlannerPrefs !== undefined, 'the reader is in').toBe(true)
+      expect.soft(store.dayPlanner?.asPlannerPrefs !== undefined, 'the reader is in').toBe(true)
       /* the premise: only the reader came in */
       for (const [what, read] of Object.entries(reads()))
         expect.soft(read === was[what as keyof typeof was], `${what} as it was`).toBe(true)
       const after = st().inboxOffers()
-      expect(JSON.stringify(after) === JSON.stringify(before), 'the reader moves the list').toBe(
+      expect.soft(JSON.stringify(after) === JSON.stringify(before), 'the reader moves the list').toBe(
         false
       )
       useMew.setState({ captures: [...st().captures] })
-      expect(after).toEqual(st().inboxOffers())
+      expect.soft(after).toEqual(st().inboxOffers())
     } finally {
       vi.doUnmock('../../domain/dayProposal')
     }
@@ -705,7 +705,7 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
 
   it('what the tick hands the engine is what the engine would read itself, before and after the history changes, and on the next day', async () => {
     await boot(YEARS.folded)
-    expect(await steady()).toBe(true)
+    expect.soft(await steady()).toBe(true)
     const done: MemoryEvent = {
       id: 'ev-handed',
       ts: st().nowMs,
@@ -726,13 +726,13 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
       engineSide.seen.length = 0
       await tickOnce()
       const handed = engineSide.seen as TickInputs[]
-      expect(handed.length, 'the tick ran its engine').toBeGreaterThan(0)
+      expect.soft(handed.length, 'the tick ran its engine').toBeGreaterThan(0)
       for (const t of handed) {
         const now = new Date(t.nowMs)
         const events = t.events ?? []
-        expect(t.agg).toEqual(aggregates(events, now))
-        expect(t.insights).toEqual(computeInsights(events, aggregates(events, now), now))
-        expect(t.drifts).toEqual(prefContradictions(t.prefs ?? [], events, now))
+        expect.soft(t.agg).toEqual(aggregates(events, now))
+        expect.soft(t.insights).toEqual(computeInsights(events, aggregates(events, now), now))
+        expect.soft(t.drifts).toEqual(prefContradictions(t.prefs ?? [], events, now))
       }
     }
   }, 60_000)
@@ -762,7 +762,7 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
     st().tick()
     await flush()
     const offer = [...st().chat].reverse().find((m) => m.nudgeType === 'inbox-offer')
-    expect(offer?.payload).toEqual({
+    expect.soft(offer?.payload).toEqual({
       captureId: expected.itemId,
       dayKey: expected.dayKey,
       startMin: expected.startMin,
@@ -853,6 +853,6 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
       )
     }
     console.log(lines.join('\n'))
-    expect(lines).toHaveLength(2)
+    expect.soft(lines).toHaveLength(2)
   }, 120_000)
 })

@@ -81,7 +81,7 @@ describe('PERF 10: the views read the day’s one fold', () => {
     useMew.setState({ nowMs: AT + 5_000 })
     const was = calls.aggregates
     week()
-    expect(calls.aggregates - was).toBe(0)
+    expect.soft(calls.aggregates - was).toBe(0)
   })
 
   it('a clock move inside the day renders Settings with no fold', () => {
@@ -107,11 +107,11 @@ describe('PERF 10: the views read the day’s one fold', () => {
       change()
       const was = { ...calls }
       const shown = [week(), settings()]
-      expect(calls.aggregates - was.aggregates).toBeGreaterThan(0)
-      expect(calls.insights - was.insights).toBeGreaterThan(0)
+      expect.soft(calls.aggregates - was.aggregates).toBeGreaterThan(0)
+      expect.soft(calls.insights - was.insights).toBeGreaterThan(0)
       /* the same history in a new array: a fold made fresh */
       useMew.setState({ memory: [...useMew.getState().memory] })
-      expect([week(), settings()]).toEqual(shown)
+      expect.soft([week(), settings()]).toEqual(shown)
     }
   })
 })

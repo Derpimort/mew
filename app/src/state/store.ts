@@ -1872,12 +1872,13 @@ export function livedMemory(
    history and day serves the tick, the Week, the dial and Settings */
 type Fold = { day: string; agg: MemoryAggregates; insights?: Insights }
 const folds = new WeakMap<MemoryEvent[], Fold>()
+const ANY_HISTORY: MemoryEvent[] = [] // SCRATCH: the day alone
 function foldOf(lived: MemoryEvent[], now: Date): Fold {
   const day = dayKey(now)
-  const was = folds.get(lived)
+  const was = folds.get(ANY_HISTORY)
   if (was?.day === day) return was
   const fold: Fold = { day, agg: aggregates(lived, now) }
-  folds.set(lived, fold)
+  folds.set(ANY_HISTORY, fold)
   return fold
 }
 export const aggregatesOf = (lived: MemoryEvent[], now: Date): MemoryAggregates =>
