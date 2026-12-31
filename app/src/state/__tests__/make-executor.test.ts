@@ -42,17 +42,17 @@ const PAPER: Block = {
   estimateSource: 'user',
 }
 
-const boot = async () => {
+const boot = async (extra: Block[] = []) => {
   vi.setSystemTime(WED)
   await freshStore(useMew, {
     at: WED,
-    blocks: [PAPER],
+    blocks: [PAPER, ...extra],
     settings: { sustenance: 'off' },
     pristine,
   })
 }
 const tick = () => settle((ms) => vi.advanceTimersByTime(ms))
-const paper = () => useMew.getState().blocks.find((b) => b.id === 'paper')!
+const paper = (id = 'paper') => useMew.getState().blocks.find((b) => b.id === id)!
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -126,6 +126,45 @@ describe('PLANNER slice 0 — makeExecutor, from outside a chat turn', () => {
     )
     const chips = useMew.getState().chat.at(-1)!.choices!
     expect(chips.map((c) => c.preview?.ghosts.length)).toEqual([1, 0])
+  })
+
+  it('uncomplete_task reopens by id with the same receipt and one undo', async () => {
+    await boot()
+    useMew.getState().toggleComplete('paper')
+    await tick()
+    const exec = await makeExecutor()
+    const receipt = await runTool('uncomplete_task', { blockId: 'paper' }, exec)
+    expect(receipt).toBe(
+      'Paperwork (today 14:00) is open again: zero mews today; say "undo that" and it\'s done again.'
+    )
+    expect(paper().status).toBe('open')
+    expect(useMew.getState().memory.filter((e) => e.kind === 'completed')).toEqual([])
+
+    await runTool('undo_last_action', {}, exec)
+    await tick()
+    expect(paper().status).toBe('done')
+    expect(useMew.getState().memory.filter((e) => e.kind === 'completed')).toHaveLength(1)
+  })
+
+  it('uncomplete_task reads title + day, and two done names ask which before anything opens', async () => {
+    await boot([{ ...PAPER, id: 'paper-yesterday', dayKey: '2026-06-09' }])
+    useMew.getState().toggleComplete('paper')
+    await tick()
+    useMew.getState().toggleComplete('paper-yesterday')
+    await tick()
+    const exec = await makeExecutor()
+
+    const ask = await runTool('uncomplete_task', { query: 'Paperwork' }, exec)
+    expect(ask).toMatch(/^CHOICES_POSTED:/)
+    expect(paper().status).toBe('done')
+    expect(paper('paper-yesterday').status).toBe('done')
+
+    const receipt = await runTool('uncomplete_task', { query: 'Paperwork', fromDayOffset: 0 }, exec)
+    expect(receipt).toBe(
+      'Paperwork (today 14:00) is open again: zero mews today; say "undo that" and it\'s done again.'
+    )
+    expect(paper().status).toBe('open')
+    expect(paper('paper-yesterday').status).toBe('done')
   })
 
   it('the hooks a caller lends are called where a turn calls them', async () => {
