@@ -268,10 +268,14 @@ describe('placing past the throughput line (#301)', () => {
         {
           id: 'stays',
           ts: new Date('2026-06-08T18:00:00').getTime(),
-          kind: 'flexibility',
-          match: 'fitness',
-          value: 'stays where it is',
-          stated: 'fitness stays put',
+          kind: 'preference',
+          dayKey: TODAY,
+          pref: {
+            kind: 'flexibility',
+            match: 'fitness',
+            value: 'stays where it is',
+            stated: 'fitness stays put',
+          },
         },
       ]
     )
@@ -301,11 +305,15 @@ describe('placing past the throughput line (#301)', () => {
         {
           id: 'anchor',
           ts: new Date('2026-06-08T18:00:00').getTime(),
-          kind: 'anchor',
-          match: 'reading',
-          value: '20:30',
-          stated: 'reading at 20:30',
-          spec: { t: 'anchor', atMin: 20 * 60 + 30, toleranceMin: 15 },
+          kind: 'preference',
+          dayKey: TODAY,
+          pref: {
+            kind: 'anchor',
+            match: 'reading',
+            value: '20:30',
+            stated: 'reading at 20:30',
+            spec: { t: 'anchor', atMin: 20 * 60 + 30, toleranceMin: 15 },
+          },
         },
       ]
     )
