@@ -183,7 +183,8 @@ async function weekOf(page: Page, context: BrowserContext) {
   await expect(tile(page, 'Walk')).toBeVisible()
 }
 
-const tile = (page: Page, title: string) => page.locator(`.nxb-blk[aria-label^="${title}, "]`)
+const tile = (page: Page, title: string) =>
+  page.locator(`.nxb-col[data-daykey="${DAY}"]`).locator(`.nxb-blk[aria-label^="${title}, "]`)
 const dock = (page: Page) => page.locator('.wk-dock .nx-card')
 const composer = (page: Page) => page.locator('.prompt-row textarea')
 
