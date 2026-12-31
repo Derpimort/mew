@@ -1064,6 +1064,11 @@ test.describe('PLANNER (task 106): a changed rule names the blocks outside it, k
 })
 
 for (const themeMode of ['carbon', 'white'] as const) {
+  test.beforeEach(async ({ context, page }) => {
+    await oneClock(context)
+    await localOnly(context)
+    await start(page)
+  })
   test(`a budget row whose words give no spec says it stays a note (${themeMode})`, async ({
     page,
   }, testInfo) => {
