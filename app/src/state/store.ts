@@ -8041,6 +8041,11 @@ export const useMew = create<MewState>((set, get) => {
       !!preMutationSnapshot && snapshotHolds && !!undoLeft && changedSince(undoLeft).length === 0
     )
   }
+  /* help and corrections open on the next turn: its entry has already lowered
+     snapshotHolds, while the snapshot itself still serves undoLast */
+  function undoOpenForReply(): boolean {
+    return !!preMutationSnapshot && !!undoLeft && changedSince(undoLeft).length === 0
+  }
   /** a change made through a tool: its receipt card, then the mark of the week it left */
   function runChange(
     name: string,
@@ -10293,7 +10298,7 @@ export const useMew = create<MewState>((set, get) => {
           recallLines,
           recallDegraded,
           ruleRead(calendars, outside),
-          undoWouldAct()
+          undoOpenForReply()
         )
         const thread = buildThread(get().chat)
         /* #96: the rules floor counts day words ("on thursday") from the SAME clock
