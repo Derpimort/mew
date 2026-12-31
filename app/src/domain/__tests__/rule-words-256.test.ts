@@ -9,7 +9,7 @@ import { ritualTasks } from '../nudges/weekly'
 import { memoryConsole } from '../console'
 import type { Insights } from '../insights'
 import { parseBudget, priorityLine, priorityPref } from '../planPrefs'
-import { orderFor, plannerTermsFor, rankFor } from '../plannerTerms'
+import { orderFor, outranks, plannerTermsFor, rankFor } from '../plannerTerms'
 import { seriesNamed } from '../seriesNamed'
 import { weightOf } from '../standing'
 import type { PrefPayload } from '../types'
@@ -149,6 +149,46 @@ describe('task 256 (8c): a priority with no number reads its words: first words 
   })
 })
 
+/* review G3 (ruling): with no numbered priority, words that deny the lead
+   hold no rank; the rule stays a note the lists do not rank. Beside numbered
+   ones they read after them (the G2 rows above). Each "beside" row above has
+   its "alone" row here. */
+const DENIES_LEAD = [
+  'is not my top priority',
+  'no longer matters most',
+  "isn't the most important",
+  'never comes first',
+  'matters least',
+]
+
+describe('task 256 (8c, review G3): alone, words that deny the lead hold no rank', () => {
+  const WALK = { title: 'walk', tag: 'health' as const }
+
+  it.each(DENIES_LEAD)('alone, "gym %s" holds no rank', (value) => {
+    expect(rankFor(GYM, [words('priority', 'gym', value)])).toBeNull()
+  })
+
+  it.each(DENIES_LEAD)('alone, "gym %s" gives gym no lead in a plan', (value) => {
+    const prefs = [words('priority', 'gym', value)]
+    expect(rankFor(WALK, prefs), 'SPEC: the walk is unranked').toBeNull()
+    expect(outranks(rankFor(GYM, prefs), rankFor(WALK, prefs))).toBe(false)
+  })
+
+  it.each([
+    'is a priority',
+    'matters most',
+    'is my top priority',
+    'comes first',
+    'is my number one',
+    'above all else',
+    'nothing matters more',
+    'is not optional, it comes first',
+    'at least twice a week',
+  ])('(guard) alone, "gym %s" is rank 1', (value) => {
+    expect(rankFor(GYM, [words('priority', 'gym', value)])).toBe(1)
+  })
+})
+
 /* 8c, the lists (ruling): a priority kept with words only is in the ranked
    list the console shows and in the model's priority line, at the rank its
    words read; of two on one rank the newer comes first */
@@ -210,6 +250,25 @@ describe('task 256 (8c): the ranked lists hold a priority kept with words only',
       ])
     }
   )
+
+  /* review G3: alone, they lead neither list, and the console keeps the rule */
+  it.each(DENIES_LEAD)('alone, "gym %s" is in neither ranked list', (value) => {
+    const prefs = [words('priority', 'gym', value)]
+    expect(priorityLine(prefs)).toBeNull()
+    expect(ranks(prefs)).toEqual([])
+  })
+
+  it.each(DENIES_LEAD)('(guard) alone, "gym %s" stays among the console\'s rules', (value) => {
+    const prefs = [words('priority', 'gym', value)]
+    const shown = memoryConsole({ events: [], prefs, insights: THIN }).standingRules
+    expect(shown.map((r) => r.match)).toEqual(['gym'])
+  })
+
+  it('(guard) alone, "gym is a priority" leads both lists', () => {
+    const prefs = [words('priority', 'gym', 'is a priority')]
+    expect(priorityLine(prefs)).toBe('1 gym')
+    expect(ranks(prefs)).toEqual([[1, 'gym']])
+  })
 })
 
 describe('task 256 (8d): an anchor standing time is a habit for "plan my week"', () => {

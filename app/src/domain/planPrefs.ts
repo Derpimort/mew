@@ -101,6 +101,8 @@ export function rankOf(p: PrefPayload): number | null {
 const FIRST_WORDS = /\b(?:most|top|first|number one|above all|nothing (?:else )?matters more)\b/i
 /** words that take it back: "not", "no longer", "never", "cannot", "isn't" */
 const NOT_WORDS = /(?:\b(?:not|no longer|never|cannot)\b|n['’]t\b)/i
+/** words that put it last: "matters least" (and not "at least twice") */
+const LEAST_WORDS = /(?<!\bat )\bleast\b/i
 
 /** The words put it first (review G2): first words, with no negation before
     them in their own part of the words ("is not my top priority" is no
@@ -113,16 +115,24 @@ function saysFirst(value: string): boolean {
   return !NOT_WORDS.test(part)
 }
 
+/** The words deny the lead (review G3): first words taken back ("is not my
+    top priority"), or words that put it last ("matters least"). */
+const deniesLead = (value: string): boolean =>
+  (FIRST_WORDS.test(value) && !saysFirst(value)) || LEAST_WORDS.test(value)
+
 /** A priority rule's rank in its rulebook (task 256): its own; else, when
     its words hold no number, 1 for words that put it first ("matters
     most"), or the next rank, one past the highest numbered one ("is a
     priority", "no longer matters most"). On rank 1 beside a numbered 1 it
-    ties, as two numbered 1s do. */
+    ties, as two numbered 1s do. Words that deny the lead with no numbered
+    one to follow hold no rank (review G3): the rule stays a note the lists
+    do not rank. */
 export function rankIn(p: PrefPayload, prefs: readonly PrefPayload[]): number | null {
   const own = rankOf(p)
   if (own != null || p.kind !== 'priority') return own
   if (saysFirst(p.value)) return 1
-  return 1 + Math.max(0, ...prefs.map((x) => (x.kind === 'priority' ? (rankOf(x) ?? 0) : 0)))
+  const top = Math.max(0, ...prefs.map((x) => (x.kind === 'priority' ? (rankOf(x) ?? 0) : 0)))
+  return top === 0 && deniesLead(p.value) ? null : top + 1
 }
 
 /** The priority rules in rank order, each at the rank the planner reads

@@ -174,6 +174,26 @@ describe('task 256 (8c): "what are my priorities" names a priority kept with wor
     expect(await asked(kept(PAPERWORK))).toBe('Your priorities, in order: 1 paperwork.')
   })
 
+  /* review G3 (ruling): kept alone, words that deny the lead rank nothing */
+  const OPEN = `Your priorities are open. Say "priorities: fitness, paperwork, work" and I'll keep that order.`
+  const said = (value: string): PrefPayload => ({
+    kind: 'priority',
+    match: 'gym',
+    value,
+    stated: `gym ${value}`,
+  })
+
+  it.each(['is not my top priority', 'no longer matters most', 'matters least'])(
+    '"gym %s", kept alone, is no ranked priority',
+    async (value) => {
+      expect(await asked(kept(said(value)))).toBe(OPEN)
+    }
+  )
+
+  it('(guard) "gym is a priority", kept alone, is named first', async () => {
+    expect(await asked(kept(said('is a priority')))).toBe('Your priorities, in order: 1 gym.')
+  })
+
   /* a change to the order reads the same list: the rule kept with words
      only has its place in it, and is numbered there */
   const READING = priorityPref('reading', 2, 'reading second')

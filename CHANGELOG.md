@@ -321,11 +321,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 - A rule MEW keeps in your own words now shapes your plans: a weekly budget in words ("fitness 3
   sessions a week"), an ordering with a verb ("paperwork comes after the walk"), and a priority in
-  words. "Gym matters most" puts gym first and "gym is not my top priority" places it after your
-  numbered priorities, in your plans, in "what are my priorities" and in the memory console
-  alike. "What are my rules" and "what do you know about me?" name a weekly series made in plain
-  talk ("team sync tuesdays 10:00") as a repeating block, with "each weekday" or "every day" when
-  it covers them.
+  words. "Gym matters most" puts gym first, in your plans, in "what are my priorities" and in the
+  memory console; beside a priority you numbered 1 the two tie in your plans, and the newer is
+  listed first. "Gym is not my top priority" or "gym matters least" places gym after your numbered
+  priorities, and with none numbered it stays a note, unranked. "What are my rules" and "what do you
+  know about me?" name a weekly series made in plain talk ("team sync tuesdays 10:00") as a
+  repeating block, with "each weekday" or "every day" when it covers them.
 - A block that needs to move to tomorrow starts its search at the opening of your plannable day
   (08:00 by default), in both the move itself and its shift option, so a free 08:00–09:00 hour is
   used.
