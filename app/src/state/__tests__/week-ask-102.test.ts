@@ -500,3 +500,138 @@ describe('task 102 — what a bare ask says of the budgets it reads', () => {
     expect(lastOffer().scenarios!.map((sc) => sc.line)).toEqual(["your days' rules"])
   })
 })
+
+describe('task 102 — the budgets reader offers one tap that plans what they still ask', () => {
+  const chipMsg = () =>
+    chat()
+      .filter((m) => (m.choices?.length ?? 0) > 0)
+      .at(-1)
+
+  it('"how are my budgets?" reads each one and offers one tap; the tap brings the offer', async () => {
+    await boot()
+    const before = useMew.getState().blocks
+    await say('how are my budgets?')
+    /* asking changes nothing; the reply reads true and carries one tap */
+    expect(useMew.getState().blocks).toEqual(before)
+    const read = chipMsg()
+    expect(read, 'the reply carries a tap').toBeDefined()
+    expect(read!.body).toMatch(/^Your budgets this week:/)
+    expect(read!.body).toMatch(/more reaches your 7h floor/)
+    expect(read!.choices!.map((c) => [c.label, c.reply])).toEqual([
+      ['plan the rest this week', 'plan my budgets this week'],
+    ])
+    /* the tap places nothing itself: the offer it brings shows where */
+    expect(read!.choices![0].preview?.ghosts).toEqual([])
+    expect(read!.choices![0].preview?.unresolved).toBeUndefined()
+
+    await useMew.getState().pickChoice(read!.id, read!.choices![0].id)
+    await vi.dynamicImportSettled()
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    expect(useMew.getState().blocks).toEqual(before)
+    const m = lastOffer()
+    expect(m.body).toMatch(/^Here's what your budgets still ask from today to Sunday\./)
+    expect(m.scenarios!.map((sc) => sc.name)).toEqual(['just your budgets'])
+    expect(m.scenarios![0].preview?.ghosts.length ?? 0).toBeGreaterThan(0)
+    expect(scenariosActive(chat(), m)).toBe(true)
+
+    pick(m)
+    const week = placed(before)
+    judgeFrame(week, [...before, ...week])
+    /* each budget to its floor, and nothing the budgets leave alone */
+    expect(of(week, 'gaming')).toHaveLength(3)
+    expect(total(of(week, 'paperwork'))).toBeGreaterThanOrEqual(210)
+    expect(days(of(week, 'paperwork'))).toEqual([TUE, THU, SAT])
+    expect(total(of(week, 'partner time'))).toBeGreaterThanOrEqual(420)
+    expect(total(of(week, 'personal time'))).toBeGreaterThanOrEqual(21 * 60)
+    expect(week.filter((b) => /fitness|lunch|dinner/i.test(b.title))).toEqual([])
+  })
+
+  it('"how is partner time this week?" offers one tap for that budget alone', async () => {
+    await boot()
+    const before = useMew.getState().blocks
+    await say('how is partner time this week?')
+    const read = chipMsg()
+    expect(read, 'the reply carries a tap').toBeDefined()
+    expect(read!.body).toMatch(/^Partner time: /)
+    expect(read!.choices!.map((c) => [c.label, c.reply])).toEqual([
+      ['plan the rest this week', 'plan partner time this week'],
+    ])
+    await useMew.getState().pickChoice(read!.id, read!.choices![0].id)
+    await vi.dynamicImportSettled()
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    const m = lastOffer()
+    expect(m.scenarios).toHaveLength(1)
+    pick(m)
+    const week = placed(before)
+    judgeFrame(week, [...before, ...week])
+    expect(week.every((b) => countsFor('partner time')(b))).toBe(true)
+    expect(total(week)).toBeGreaterThanOrEqual(420)
+  })
+
+  it('a session budget with a target alone: the tap plans it to its target', async () => {
+    /* gaming as a target of 3 sessions, with no floor, no cap and no flex
+       rule of its own: what the tap places is the item's own */
+    const rules = RULES.flatMap((r) =>
+      r.match !== 'gaming'
+        ? [r]
+        : r.spec?.t === 'budget'
+          ? [rule('budget', 'gaming', { t: 'budget', unit: 'count', target: 3 })]
+          : []
+    )
+    await boot({ rules })
+    const before = useMew.getState().blocks
+    await say('how is gaming this week?')
+    const read = chipMsg()
+    expect(read, 'the reply carries a tap').toBeDefined()
+    expect(read!.choices!.map((c) => c.reply)).toEqual(['plan gaming this week'])
+    await useMew.getState().pickChoice(read!.id, read!.choices![0].id)
+    await vi.dynamicImportSettled()
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    pick(lastOffer())
+    const week = placed(before)
+    judgeFrame(week, [...before, ...week])
+    expect(of(week, 'gaming')).toHaveLength(3)
+  })
+
+  it('a budget its week already covers reads so, with no tap', async () => {
+    /* GUARD: three gaming sessions this week, its floor */
+    const held = WEEK.slice(0, 3).map((d) =>
+      block('Gaming', at(16, 45), at(17, 30), { dayKey: d, tag: 'private' })
+    )
+    await boot({ blocks: [...CALENDAR, ...held] })
+    const n = chat().length
+    await say('how is gaming this week?')
+    const reply = chat().slice(n)
+    expect(reply.some((m) => /your 3 sessions floor is covered/.test(m.body))).toBe(true)
+    expect(reply.filter((m) => m.choices?.length)).toEqual([])
+  })
+})
+
+describe("task 102 — a day plan carries each budget's share of the day", () => {
+  it('"plan tuesday" holds partner time\'s daily hour after dinner', async () => {
+    await boot()
+    await say('plan tuesday')
+    const tue = useMew.getState().blocks.filter((b) => b.dayKey === TUE)
+    const dinner = tue.find((b) => /^dinner$/i.test(b.title))
+    expect(dinner, 'dinner on tuesday').toBeDefined()
+    const partner = of(tue, 'partner time').filter((b) => /^partner time$/i.test(b.title))
+    expect(partner).toHaveLength(1)
+    expect(partner[0].endMin - partner[0].startMin).toBe(60)
+    expect(partner[0].startMin).toBeGreaterThanOrEqual(dinner!.endMin)
+    expect(overlaps(tue)).toEqual([])
+    /* personal time's daily hour is the morning's own piece: no second one */
+    expect(tue.filter((b) => /^personal time$/i.test(b.title))).toEqual([])
+    expect(total(of(tue, 'personal time'))).toBeGreaterThanOrEqual(60)
+  })
+
+  it('a day that already holds the share gets no second one', async () => {
+    /* GUARD: an hour of partner time already on Tuesday evening */
+    const hour = block('Partner time', at(20, 0), at(21, 0), { dayKey: TUE, tag: 'private' })
+    await boot({ blocks: [...CALENDAR, hour] })
+    await say('plan tuesday')
+    const tue = useMew.getState().blocks.filter((b) => b.dayKey === TUE)
+    expect(tue.filter((b) => /^partner time$/i.test(b.title))).toEqual([
+      expect.objectContaining({ id: hour.id }),
+    ])
+  })
+})
