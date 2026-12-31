@@ -4,6 +4,7 @@
 
 import { normTitle } from './insights'
 import { workThing } from './parseWords'
+import { isWorkStop } from './plannerTerms'
 import { matchesPref, parseDurationValue, parseTimeValue } from './prefs'
 import { addDaysKey, dayKey as keyOf, fmtTime, fromDayKey, mondayOf } from './time'
 import type { Block, Dow, PrefPayload, PrefSpec } from './types'
@@ -73,7 +74,8 @@ export function standsOn(
     "work stop" alone is the work-stop anchor. The proposal and the fit check
     read the records as one this way, so nothing stored changes and forgetting
     one record lets the anchor go. A structured anchor for the same match (the
-    model writes one) wins. */
+    model writes one) wins, except for the work stop: taught in both forms,
+    the newer one holds (task 252). */
 export function asPlannerPrefs(
   prefs: readonly PrefPayload[],
   day?: { dayKey: string; blocks: readonly Block[] }
@@ -81,9 +83,11 @@ export function asPlannerPrefs(
   const same = (p: PrefPayload, match: string) => normTitle(p.match) === normTitle(match)
   return prefs.map((p) => {
     const atMin = p.kind === 'time-default' && !p.spec ? parseTimeValue(p.value) : null
-    if (atMin == null || prefs.some((x) => x.spec?.t === 'anchor' && same(x, p.match))) return p
-    const stop = normTitle(p.match) === 'work stop'
-    if (stop) return { ...p, spec: { t: 'anchor', atMin, toleranceMin: 0 } }
+    if (atMin == null) return p
+    /* the work stop is an anchor in either form; taught in both, the newer
+       holds, read first in the rulebook's order (workStopMin, task 252) */
+    if (isWorkStop(p.match)) return { ...p, spec: { t: 'anchor', atMin, toleranceMin: 0 } }
+    if (prefs.some((x) => x.spec?.t === 'anchor' && same(x, p.match))) return p
     const len = prefs.find((x) => x.kind === 'duration-default' && same(x, p.match))
     const durationMin = len ? parseDurationValue(len.value) : null
     const w = durationMin ? weightOf(p.match, prefs) : null

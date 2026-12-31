@@ -675,6 +675,8 @@ export { bendsFor, isReal, orderAsk, realOffers, yieldBackOffer } from './askOrd
 /* task 90: a block placed in a taught meal window says why the meal still fits */
 export { mealRoomNotes } from './mealRoom'
 export { weekFitReply } from './weekFit'
+/* task 106: the blocks a changed rule leaves outside it, and the tap that fits them */
+export { ruleFitMove, ruleFitOffer } from './ruleFit'
 
 /** Task 102: the week a week ask places, from today to Sunday
     (domain/weekProposal.ts), each day shaped by this module's proposeDay. */

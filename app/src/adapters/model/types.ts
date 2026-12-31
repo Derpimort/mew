@@ -4,7 +4,7 @@
    model so replies are grounded in what actually happened, never guessed. */
 
 import type { Insights } from '../../domain/insights'
-import type { PrefPayload, Tag, WeekItem } from '../../domain/types'
+import type { PrefPayload, Tag, TimeWindow, WeekItem } from '../../domain/types'
 import { quoted } from '../../domain/quoted'
 
 export interface WeekContext {
@@ -114,8 +114,9 @@ export interface PlaceSpec {
       back. Only on the user's own words. */
   allowOverlap?: boolean
   /** #117: the owner's "tonight" / "this evening" / "after dinner" with no clock
-      time — placed from the classic day's end, inside the plannable hours */
-  window?: 'evening'
+      time — placed from the classic day's end, inside the plannable hours;
+      "add X this afternoon" (task 93): inside the afternoon */
+  window?: TimeWindow
   /** #117: "after dinner" — the evening, and after that day's dinner too */
   afterDinner?: boolean
   /** "next friday" said on a Friday (task 73): the day a week on, with
@@ -146,6 +147,8 @@ export interface FreeSpec {
   dayOffset: number
   startMin: number
   endMin: number
+  /** the part of the day the owner named, for the receipt (task 93) */
+  part?: TimeWindow
 }
 
 /** One tappable option for offerChoices (#254). `reply` is the complete user
