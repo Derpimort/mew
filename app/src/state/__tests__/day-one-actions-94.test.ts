@@ -165,17 +165,17 @@ describe('task 94 B5: a typed split lands two pieces with one undo', () => {
           id: 'dw',
           title: 'Deep work',
           dayKey: '2026-06-12',
-          startMin: 16 * 60,
-          endMin: 17 * 60,
+          startMin: 16 * 60 + 30,
+          endMin: 17 * 60 + 30,
         }),
       ],
       { plannableHours: { startMin: 9 * 60, endMin: 17 * 60 } }
     )
     await say('split deep work in half')
     expect(lastMew()).toBe(
-      'Deep work stays whole: Friday has no free 30 min after 16:30 inside your hours.'
+      'Deep work stays whole: Friday has no free 30 min after 17:00 inside your hours.'
     )
-    expect(spans(['dw'])).toEqual([['dw', 16 * 60, 17 * 60]])
+    expect(spans(['dw'])).toEqual([['dw', 16 * 60 + 30, 17 * 60 + 30]])
     expect(inbox()).toEqual([])
   })
 })
@@ -315,7 +315,9 @@ describe('task 94 B7: two blocks trade times with one undo', () => {
     await boot([
       block({ id: 'fit', title: 'fitness', tag: 'health' }),
       block({ id: 'pw', title: 'Paperwork', startMin: 11 * 60, endMin: 12 * 60 }),
+      block({ id: 'earlier', title: 'Earlier', startMin: 18 * 60, endMin: 19 * 60 }),
     ])
+    await say('move earlier to 17:00')
     await say('swap fitness and paperwork')
     await say('move it to friday')
     expect(lastMew()).toMatch(/which block/i)
@@ -323,6 +325,7 @@ describe('task 94 B7: two blocks trade times with one undo', () => {
       ['fit', TODAY, 11 * 60, 12 * 60],
       ['pw', TODAY, 9 * 60, 10 * 60],
     ])
+    expect(blocks().find((b) => b.id === 'earlier')?.dayKey).toBe(TODAY)
   })
 
   it('a recurring swap asks for just this occurrence before it moves', async () => {
