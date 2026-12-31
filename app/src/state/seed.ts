@@ -105,6 +105,7 @@ export function seed(now: Date): SeedResult {
     status,
     calendarRefs: [],
     estimateSource: 'user',
+    sample: true, // task 87: the demo week is a marked sample
     ...(completedAt != null ? { completedAt } : {}),
   })
 
