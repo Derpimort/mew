@@ -99,15 +99,17 @@ export function rankOf(p: PrefPayload): number | null {
 /** words that put a priority first: "matters most", "my top priority",
     "comes first", "my number one", "above all", "nothing matters more" */
 const FIRST_WORDS = /\b(?:most|top|first|number one|above all|nothing (?:else )?matters more)\b/i
-/** words that take it back: "not", "no", "never", "cannot", "isn't" */
-const NOT_WORDS = /(?:\b(?:not|no|never|cannot)\b|n['’]t\b)/i
+/** words that take a first place back: "not", "no longer", "never", "cannot" */
+const NOT_WORDS = /(?:\b(?:not|no longer|never|cannot)\b|n['’]t\b)/i
+/** last place also reads the phrases that take "least" itself back */
+const LAST_NOT_WORDS = /(?:\b(?:not|never|cannot|no longer|by no means|in no way)\b|n['’]t\b)/i
 /** words that put it last: "matters least" (and not "at least twice") */
 const LEAST_WORDS = /(?<!\bat )\bleast\b/i
 
-function negatedInOwnPart(value: string, index: number): boolean {
+function negatedInOwnPart(value: string, index: number, words = NOT_WORDS): boolean {
   const before = value.slice(0, index)
   const part = before.split(/[,;:.!?—–]|\bbut\b/i).at(-1) ?? ''
-  return NOT_WORDS.test(part)
+  return words.test(part)
 }
 
 /** Any first-word phrase with no negation in its own part puts it first. */
@@ -122,7 +124,7 @@ function saysFirst(value: string): boolean {
 function saysLast(value: string): boolean {
   for (const last of value.matchAll(new RegExp(LEAST_WORDS.source, 'gi'))) {
     if (/\bat\s+(?:the\s+)?(?:very\s+)?$/i.test(value.slice(0, last.index))) continue
-    if (!negatedInOwnPart(value, last.index)) return true
+    if (!negatedInOwnPart(value, last.index, LAST_NOT_WORDS)) return true
   }
   return false
 }
@@ -191,13 +193,15 @@ export function priorityPref(match: string, rank: number, stated: string, tag?: 
     spelling and tag; `tags` (by lowercase match) gives one its tag anew.
     `named` is what the owner's words named (all of `order` when absent): a
     named or joining entry is recorded as told, with `stated`; an entry only
-    renumbered keeps its own words and where it came from. */
+    renumbered keeps its own words and where it came from. `wholeList` is true
+    only for a list the owner said; moves and model reorders keep unranked rules. */
 export function priorityChanges(
   current: readonly PrefPayload[],
   order: readonly string[],
   stated: string,
   tags: Readonly<Record<string, Tag>> = {},
-  named?: readonly string[]
+  named?: readonly string[],
+  wholeList = false
 ): { set: PrefPayload[]; forget: PrefPayload[] } {
   const ranked = prioritiesFrom(current)
   const key = (m: string) => prefKey({ kind: 'priority', match: m })
@@ -220,7 +224,9 @@ export function priorityChanges(
         : { ...priorityPref(had.match, i + 1, had.stated, tag), source: had.source ?? 'stated' }
     )
   })
-  const forget = current.filter((p) => p.kind === 'priority' && !seen.has(prefKey(p)))
+  const forget = (wholeList ? current.filter((p) => p.kind === 'priority') : ranked).filter(
+    (p) => !seen.has(prefKey(p))
+  )
   return { set, forget }
 }
 

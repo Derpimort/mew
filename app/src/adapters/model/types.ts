@@ -500,6 +500,9 @@ export interface RuleToTodoArgs {
 export interface ReorderPrioritiesArgs {
   order: string[]
   stated?: string
+  /** keyless set only: omitted unranked rules leave too; moves and model
+      reorders leave this absent. */
+  wholeList?: boolean
 }
 
 /** PLANNER slice 3: what get_planning_context reads, by name (#165).
