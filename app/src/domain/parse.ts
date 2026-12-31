@@ -1431,7 +1431,7 @@ function parseBatch(text: string, now: Date): ScheduleIntent | null {
 
   /* a shift: minutes later or earlier, the same day */
   const shiftM = lower.match(BATCH_SHIFT)
-  const deltaMin = shiftM ? parseTimeShift(shiftM[8]) : null
+  const deltaMin = shiftM ? (parseTimeShift(shiftM[8])?.minutes ?? null) : null
   if (shiftM && deltaMin != null) {
     const [, who, tag, quoted, blocks, after, before, dayBefore, tail] = shiftM
     if (
@@ -1572,7 +1572,8 @@ const UNDO_ASK = new RegExp(
     back, move up). Returns null when either is missing, so a plain duration
     ("90m") or a directionless mention ("in an hour") never reads as a shift.
     A bare at/to number is a clock whatever leads; elsewhere a number with no
-    move lead needs a unit. With no move lead, "in <amount>" is a time from now. */
+    move lead needs a unit. With no move lead, "in <amount>" is a time from now.
+    The result carries the amount's own text and index for the caller to strip. */
 function parseTimeShift(text: string): number | null {
   const t = text.toLowerCase()
   const earlier = /\b(earlier|sooner)\b/.test(t) || /\bup\b/.test(t)
@@ -1586,20 +1587,22 @@ function parseTimeShift(text: string): number | null {
     )
   )
     return null
+  const num =
+    t.match(/(?<![\w:])(\d+(?:\.\d+)?)\s*(h(?:ours?|r)?|m(?:in(?:utes?)?)?)\b/) ??
+    (moveLead ? t.match(/(?<![\w:])(\d+(?:\.\d+)?)(?=\s|$)/) : null)
+  if (num && !num[2] && num.index != null && /\b(?:at|to)\s+$/.test(t.slice(0, num.index)))
+    return null
+  const words = num ? null : t.match(/\b(?:half an hour|an hour)\b/)
   let amount: number | null = null
-  const num = t.match(/(\d+(?:\.\d+)?)\s*(h(?:ours?|r)?|m(?:in(?:utes?)?)?)?\b/)
-  if (num && !num[2]) {
-    const clock = num.index != null && /\b(?:at|to)\s+$/.test(t.slice(0, num.index))
-    if (clock || !moveLead) return null
-  }
   if (num) {
     const unit = num[2] ?? 'm'
     amount = /^h/.test(unit) ? Math.round(parseFloat(num[1]) * 60) : Math.round(parseFloat(num[1]))
-  } else if (/\bhalf an hour\b/.test(t)) amount = 30
-  else if (/\ban hour\b/.test(t)) amount = 60
-  if (amount == null || amount <= 0) return null
+  } else if (words?.[0] === 'half an hour') amount = 30
+  else if (words) amount = 60
+  const read = num ?? words
+  if (amount == null || amount <= 0 || !read) return null
   const sign = earlier && !later ? -1 : 1
-  return sign * amount
+  return { minutes: sign * amount, text: read[0], index: read.index ?? 0 }
 }
 
 /** A relative or absolute DURATION edit aimed at a referent/positional target
@@ -2275,10 +2278,11 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
   if (!/^(?:block|schedule|add|hold|plan|keep|free)\b/.test(lower)) {
     const shift = parseTimeShift(lower)
     if (shift != null) {
-      const target = trimmed
+      const target = (
+        trimmed.slice(0, shift.index) + ` ${trimmed.slice(shift.index + shift.text.length)}`
+      )
         .replace(/^(?:move|push|shift|bring|pull|nudge)\s+/i, '')
         .replace(/\bby\s+/gi, ' ')
-        .replace(/\d+(?:\.\d+)?\s*(?:h(?:ours?|r)?|m(?:in(?:utes?)?)?)?\b/i, ' ')
         .replace(
           /\b(half an hour|an hour|earlier|sooner|later|backwards?|back|forward|out|delayed?|up|minutes?|mins?|hours?)\b/gi,
           ' '
@@ -2286,7 +2290,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
         .replace(/\s+/g, ' ')
         .trim()
       const q = referentQuery(target) ?? (target ? cleanTitle(target) : REFERENT)
-      return { kind: 'move', query: q, relStartMin: shift }
+      return { kind: 'move', query: q, relStartMin: shift.minutes }
     }
     /* #335: a relative nudge WITHOUT an amount ("push it later", "to the next
        free slot", "to the next day") — the amount-carrying cases returned above. */
