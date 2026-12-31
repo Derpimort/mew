@@ -12,11 +12,15 @@
    4. The Inbox's list is made once for what it reads: the page reads it in
       its render (InboxPage.tsx), so a keystroke runs no slot search.
    Guards: the passes look again, and the day folds and checks again, once
-   the history, the chat, the week or the day changes. The list is made
-   again, and equals a list made fresh, when anything it reads changes: the
-   day, the minute, the inbox, the week, the rules, the brain's rules, the
-   energy gear, the owner's hours, and the planner's rule reader coming in.
-   The tick offers the item the whole list offers first.
+   the history, the chat, the week or the day changes; the scaffold looks
+   again once the owner's hours move, and the learn pass and the drift check
+   once a brain's rule arrives, each with every other read of its key as it
+   was. The list is made again, and equals a list made fresh, when anything
+   it reads changes: the day, the minute, the inbox, the week, the rules,
+   the brain's rules, the energy gear, the owner's hours, the meeting
+   buffer, and the planner's rule reader coming in. The tick offers the item
+   the whole list offers first. The records switch, in the learn, drift and
+   list keys, has no step of its own.
 
    The last test logs the tick and a keystroke's medians on this runner, RAW
    and FOLDED; they are this runner's numbers, and nothing asserts a time.
@@ -232,8 +236,14 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
   it('the passes look again, and the day folds again, once what they read changes', async () => {
     await boot(YEARS.folded)
     expect(await steady()).toBe(true)
-    const looks = async (change: () => void) => {
+    /* `same`: the other reads of the keys a change is for, each of which
+       the change leaves as it was (the premise of a step for one read) */
+    const looks = async (change: () => void, same?: () => Record<string, unknown>) => {
+      const kept = same?.()
       change()
+      if (same && kept)
+        for (const [what, read] of Object.entries(same()))
+          expect(read === kept[what], `the premise: ${what} as it was`).toBe(true)
       letLearnLook()
       const was = { ...calls }
       await tickOnce()
@@ -290,6 +300,82 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
     expect(next.drifts).toBeGreaterThan(0)
     expect(next.habits).toBeGreaterThan(0)
     expect(next.shapes).toBeGreaterThan(0)
+    /* the owner's hours: the scaffold reads them, and nothing else it reads
+       moves with them */
+    expect(st().engine.lastFired['scaffold-week'], 'the premise: no week shape offered').toBe(
+      undefined
+    )
+    const hours = await looks(
+      () =>
+        useMew.setState({
+          settings: { ...st().settings, plannableHours: { startMin: 6 * 60, endMin: 20 * 60 } },
+        }),
+      () => {
+        const s = st()
+        return {
+          'the history read through the rules': store.livedMemory(s),
+          'the week': s.blocks,
+          'the day': dayKey(new Date(s.nowMs)),
+        }
+      }
+    )
+    expect(hours.shapes).toBeGreaterThan(0)
+    /* the brain's rules. Ten of the year's rules are forgotten first, so a
+       brain's rule has room in the rulebook (PREF_CAP), and the brain comes
+       on; the passes look at what that leaves until the tick goes quiet */
+    await looks(() => {
+      const forgets = st()
+        .memory.filter((e) => e.kind === 'preference' && /^topic /.test(e.pref?.match ?? ''))
+        .slice(0, 10)
+        .map((e, k): MemoryEvent => ({
+          id: `forget-${k}`,
+          ts: st().nowMs,
+          kind: 'forgotten_pref',
+          dayKey: dayKey(new Date(st().nowMs)),
+          pref: e.pref,
+        }))
+      expect(forgets.length, 'ten rules to forget').toBe(10)
+      useMew.setState({
+        memory: [...st().memory, ...forgets],
+        settings: {
+          ...st().settings,
+          brainEnabled: true,
+          brainUrl: 'http://127.0.0.1:9',
+          brainToken: 'token',
+        },
+      })
+    })
+    expect(await steady(), 'the premise: the tick goes quiet with the brain on').toBe(true)
+    /* the records switch as the store reads it (this start's module) */
+    const { brainRecordsOn } = await import('../brainSync')
+    /* a brain's rule arrives: a time for the walk that every walk of the
+       last two weeks is more than an hour from. With no rule naming a life
+       tag, the history read through the rules stays the same array, so the
+       brain's rules are the one read of the learn and drift keys that moves */
+    engineSide.seen.length = 0
+    const arrived = await looks(
+      () =>
+        store.setBrainPrefs([
+          { kind: 'time-default', match: 'walk', value: 'starts 05:00', stated: 'walk at 5' },
+        ]),
+      () => {
+        const s = st()
+        return {
+          memory: s.memory,
+          'the chat': s.chat,
+          'the records switch': brainRecordsOn(),
+          'the history read through the rules': store.livedMemory(s),
+          'the day': dayKey(new Date(s.nowMs)),
+        }
+      }
+    )
+    expect(arrived.habits).toBeGreaterThan(0)
+    expect(arrived.drifts).toBeGreaterThan(0)
+    const handed = engineSide.seen as TickInputs[]
+    expect(
+      handed.some((t) => t.drifts?.some((d) => d.pref.match === 'walk')),
+      'the tick hands the engine the brain’s rule as the last two weeks contradict it'
+    ).toBe(true)
   }, 60_000)
 
   it('with every waiting item offered today, a tick runs no slot search', async () => {
@@ -450,6 +536,66 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
           }),
         true,
       ],
+      [
+        'an item waits with a standing time of its own, late in the evening',
+        () => {
+          const item: Capture = {
+            id: 'cap-late',
+            title: 'Call the bank',
+            createdAt: st().nowMs,
+            status: 'open',
+          }
+          const rule: MemoryEvent = {
+            id: 'rule-late',
+            ts: st().nowMs,
+            kind: 'preference',
+            dayKey: dayKey(new Date(st().nowMs)),
+            pref: {
+              kind: 'time-default',
+              match: 'call the bank',
+              value: 'starts 22:30',
+              stated: 'starts 22:30',
+              source: 'stated',
+            },
+          }
+          useMew.setState({ captures: [...st().captures, item], memory: [...st().memory, rule] })
+        },
+        false,
+      ],
+      [
+        'a meeting starts as that time ends, on the day it is offered',
+        () => {
+          const o = st()
+            .inboxOffers()
+            .find((x) => x.itemId === 'cap-late')
+          expect(o?.startMin, 'the premise: the item is offered at its standing time').toBe(
+            22 * 60 + 30
+          )
+          if (!o) return
+          const meeting: Block = {
+            id: 'c-buffer',
+            title: 'Sync',
+            tag: 'work',
+            dayKey: o.dayKey,
+            startMin: o.startMin + o.durationMin,
+            endMin: o.startMin + o.durationMin + 30,
+            protected: true,
+            status: 'open',
+            calendarRefs: [],
+            estimateSource: 'user',
+            external: { calId: 'cal-a', eventId: 'ev-buffer' },
+          }
+          useMew.setState({ blocks: [...st().blocks, meeting] })
+        },
+        false,
+      ],
+      [
+        /* the buffer holds the 15 minutes before the meeting, so the
+           item's 22:30 is clear on a later day */
+        'the meeting buffer grows to 15 minutes',
+        () => useMew.setState({ settings: { ...st().settings, meetingBufferMin: 15 } }),
+        true,
+      ],
     ]
     for (const [what, change, moves] of changes) {
       change()
@@ -557,7 +703,7 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
     }
   }, 60_000)
 
-  it('what the tick hands the engine is what the engine would read itself, before and after the history changes', async () => {
+  it('what the tick hands the engine is what the engine would read itself, before and after the history changes, and on the next day', async () => {
     await boot(YEARS.folded)
     expect(await steady()).toBe(true)
     const done: MemoryEvent = {
@@ -571,7 +717,11 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
       startMin: 9 * 60,
       endMin: 9 * 60 + 45,
     }
-    for (const change of [() => {}, () => useMew.setState({ memory: [...st().memory, done] })]) {
+    for (const change of [
+      () => {},
+      () => useMew.setState({ memory: [...st().memory, done] }),
+      () => vi.setSystemTime(new Date(`${addDaysKey(TODAY, 1)}T10:00:00`)),
+    ]) {
       change()
       engineSide.seen.length = 0
       await tickOnce()

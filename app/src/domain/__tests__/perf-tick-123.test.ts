@@ -1,14 +1,16 @@
 /* PERF 10 (task 123): the tick's folds stop growing with history. The guard:
    aggregates and detectTaskRules as they were (word for word, but for their
    names) and as they are, run on one synthetic year, RAW and FOLDED, give the
-   same answer on every day around today. And aggregates, the insights and
-   the drift check (which standing rules the last two weeks contradict) read
-   only the day of the moment they are given, so one read a day serves every
-   tick of it.
+   same answer on every day around today. And aggregates, the insights, the
+   energy profile (the memory console reads it with the day's fold) and the
+   drift check (which standing rules the last two weeks contradict) read only
+   the day of the moment they are given, so one read a day serves every tick
+   of it.
    Each test also logs both paths' median times on this runner, run in turn;
    they are this runner's numbers, and nothing here asserts a time. */
 
 import { describe, expect, it } from 'vitest'
+import { energyProfile } from '../energy'
 import { computeInsights, normTitle, prefContradictions } from '../insights'
 import { detectTaskRules, type RuleCandidate } from '../learn'
 import { aggregates, type MemoryAggregates } from '../memory'
@@ -223,13 +225,15 @@ describe('PERF 10: the tick folds the year once a day', () => {
       )
     }, 60_000)
 
-  it('aggregates, the insights and the drift check read only the day: every moment of a day gives one answer', () => {
+  it('aggregates, the insights, the energy profile and the drift check read only the day: every moment of a day gives one answer', () => {
     const { memory } = perfYear('raw')
     const prefs = memory.flatMap((e) => (e.pref ? [e.pref] : []))
     for (const day of [TODAY, addDaysKey(TODAY, -6), addDaysKey(TODAY, 3)]) {
       const first = at(day, 0, 0)
       const agg = aggregates(memory, first)
       const insights = computeInsights(memory, agg, first)
+      const energy = energyProfile(memory, agg, first)
+      expect(energy, `${day}: the premise, a profile`).not.toBeNull()
       const drifts = prefContradictions(prefs, memory, first)
       for (const [h, m] of [
         [0, 1],
@@ -241,6 +245,7 @@ describe('PERF 10: the tick folds the year once a day', () => {
         const moment = at(day, h, m)
         expect(aggregates(memory, moment)).toEqual(agg)
         expect(computeInsights(memory, aggregates(memory, moment), moment)).toEqual(insights)
+        expect(energyProfile(memory, aggregates(memory, moment), moment)).toEqual(energy)
         expect(prefContradictions(prefs, memory, moment)).toEqual(drifts)
       }
     }
