@@ -12,7 +12,14 @@
    so a copy taken meanwhile is the week on screen. A restore or a wipe
    replaces the copy: while it runs nothing held is retried over it, once it
    lands what was held for the copy before goes with it, and when it fails
-   the copy is as it was, so what is held stays held and is tried again. */
+   the copy is as it was, so what is held stays held and is tried again.
+
+   Task 111: a write that awaits before it reaches the store (the brain
+   ledger's save, and the plain save the store falls back to) reads which
+   copy it belongs to first (replaced) and asks before it writes whether
+   that copy is still the one here (same). A restore, a put-back or a wipe
+   that landed meanwhile, or a start that read the copy again, means no, and
+   the write is dropped with the copy it belonged to. */
 
 import { RETRY_EVERY_MS, RETRY_MS, stripSecrets, type StoragePort } from '../adapters/storage-port'
 import type { Settings } from '../domain/types'
@@ -67,6 +74,14 @@ export interface WriteKeeper {
   /** what is on its way (sent and not landed, or held for a retry), for
       the journal a close writes (task 139) */
   pending(): Pending
+  /** Task 111: how many times this device's copy was replaced (a restore,
+      a put-back or a wipe landed) or read again (a start). A write that
+      awaits before it lands reads this first. */
+  replaced(): number
+  /** Task 111: whether the copy is still the one `replaced()` counted, as
+      `copy`. While a replace runs the answer waits for it: one that fails
+      leaves the copy as it was. */
+  same(copy: number): Promise<boolean>
 }
 
 type Row = { id: string; ts?: number }
@@ -100,6 +115,10 @@ export function keepWrites<S extends StoragePort>(
   let closed = false
   /* a restore or a wipe is replacing the copy */
   let replacing = false
+  /* task 111: replaces landed and starts, and the replace under way (it
+     settles once the replace has, either way) */
+  let copies = 0
+  let underway: Promise<void> | null = null
   let lastErr: unknown = null
 
   const heldCount = () => TABLES.reduce((n, t) => n + held[t].size, 0)
@@ -232,19 +251,43 @@ export function keepWrites<S extends StoragePort>(
       retried over it. Once it lands, what was held for the copy before goes;
       when it fails, the copy is as it was, so what is held stays held and is
       tried again (DATA-SAFETY M5, review M1). */
-  async function replace<T>(op: () => Promise<T>): Promise<T> {
+  function replace<T>(op: () => Promise<T>): Promise<T> {
     if (timer) clearTimeout(timer)
     timer = null
     replacing = true
-    try {
-      const out = await op()
-      forget()
-      hooks.replaced?.()
-      return out
-    } finally {
-      replacing = false
-      if (heldCount() && !timer && !retrying) schedule()
-    }
+    const landing = (async () => {
+      try {
+        const out = await op()
+        forget()
+        copies++
+        hooks.replaced?.()
+        return out
+      } finally {
+        replacing = false
+        if (heldCount() && !timer && !retrying) schedule()
+      }
+    })()
+    const settled = landing.then(
+      () => {},
+      () => {}
+    )
+    underway = settled
+    void settled.then(() => {
+      if (underway === settled) underway = null
+    })
+    return landing
+  }
+
+  /** A start reads the screen from the copy (task 111: a new copy). */
+  function reset() {
+    forget()
+    copies++
+  }
+
+  /** Task 111: once no replace runs, whether the copy is still `copy`. */
+  async function same(copy: number): Promise<boolean> {
+    while (underway) await underway
+    return copies === copy
   }
 
   /** The export with what is held laid over it. */
@@ -293,11 +336,13 @@ export function keepWrites<S extends StoragePort>(
     wipe: () => replace(() => inner.wipe()),
     keeper: {
       held: heldCount,
-      reset: forget,
+      reset,
       close(c: boolean) {
         closed = c
       },
       pending,
+      replaced: () => copies,
+      same,
     },
   }
   /* every row table's puts and deletes go through send */

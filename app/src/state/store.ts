@@ -1233,6 +1233,8 @@ export const records = createBrainSync({
   now: () => Date.now(),
   onClose: registerCloseFlush,
   adopt: (batch) => useMew.getState().adoptBrainRecords(batch),
+  /* task 111: a memory write read before the copy was replaced lands nothing */
+  sameCopy: (copy) => storage.keeper.same(copy),
   /* MEMORY S6: the way back, kept before the move sends anything. DS-1: the
      brain waits while a seeded boot's offer is open (ready above), so the
      move never starts there; this answer is the same rule at the copy */
@@ -4027,13 +4029,18 @@ export const useMew = create<MewState>((set, get) => {
   /* with brainRecords on, the outbox writes the rows with their marks; if it
      cannot (its chunk failed to load, its ledger failed), the rows are saved
      the plain way, and the next boot's safety net marks again any page that
-     had already landed */
+     had already landed. Task 111: both writes await before they land, so
+     each first asks whether the copy the rows belong to is still this
+     device's; a restore, a put-back, a wipe or a start that landed
+     meanwhile took them with it */
   const persistMemory = (evs: MewState['memory']) => {
     if (!evs.length || following || !doorsOpen) return // the ledger is outside writerOnly
     const owners = ownersWrite()
     if (brainRecordsOn()) {
-      records.save(evs).catch((err) => {
+      const copy = storage.keeper.replaced()
+      records.save(evs, copy).catch(async (err) => {
         if (seatMovedError(err)) return seatMovedUnder(owners)
+        if (!(await storage.keeper.same(copy))) return
         log.warn('brain-outbox/save', { note: 'saved on the device without a mark' }, err)
         storage.putMemory(evs).catch(() => {})
       })
@@ -4047,8 +4054,10 @@ export const useMew = create<MewState>((set, get) => {
     if (!ids.length || following || !doorsOpen) return
     const owners = ownersWrite()
     if (brainRecordsOn()) {
-      records.remove(ids).catch((err) => {
+      const copy = storage.keeper.replaced()
+      records.remove(ids, copy).catch(async (err) => {
         if (seatMovedError(err)) return seatMovedUnder(owners)
+        if (!(await storage.keeper.same(copy))) return
         log.warn('brain-outbox/remove', { note: 'removed on the device without a mark' }, err)
         storage.deleteMemory(ids).catch(() => {})
       })
@@ -10398,7 +10407,9 @@ export const useMew = create<MewState>((set, get) => {
                 err
               )
             if (brainRecordsOn()) {
-              void records.fold(result.summaries, result.removedIds).catch(foldFailed)
+              /* task 111: a fold read before the copy was replaced lands nothing */
+              const copy = storage.keeper.replaced()
+              void records.fold(result.summaries, result.removedIds, copy).catch(foldFailed)
             } else {
               void (async () => {
                 if (storage.foldMemory)
