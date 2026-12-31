@@ -518,11 +518,12 @@ async function storage() {
 async function profile(
   settings: Partial<Settings> = {},
   blocks: Block[] = WEEK,
-  memory: MemoryEvent[] = []
+  memory: MemoryEvent[] = [],
+  chat: ChatMessage[] = []
 ) {
   const s = await storage()
   const all = { ...DEFAULT_SETTINGS, sustenance: 'off' as const, ...settings }
-  await s.importJson(JSON.stringify({ blocks, captures: [], chat: [], memory, settings: all }))
+  await s.importJson(JSON.stringify({ blocks, captures: [], chat, memory, settings: all }))
   /* a restore keeps this device's own connections (SEC 2), so the profile's
      brain switch and address are this device's settings, put as they are */
   await s.putSettings(all)
@@ -942,20 +943,37 @@ describe('two-tabs: one writer per profile', () => {
     expect((await stored()).blocks.map((x) => x.id)).toContain('report')
   })
 
-  it("PERF 10: neither the writer's start nor a follower's read counts the chat", async () => {
-    await profile()
+  /* PERF 10: more chat than the start's window (200 rows), a day before */
+  const pastTheWindow = Array.from({ length: 205 }, (_, i): ChatMessage => ({
+    id: `line-${i}`,
+    role: 'user',
+    body: `line ${i}`,
+    ts: Date.parse('2026-06-09T09:00:00') + i * 1000,
+  }))
+
+  it("PERF 10: the writer's start counts none of the chat, and says older chat waits", async () => {
+    await profile({}, WEEK, [], pastTheWindow)
+    const a = await openTab()
+    expect(a.getState().writerSeat).toBe('writer')
+    expect(slow.chatCounts.filter((t) => t === tabNo.get(a))).toEqual([])
+    expect(a.getState().chatHasEarlier).toBe(true)
+  })
+
+  it("PERF 10: a follower's read counts none of the chat, and says older chat waits", async () => {
+    await profile({}, WEEK, [], pastTheWindow)
     const a = await openTab()
     const b = await openTab()
-    expect(b.getState().writerSeat).toBe('follower')
-    expect(
-      slow.chatCounts.filter((t) => t === tabNo.get(a)),
-      'the start'
-    ).toEqual([])
-    expect(
-      slow.chatCounts.filter((t) => t === tabNo.get(b)),
-      "the follower's read"
-    ).toEqual([])
-    expect(b.getState().chatHasEarlier).toBe(false)
+    expect(b.getState().writerSeat, 'SPEC: B follows').toBe('follower')
+    /* the writer's change: the follower reads storage again */
+    slow.chatCounts.length = 0
+    a.getState().toggleComplete('review')
+    await landed()
+    await until(
+      () => b.getState().blocks.find((x) => x.id === 'review')?.status === 'done',
+      "the follower shows the writer's change"
+    )
+    expect(slow.chatCounts.filter((t) => t === tabNo.get(b))).toEqual([])
+    expect(b.getState().chatHasEarlier).toBe(true)
   })
 
   it('a writer that closes or crashes frees the lock and the follower can take it', async () => {
