@@ -87,8 +87,9 @@ test('the morning after: what MEW queued overnight posts at 08:30 true that morn
   await expect(nudgeRows(page, 'morning-brief')).toHaveCount(1)
   expect(await nudgeRows(page, 'right-size').count()).toBeLessThanOrEqual(1)
 
-  /* the carry-over's tap holds it today, in the morning's words */
-  const chip = carry.getByRole('button', { name: /^today at \d{1,2}:\d\d$/i })
+  /* the carry-over's tap holds it today, in the morning's words; the chip's
+     name carries the block it moves (task 92) */
+  const chip = carry.getByRole('button', { name: /^today at \d{1,2}:\d\d: letters$/i })
   const time = ((await chip.textContent()) ?? '').match(/\d{1,2}:\d\d/)![0]
   await chip.click()
   const receipt = mewRows(page, `Held — letters lives today at ${time}.`)

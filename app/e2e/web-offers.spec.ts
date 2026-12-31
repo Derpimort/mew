@@ -280,6 +280,6 @@ test.describe('SEC 3: a searched turn’s offers in use (B2, B5, B7)', () => {
          says there is more below */
       await page.waitForTimeout(1500)
       expect(await firstLineInView(page, offer)).toBe(true)
-      await expect(page.getByRole('status', { name: 'new messages available' })).toBeVisible()
+      await expect(page.getByRole('button', { name: 'show the new messages' })).toBeVisible()
     })
 })

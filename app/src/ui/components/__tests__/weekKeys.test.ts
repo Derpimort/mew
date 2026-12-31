@@ -12,6 +12,7 @@ import {
   applyWeekKey,
   blockAriaLabel,
   commitAnnouncement,
+  dockAnnouncement,
   edgeAnnouncement,
   MIN_BLOCK_MIN,
   stepWeekFocus,
@@ -420,5 +421,49 @@ describe('applyWeekKey — the executor-path pin (a recording fake, no second do
     applyWeekKey([b, other], WEEK, b, { kind: 'focus-move', dir: 'down' }, deps)
     expect(calls).toEqual([])
     expect(focused).toEqual(['later'])
+  })
+})
+
+/* ── task 92: the dock's actions say what they did in the Week's status ── */
+
+describe('dockAnnouncement — a dock action reads out what the store did', () => {
+  const b = mk({ id: 'p', title: 'Paperwork — forms', startMin: 15 * 60, endMin: 16 * 60 })
+
+  it('done, removed, held and released: the block after the tap', () => {
+    expect(dockAnnouncement(b, { ...b, status: 'done' }, 'done')).toBe('Paperwork, done — a mew')
+    expect(dockAnnouncement(b, undefined, 'remove')).toBe('Paperwork, removed')
+    expect(dockAnnouncement(b, { ...b, protected: true }, 'hold')).toBe('Paperwork, held')
+    const held = { ...b, protected: true }
+    expect(dockAnnouncement(held, b, 'release')).toBe('Paperwork, hold released')
+    const done = { ...b, status: 'done' as const }
+    expect(dockAnnouncement(done, b, 'reopen')).toBe('Paperwork, open again — its mew taken back')
+  })
+
+  it('a move names where the block went: the time on its day, or the day and time', () => {
+    expect(dockAnnouncement(b, { ...b, startMin: 17 * 60, endMin: 18 * 60 }, 'move')).toBe(
+      'Paperwork, moved to 17:00'
+    )
+    expect(
+      dockAnnouncement(b, { ...b, dayKey: WEEK[2], startMin: 9 * 60, endMin: 10 * 60 }, 'move')
+    ).toBe('Paperwork, moved to wednesday at 9:00')
+  })
+
+  it('a start and a pause', () => {
+    const started = { ...b, startMin: 14 * 60, endMin: 15 * 60, startedAt: 1 }
+    expect(dockAnnouncement(b, started, 'start')).toBe('Paperwork, started at 14:00')
+    expect(dockAnnouncement(started, started, 'start')).toBe('Paperwork is already running')
+    expect(dockAnnouncement(b, { ...b, endMin: 15 * 60 + 30 }, 'interrupt')).toBe(
+      'Paperwork, paused — the rest goes to the next free slot'
+    )
+  })
+
+  it('an action the store did not take claims nothing', () => {
+    expect(dockAnnouncement(b, b, 'done')).toBe('Paperwork stays open')
+    expect(dockAnnouncement(b, b, 'move')).toBe('Paperwork stays at 15:00')
+    expect(dockAnnouncement(b, b, 'interrupt')).toBe('Paperwork stays open')
+    expect(dockAnnouncement(b, b, 'hold')).toBe('Paperwork stays as it was')
+    expect(dockAnnouncement(b, b, 'remove')).toBe('Paperwork stays')
+    const done = { ...b, status: 'done' as const }
+    expect(dockAnnouncement(done, done, 'reopen')).toBe('Paperwork stays done')
   })
 })
