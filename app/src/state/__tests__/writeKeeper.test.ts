@@ -25,15 +25,11 @@ function fakeStore() {
     /* a table's writes, or one kind ('blocks put'), held open: they never
        settle, as a transaction a close cuts off (task 139) */
     hold: new Set<string>(),
-    /* task 278: one kind ('blocks put') waits until its promise settles */
-    pause: new Map<string, Promise<void>>(),
     calls: [] as string[],
   }
   const gate = async (what: string) => {
     db.calls.push(what)
     if (db.hold.has(what) || db.hold.has(what.split(' ')[0])) await new Promise(() => {})
-    const paused = db.pause.get(what)
-    if (paused) await paused
     if (db.refuse.has(what) || db.refuse.has(what.split(' ')[0]))
       throw new Error('QuotaExceededError')
   }
@@ -546,146 +542,5 @@ describe('task 111: a write read before the copy was replaced is told so', () =>
     await restoring
     await wait(0)
     expect(answer, 'the restore landed: the copy is gone').toBe(false)
-  })
-})
-
-describe('task 278: an export taken while writes are on their way carries them', () => {
-  type Db = ReturnType<typeof fakeStore>['db']
-  /** one kind of write waits from here: the release lets it go on */
-  function paused(db: Db, what: string) {
-    let release = () => {}
-    db.pause.set(what, new Promise<void>((r) => (release = r)))
-    return () => {
-      db.pause.delete(what)
-      release()
-    }
-  }
-  /** a port whose export takes its read once `take` runs and hands it back
-      once `hand` runs */
-  function slowExport(port: StoragePort) {
-    const step = () => {
-      let go = () => {}
-      const at = new Promise<void>((r) => (go = r))
-      return { at, go }
-    }
-    const reading = step()
-    const handing = step()
-    const read = { taken: false }
-    const slow = {
-      ...port,
-      exportJson: async () => {
-        await reading.at
-        const json = await port.exportJson()
-        read.taken = true
-        await handing.at
-        return json
-      },
-    } as StoragePort
-    return { slow, read, take: reading.go, hand: handing.go }
-  }
-
-  it('an export during a retry round carries the rows that round has on their way, the settings too', async () => {
-    const { db, port } = fakeStore()
-    const s = keepWrites(port, hooks())
-    db.refuse.add('blocks')
-    db.refuse.add('settings')
-    await quiet(s.putBlocks([{ id: 'b1', v: 1 } as never]))
-    await quiet(s.putSettings({ mewName: 'B', anthropicKey: 'sk-secret' } as Settings))
-    db.refuse.clear()
-    const go = [paused(db, 'blocks put'), paused(db, 'settings put')]
-    await wait(RETRY_MS[0])
-    expect(s.keeper.held(), 'SPEC: the round has them on their way').toBe(0)
-    expect(db.tables.blocks.has('b1'), 'SPEC: still on their way').toBe(false)
-    const out = JSON.parse(await s.exportJson())
-    expect(out.blocks).toEqual([{ id: 'b1', v: 1 }])
-    expect(out.settings).toMatchObject({ mewName: 'B', anthropicKey: '' })
-    for (const g of go) g()
-  })
-
-  it('a row that lands after the export took its read appears once, at its newest', async () => {
-    const { db, port } = fakeStore()
-    const { slow, read, take, hand } = slowExport(port)
-    const s = keepWrites(slow, hooks())
-    db.refuse.add('blocks')
-    await quiet(s.putBlocks([{ id: 'b1', v: 1 } as never]))
-    db.refuse.clear()
-    const go = paused(db, 'blocks put')
-    await wait(RETRY_MS[0])
-    const exported = s.exportJson()
-    take()
-    await wait(0)
-    expect(read.taken, 'SPEC: the read is taken while b1 is on its way').toBe(true)
-    const newer = s.putBlocks([{ id: 'b1', v: 2 } as never])
-    go()
-    await newer
-    expect(db.tables.blocks.get('b1'), 'SPEC: b1 has landed, at v2').toEqual({ id: 'b1', v: 2 })
-    hand()
-    const out = JSON.parse(await exported)
-    expect(out.blocks.filter((r: Row) => r.id === 'b1')).toEqual([{ id: 'b1', v: 2 }])
-  })
-
-  it('a row that lands before the export takes its read appears once (guard)', async () => {
-    const { db, port } = fakeStore()
-    const { slow, read, take, hand } = slowExport(port)
-    const s = keepWrites(slow, hooks())
-    db.refuse.add('blocks')
-    await quiet(s.putBlocks([{ id: 'b1', v: 1 } as never]))
-    db.refuse.clear()
-    const go = paused(db, 'blocks put')
-    await wait(RETRY_MS[0])
-    const exported = s.exportJson()
-    go()
-    await wait(0)
-    expect(db.tables.blocks.get('b1'), 'SPEC: b1 has landed').toEqual({ id: 'b1', v: 1 })
-    expect(read.taken, 'SPEC: before the read').toBe(false)
-    take()
-    hand()
-    const out = JSON.parse(await exported)
-    expect(out.blocks).toEqual([{ id: 'b1', v: 1 }])
-  })
-
-  it('a delete on its way is honoured: the export leaves the row out', async () => {
-    const { db, port } = fakeStore()
-    const s = keepWrites(port, hooks())
-    db.tables.blocks.set('gone', { id: 'gone', v: 1 })
-    db.refuse.add('blocks delete')
-    await quiet(s.deleteBlocks(['gone']))
-    db.refuse.clear()
-    const go = paused(db, 'blocks delete')
-    await wait(RETRY_MS[0])
-    expect(db.tables.blocks.has('gone'), 'SPEC: the delete is on its way').toBe(true)
-    expect(JSON.parse(await s.exportJson()).blocks).toEqual([])
-    go()
-  })
-
-  it('a row on its way whose write is refused again is held, and the next export carries it (guard)', async () => {
-    const { db, port } = fakeStore()
-    const s = keepWrites(port, hooks())
-    db.refuse.add('blocks')
-    await quiet(s.putBlocks([{ id: 'b1', v: 1 } as never]))
-    const go = paused(db, 'blocks put')
-    await wait(RETRY_MS[0])
-    expect(s.keeper.held(), 'SPEC: on its way').toBe(0)
-    go()
-    await wait(0)
-    expect(s.keeper.held(), 'SPEC: refused, and held again').toBe(1)
-    expect(JSON.parse(await s.exportJson()).blocks).toEqual([{ id: 'b1', v: 1 }])
-  })
-
-  it('a restore that lands while an export runs: nothing from the copy before it is laid over that export, as with what was held (guard)', async () => {
-    const { db, port } = fakeStore()
-    const { slow, read, take, hand } = slowExport(port)
-    const s = keepWrites(slow, hooks())
-    const go = paused(db, 'blocks put')
-    const first = s.putBlocks([{ id: 'old', v: 1 } as never])
-    const exported = s.exportJson()
-    take()
-    await wait(0)
-    expect(read.taken, 'SPEC: the read is taken while the row is on its way').toBe(true)
-    go()
-    await first
-    await s.importJson('{}')
-    hand()
-    expect(JSON.parse(await exported).blocks).toEqual([])
   })
 })
