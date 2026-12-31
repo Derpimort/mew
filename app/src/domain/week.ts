@@ -176,8 +176,9 @@ export function conflictsWith(
     meetings inflate by bufferMin on both sides so MEW's own placements keep a
     prep/decompress margin around them; everything else (fixed non-external,
     tasks) stays exact. bufferMin 0 ⇒ the exact span, byte-identical. One home
-    for the inflation rule, shared by findFreeSlot and freeWindows. */
-function busySpan(b: Block, bufferMin: number): { startMin: number; endMin: number } {
+    for the inflation rule, shared by findFreeSlot, freeWindows and the line
+    where an order gives way (plannerTerms' orderGivesWayNote). */
+export function busySpan(b: Block, bufferMin: number): { startMin: number; endMin: number } {
   return bufferMin > 0 && b.external
     ? { startMin: b.startMin - bufferMin, endMin: b.endMin + bufferMin }
     : { startMin: b.startMin, endMin: b.endMin }
@@ -297,6 +298,14 @@ export function overlappingFocus(blocks: Block[], target: Block): Block[] {
   )
 }
 
+/** Whether a block holds its time when MEW looks for room (freeWindows):
+    an open block, unless it is optional and not fixed in time, a background
+    block or an all-day one. A line that says the hours are full reads the
+    same (tasks 83 and 237, plannerTerms' orderGivesWayNote). */
+export function holdsTime(b: Block): boolean {
+  return b.status === 'open' && (!b.optional || isFixedTime(b)) && !isBackground(b) && !isAllDay(b)
+}
+
 /** Every clear window within [fromMin, toMin) on the day — air that holds
     nothing busy. Busy = open blocks that hold time (optional ones only when
     fixed: a tentative interview is still an interview).
@@ -318,10 +327,7 @@ export function freeWindows(
   bufferMin = 0
 ): { startMin: number; endMin: number }[] {
   const busy = blocksForDay(blocks, dayKey)
-    .filter(
-      (b) =>
-        b.status === 'open' && (!b.optional || isFixedTime(b)) && !isBackground(b) && !isAllDay(b)
-    )
+    .filter(holdsTime)
     .map((b) => busySpan(b, bufferMin))
     .sort((a, b) => a.startMin - b.startMin)
   const out: { startMin: number; endMin: number }[] = []
