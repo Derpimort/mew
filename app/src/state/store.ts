@@ -12509,7 +12509,7 @@ export const useMew = create<MewState>((set, get) => {
           target.startMin,
           undefined,
           false,
-          'gesture',
+          'named',
           undefined,
           true
         )
