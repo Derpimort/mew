@@ -1725,8 +1725,8 @@ function plainCompletion(text: string): ScheduleIntent | null {
 /** "fitness at 6pm", "team sync tomorrow at 10", "I have a dentist
     appointment on friday at 10am", "personal time after dinner": a block said
     by its name and when, with no verb. The name is one to three words that
-    read as one, and nothing follows the time but a day ("call the bank at 5
-    about the loan" stays the inbox's) */
+    read as one, outside a rule's words, and nothing follows the time but a
+    day ("call the bank at 5 about the loan" stays the inbox's) */
 const VERBLESS = new RegExp(
   String.raw`^(?:i\s+have\s+(?:an?\s+)?)?(.+?)(?:\s+(?:on\s+)?(?:today|tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day))?\s+(?:at\s+\d{1,2}(?::\d\d)?\s*(?:am|pm)?|after\s+dinner|tonight|this\s+evening)(?:\s+(?:on\s+)?(?:today|tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day))?$`,
   'i'
@@ -1737,8 +1737,13 @@ function verblessBlock(clause: string, line: string): boolean {
     .trim()
     .replace(/[.!]+$/, '')
     .match(VERBLESS)?.[1]
+  /* a rule's words ("paperwork every day at 9") are the rule readers' */
   return (
-    name != null && name.split(/\s+/).length <= 3 && !NOT_A_NAME.test(name) && !TODO_VERB.test(name)
+    name != null &&
+    name.split(/\s+/).length <= 3 &&
+    !NOT_A_NAME.test(name) &&
+    !TODO_VERB.test(name) &&
+    !RULE_WORDS.test(name)
   )
 }
 
