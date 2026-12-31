@@ -261,7 +261,7 @@ export function resolveLabels(vis: Block[], radii: Map<string, number>): Map<str
     is that remaining strip, minus `reservePx` (the inline time note that
     follows the title), at an average Hanken Grotesk advance of ~0.58em. */
 export function labelBudget(x: number, right: boolean, fontPx: number, reservePx = 0): number {
-  const EDGE_PAD = 8 // the backdrop's own 6 px pad and 2 px clearance
+  const EDGE_PAD = 10 // breathing room inside the svg edge
   const left = -OG.ox + EDGE_PAD
   const rightEdge = -OG.ox + OG.w - EDGE_PAD
   const room = (right ? rightEdge - x : x - left) - reservePx
@@ -299,15 +299,9 @@ export function fitLabel(title: string, budget: number): string {
     reveal nudges such an anchor inward just far enough for `minChars` a line;
     the halo keeps it legible over anything it now overlaps, and the resting
     layout is untouched. */
-export function revealAnchorX(
-  x: number,
-  right: boolean,
-  fontPx: number,
-  minChars = 14,
-  reservePx = 0
-): number {
-  const EDGE_PAD = 8
-  const need = Math.ceil(minChars * fontPx * 0.58) + 1 + reservePx // +1px: floor-proof the char budget
+export function revealAnchorX(x: number, right: boolean, fontPx: number, minChars = 14): number {
+  const EDGE_PAD = 10
+  const need = Math.ceil(minChars * fontPx * 0.58) + 1 // +1px: floor-proof the char budget
   return right
     ? Math.min(x, -OG.ox + OG.w - EDGE_PAD - need)
     : Math.max(x, -OG.ox + EDGE_PAD + need)
@@ -328,14 +322,8 @@ export const DIAL_NUMERALS: ReadonlyArray<readonly [string, number]> = [
 export const REVEAL_NUMERAL_OFFSET = 4
 
 /** The reveal's text anchor: the fitted x, stepped outward in the upper half. */
-export function revealAnchor(
-  x: number,
-  y: number,
-  right: boolean,
-  fontPx: number,
-  reservePx = 0
-): number {
-  const fitted = revealAnchorX(x, right, fontPx, 14, reservePx)
+export function revealAnchor(x: number, y: number, right: boolean, fontPx: number): number {
+  const fitted = revealAnchorX(x, right, fontPx)
   if (y >= OG.cy) return fitted
   return fitted + (right ? REVEAL_NUMERAL_OFFSET : -REVEAL_NUMERAL_OFFSET)
 }
