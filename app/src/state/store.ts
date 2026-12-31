@@ -6749,12 +6749,15 @@ export const useMew = create<MewState>((set, get) => {
       const line = runChange('move', { query: 'put it back' }, () => {
         const restored = [...back.values(), ...adds]
         outOfInbox(adds)
-        setBlocks([
-          ...get()
-            .blocks.filter((b) => !gone.has(b.id))
-            .map((b) => back.get(b.id) ?? b),
-          ...adds,
-        ])
+        setBlocks(
+          [
+            ...get()
+              .blocks.filter((b) => !gone.has(b.id))
+              .map((b) => back.get(b.id) ?? b),
+            ...adds,
+          ],
+          adds
+        )
         const links = restored.flatMap((b) => linkKeys(b.external))
         if (links.length) liftTombstones(links)
         const first = restored[0]
@@ -7254,9 +7257,15 @@ export const useMew = create<MewState>((set, get) => {
     to: { dayKey: string; startMin: number; endMin: number },
     link: NonNullable<Block['external']>
   ): string {
+    /* task 107: the calendar's event again, so the calendar has its place
+       and the drag's reason goes */
     const back = week
       .move(get().blocks, b.id, to.dayKey, to.startMin, to.endMin - to.startMin)
-      .map((x) => (x.id === b.id ? relink(x, link) : x))
+      .map((x) => {
+        if (x.id !== b.id) return x
+        const { why: _why, ...own } = relink(x, link)
+        return own
+      })
     setBlocks(back)
     liftTombstones(linkKeys(link))
     noteReferentId(b.id)
@@ -7861,10 +7870,11 @@ export const useMew = create<MewState>((set, get) => {
     }
   }
 
-  function setBlocks(next: Block[]) {
+  function setBlocks(next: Block[], returning: readonly Block[] = []) {
     /* task 107: a block new to the week that comes with no reason gets the
-       day it came, so it never reads as one placed before reasons were kept */
-    const blocks = stampNew(get().blocks, next, dayKey(new Date(nowFn())))
+       day it came, so it never reads as one placed before reasons were kept;
+       one a way back brings back (`returning`) comes as it stood */
+    const blocks = stampNew([...get().blocks, ...returning], next, dayKey(new Date(nowFn())))
     /* refresh the clock with the mutation so liveNow, the now-line, and the
        dial reflect the change this frame instead of waiting for the next tick */
     set({ blocks, nowMs: nowFn() })
