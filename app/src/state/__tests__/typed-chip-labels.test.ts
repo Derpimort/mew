@@ -184,12 +184,14 @@ afterEach(() => {
 
 /* ── fixtures ─────────────────────────────────────────────────────── */
 
-/** #286: a meeting pulled onto today's Deck polish (9:00–11:00) at 9:30–10:15 */
-async function rescueOffer() {
-  await fresh([block({ id: 'deck' })])
+/** #286: a meeting pulled onto Deck polish (9:00–11:00) at 9:30–10:15 */
+async function rescueOffer(day = TODAY, extras: Block[] = []) {
+  await fresh([block({ id: 'deck', dayKey: day }), ...extras])
   useMew
     .getState()
-    .simulatePull([{ eventId: 'sim1', title: 'Product sync', startMin: 570, endMin: 615 }])
+    .simulatePull([
+      { eventId: 'sim1', title: 'Product sync', dayKey: day, startMin: 570, endMin: 615 },
+    ])
   await settle()
   return chipMsgs()[0]
 }
@@ -723,20 +725,26 @@ describe('#139 — and only while the words really are a live chip', () => {
     expect(captures()).toEqual([])
   })
 
-  it.each(['roll to thursday', 'shift to 15:00', 'split around it'])(
-    'a spent rescue label gets the one line and no capture: %s',
-    async (label) => {
-      const offer = await rescueOffer()
-      await useMew.getState().pickChoice(offer.id, offer.choices!.find((c) => c.id === 'roll')!.id)
-      await settle()
-      await say(label)
-      await settle()
-      expect(lastBody()).toBe(
-        `"${label}" was for a rescue offer already answered. Name the block and day to move it.`
-      )
-      expect(captures()).toEqual([])
-    }
-  )
+  it.each([
+    ['roll to thursday', WED, false],
+    ['shift to 15:00', TODAY, true],
+    ['split around it', TODAY, false],
+  ])('a spent rescue label gets the one line and no capture: %s', async (label, day, wall) => {
+    const offer = await rescueOffer(
+      day,
+      wall ? [block({ id: 'wall', dayKey: day, startMin: 615, endMin: 900 })] : []
+    )
+    const choice = offer.choices!.find((c) => c.label.toLowerCase() === label)!
+    expect(choice).toBeDefined()
+    await useMew.getState().pickChoice(offer.id, offer.choices!.find((c) => c.id === 'roll')!.id)
+    await settle()
+    await say(choice.label)
+    await settle()
+    expect(lastBody()).toBe(
+      `"${choice.label}" was for a rescue offer already answered. Name the block and day to move it.`
+    )
+    expect(captures()).toEqual([])
+  })
 
   it('a spent acknowledgment gets one line and no capture', async () => {
     await fresh([
@@ -768,9 +776,12 @@ describe('#139 — and only while the words really are a live chip', () => {
     await settle()
     await say('keep them as they are')
     await settle()
+    expect(chat().some((m) => m.role === 'user' && m.body === 'ok, keep them as they are')).toBe(
+      true
+    )
     expect(
       chat().filter((m) => m.role === 'user' && m.body === 'keep them as they are')
-    ).toHaveLength(2)
+    ).toHaveLength(1)
     expect(lastBody()).toBe(
       '"keep them as they are" was for an offer that has been answered. Settings holds the current choice.'
     )

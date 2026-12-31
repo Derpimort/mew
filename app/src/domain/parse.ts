@@ -783,7 +783,7 @@ const SPENT_CHIP_LABELS = new Set([
   'roll to tomorrow',
 ])
 const SPENT_SERIES_LABEL =
-  /^(?:every|just) (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)$/
+  /^(?:every (?:other )?|just )(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)$/
 
 /** "today" / "tomorrow" / "tonight" / a weekday → days from today */
 function dayWordOffset(word: string, now: Date): number | null {

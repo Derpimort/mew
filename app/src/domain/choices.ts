@@ -205,15 +205,7 @@ export function spentChipLabel(
   const said = norm(text)
   if (!said) return null
   for (let i = chat.length - 1; i >= 0; i--) {
-    const choice = chat[i].choices?.find((c) => {
-      if (norm(c.label) === said) return true
-      if (c.family === 'series') return /^(?:every|just)\b/.test(said)
-      if (c.family === 'rescue') {
-        const verb = norm(c.label).split(' ')[0]
-        return ['roll', 'shift', 'split'].includes(verb) && said.startsWith(`${verb} `)
-      }
-      return false
-    })
+    const choice = chat[i].choices?.find((c) => norm(c.label) === said)
     if (choice) return { msgId: chat[i].id, choice }
   }
   return null
