@@ -8,6 +8,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatMessage, Settings } from '../../domain/types'
 import { chatOrder } from '../../adapters/storage-port'
+import { dayKey } from '../../domain/time'
 import type { SyncEntry } from '../../adapters/calendar/types'
 import { ReauthRequiredError } from '../../adapters/calendar/types'
 
@@ -232,7 +233,7 @@ describe('the reconnect pause (#25)', () => {
       blockId: 'block',
       calId: CAL,
       eventId: 'stand-in-event',
-      hash: 'Deep work|2026-06-09|540|600',
+      hash: `Deep work|${dayKey(new Date(st().nowMs))}|540|600`,
     })
     account.deleteError = new TypeError('fetch failed')
     await st().disconnectCalendar(CAL)
