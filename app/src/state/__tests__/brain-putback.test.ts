@@ -3502,6 +3502,7 @@ describe('task 114 — a put-back while a pass of the brain is in flight', () =>
     /* the restore is made while the brain does not answer: its pages wait */
     h.brainDown = true
     await restore()
+    const atRestore = memory().map((e) => JSON.stringify(e))
     const piano = prefSlug(pref('piano', ''))
     expect(onBrain(piano), "SPEC: the backup's piano waits here").toBeNull()
 
@@ -3519,6 +3520,9 @@ describe('task 114 — a put-back while a pass of the brain is in flight', () =>
     expect(hold.reached, 'SPEC: the pass holds piano at the brain').toBe(true)
 
     /* the put-back is tapped while that put is in flight, and then it lands */
+    const atTap = memory().map((e) => JSON.stringify(e))
+    const gone = atRestore.filter((x) => !atTap.includes(x))
+    const came = atTap.filter((x) => !atRestore.includes(x))
     const c = chip()!
     const tapped = useMew.getState().pickChoice(c.msg.id, c.choice.id)
     await run(1_000)
@@ -3538,7 +3542,10 @@ describe('task 114 — a put-back while a pass of the brain is in flight', () =>
       (e: unknown) => (settled = `threw ${String(e)}`)
     )
     await run(10)
-    expect(mewSaid(/^Put back:/), `DIAG ${settled} ${JSON.stringify(tail)}`).toHaveLength(1)
+    expect(
+      mewSaid(/^Put back:/),
+      `DIAG ${settled} GONE ${JSON.stringify(gone)} CAME ${JSON.stringify(came)} ${JSON.stringify(tail)}`
+    ).toHaveLength(1)
     expect((await exported()).memory, 'SPEC: the memory from before is back').toEqual(before.memory)
 
     await run(RECONCILE_EVERY_MS)
