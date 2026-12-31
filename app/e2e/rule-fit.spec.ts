@@ -1070,7 +1070,7 @@ for (const themeMode of ['carbon', 'white'] as const) {
     await restoreWeek(page, 'on', LUNCH_WEEK(NOTE_RULE))
     await openSettings(page)
     await page.evaluate((themeMode) => window.__mewConfigure?.({ themeMode }), themeMode)
-    if (themeMode === 'white') await expect(page.locator('html')).toHaveClass(/sys--light/)
+    if (themeMode === 'white') await expect(page.locator('.nx.sys.sys--light')).toHaveCount(1)
     const row = consoleRule(page, 'fitness')
     const status = row.locator('[role="status"]')
     await expect(status).toHaveCount(1)
