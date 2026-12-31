@@ -5767,9 +5767,9 @@ export const useMew = create<MewState>((set, get) => {
     /* "use MEW here" in another tab waits for it (H6). Task 272: one at a
        time, so a restore started while one lands keeps that one's way back
        (task 197) once it is offered */
-    const next = restoring.then(() => restoreNow(json, say))
-    restoring = next.catch(() => {})
-    return ownerOp(next)
+    /* SCRATCH MUTANT: the chain off, the id check on */
+    void restoring
+    return ownerOp(restoreNow(json, say))
   }
   async function restoreNow(
     json: string,
