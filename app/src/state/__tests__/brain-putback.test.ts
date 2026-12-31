@@ -970,7 +970,7 @@ describe('MEMORY S6b — a restore keeps a way back', () => {
     expect(storedChip('bring-back-'), 'the stored row stays as it was').toBe(true)
   })
 
-  it('on the desktop, a copy whose file write fails is kept until MEW closes, and the line says so', async () => {
+  it('on the desktop, a copy whose file write fails is kept until MEW is reloaded or closed, and the line says so', async () => {
     await restored()
     useMew.getState().capture('Call the dentist')
     h.asideWriteFails = true
@@ -981,7 +981,7 @@ describe('MEMORY S6b — a restore keeps a way back', () => {
     await run(5_000)
     expect(h.calls).not.toContain('aside')
     expect(mewSaid(/^Put back:/).at(-1)!.body).toBe(
-      `${PUT_BACK_LINE} What changed since is kept until MEW closes, and one tap brings it back.`
+      `${PUT_BACK_LINE} What changed since is kept until MEW is reloaded or closed, and one tap brings it back.`
     )
   })
 

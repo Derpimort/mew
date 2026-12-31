@@ -4345,7 +4345,7 @@ export const useMew = create<MewState>((set, get) => {
   let resuming: Promise<void> | null = null
 
   /** `aside`: where the copy of what changed since is kept (a path on the
-      desktop, `memory` until MEW closes, `tab` until this tab is reloaded or closed),
+      desktop, `memory` until MEW is reloaded or closed, `tab` until this tab is reloaded or closed),
       or false when nothing was set aside. */
   function putBackLine(kept: boolean, aside: false | 'tab' | 'memory' | string = false): string {
     const keptLine = !aside
@@ -4353,7 +4353,7 @@ export const useMew = create<MewState>((set, get) => {
       : aside === 'tab'
         ? TAB_KEPT
         : aside === 'memory'
-          ? ' What changed since is kept until MEW closes, and one tap brings it back.'
+          ? ' What changed since is kept until MEW is reloaded or closed, and one tap brings it back.'
           : ` What changed since is kept in ${aside}, and one tap brings it back.`
     if (!kept) return `Put back: your data is as it was before the restore.${keptLine}`
     const status = brainRecordsStatus()

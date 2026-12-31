@@ -195,8 +195,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   in that backup stays whole: each device decides about its own events. When anything changed
   since the restore, the tap says what it would set aside and takes one more tap; it keeps a copy
   of that first (on the desktop in Documents/MEW/mew-backup-before-put-back.json; in the browser
-  while the tab stays open), and one tap brings it back and says what came back. A file that is not
-  a backup leaves everything as it was, the way back included, and MEW says so in one line.
+  until that tab is reloaded or closed), and one tap brings it back and says what came back. A file
+  that is not a backup leaves everything as it was, the way back included, and MEW says so in one line.
 - MEW's instructions to the model, the description of every action it can take, and the answers
   actions hand back now say what to do rather than what to avoid: "I'm looking for "deck" to move —
   say it the way it reads on the week?" where it used to report a miss, and "Read-only" on every
@@ -304,7 +304,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   long the chat has grown since.
 - A second restore made while the first one's "put it back" is still offered keeps the way back to
   what you had before the first. MEW keeps that copy under its own name (on the desktop in
-  Documents/MEW/mew-backup-before-earlier-restore.json; in the browser while the tab stays open),
+  Documents/MEW/mew-backup-before-earlier-restore.json; in the browser until that tab is reloaded
+  or closed),
   the second restore's line says where it is, and "put back the earlier copy" returns it, with the
   usual one more tap that names what it sets aside; where your brain keeps your memory, the pages
   both restores brought there go too. Putting back the second restore leaves the first one's "put
