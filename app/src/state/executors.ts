@@ -1660,7 +1660,7 @@ export function createExecutors(ctx: ExecCtx) {
       else post([rest])
     }
     for (const b of putBacks)
-      offerPutBack(b.id, b.from, todayKey, b.notes, undefined, b.setBy, b.why)
+      offerPutBack(b.id, b.from, todayKey, b.notes, undefined, undefined, b.setBy, b.why)
     if (driftWas.size) offerDriftBack(driftWas, driftFor, todayKey)
     /* #12: any own flexible block left overlapping gets a real choice (chips) */
     const driftAsk = stuckDrifts.length ? offerDriftChoices(stuckDrifts, todayKey) : false
