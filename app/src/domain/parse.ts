@@ -618,8 +618,13 @@ function stripTimeWords(s: string, keepOpeningPart = false): string {
     .replace(/\b\d+\s*m(?:ins?|inutes?)?\b(?:\s+of\b)?/gi, ' ')
     .replace(
       new RegExp(`\\b(?:for\\s+)?${WORD_DURATION.source}(?:\\s+of\\b)?`, 'gi'),
-      (match, word, _unit, offset, whole) =>
-        word.toLowerCase() === 'one' && /\bthe\s+$/i.test(whole.slice(0, offset)) ? match : ' '
+      (match, word, _unit, offset, whole) => {
+        const before = whole.slice(0, offset)
+        return (word.toLowerCase() === 'one' && /\bthe\s+$/i.test(before)) ||
+          (word.toLowerCase() === 'an' && /\bhalf\s+$/i.test(before))
+          ? match
+          : ' '
+      }
     )
     .replace(/\b(?:for\s+)?(?:half\s+an|an|(?<!\bthe\s+)one)\s+hour\b(?:\s+of\b)?/gi, ' ')
     .replace(/\bon\s*$/i, ' ')
