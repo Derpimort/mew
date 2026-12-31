@@ -9,7 +9,14 @@ import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS } from '../../domain/types'
 import { dayKey } from '../../domain/time'
-import { aiAdapterMock, brainMock, desktopMock, notifyMock } from './storeHarness'
+import {
+  aiAdapterMock,
+  brainMock,
+  desktopMock,
+  fencePerTest,
+  fenceStorage,
+  notifyMock,
+} from './storeHarness'
 
 vi.mock('../../adapters/desktop', () => desktopMock())
 vi.mock('../../adapters/notify', () => notifyMock())
@@ -24,6 +31,7 @@ async function start() {
   await db.kv.put({ key: 'settings', value: { ...DEFAULT_SETTINGS, sustenance: 'off' } })
   db.close()
   vi.resetModules()
+  fenceStorage()
   const { useMew } = await import('../store')
   const { writesSettled } = await import('../pendingWrites')
   const at = Date.now()
@@ -32,6 +40,7 @@ async function start() {
   return { useMew, writesSettled }
 }
 
+fencePerTest()
 beforeEach(async () => {
   await new Promise<void>((done) => {
     const req = indexedDB.deleteDatabase('mew')
