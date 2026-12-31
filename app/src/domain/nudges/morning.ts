@@ -198,14 +198,8 @@ function remade(m: ChatMessage, ctx: NudgeCtx): ChatMessage | null | undefined {
   return undefined
 }
 
-/** The slot an open block was offered, while it is ahead and still free; else
-    the next free span: today from a quarter hour on, while the owner's day is
-    on (`eodMin`, engine.ts dayEndOf), then the next three days from 9:00, as
-    the evening's offer searched. The morning's settle and the chip's tap both
-    read it (a tap on "Today at 16:00" after 16:00 has gone, or been taken,
-    finds the next one). */
-/** A closed night has no in-memory queue. Offer the latest open day's blocks
-   once, using the same slot search and close-loop words as the queued offer. */
+/** A closed night has no in-memory queue. Draft the latest open day's offers;
+   the existing settleQueued path gives them their true slot and words. */
 export function closedCarryOffers(chat: ChatMessage[], ctx: NudgeCtx): NudgeInstance[] {
   const open = ctx.blocks.filter(
     (b) => b.status === 'open' && !b.external && b.dayKey < ctx.todayKey
@@ -216,24 +210,24 @@ export function closedCarryOffers(chat: ChatMessage[], ctx: NudgeCtx): NudgeInst
     .at(-1)
   const def = NUDGES.find((d) => d.id === 'close-loop')!
   return open
-    .filter((b) => b.dayKey === latest)
-    .flatMap((b) => {
-      if (chat.some((m) => m.nudgeType === 'close-loop' && m.payload?.blockId === b.id)) return []
-      const slot = carrySlot(
-        ctx.blocks,
-        ctx.todayKey,
-        ctx.nowMin,
-        ctx.eodMin,
-        b,
-        ctx.todayKey,
-        Math.max(ctx.nowMin + 15, 9 * 60)
-      )
-      return slot
-        ? [{ type: def.id, label: def.label, ...closeLoopOffer(b, slot, ctx.todayKey, false) }]
-        : []
-    })
+    .filter(
+      (b) =>
+        b.dayKey === latest &&
+        !chat.some((m) => m.nudgeType === 'close-loop' && m.payload?.blockId === b.id)
+    )
+    .map((b) => ({
+      type: def.id,
+      label: def.label,
+      ...closeLoopOffer(b, { toDayKey: ctx.todayKey, toStartMin: ctx.nowMin }, ctx.todayKey, false),
+    }))
 }
 
+/** The slot an open block was offered, while it is ahead and still free; else
+   the next free span: today from a quarter hour on, while the owner's day is
+   on (`eodMin`, engine.ts dayEndOf), then the next three days from 9:00, as
+   the evening's offer searched. The morning's settle and the chip's tap both
+   read it (a tap on "Today at 16:00" after 16:00 has gone, or been taken,
+   finds the next one). */
 export function carrySlot(
   blocks: Block[],
   todayKey: string,
