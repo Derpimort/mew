@@ -41,7 +41,9 @@ const TEAM_RULE: MemoryEvent = {
 
 async function boot(memory: MemoryEvent[] = []) {
   vi.setSystemTime(NOW)
-  await freshStore(useMew, { at: NOW, memory, settings: { sustenance: 'off' }, pristine })
+  await freshStore(useMew, { at: NOW, settings: { sustenance: 'off' }, pristine })
+  for (let i = 0; i < 3; i++) useMew.getState().advanceOnboarding()
+  for (const event of memory) await useMew.getState().saveStandingPref(event.pref!)
 }
 
 async function say(text: string) {

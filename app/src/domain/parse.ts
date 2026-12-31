@@ -562,14 +562,20 @@ export function captureLeadIn(text: string): string | null {
 }
 
 /** Strip scheduling words so they never leak into block titles. */
-function stripTimeWords(s: string): string {
+function stripTimeWords(s: string, keepOpeningPart = false): string {
   /* a length takes its "of" with it: "an hour of piano" is piano; "at your
      usual time" is the rule's time, never the title (ruling 5116) */
   return s
     .replace(/\b(?:at\s+)?(?:your|my|the)\s+usual\s+time\b/gi, ' ')
     .replace(
       /\b(today|tomorrow|tonight|monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|morning|afternoon|evening)\b/gi,
-      ' '
+      (word, _group, offset) =>
+        keepOpeningPart &&
+        /^(?:morning|afternoon|evening)$/i.test(word) &&
+        !s.slice(0, offset).trim() &&
+        s.slice(offset + word.length).trim()
+          ? word
+          : ' '
     )
     .replace(/\bat\s+\d{1,2}(?::\d{2})?(?!\d)(?:\s*[ap]\.?m\b\.?)?/gi, ' ')
     .replace(/\b\d+(?:\.\d+)?\s*h(?:ours?|rs?)?\b(?:\s+of\b)?/gi, ' ')
@@ -2695,8 +2701,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
     const st = readStated(clause, now)
     const verbM = st.rest
       .trim()
-      .toLowerCase()
-      .match(/^(block|schedule|add|hold|plan|repeat|fit\s+in)(?:\s+(.+))?$/)
+      .match(/^(block|schedule|add|hold|plan|repeat|fit\s+in)(?:\s+(.+))?$/i)
     /* round 3: "repeat" is the series chip's verb, so a line that names no
        series ("repeat that") reads as it did before the verb */
     const blockM =
@@ -2717,14 +2722,20 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
       const every = everyRepeat(rest, now)
       if (every) for (const w of every.words) rest = rest.replace(w, ' ')
       let title: string
+      const quotedM = rest.match(/^\s*(?:"([^"]+)"|“([^”]+)”)/)
       const forM = rest.match(/^(.*?)\s+for\s+(.+)$/)
       const eveningM = clause.match(EVENING_CUE)
-      if (forM && blockM) {
-        title = stripTails(stripTimeWords(stripAttentionWords(unEvening(forM[2])))) // "spec review tomorrow at 9" → "spec review"
+      if (quotedM) {
+        title = cleanTitle(quotedM[1] ?? quotedM[2] ?? '')
+      } else if (forM && blockM && !stripTimeWords(forM[1]).trim()) {
+        /* only a scheduling-only prefix makes "for" lead the title: "1h for X";
+           "Training plan for new hires" keeps its own "for" */
+        title = stripTails(stripTimeWords(stripAttentionWords(unEvening(forM[2]))))
         rest = forM[1]
       } else {
-        /* "schedule the deck thursday morning" — title is what's left after day/part/time words */
-        title = stripTails(stripTimeWords(stripAttentionWords(unEvening(rest))))
+        /* "schedule the deck thursday morning" — title is what's left after day/part/time words;
+           an opening part with more title after it is the title's ("Morning run") */
+        title = stripTails(stripTimeWords(stripAttentionWords(unEvening(rest)), true))
       }
       const dayP = st.offset == null ? parseDayOffset(clause, now) : null
       const dayOffset = st.offset ?? every?.dayOffset ?? dayP?.offset

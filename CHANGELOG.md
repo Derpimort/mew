@@ -331,6 +331,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- Quick-capture's place-now takes each title's tag from its words and your rules, as chat does.
+  A keyless "block X at ..." keeps X as typed, including a leading day-part word or "for" inside
+  the title; straight or curly quotes come off, and the receipt names the stored title.
 - With your memory kept in the brain, a restore made while the brain is away says that what the
   brain holds beyond the backup comes back here as well, and "put it back" counts only what you
   changed since the restore, also after MEW restarts, so with only the brain's entries and its
