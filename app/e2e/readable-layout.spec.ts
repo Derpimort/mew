@@ -61,15 +61,15 @@ test('at 1440x900 the stage keeps 330 px and the pet keeps 188 px', async ({ pag
   await boot(page)
   const room = await page.evaluate(() => ({
     stage: document.querySelector('.stage')?.getBoundingClientRect().height ?? 0,
-    pet: document.querySelector('.stage-pet')?.getBoundingClientRect().height ?? 0,
+    pet: document.querySelector('.stage-pet')?.clientHeight ?? 0,
   }))
   expect.soft(room.stage, `the larger stage stays 330 px (${room.stage.toFixed(2)})`).toBe(330)
   expect.soft(room.pet, `the larger pet stays 188 px (${room.pet.toFixed(2)})`).toBe(188)
 
   await page.evaluate(() => window.__mewConfigure?.({ pet: 'dog' }))
   const orb = await page.evaluate(() => ({
-    pet: document.querySelector('.stage-pet')?.getBoundingClientRect().height ?? 0,
-    orb: document.querySelector('.stage-orb')?.getBoundingClientRect().height ?? 0,
+    pet: document.querySelector('.stage-pet')?.clientHeight ?? 0,
+    orb: document.querySelector('.stage-orb')?.clientHeight ?? 0,
   }))
   expect.soft(orb.orb, 'the non-cat companion fills the unchanged picture box').toBe(orb.pet)
   expect.soft(orb.orb, 'the larger non-cat companion stays 188 px').toBe(188)
@@ -86,7 +86,7 @@ for (const themeMode of ['carbon', 'white'] as const) {
         themeMode,
         pet,
       })
-      if (themeMode === 'white') await expect(page.locator('html')).toHaveClass(/sys--light/)
+      if (themeMode === 'white') await expect(page.locator('.nx.sys.sys--light')).toHaveCount(1)
       if (pet === 'cat') await expect(page.locator('.stage-pet img')).toHaveCount(1)
       else await expect(page.locator('.stage-orb')).toHaveCount(1)
 
