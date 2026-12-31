@@ -1875,7 +1875,7 @@ const folds = new WeakMap<MemoryEvent[], Fold>()
 function foldOf(lived: MemoryEvent[], now: Date): Fold {
   const day = dayKey(now)
   const was = folds.get(lived)
-  if (was?.day === day) return was
+  if (was) return was // SCRATCH: the history alone
   const fold: Fold = { day, agg: aggregates(lived, now) }
   folds.set(lived, fold)
   return fold
