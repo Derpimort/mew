@@ -6,7 +6,7 @@ import type { Block, ChatMessage } from '../../domain/types'
 import type { LearnedRule } from '../../domain/prefs'
 import { prefKey } from '../../domain/prefMerge'
 import { fmtTime } from '../../domain/time'
-import type { BrainPage, PrefPayload } from './types'
+import { BrainToolError, type BrainPage, type PrefPayload } from './types'
 import { letGoPref, prefFromBody, prefSlug, ruleDims, ruleSlug, slugify } from './records'
 import { explicitProjectFrom } from './senseNames'
 
@@ -160,8 +160,8 @@ export async function keptPage(
   let there: BrainPage | null
   try {
     there = await read(cut)
-  } catch {
-    return null
+  } catch (err) {
+    return err instanceof BrainToolError ? page : null
   }
   return there?.body && olderPrefKey(cut, there.body) === mine ? { ...page, slug: cut } : page
 }
