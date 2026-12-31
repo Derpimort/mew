@@ -435,7 +435,7 @@ test.describe('task 89: the Week holds an hour at laptop size', () => {
       .toBe(span(THU, H(12, 5), H(13, 5)))
   })
 
-  test("the dock's buttons say why a block holds: at the day's end, against the block right after it, and at its smallest", async ({
+  test("the dock's buttons say why a block holds at the day's end and at its smallest", async ({
     page,
     context,
   }) => {
@@ -448,8 +448,62 @@ test.describe('task 89: the Week holds an hour at laptop size', () => {
       expect(await stored(page, id), `${title} as it was`).toBe(was)
     }
     await holds('Late read', /^longer/i, /end of the day/i, 'e89-late', span(FRI, H(23), H(24)))
-    await holds('Deck outline', /^longer/i, /taken/i, 'e89-up', span(THU, H(15), H(16)))
     await holds('Plant care', /^shorter/i, /smallest/i, 'e89-s15', span(THU, H(19), H(19, 15)))
+  })
+
+  test("the dock's 'longer' lands against the next block, names it, and offers the way back", async ({
+    page,
+    context,
+  }) => {
+    await weekOf(page, context, { width: 1440, height: 900 })
+    await tile(page, 'Deck outline').click()
+    await dockCard(page)
+      .getByRole('button', { name: /^longer/i })
+      .click()
+    await expect
+      .poll(() => stored(page, 'e89-up'), {
+        message: 'Deck outline lands one step into Budget notes',
+      })
+      .toBe(span(THU, H(15), H(16, 5)))
+    await expect(
+      page.getByText(/Resized — Deck outline/).last(),
+      'the receipt names the shared time'
+    ).toContainText('Budget notes')
+    await expect(
+      page.getByRole('button', { name: /put it back/ }).last(),
+      'the way back is on screen'
+    ).toBeVisible()
+  })
+
+  test("a press near the outer grip's far end moves the edge by the drag, with no initial leap", async ({
+    page,
+    context,
+  }) => {
+    await weekOf(page, context, { width: 1440, height: 900 })
+    const paper = tile(page, 'Paperwork')
+    await paper.hover()
+    const bottom = await edgeTarget(page, 'Paperwork', 'bottom')
+    expect(bottom.grip).toBe(true)
+    const fromY = bottom.y + bottom.height / 2 - 1
+    const oneHour = (await yOf(page, THU, H(14, 5))) - (await yOf(page, THU, H(13, 5)))
+    await dragFrom(page, bottom.x, fromY, bottom.x, fromY + oneHour)
+    await expect
+      .poll(() => stored(page, 'e89-paper'), {
+        message: 'only the one-hour carry changes the end, not where on the grip it was pressed',
+      })
+      .toBe(span(THU, H(12, 5), H(14, 5)))
+  })
+
+  test('a shared edge still gives the upper block a 24 px bottom grip', async ({
+    page,
+    context,
+  }) => {
+    await weekOf(page, context, { width: 1440, height: 900 })
+    const upper = tile(page, 'Deck outline')
+    await upper.hover()
+    const bottom = await edgeTarget(page, 'Deck outline', 'bottom')
+    expect(bottom.grip, `the shared edge reaches ${bottom.what}`).toBe(true)
+    expect(bottom.height, 'the upper block keeps a full-size target').toBeGreaterThanOrEqual(24)
   })
 
   for (const size of [

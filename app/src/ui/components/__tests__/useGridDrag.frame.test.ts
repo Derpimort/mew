@@ -233,6 +233,33 @@ describe('task 89: a drag swallows the one click that trails it, never a later o
   })
 })
 
+describe('a resize keeps where on the grip the press began', () => {
+  it('a threshold move from the outer part does not leap; an hour carried from there adds an hour', () => {
+    const drag = mount(1440)
+    const pressBottom = (offset: number) =>
+      drag.beginResize(BLOCK, 'bottom', {
+        button: 0,
+        clientX: 50,
+        clientY: BLOCK.endMin + offset,
+        preventDefault() {},
+        stopPropagation() {},
+        currentTarget: { closest: () => ({ focus() {} }) },
+      } as unknown as React.MouseEvent)
+
+    pressBottom(15)
+    move(BLOCK.endMin + 19)
+    runFrame()
+    fire('mouseup')
+    expect(store.dragMove, 'the threshold move keeps the edge where it was').not.toHaveBeenCalled()
+
+    pressBottom(15)
+    move(BLOCK.endMin + 15 + 60)
+    runFrame()
+    fire('mouseup')
+    expect(store.dragMove).toHaveBeenCalledExactlyOnceWith(BLOCK.id, DAY, BLOCK.startMin, 120)
+  })
+})
+
 /* Task 89: the tile is drawn 1.5 px below its start line. At a 560 px day that is
    about 4 minutes, and the 5-minute snap rounded a grab measured from the tile's box
    into a 5-minute shift: a block carried straight across landed 5 minutes late */

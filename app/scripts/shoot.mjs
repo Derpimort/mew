@@ -878,6 +878,7 @@ phase = 'drag-reschedule'
         .map((e) => e.getBoundingClientRect())
         .find((c) => g.left + g.width / 2 >= c.left && g.left + g.width / 2 < c.right)
       const after = noted ? getComputedStyle(noted, '::after') : null
+      const n = noted?.getBoundingClientRect()
       return {
         text: chip.textContent,
         whole: chip.scrollWidth <= chip.clientWidth,
@@ -885,6 +886,15 @@ phase = 'drag-reschedule'
         chipW: Math.round(r.width),
         colW: col ? Math.round(col.width) : null,
         outline: after ? [after.borderTopStyle, after.zIndex] : null,
+        outlineColor: after?.borderTopColor ?? null,
+        overlap: n
+          ? {
+              left: Math.max(n.left, g.left),
+              top: Math.max(n.top, g.top),
+              right: Math.min(n.right, g.right),
+              bottom: Math.min(n.bottom, g.bottom),
+            }
+          : null,
         ghostZ: getComputedStyle(ghost).zIndex,
       }
     })
@@ -970,7 +980,45 @@ phase = 'drag-reschedule'
     `the noted cue is on ${JSON.stringify(mid.noted)}, expected the team call alone`
   )
   assert(mid.red === 0, 'a drag over held time painted the retired red or bounce')
-  await page.screenshot({ path: `${outDir}/16-drag-noted.png` }) // gitignored — proof, not canon
+  const notedShot = await page.screenshot({ path: `${outDir}/16-drag-noted.png` }) // gitignored — proof, not canon
+  /* z-index alone misses a stacking context. Read the shot itself: the noted
+     neighbour's dashed gold border must reach pixels shared with the ghost. */
+  const outlinePixels = await page.evaluate(
+    async ({ data, probe }) => {
+      const image = new Image()
+      image.src = `data:image/png;base64,${data}`
+      await image.decode()
+      const canvas = document.createElement('canvas')
+      canvas.width = image.width
+      canvas.height = image.height
+      const context = canvas.getContext('2d')
+      if (!context) return -1
+      context.drawImage(image, 0, 0)
+      const gold = probe.outlineColor?.match(/[\d.]+/g)?.map(Number)
+      const area = probe.overlap
+      if (!gold || gold.length < 3 || !area) return -1
+      const left = Math.max(0, Math.floor(area.left))
+      const top = Math.max(0, Math.floor(area.top))
+      const right = Math.min(image.width, Math.ceil(area.right))
+      const bottom = Math.min(image.height, Math.ceil(area.bottom))
+      if (right <= left || bottom <= top) return -1
+      const pixels = context.getImageData(left, top, right - left, bottom - top).data
+      let found = 0
+      for (let i = 0; i < pixels.length; i += 4) {
+        if (
+          pixels[i + 3] > 200 &&
+          Math.abs(pixels[i] - gold[0]) <= 12 &&
+          Math.abs(pixels[i + 1] - gold[1]) <= 12 &&
+          Math.abs(pixels[i + 2] - gold[2]) <= 12
+        )
+          found++
+      }
+      return found
+    },
+    { data: notedShot.toString('base64'), probe: wide }
+  )
+  console.log('drag noted (outline pixels over ghost):', outlinePixels)
+  assert(outlinePixels > 0, 'the noted neighbour’s dashed outline is under the ghost in the pixels')
   await page.mouse.up()
   await sessionSettled('team call')
   assert(
