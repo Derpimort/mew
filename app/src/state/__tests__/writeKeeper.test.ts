@@ -410,6 +410,73 @@ describe('what is held travels in an export, and goes with a restore', () => {
   })
 })
 
+/* Task 276: an export lays what is on its way over the store's copy: each
+   row's one intent, held for a retry or sent and not landed yet. So a copy
+   taken mid-round (a retry moves a row from held to sent) or while a write
+   outlasts the exit's wait is the week on screen. */
+describe('task 276: an export carries what is on its way, held or sent', () => {
+  type BlockPort = { putBlocks: (rows: Row[]) => Promise<void> }
+
+  it('an export taken mid-round carries the row the round has sent and not landed', async () => {
+    const { db, port } = fakeStore()
+    const s = keepWrites(port, hooks())
+    db.tables.blocks.set('b', { id: 'b', v: 1 })
+    db.refuse.add('blocks')
+    await quiet(s.putBlocks([{ id: 'b', v: 2 } as never]))
+    db.refuse.clear()
+    db.hold.add('blocks put') // the round's write stays open
+    await wait(RETRY_MS[0])
+    expect(s.keeper.held(), 'the round has sent it').toBe(0)
+    expect(JSON.parse(await s.exportJson()).blocks).toEqual([{ id: 'b', v: 2 }])
+  })
+
+  /* guard: green on the release, whose export lays no sent row; it holds
+     the new overlay to one version of a row the store and the write both
+     hold (an overlay that added without replacing would show it twice) */
+  it('a row that lands while the export runs appears once: the store holds it, its write still open', async () => {
+    const { db, port } = fakeStore()
+    let land = () => {}
+    ;(port as unknown as BlockPort).putBlocks = async (rows) => {
+      for (const r of rows) db.tables.blocks.set(r.id, r)
+      await new Promise<void>((done) => (land = done))
+    }
+    const s = keepWrites(port, hooks())
+    db.tables.blocks.set('a', { id: 'a', v: 1 })
+    const writing = s.putBlocks([{ id: 'b', v: 2 } as never])
+    expect(JSON.parse(await s.exportJson()).blocks).toEqual([
+      { id: 'a', v: 1 },
+      { id: 'b', v: 2 },
+    ])
+    land()
+    await writing
+  })
+
+  it('a delete still on its way is honoured: the export never brings the row back', async () => {
+    const { db, port } = fakeStore()
+    const s = keepWrites(port, hooks())
+    db.tables.blocks.set('gone', { id: 'gone' })
+    db.tables.blocks.set('kept', { id: 'kept' })
+    db.hold.add('blocks delete')
+    void s.deleteBlocks(['gone'])
+    expect(JSON.parse(await s.exportJson()).blocks).toEqual([{ id: 'kept' }])
+  })
+
+  /* guard: green on the release by design, whose export lays held rows; it
+     holds the new overlay to the row as it moves from sent back to held */
+  it('a sent row whose write fails and returns to held is in the next export', async () => {
+    const { port } = fakeStore()
+    let fail = (_err: Error) => {}
+    ;(port as unknown as BlockPort).putBlocks = () =>
+      new Promise<void>((_done, refuse) => (fail = refuse))
+    const s = keepWrites(port, hooks())
+    const writing = quiet(s.putBlocks([{ id: 'b', v: 2 } as never]))
+    fail(new Error('QuotaExceededError'))
+    await writing
+    expect(s.keeper.held()).toBe(1)
+    expect(JSON.parse(await s.exportJson()).blocks).toEqual([{ id: 'b', v: 2 }])
+  })
+})
+
 describe('task 139: what is on its way, for the journal a close writes', () => {
   it('a write still open lists its rows, a delete as gone; once it lands it lists nothing', async () => {
     const { db, port } = fakeStore()
