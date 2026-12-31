@@ -3,13 +3,15 @@
    — inbound events land tagged by the source calendar's default tag
    — MEW blocks flow out per the routing matrix (details / "Busy" / nothing)
    — MEW's own pushed events are never pulled back in (mewBlockId marker)
-   — external blocks are never pushed back out, and no all-day entry ever is.
+   — external blocks are never pushed back out, and no all-day entry ever is,
+     nor a block of the sample week a first run seeds (task 233).
    The pull diff and the load-time repairs live in merge.ts (eager); this file
    loads on first calendar use, through live.ts (PERF 1). */
 
 import type { Block, ConnectedCalendar, RoutingMatrix } from '../../domain/types'
 import { project } from '../../domain/project'
 import { isAllDay } from '../../domain/week'
+import { sampleIds } from '../../domain/sampleWeek'
 import { mergePull, syncWindow } from './merge'
 import type { CalendarAccount, PushEventBody, RemoteEvent, SyncEntry } from './types'
 
@@ -24,7 +26,9 @@ import type { CalendarAccount, PushEventBody, RemoteEvent, SyncEntry } from './t
    event is absent there (for a block we'd still push) is forgotten — and
    planPush regenerates a clean CREATE in the same run. User intent isn't
    guessed: deleting MEW's copy on the calendar while the block still stands
-   in MEW means the calendar drifted, and MEW's week is the source of truth. */
+   in MEW means the calendar drifted, and MEW's week is the source of truth.
+   A sample block's is the exception (task 233): it was never the owner's to
+   send, so with its row forgotten the plan sends it nowhere. */
 export function staleSyncEntries(
   syncMap: SyncEntry[],
   listed: RemoteEvent[],
@@ -155,6 +159,8 @@ export function planPush(
   const desired = new Map<string, PushEventBody & { calId: string; blockId: string }>()
   /* the rows' keys outside the window, each with the slot it would be seen at */
   const outside = new Map<string, string>()
+  /* task 233: the sample week's blocks, which stay on this device */
+  const sample = sampleIds(blocks, window.startKey)
 
   for (const cal of calendars) {
     if (cal.readOnly) continue
@@ -162,6 +168,10 @@ export function planPush(
       const block = byId.get(ev.blockId)
       if (!block || block.external) continue // never push external events back
       if (isAllDay(block)) continue // nor an all-day label — even one adopted as native (#27)
+      /* nor a sample block. One an earlier build already sent keeps its
+         event (its ledger row stays wanted, so nothing comes off a calendar
+         by itself); one the owner took off the calendar stays off */
+      if (sample.has(ev.blockId) && !mapByKey.has(`${ev.blockId}:${cal.id}`)) continue
       if (ev.dayKey < window.startKey || ev.dayKey >= window.endKey) {
         outside.set(`${ev.blockId}:${cal.id}`, `${ev.dayKey}|${ev.startMin}|${ev.endMin}`)
         continue

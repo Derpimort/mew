@@ -13,6 +13,7 @@ import type { ChatTurn, ModelPort, ToolExecutor, WeekContext } from './types'
 export type {
   ChatTurn,
   BatchArgs,
+  RuleToTodoArgs,
   CompleteArgs,
   UncompleteArgs,
   DuplicateArgs,
@@ -34,6 +35,7 @@ export type {
   ResizeArgs,
   SuggestSlotsArgs,
   RemoveArgs,
+  RememberAllArgs,
   ReorderPrioritiesArgs,
   PlanningContextArgs,
   ProposeDayArgs,

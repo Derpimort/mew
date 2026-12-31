@@ -50,6 +50,7 @@ import { clearFocusLit, letGoFocusLit, setFocusLit } from '../focus/focusLink'
 import { onFocusOpen } from '../focus/focusOpen'
 import { useReturnFocus } from '../focus/useReturnFocus'
 import { calloutId } from '../focus/revealSheet'
+import { dialHoverOff, dialHoverOn, dialStage } from './dialHover'
 import {
   dayLine,
   dayRelation,
@@ -526,6 +527,7 @@ export function FocusOrbit({
     <div
       ref={stageRef}
       className="nx-stage"
+      ref={dialStage}
       style={{
         width: `calc(${OG.w}px * var(--dial-s, 1))`,
         height: `calc(${OG.h}px * var(--dial-s, 1))`,
@@ -538,12 +540,8 @@ export function FocusOrbit({
       aria-label={dialAriaLabel(viewDayKey, todayKey)}
       aria-describedby="dial-hint"
       onClick={() => setCardId(null)}
-      onMouseEnter={(event) => {
-        event.currentTarget.dataset.dialHover = 'true'
-      }}
-      onMouseLeave={(event) => {
-        event.currentTarget.dataset.dialHover = 'false'
-      }}
+      onMouseEnter={(event) => dialHoverOn(event.currentTarget)}
+      onMouseLeave={(event) => dialHoverOff(event.currentTarget)}
     >
       {/* announced first on load so a screen-reader user has context before the
           arcs (visually hidden — the clock face IS the visible heading) */}
