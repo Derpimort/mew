@@ -247,7 +247,9 @@ describe('a command typed after its chip was picked still runs', () => {
     await say('help')
     await choose('plan my day')
     await say('plan my day')
-    expect(lastMew()).toContain('Today is set:')
+    expect(lastMew()).toBe(
+      'Today already holds what your rules and meals ask of it, so the day stays as it is.'
+    )
     expect(inbox()).toEqual([])
   })
 })
