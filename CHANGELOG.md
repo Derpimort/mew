@@ -255,6 +255,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   week, up to date", and how many of them stay off the week where you removed them. Two half-hour
   blocks back to back keep a line of space between them.
 
+- A key or a Claude sign-in token typed into the command palette's capture, the inbox's box or a
+  rule's text in Settings stays out of your inbox, your rules and your backups, as it does in chat:
+  the line there says so, and entering the same text again saves it as typed.
+
 ### Fixed
 
 - Quiet hours now hold MEW's offers as they hold its nudges. A rule MEW noticed in what you do,
