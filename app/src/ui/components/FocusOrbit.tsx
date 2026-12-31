@@ -281,9 +281,7 @@ export function FocusOrbit({
     }, 1000)
     return () => clearInterval(id)
   }, [nowMs])
-  useEffect(() => {
-    dialStage.current = stageRef.current
-  }, [])
+  useEffect(() => dialStage(stageRef.current), [])
 
   // `nowH`/`viewDayKey` derive from clockNow() each render, so the React Compiler
   // can't prove this memo's inputs are stable and bails out. The manual deps are
