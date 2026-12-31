@@ -174,7 +174,7 @@ describe('disconnect ledger safety (task 244)', () => {
     expect(offered).toEqual([
       {
         calId: CAL_ID,
-        body: 'Signed out — 1 event stays on the calendar. The record is kept on this device — "sign in and remove" deletes them; "leave them" forgets the record.',
+        body: 'Signed out — 1 event stays on the calendar. The record is kept on this device — "sign in and remove" deletes it; "leave them" forgets the record.',
         signedOut: true,
       },
     ])

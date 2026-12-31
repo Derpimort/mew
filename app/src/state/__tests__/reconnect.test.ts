@@ -21,6 +21,7 @@ const fakeDb = {
   memory: new Map<string, unknown>(),
   settings: null as Settings | null,
   sync: new Map<string, SyncEntry>(),
+  forgetError: null as Error | null,
   chatAsc(): ChatMessage[] {
     return ([...this.chat.values()] as ChatMessage[]).sort(chatOrder)
   },
@@ -31,6 +32,7 @@ const fakeDb = {
     this.memory.clear()
     this.sync.clear()
     this.settings = null
+    this.forgetError = null
   },
 }
 
@@ -63,6 +65,7 @@ vi.mock('../../adapters/storage', () => ({
       removeIds.forEach((id) => fakeDb.sync.delete(id))
     },
     deleteSyncForCalendar: async (calId: string) => {
+      if (fakeDb.forgetError) throw fakeDb.forgetError
       for (const [id, row] of fakeDb.sync) if (row.calId === calId) fakeDb.sync.delete(id)
     },
     exportJson: async () => '{}',
@@ -110,11 +113,13 @@ vi.mock('../../adapters/brain/gbrainHttp', () => ({
    in-memory token: silent authorize pauses, interactive succeeds */
 const account = {
   expired: false,
+  authError: null as Error | null,
   deleteError: null as Error | null,
   deleted: [] as string[],
   authCalls: [] as boolean[],
   reset() {
     this.expired = false
+    this.authError = null
     this.deleteError = null
     this.deleted = []
     this.authCalls = []
@@ -124,6 +129,7 @@ vi.mock('../../adapters/calendar/google', () => ({
   googleAccount: () => ({
     authorize: async (interactive: boolean) => {
       account.authCalls.push(interactive)
+      if (interactive && account.authError) throw account.authError
       if (account.expired && !interactive) throw new ReauthRequiredError()
       if (interactive) account.expired = false
     },
@@ -292,6 +298,50 @@ describe('the reconnect pause (#25)', () => {
     expect(account.deleted).toEqual([])
     expect(st().chat.map((m) => m.body)).toContain(
       'The events MEW sent stay on the calendar, as you chose. Their record on this device is forgotten.'
+    )
+  })
+
+  it('a failed sign-in-and-remove keeps leave them available', async () => {
+    seedSent('first', 'stand-in-one')
+    account.expired = true
+    await st().disconnectCalendar(CAL)
+    await settle()
+    const first = st().chat.findLast((m) => m.nudgeType === 'storage')!
+    account.authError = new Error('sign-in cancelled')
+    await st().nudgeAction(first.id, 'retry-disconnect')
+    await settle()
+    expect(fakeDb.sync).toHaveLength(1)
+    const next = st().chat.findLast((m) => m.nudgeType === 'storage' && !m.resolved)
+    expect(next?.actions?.map((a) => a.id)).toEqual(['retry-disconnect', 'leave-disconnect'])
+    await st().nudgeAction(next!.id, 'leave-disconnect')
+    await settle()
+    expect(fakeDb.sync).toHaveLength(0)
+  })
+
+  it('a failed leave keeps the record and says why without rejecting', async () => {
+    seedSent('first', 'stand-in-one')
+    useMew.setState((s) => ({
+      chat: [...s.chat, standInDisconnectOffer()],
+      settings: { ...s.settings, calendars: s.settings.calendars.filter((c) => c.id !== CAL) },
+    }))
+    fakeDb.forgetError = Object.assign(new Error('writer seat moved'), { name: 'SeatMoved' })
+    await expect(
+      st().nudgeAction('stand-in-disconnect-offer', 'leave-disconnect')
+    ).resolves.toBeUndefined()
+    expect(fakeDb.sync).toHaveLength(1)
+    expect(st().chat.map((m) => m.body)).toContain(
+      'The record is kept on this device because MEW is open in another tab.'
+    )
+  })
+
+  it('leave them on a calendar connected again keeps the live record', async () => {
+    seedSent('first', 'stand-in-one')
+    useMew.setState((s) => ({ chat: [...s.chat, standInDisconnectOffer()] }))
+    await st().nudgeAction('stand-in-disconnect-offer', 'leave-disconnect')
+    await settle()
+    expect(fakeDb.sync).toHaveLength(1)
+    expect(st().chat.map((m) => m.body)).toContain(
+      'This calendar is connected again, so its sync holds the record. Nothing is forgotten.'
     )
   })
 
