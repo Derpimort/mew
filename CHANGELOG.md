@@ -149,6 +149,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Changed
 
+- On a laptop-sized window the conversation keeps its room, and the companion's stage gives way
+  first: a smaller picture, framed as at every other size with the whole face in view, clear of its
+  tag, the live row and its name. On the Focus dial, the label an option draws while you point at
+  it reads at 11 px at every dial size, inside the Focus pane and clear of the hour numerals, and
+  the name a block shows when you point at it stays inside the dial's edge.
 - "later — an empty week" at the end of the first-run steps now gives an empty week of your own:
   the demo week, its three weeks of sample history and what MEW said about it make way, and MEW
   says the week is yours and open. A profile that already holds something of yours (a block you
