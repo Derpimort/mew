@@ -97,17 +97,31 @@ export function rankOf(p: PrefPayload): number | null {
 }
 
 /** words that put a priority first: "matters most", "my top priority",
-    "comes first", "my number one", "above all" */
-const FIRST_WORDS = /\b(?:most|top|first|number one|above all)\b/i
+    "comes first", "my number one", "above all", "nothing matters more" */
+const FIRST_WORDS = /\b(?:most|top|first|number one|above all|nothing (?:else )?matters more)\b/i
+/** words that take it back: "not", "no longer", "never", "cannot", "isn't" */
+const NOT_WORDS = /(?:\b(?:not|no longer|never|cannot)\b|n['’]t\b)/i
+
+/** The words put it first (review G2): first words, with no negation before
+    them in their own part of the words ("is not my top priority" is no
+    first; "is not optional, it comes first" is). */
+function saysFirst(value: string): boolean {
+  const first = FIRST_WORDS.exec(value)
+  if (!first) return false
+  const before = value.slice(0, first.index)
+  const part = before.split(/[,;:.!?—–]|\bbut\b/i).at(-1) ?? ''
+  return !NOT_WORDS.test(part)
+}
 
 /** A priority rule's rank in its rulebook (task 256): its own; else, when
     its words hold no number, 1 for words that put it first ("matters
     most"), or the next rank, one past the highest numbered one ("is a
-    priority"). On rank 1 beside a numbered 1 it ties, as two numbered 1s do. */
+    priority", "no longer matters most"). On rank 1 beside a numbered 1 it
+    ties, as two numbered 1s do. */
 export function rankIn(p: PrefPayload, prefs: readonly PrefPayload[]): number | null {
   const own = rankOf(p)
   if (own != null || p.kind !== 'priority') return own
-  if (FIRST_WORDS.test(p.value)) return 1
+  if (saysFirst(p.value)) return 1
   return 1 + Math.max(0, ...prefs.map((x) => (x.kind === 'priority' ? (rankOf(x) ?? 0) : 0)))
 }
 
