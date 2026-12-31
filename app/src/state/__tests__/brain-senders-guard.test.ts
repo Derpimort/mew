@@ -270,4 +270,6 @@ describe('task 108 — every brain sender goes through the gate, or is named her
       'state/brainOutbox.ts:3 sendTheWeek putRecord',
     ])
   })
-})
+  /* a source walk: under v8 coverage (the desktop workflow's coverage job, run 53035824599)
+     its first row took 2,563 ms; 10 s is about 3.9x that */
+}, 10_000)
