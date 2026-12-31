@@ -904,6 +904,7 @@
   grid-area: acts;
   margin-top: 0;
   margin-left: 0;
+  justify-content: flex-end;
   flex-wrap: wrap;
 }
 /* task 89: the dock's 'longer' and 'shorter', the pointer's other way to resize
