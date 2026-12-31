@@ -198,6 +198,7 @@
      arcs, week blocks) can't take an outline reliably, so they translate the
      same intent into a box-shadow/glow — see components.css. */
   --focus-ring: 2px solid var(--ice);
+  --focus-ring-strong: 3px solid var(--ice);
   --focus-offset: 4px;
 }
 
