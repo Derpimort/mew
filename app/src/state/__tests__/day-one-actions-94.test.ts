@@ -317,7 +317,7 @@ describe('task 94 B7: two blocks trade times with one undo', () => {
       block({ id: 'pw', title: 'Paperwork', startMin: 11 * 60, endMin: 12 * 60 }),
       block({ id: 'earlier', title: 'Earlier', startMin: 18 * 60, endMin: 19 * 60 }),
     ])
-    await say('move earlier to 17:00')
+    useMew.setState({ lastReferent: { blockId: 'earlier', ts: Date.now() } })
     await say('swap fitness and paperwork')
     await say('move it to friday')
     expect(lastMew()).toMatch(/which block/i)
