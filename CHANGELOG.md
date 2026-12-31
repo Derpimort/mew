@@ -646,6 +646,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   week on screen yet, shows the line a week out of reach shows, in place of the loading screen
   ("Your week on this device is out of reach just now"), and its "try again now" reads your week in
   that window, which then writes it.
+- The Focus dial's hover look follows the pointer all the way off the dial. Close a card and move
+  away in the same moment, and the dial's callouts and focus chip settle back as the pointer
+  leaves, just as they do when you move off the dial any other way.
 
 ### Under the hood
 

@@ -51,7 +51,7 @@ describe("task 248: the dial's hover look ends once the pointer is off the dial"
     expect(stage.dataset.dialHover).toBe('true')
   })
 
-  it("(guard) React's leave ends the look; one watch at a time, and none once the look is off", () => {
+  it("(3) React's leave ends the look; one watch at a time, and none once the look is off, also when a move off the dial ended it", () => {
     const { stage, doc, move, watching } = dial()
     dialHoverOn(stage, doc)
     dialHoverOn(stage, doc)
@@ -63,6 +63,6 @@ describe("task 248: the dial's hover look ends once the pointer is off the dial"
     move(PAGE)
     expect(watching(), 'the move off the dial ends the watch').toBe(0)
     move(PAGE)
-    expect(stage.dataset.dialHover).toBe('false')
+    expect(stage.dataset.dialHover, 'the move off the dial ended the look').toBe('false')
   })
 })
