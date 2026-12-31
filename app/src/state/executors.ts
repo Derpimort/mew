@@ -235,7 +235,8 @@ export interface ExecCtx {
     order: string[],
     stated: string,
     tags?: Record<string, Tag>,
-    named?: readonly string[]
+    named?: readonly string[],
+    wholeList?: boolean
   ) => { sets: PrefPayload[]; gone: PrefPayload[] }
   baseOf: (text: string) => string
   brainOffered: (ev: MemoryEvent | undefined) => boolean
@@ -2823,7 +2824,7 @@ export function createExecutors(ctx: ExecCtx) {
         `${changed}${retag ? 'tag' : 'move'} ${n} block${n === 1 ? '' : 's'} ${change}? ${plan.moves.map(line).join(' · ')}.${staysLine}${sharesLine}${ownsLine}`,
         [
           { label: 'do it', reply },
-          { label: 'keep them as they are', reply: 'ok, keep them as they are' },
+          { label: 'keep them as they are', reply: 'ok, keep them as they are', family: 'ack' },
         ]
       )
     }
@@ -3881,7 +3882,7 @@ export function createExecutors(ctx: ExecCtx) {
 
   function execReorderPriorities(args: ReorderPrioritiesArgs): string {
     const before = standingNow()
-    return reorderCore(args.order, args.stated) + standingSaid(before)
+    return reorderCore(args.order, args.stated, {}, [], args.wholeList) + standingSaid(before)
   }
 
   /** The ranking becomes `order`, and the reply says how it stands. `also`
@@ -3890,14 +3891,15 @@ export function createExecutors(ctx: ExecCtx) {
     raw: string[],
     said?: string,
     tags: Record<string, Tag> = {},
-    also: string[] = []
+    also: string[] = [],
+    wholeList = false
   ): string {
     const order = raw.map((m) => m.trim()).filter(Boolean)
     const stated = said?.trim() || `priorities: ${order.join(', ')}`
     /* what the owner's words named is recorded as told; an entry that only
        moved down a place keeps its own words and where it came from */
     const named = said?.trim() ? [...also, ...namedIn(said, order)] : undefined
-    const { sets, gone } = applyPriorityOrder(order, stated, tags, named)
+    const { sets, gone } = applyPriorityOrder(order, stated, tags, named, wholeList)
     const line = priorityLine(rulebookNow())
     if (!sets.length && !gone.length)
       return line
@@ -4129,10 +4131,15 @@ export function createExecutors(ctx: ExecCtx) {
     return postChoices(args.prompt, args.options)
   }
   /** `own`: a last chip of MEW's own, with its id and preview (task 138: the
-      which-block ask's named chip); a model's options carry words only */
+      which-block ask's named chip); an option's family identifies its spent words */
   function postChoices(prompt: string, options: ChoiceOption[], own?: ChatChoice): string {
     const chips = [
-      ...options.map((o, i) => ({ id: `c${i + 1}`, label: o.label, reply: o.reply })),
+      ...options.map((o, i) => ({
+        id: `c${i + 1}`,
+        label: o.label,
+        reply: o.reply,
+        ...(o.family ? { family: o.family } : {}),
+      })),
       ...(own ? [own] : []),
     ]
     post([choicesMsg(prompt, chips)])

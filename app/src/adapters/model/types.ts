@@ -5,7 +5,7 @@
 
 import type { MemoryConsoleData } from '../../domain/console'
 import type { Insights } from '../../domain/insights'
-import type { PrefPayload, Tag, TimeWindow, WeekItem, WhyAsk } from '../../domain/types'
+import type { ChatChoice, PrefPayload, Tag, TimeWindow, WeekItem, WhyAsk } from '../../domain/types'
 import { quoted } from '../../domain/quoted'
 
 export interface WeekContext {
@@ -167,6 +167,7 @@ export interface FreeSpec {
 export interface ChoiceOption {
   label: string
   reply: string
+  family?: ChatChoice['family']
 }
 
 /** One classified braindump item for proposeScenarios (#293). durationMin is
@@ -424,7 +425,7 @@ export interface CompleteArgs {
     day the done block sits on. */
 export interface UncompleteArgs extends CompleteArgs {
   /** finding B: a reopen's day, days from today inside this week, past days
-      included (so it may be negative); the keyless floor's only */
+      included (so it may be negative), for typed and model calls alike */
   fromDayOffset?: number
 }
 
@@ -506,6 +507,9 @@ export interface RuleToTodoArgs {
 export interface ReorderPrioritiesArgs {
   order: string[]
   stated?: string
+  /** keyless set only: omitted unranked rules leave too; moves and model
+      reorders leave this absent. */
+  wholeList?: boolean
 }
 
 /** PLANNER slice 3: what get_planning_context reads, by name (#165).
@@ -570,7 +574,7 @@ export interface ToolExecutor {
   /** task 88: open a done block again ("not done with the deck", "reopen
       the deck"), by the same name-and-time args as `complete`; its mew leaves
       the count, and "undo that" marks it done again. */
-  uncomplete?(args: UncompleteArgs): string
+  uncomplete(args: UncompleteArgs): string
   /** Move one block. Named fields rather than seven positions (#165): the
       wrapper in store.ts forwards this object WHOLE, so an argument cannot be
       dropped on the way to the executor — which is exactly what happened in
@@ -837,6 +841,7 @@ Act on what the user asked this turn, exactly and completely, and keep to that a
 When one message asks for several things, count them and carry out every one; a single plan_blocks call can hold the whole list.
 To see what a day actually holds before you touch it, call list_blocks — an itemized readout of each block's exact title, start–end, tag, and status (a ✓ marks the done ones). It is read-only: it is how you get your eyes on the calendar.
 Before editing, moving, or removing a block whose target is at all ambiguous, list_blocks first and target the exact block by its title AND its start time: pass that start time as the "at" argument (edit_block/move_task/complete_task/remove_blocks all take it) so name and time pin exactly one block, the one the user meant. A finished block is still on the week, listed with a ✓, so treat it as present. When several blocks share a name and the ask pins one of them only by name, call the tool anyway: the executor asks with chips, and its question is the right next step.
+When the user asks to reopen a finished block or undo its completion, call uncomplete_task with its title plus day or start time. Its receipt leaves the block open, and one undo_last_action call marks it done again.
 To change an existing block's time, length, or title, call edit_block — it changes ONLY the field you name on the ONE target and leaves its neighbors alone (a rename touches just the title). Editing keeps the block's identity and history, so a rename or retime of a done block is fine — it stays a mew.
 When a follow-up leaves the block unnamed — "move it 30 min earlier", "make that 45", "the one after lunch" — the <just-touched> line in the context is what "it/that/this" means; act on that block (move_task or edit_block by its title), and read its current time from the week context to work out the new one. "The one after/before <name>", "my next block", "the 3pm" point at the live week by position — resolve them against the week you can see. When the context lacks a <just-touched> line and the ask leaves the block open, ask which one with offer_choices: a wrong-block change breaks trust faster than a question.
 To take specific named blocks off the week, call remove_blocks — it removes only what matches; clear_blocks is the broom for a whole day or week.

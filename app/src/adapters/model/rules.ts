@@ -359,7 +359,13 @@ export function runIntent(
       /* task 86: a line that may be a to-do after all is kept as the rule it
          reads as, with the to-do one tap away: (g) one that fits no kind, in
          the owner's words; (f) an order said bare ("taxes before april") */
-      const todo = [{ label: 'make it a to-do', reply: `make it a to-do: ${intent.pref.stated}` }]
+      const todo = [
+        {
+          label: 'make it a to-do',
+          reply: `make it a to-do: ${intent.pref.stated}`,
+          family: 'todo' as const,
+        },
+      ]
       if (intent.note)
         return quietIfChoices(
           exec.offerChoices({
@@ -397,7 +403,7 @@ export function runIntent(
       const pr = intent.priorities ?? { op: 'show' as const }
       const current = priorityOrder(ctx.prefs ?? [])
       if (pr.op === 'set') {
-        const out = exec.reorderPriorities({ order: pr.order, stated: rawText })
+        const out = exec.reorderPriorities({ order: pr.order, stated: rawText, wholeList: true })
         /* task 86: a ranked list said in plain talk carries the way back */
         return intent.plain && out.startsWith('Priorities set')
           ? `${out} "Undo that" puts them back as they were.`
