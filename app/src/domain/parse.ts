@@ -1575,24 +1575,25 @@ const UNDO_ASK = new RegExp(
     move lead needs a unit. With no move lead, "in <amount>" is a time from now.
     The result carries the amount's own text and index for the caller to strip. */
 function parseTimeShift(text: string): { minutes: number; text: string; index: number } | null {
-  const t = text.toLowerCase()
-  const earlier = /\b(earlier|sooner)\b/.test(t) || /\bup\b/.test(t)
-  const later = /\b(later|back|backwards?|forward|out|delayed?)\b/.test(t)
+  const t = text
+  const lower = t.toLowerCase()
+  const earlier = /\b(earlier|sooner)\b/.test(lower) || /\bup\b/.test(lower)
+  const later = /\b(later|back|backwards?|forward|out|delayed?)\b/.test(lower)
   if (!earlier && !later) return null
-  const moveLead = /^(?:move|push|shift|bring|pull|nudge)\b/.test(t)
+  const moveLead = /^(?:move|push|shift|bring|pull|nudge)\b/.test(lower)
   if (
     !moveLead &&
     /\bin\s+(?:\d+(?:\.\d+)?\s*(?:h(?:ours?|r)?|m(?:in(?:utes?)?)?)?|half an hour|an hour)\b/.test(
-      t
+      lower
     )
   )
     return null
   const num =
-    t.match(/(?<![\w:])(\d+(?:\.\d+)?)\s*(h(?:ours?|r)?|m(?:in(?:utes?)?)?)\b/) ??
+    t.match(/(?<![\w:])(\d+(?:\.\d+)?)\s*(h(?:ours?|r)?|m(?:in(?:utes?)?)?)\b/i) ??
     (moveLead ? t.match(/(?<![\w:])(\d+(?:\.\d+)?)(?=\s|$)/) : null)
-  if (num && !num[2] && num.index != null && /\b(?:at|to)\s+$/.test(t.slice(0, num.index)))
+  if (num && !num[2] && num.index != null && /\b(?:at|to)\s+$/i.test(t.slice(0, num.index)))
     return null
-  const words = num ? null : t.match(/\b(?:half an hour|an hour)\b/)
+  const words = num ? null : t.match(/\b(?:half an hour|an hour)\b/i)
   let amount: number | null = null
   if (num) {
     const unit = num[2] ?? 'm'
@@ -2281,7 +2282,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
      "the deck 30 min later". A direction word + amount is the signal; gate off
      placement verbs so "block gym an hour later" stays a plan, not a move. */
   if (!/^(?:block|schedule|add|hold|plan|keep|free)\b/.test(lower)) {
-    const shift = parseTimeShift(lower)
+    const shift = parseTimeShift(trimmed)
     if (shift != null) {
       const target = (
         trimmed.slice(0, shift.index) + ` ${trimmed.slice(shift.index + shift.text.length)}`
