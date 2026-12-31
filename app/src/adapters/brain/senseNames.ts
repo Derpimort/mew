@@ -10,15 +10,23 @@
     format loads. Moved here from records.ts, which re-exports it. */
 export const META_SLUG = 'mew/meta'
 
-/** brain-safe slugs: lowercase alnum + hyphens, collapsed and trimmed */
-export function slugify(text: string): string {
+/** the words as a slug, before its cut */
+function slugWords(text: string): string {
   return text
     .toLowerCase()
     .replace(/['’]/g, '')
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
-    .slice(0, 64)
-    .replace(/-+$/g, '')
+}
+
+/** brain-safe slugs: lowercase alnum + hyphens, collapsed and trimmed */
+export function slugify(text: string): string {
+  return slugWords(text).slice(0, 64).replace(/-+$/g, '')
+}
+
+/** Whether slugify cuts these words at its 64 characters (task 242). */
+export function slugCuts(text: string): boolean {
+  return slugWords(text).length > 64
 }
 
 /* Projects follow the people rule: deliberate patterns only. Explicit

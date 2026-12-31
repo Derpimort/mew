@@ -1725,8 +1725,17 @@ function replayLocalPrefs(fromBrain: PrefPayload[]): void {
       for (const [i, t] of todo.entries()) {
         if (!listed.has(prefKey(t.p)) && (await pageHolds(stack, t.page().slug, t.p.value)))
           continue
-        await brainChunk.ingestWord(t.page())
+        const went = await brainChunk.ingestWord(t.page())
+        /* a brain that stopped answering takes nothing more: this page and
+           every one after it wait for the next connect */
         if (!(await brain.health())) return release(i)
+        /* a page that did not go while the brain answers (task 242: a read
+           of the old page it may belong on went wrong) waits alone for a
+           later resend, and the pages after it still go */
+        if (went === false) {
+          replayedPrefs.delete(t.id)
+          continue
+        }
         wrote = true
       }
     // re-read the brain's copy; no second replay, the ledger already holds these
