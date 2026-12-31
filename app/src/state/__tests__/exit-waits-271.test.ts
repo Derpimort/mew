@@ -281,9 +281,9 @@ afterEach(async () => {
   vi.useRealTimers()
 }, 20_000)
 
-async function exercise(late: boolean, start: () => Promise<unknown>, chunk = false) {
+async function exercise(late: boolean, start: () => void | Promise<unknown>, chunk = false) {
   const held = await heldSave(chunk)
-  const result = settled(start())
+  const result = settled(Promise.resolve(start()))
   await run(late ? 2_900 : 0)
   expect(result.done, late ? 'the door still waits at 2.9 s' : 'the door waits for the save').toBe(
     false
