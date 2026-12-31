@@ -322,7 +322,8 @@ type OrderDay = {
 
 /** Why a day that holds Y has no slot on the order's side of it for X, as a
     true line. Y reads as MEW reads it when it looks for room (busySpan): a
-    calendar Y keeps the meeting buffer on both sides, and the line names it.
+    calendar Y keeps the meeting buffer on both sides, and a time that belongs
+    to the buffer makes the buffer the subject (review n2).
     "X before Y" (task 83, review round 2): Y opens the owner's hours or
     starts ahead of them; today's clock leaves too little time before Y.
     "X after Y" (task 237, its mirror): Y closes the owner's hours or ends
@@ -344,16 +345,19 @@ function orderGivesWayNote(
   /* Y's edge on the order's side, as MEW measures the room beside it */
   const edge = before ? busy.startMin : busy.endMin
   const at = fmtTime(edge)
-  const who = busy.endMin > y.endMin ? `${name}, with its ${bufferMin} min meeting buffer,` : name
+  /* a time that belongs to the buffer is the buffer's: it is the subject */
+  const buffered = busy.endMin > y.endMin
+  const who = buffered ? `its ${bufferMin} min meeting buffer` : name
+  const isAt = buffered ? 'starts at' : 'is at'
   const said = (why: string): PlacementNote => ({
     kind: 'order',
     text: `${sides(order)[0]} ${name}, since ${why}`,
   })
   if (before) {
     if (edge === start) return said(`${who} opens your hours`)
-    if (edge < start) return said(`${who} is at ${at}, before your hours start`)
+    if (edge < start) return said(`${who} ${isAt} ${at}, before your hours start`)
     if (dayKey === today.dayKey && today.nowMin > start && edge - today.nowMin < len)
-      return said(`${who} is at ${at} today`)
+      return said(`${who} ${isAt} ${at} today`)
   } else {
     if (edge === end) return said(`${who} closes your hours`)
     if (edge > end) return said(`${who} ends at ${at}, after your hours end`)
@@ -372,7 +376,7 @@ function orderGivesWayNote(
   if (to - from < len)
     return said(
       before
-        ? `${who} is at ${at}, ${spanText(to - from)} into your hours`
+        ? `${who} ${isAt} ${at}, ${spanText(to - from)} into your hours`
         : `${who} ends at ${at}, ${spanText(to - from)} before your hours end`
     )
   /* the room fits X, so what kept X from it is X's own deadline */
