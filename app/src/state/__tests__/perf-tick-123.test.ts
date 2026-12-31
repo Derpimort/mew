@@ -100,12 +100,6 @@ vi.mock('../../domain/scaffold', async (importOriginal) => {
     },
   }
 })
-/* the planner's chunk, held out at a start when a test asks */
-const hold = vi.hoisted(() => ({ planner: null as Promise<void> | null }))
-vi.mock('../../domain/dayProposal', async (importOriginal) => {
-  if (hold.planner) await hold.planner
-  return importOriginal<typeof import('../../domain/dayProposal')>()
-})
 vi.mock('../../adapters/storage', () => storageMock())
 vi.mock('../../adapters/desktop', () => desktopMock())
 vi.mock('../../adapters/notify', () => notifyMock())
@@ -391,6 +385,26 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
         true,
       ],
       [
+        /* the year's 40 rules and the one above fill the rulebook's cap
+           (PREF_CAP), and a brain’s rule joins only below it */
+        'ten of the year’s rules are forgotten, so a brain’s rule has room in the rulebook',
+        () => {
+          const forgets = st()
+            .memory.filter((e) => e.kind === 'preference' && /^topic /.test(e.pref?.match ?? ''))
+            .slice(0, 10)
+            .map((e, k): MemoryEvent => ({
+              id: `forget-${k}`,
+              ts: st().nowMs,
+              kind: 'forgotten_pref',
+              dayKey: dayKey(new Date(st().nowMs)),
+              pref: e.pref,
+            }))
+          expect(forgets.length, 'ten rules to forget').toBe(10)
+          useMew.setState({ memory: [...st().memory, ...forgets] })
+        },
+        false,
+      ],
+      [
         'a brain comes on, and its rules name a time for the first offer’s item',
         () => {
           const title = titleOf(firstOffer().itemId)
@@ -434,10 +448,16 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
 
   it('the list is made again when the planner’s rule reader comes in, and equals a list made fresh', async () => {
     let release = () => {}
-    hold.planner = new Promise<void>((resolve) => (release = resolve))
+    const held = new Promise<void>((resolve) => (release = resolve))
+    /* the planner's chunk, held out at this start: a mock of its own, since
+       a hoisted mock's module outlives the reset of each start */
+    vi.doMock('../../domain/dayProposal', async (importOriginal) => {
+      await held
+      return importOriginal<typeof import('../../domain/dayProposal')>()
+    })
     try {
       await boot(YEARS.folded)
-      expect(store.dayPlanner).toBeNull() // the premise: the planner's chunk is still out
+      expect(store.dayPlanner === null, 'the premise: the planner’s chunk is still out').toBe(true)
       /* a work stop taught in plain talk: the planner's reader reads it as
          the end of work (task 251) */
       const stop: MemoryEvent = {
@@ -457,7 +477,7 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
       const before = st().inboxOffers()
       release()
       await store.loadDayPlanner()
-      expect(store.dayPlanner).not.toBeNull()
+      expect(store.dayPlanner !== null, 'the planner’s chunk is in').toBe(true)
       const after = st().inboxOffers()
       expect(JSON.stringify(after) === JSON.stringify(before), 'the reader moves the list').toBe(
         false
@@ -466,7 +486,7 @@ describe('PERF 10: the tick and the Inbox stop growing with history', () => {
       expect(after).toEqual(st().inboxOffers())
     } finally {
       release()
-      hold.planner = null
+      vi.doUnmock('../../domain/dayProposal')
     }
   }, 60_000)
 
