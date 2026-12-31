@@ -24,6 +24,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Added
 
+- A one-hour Week block keeps a readable title at laptop size. Resize grips are 24 px where there
+  is room and share a tight band evenly, and a resize starts where it was pressed. The dock's
+  "longer" and "shorter" chips step 15 minutes, with one receipt for consecutive taps.
 - Point at an option and see the day it would make. Hover or focus a chip in the chat or a plan
   card, and the Focus view draws what it adds and moves on the dial and in the day list, the Week
   grid shows it on its day, and a line at the foot of the panel says it in words ("tomorrow: Lunch
