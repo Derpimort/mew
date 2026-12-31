@@ -2727,7 +2727,13 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
       const eveningM = clause.match(EVENING_CUE)
       if (quotedM) {
         title = cleanTitle(quotedM[1] ?? quotedM[2] ?? '')
-      } else if (forM && blockM && !stripTimeWords(forM[1]).trim()) {
+      } else if (
+        forM &&
+        blockM &&
+        (!stripTimeWords(forM[1]).trim() ||
+          parseDuration(forM[1]) != null ||
+          PARTICLE.test(forM[1].trim()))
+      ) {
         /* only a scheduling-only prefix makes "for" lead the title: "1h for X";
            "Training plan for new hires" keeps its own "for" */
         title = stripTails(stripTimeWords(stripAttentionWords(unEvening(forM[2]))))
