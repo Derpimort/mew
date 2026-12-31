@@ -132,6 +132,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   window too narrow for the whole week it says that Focus fits the window, with a tap that opens it.
   Settings stacks its cards in one column, and the first-run tour scrolls inside its card on a
   short window.
+- MEW keeps your place for the keyboard. A dialog takes focus when it opens and holds it until
+  it closes, so a key never acts on the page behind it. Escape closes the top layer only, and focus
+  goes back to what opened it: the Week block, the "settings" link, the rule's "edit". A chip tap
+  hands focus to the chat input, a Week action keeps it on the block or its neighbour, and a rule
+  you let go from the memory console leaves a line in chat with "undo that".
 - With no model key, a time you state lands where you said it. "Block 14:00 to 15:00 today for
   paperwork" holds 14:00–15:00, and so do "14:00-15:00", "from 2 to 3pm", "2pm to 3:30pm", "at
   14:00 for 1h", "1h at 2pm", "14-15" and "block 2pm today", for today, tomorrow, a weekday or a
@@ -287,6 +292,13 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   what placed the block: your ask, the rule it follows, what its landing cost, or a move you made.
   "Why did you move lunch?" names the move MEW made and offers its way back again while it still
   applies. A block placed before this kept no reason, so the answer gives the rule it sits by.
+- A time or a length you said for something ("gym is always at 9am", "deck review takes 90 min")
+  holds when you capture it for later, as it does when you add it by name. The Inbox offers it at
+  that time, on the first day it is free, for that length, and says it is your standing rule; "place
+  at" lands it there. When a rule of yours names the capture (a time or a length you said for it,
+  or a planner rule such as your work stop), the when-and-where card after a capture in chat and
+  the "place" beside a loose thread offer what the Inbox offers, and the card's tap places the
+  length it offered.
 - Typing "put it back" takes the newest way back on screen: a drag's, a move's or a merge's, as
   tapping it does. "Undo the restore" still reaches a restore's way back. Typed words also reach a
   chip that is still live under newer ones, so "send them too" or "end it where it was" typed does

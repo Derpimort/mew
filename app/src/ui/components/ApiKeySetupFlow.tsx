@@ -10,9 +10,10 @@
    reads the active provider and points Step 2 at the right keys page. Tokens +
    primitives only (Button, .keyfield, the same vars the cards use). */
 
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Button } from '../primitives'
+import { useLayer } from '../layers'
 import { KeyProbeField } from './KeyProbeField'
 import type { RemoteProvider } from '../../adapters/model'
 import { consoleUrl, validateKey } from '../../adapters/model/validate'
@@ -71,23 +72,15 @@ export function ApiKeySetupFlow({
   const dialogRef = useRef<HTMLDivElement>(null)
   const host = HOST_LABEL[provider]
 
-  /* Esc closes; focus moves into the dialog on open (WCAG 2.1 — keyboard + focus
-     management). Restore focus to whatever had it when we close. */
-  useEffect(() => {
-    const prev = document.activeElement as HTMLElement | null
-    dialogRef.current?.focus()
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation()
-        onClose()
-      }
-    }
-    document.addEventListener('keydown', onKey, true)
-    return () => {
-      document.removeEventListener('keydown', onKey, true)
-      prev?.focus?.()
-    }
-  }, [onClose])
+  /* a dialog on the app's layers (task 91; WCAG 2.1 keyboard + focus): focus
+     moves into it on open, Tab stays inside, the page behind is inert, Esc
+     closes it, and focus goes back to whatever had it */
+  useLayer(true, {
+    root: () => dialogRef.current,
+    modal: true,
+    close: onClose,
+    initial: () => dialogRef.current,
+  })
 
   const copyInstructions = async () => {
     try {

@@ -11,6 +11,7 @@ import type { Block, Capture } from '../../domain/types'
 import { dayKey, fmtDow, fmtTime, minOfDay } from '../../domain/time'
 import { looseThreads } from '../../domain/week'
 import { Button } from '../primitives'
+import { useLayer } from '../layers'
 import { THREAD_STATES, type ThreadState } from './threadStates'
 
 interface RowAction {
@@ -43,21 +44,22 @@ export function ThreadRail({ onOpen }: { onOpen: (blockId: string) => void }) {
     [blocks, captures, todayKey, nowMin]
   )
 
-  /* Esc or a click anywhere outside the box collapses it */
+  /* the open box is a layer (task 91): opening it moves focus in (the toggle
+     that opened it is gone), Escape collapses it, and focus goes back to the
+     toggle; a click anywhere outside the box collapses it too */
+  useLayer(open, {
+    root: () => boxRef.current,
+    close: () => setOpen(false),
+    initial: () => boxRef.current?.querySelector('button') ?? null,
+    returnTo: () => document.querySelector('.frail'),
+  })
   useEffect(() => {
     if (!open) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false)
-    }
     const onDown = (e: PointerEvent) => {
       if (boxRef.current && !boxRef.current.contains(e.target as Node)) setOpen(false)
     }
-    window.addEventListener('keydown', onKey)
     window.addEventListener('pointerdown', onDown)
-    return () => {
-      window.removeEventListener('keydown', onKey)
-      window.removeEventListener('pointerdown', onDown)
-    }
+    return () => window.removeEventListener('pointerdown', onDown)
   }, [open])
 
   const short = (t: string) => {
