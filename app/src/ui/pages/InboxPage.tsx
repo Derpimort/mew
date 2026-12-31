@@ -21,6 +21,7 @@ export function InboxPage() {
   const removeInboxItem = useMew((s) => s.removeInboxItem)
   const setPage = useMew((s) => s.setPage)
   const [draft, setDraft] = useState('')
+  const [note, setNote] = useState('')
 
   const offerFor = new Map(inboxOffers().map((o) => [o.itemId, o]))
   const rows: InboxRow[] = captures
@@ -35,11 +36,14 @@ export function InboxPage() {
       draft={draft}
       todayKey={dayKey(new Date(nowMs))}
       onDraftChange={setDraft}
+      note={note}
       onCapture={() => {
         const t = draft.trim()
         if (!t) return
-        capture(t)
-        setDraft('')
+        /* task 234: a held key stays in the box, and its line says why */
+        const res = capture(t)
+        setNote(res.kind === 'held' ? res.message : '')
+        if (res.kind !== 'held') setDraft('')
       }}
       onPlace={(id, offer) =>
         placeFromInbox(id, {
