@@ -69,7 +69,7 @@ import {
 } from '../domain/insights'
 import { dayShape } from '../domain/dayShape'
 import { listReadout, nextReadout, progressReadout } from '../domain/listing'
-import { keptMarks, modelTitle, ownCopy, wordsMark } from '../domain/outsideText'
+import { keptMarks, modelTitle, ownCopy } from '../domain/outsideText'
 import { titled } from '../domain/modelCopy'
 import { quoted } from '../domain/quoted'
 import { type SlotQuery, type TimeWindow, moveBlockedBy, scoreSlots } from '../domain/scheduler'
@@ -3130,7 +3130,6 @@ export function createExecutors(ctx: ExecCtx) {
       endMin: geo.tail.endMin,
       protected: t.protected,
       attention: t.attention,
-      ...keptMarks(t),
     })!
     blocks = [...blocks, tail]
     let driftNote = ''
@@ -3260,7 +3259,6 @@ export function createExecutors(ctx: ExecCtx) {
         endMin: geo.tail.endMin,
         protected: occ.protected,
         attention: occ.attention,
-        ...wordsMark(occ),
       })!
       blocks = [...blocks, tail]
       splitCount++
