@@ -310,6 +310,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- With a brain connected and your memory kept on this device, two notes you teach MEW that start
+  alike for their first 64 characters each keep a page of their own in the brain. The second one
+  used to take the first one's page, and letting either go let the other go there too. A note's
+  page from an earlier version stays its page, and the move into the brain takes each note.
 - Ask MEW about your plan before you add a model key. "What are my rules" lists them by kind
   (priorities, fixed times, flexible pieces, budgets, floats, then the rest), each as the memory
   console words it. "Why is paperwork there?" or "why is budget review at 21:15 on friday?" says

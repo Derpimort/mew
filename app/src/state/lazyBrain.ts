@@ -216,7 +216,19 @@ export function lazyBrain(
         async () => null,
         async () => null
       ),
-    ingestWord: (page) => call((p) => p.ingest(page), unsent, unsent),
+    /* task 242: a long rule's page goes back to the page an older MEW
+       wrote for it, while that page holds it (the stack reads it first) */
+    ingestWord: (page) =>
+      call(
+        async (p, stack) =>
+          p.ingest(
+            await stack.keptPage(page, (slug) =>
+              typeof p.getPage === 'function' ? p.getPage(slug) : Promise.resolve(null)
+            )
+          ),
+        unsent,
+        unsent
+      ),
     ingestClaimed: (build) =>
       call(
         (_p, stack) => {

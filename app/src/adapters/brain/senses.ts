@@ -4,9 +4,10 @@
 
 import type { Block, ChatMessage } from '../../domain/types'
 import type { LearnedRule } from '../../domain/prefs'
+import { prefKey } from '../../domain/prefMerge'
 import { fmtTime } from '../../domain/time'
 import type { BrainPage, PrefPayload } from './types'
-import { prefFromBody, prefSlug, ruleDims, ruleSlug, slugify } from './records'
+import { letGoPref, prefFromBody, prefSlug, ruleDims, ruleSlug, slugify } from './records'
 import { explicitProjectFrom } from './senseNames'
 
 /* Slugs and the fence reader live in records.ts, the one home of the page
@@ -127,6 +128,33 @@ export function forgottenPrefPage(p: Pick<PrefPayload, 'kind' | 'match'>): Brain
     tags: ['mew', 'forgotten-preference', p.kind],
     body: `${p.match} — let go of this rule; MEW no longer applies it.\n`,
   }
+}
+
+/** The rule an older pref page at `slug` holds, by its key: the payload of a
+    live page, or the words of a "let go" page. Null for neither. */
+function olderPrefKey(slug: string, body: string): string | null {
+  const live = prefFromBody(body)
+  if (live) return prefKey(live)
+  const gone = letGoPref(slug, body)
+  return gone ? prefKey(gone) : null
+}
+
+/** Task 242: where an older rule page lands. A rule whose words' slug is cut
+    at 64 has a page of its own (prefSlug), but rc1 put it at the cut slug,
+    where a page an older MEW wrote may hold this same rule, live or let go:
+    then the page goes back there, so the rule keeps one page (no second copy,
+    none left behind). A page there that holds another rule, or no page, or a
+    read that fails, leaves it at its own slug. Every other page is as built.
+    `read` is the brain port's page read. */
+export async function keptPage(
+  page: BrainPage,
+  read: (slug: string) => Promise<BrainPage | null>
+): Promise<BrainPage> {
+  const cut = /^(pref\/.+)--[0-9a-f]{6}$/.exec(page.slug)?.[1]
+  const mine = cut && page.body ? olderPrefKey(page.slug, page.body) : null
+  if (!cut || !mine) return page
+  const there = await read(cut).catch(() => null)
+  return there?.body && olderPrefKey(cut, there.body) === mine ? { ...page, slug: cut } : page
 }
 
 /** A rule confirmed from repetition (#327) becomes one page, so recall and
