@@ -1259,16 +1259,8 @@ async function mergeInto(
   useMew.setState({ memory: [...current.filter((event) => !inSlice(event)), ...next.events] })
   const kept = new Set(next.events.map((event) => event.id))
   const removed = next.before.filter((event) => !kept.has(event.id)).map((event) => event.id)
-  /* task 268: what the merge brought, against the slice just before, as
-     the prints read a row (a stamp of `by` alone brings nothing) */
-  const bare = ({ by: _by, ...row }: MemoryEvent) => sortedJson(row)
-  const had = new Map(next.before.map((event) => [event.id, event]))
-  const was = new Map(next.before.map((event) => [event.id, bare(event)]))
-  broughtSinceRestore(
-    next.events.filter((event) => was.get(event.id) !== bare(event)),
-    removed,
-    had
-  )
+  /* task 268: what the merge brought, against the slice just before */
+  broughtSinceRestore(next.events, removed, new Map(next.before.map((event) => [event.id, event])))
   /* both writes go now, as a pass's (task 77, M2) */
   const [put, gone] = asPass(() => [
     storage.putMemory(next.events),
@@ -1861,18 +1853,14 @@ function writeFirstCopy(json: string, hold: () => void): Promise<boolean | null>
   keepingSends = wrote.catch(() => {})
   return wrote
 }
-/* task 268: the restore's own last write of its copy (restoreHeld), which a
-   later write of that copy waits for */
-let restoreCopyWrite: Promise<unknown> = Promise.resolve()
 let heldQueued = false
-/** Task 268: the held restore's copy, written again as it stands, after the
-    restore's own write and in the same line as the notes' writes, one at a
-    time (changes made together make one write) */
+/** Task 268: the held restore's copy, written again as it stands, in the
+    line every write of that copy goes in (the restore's own two, the
+    notes'), one at a time (changes made together make one write) */
 function writeHeldRestore(id: string): void {
   if (heldQueued) return
   heldQueued = true
   keepingSends = keepingSends
-    .then(() => restoreCopyWrite.catch(() => {}))
     .then(async () => {
       heldQueued = false
       const held = useMew.getState().restoreSnapshot
@@ -1930,23 +1918,32 @@ function offeredOnDisk(): string[] {
     counts only what the owner changed; a row the owner changes after that
     counts again. Rows of other devices count for neither (printsNow). With
     no copy here, a copy on disk that a chip still offers is read and
-    written again, in the line of the notes' writes. */
+    written again, in the line of the notes' writes.
+    Task 268 (review m1): a row that lands as `had` holds it, read as the
+    prints read a row, brings nothing, by either door. A stamp of `by` alone
+    is such a row, as when a new device id's adoption (takeNewId) hands back
+    every row made here, an owner's change since the restore among them. */
 function broughtSinceRestore(
   put: readonly MemoryEvent[],
   del: readonly string[],
   had: ReadonlyMap<string, MemoryEvent>,
   lines: readonly string[] = []
 ): void {
+  const held = useMew.getState().restoreSnapshot
+  if (!held && !isTauri()) return
   const me = records.origin().by
   const counted = (e: MemoryEvent) => !me || !e.by || e.by === me
-  const mine = put.filter(counted)
+  const bare = ({ by: _by, ...row }: MemoryEvent) => sortedJson(row)
+  const mine = put.filter((e) => {
+    const was = had.get(e.id)
+    return counted(e) && (!was || bare(was) !== bare(e))
+  })
   const gone = del.filter((id) => {
     const e = had.get(id)
     return !!e && counted(e)
   })
   if (!mine.length && !gone.length && !lines.length) return
   const prints = printRows(mine.map(({ by: _by, ...row }) => row))
-  const held = useMew.getState().restoreSnapshot
   if (held) {
     const json = withBrought(held.json, prints, gone, lines)
     if (!json) return
@@ -5780,10 +5777,12 @@ export const useMew = create<MewState>((set, get) => {
       restoreSnapshot: { id, times, since, ...(brainSent.length ? { brainSent } : {}) },
     })
     set({ restoreSnapshot: { id, json: done } })
-    /* a failed second write keeps the first copy on disk; a later write of
-       this copy waits for it (task 268, writeHeldRestore) */
-    restoreCopyWrite = writeRestoreSnapshot(done)
-    await restoreCopyWrite
+    /* a failed second write keeps the first copy on disk. Review of #470
+       (m3): in the line too, after any write queued there, so the copy's
+       writes go one at a time and a later one reads this copy */
+    const last = keepingSends.then(() => writeRestoreSnapshot(done))
+    keepingSends = last.catch(() => {})
+    await last
     /* task 114: a send noted from here on writes the copy again */
     if (restoreSends?.id === id) {
       restoreSends.kept = true
