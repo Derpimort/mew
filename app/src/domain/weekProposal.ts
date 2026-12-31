@@ -291,6 +291,37 @@ export function weekPlan(
       endMin: s + m,
     })
   }
+  /** the next piece of `left`: at most CHUNK_MIN, and never so much that
+      what remains is under LEAST_MIN */
+  const chunkOf = (left: number) =>
+    left <= CHUNK_MIN ? left : left - CHUNK_MIN < LEAST_MIN ? left - LEAST_MIN : CHUNK_MIN
+  /** a remainder under LEAST_MIN: one of the ask's own pieces of `need`
+      grows by it, later or earlier, as its room allows and within CHUNK_MIN */
+  const grow = (need: Need, ds: string[], by: number): boolean => {
+    for (const p of pieces.filter((p) => !p.from && ds.includes(p.dayKey) && need.counts(p))) {
+      if (len(p) + by > CHUNK_MIN) continue
+      const w = freeWindows(
+        working.filter((b) => b !== p.block),
+        p.dayKey,
+        Math.max(ctx.hours.startMin, floorOf(p.dayKey)),
+        ctx.hours.endMin,
+        ctx.bufferMin ?? 0
+      ).find((w) => w.startMin <= p.startMin && p.endMin <= w.endMin)
+      if (!w) continue
+      const span =
+        w.endMin - p.endMin >= by
+          ? { startMin: p.startMin, endMin: p.endMin + by }
+          : p.startMin - w.startMin >= by
+            ? { startMin: p.startMin - by, endMin: p.endMin }
+            : null
+      if (!span) continue
+      const block = { ...p.block, ...span }
+      working[working.indexOf(p.block)] = block
+      Object.assign(p, { ...span, block })
+      return true
+    }
+    return false
+  }
 
   /* ── 2. a session budget kept: its pieces cut to what is asked, inside
      its cap, on the days with the most room after work ── */
@@ -368,8 +399,8 @@ export function weekPlan(
       const lacking = ds.filter((d) => !inWeek(working, need).some((b) => b.dayKey === d))
       for (const d of byRoom(lacking)) {
         const left = need.goal - have(need)
-        if (left <= 0) break
-        place(need, d, Math.min(left, CHUNK_MIN))
+        if (left < LEAST_MIN) break
+        place(need, d, chunkOf(left))
       }
       /* the evening floats whose uses name it */
       for (const p of pieces.filter((p) => p.uses && ds.includes(p.dayKey))) {
@@ -380,19 +411,43 @@ export function weekPlan(
       /* then the days with the most room */
       for (let guard = 0; guard < 4 * days.length; guard++) {
         const left = need.goal - have(need)
-        if (left <= 0) break
-        const d = byRoom(ds).find((d) => largest(d) >= Math.min(LEAST_MIN, left))
-        if (!d || !place(need, d, Math.min(left, CHUNK_MIN))) break
+        if (left < LEAST_MIN) break
+        const d = byRoom(ds).find((d) => largest(d) >= LEAST_MIN)
+        if (!d || !place(need, d, chunkOf(left))) break
       }
+      /* what is left under LEAST_MIN grows a piece already placed */
+      const rest = need.goal - have(need)
+      if (rest > 0 && rest < LEAST_MIN) grow(need, ds, rest)
     }
     const got = have(need)
     if (need.capped != null)
       short.push(`${titleOf(need.title)} keeps to ${need.capped} sessions, your cap.`)
     if (got < need.goal)
       short.push(
-        `${titleOf(need.title)} comes to ${amount(need, got)} of the ${amount(need, need.goal)} ${need.said ? 'you asked' : 'your budget asks'}: that is all the room the week has.`
+        `${titleOf(need.title)} comes to ${amount(need, got)} of the ${amount(need, need.goal)} ${need.said ? 'you asked' : 'your budget asks'}: ${
+          need.unit === 'min' && need.goal - got < LEAST_MIN
+            ? `the ${spanText(need.goal - got)} left is shorter than a block worth placing.`
+            : 'that is all the room the week has.'
+        }`
       )
   }
+
+  /* a budget named by an area ("work", "rest") counts every block of that
+     area, so no one title is its own: a bare ask names what it still asks,
+     with the week's pieces in */
+  if (!ask.items.length)
+    for (const b of budgets) {
+      const tag = budgetTag(b.match)
+      const goal = b.spec.floor
+      if (!tag || goal == null) continue
+      const counted = working.filter((x) => week.includes(x.dayKey) && holds(x) && x.tag === tag)
+      const got = b.spec.unit === 'count' ? counted.length : counted.reduce((s, x) => s + len(x), 0)
+      const left = goal - got
+      if (left > 0)
+        short.push(
+          `${titleOf(b.match)} still asks ${b.spec.unit === 'count' ? `${left} session${left === 1 ? '' : 's'}` : spanText(left)}: it counts every ${tag} block, so it is yours to fill by name.`
+        )
+    }
 
   const order = (a: WeekPiece, b: WeekPiece) =>
     a.dayKey.localeCompare(b.dayKey) || a.startMin - b.startMin

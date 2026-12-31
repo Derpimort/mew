@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Block, ChatMessage, MemoryEvent, PrefPayload } from '../../domain/types'
 import { HOURS, at, block, rule } from '../../domain/__tests__/referenceDay'
 import { addDaysKey } from '../../domain/time'
-import { countsFor } from '../../domain/ledger'
+import { countsFor, ledgerLine } from '../../domain/ledger'
 import { scenariosActive } from '../../domain/choices'
 import {
   aiAdapterMock,
@@ -383,19 +383,30 @@ describe('task 102 — a capped session budget holds in a day plan', () => {
     })
   )
 
+  /* judged as the ledger judges: every block that counts for gaming, the
+     evening float titled with its uses included */
+  const GAMING = { t: 'budget', unit: 'count', floor: 3, cap: 4 } as const
+  const sessions = () => ledgerLine(useMew.getState().blocks, 'gaming', GAMING, WEEK, MON).planned
+
   it('at the cap, "plan saturday" leaves gaming out', async () => {
     await boot({ blocks: [...CALENDAR, ...held] })
     await say('plan saturday')
     const sat = useMew.getState().blocks.filter((b) => b.dayKey === SAT)
     expect(sat.length).toBeGreaterThan(0)
-    expect(sat.filter((b) => /^gaming$/i.test(b.title))).toEqual([])
+    expect(of(sat, 'gaming')).toEqual([])
+    expect(sessions()).toBe(4)
+    /* the evening float still holds its other uses */
+    expect(
+      sat.filter((b) => /^paperwork or personal time or partner time$/i.test(b.title))
+    ).toHaveLength(1)
   })
 
-  it('under the cap, "plan saturday" still places gaming', async () => {
+  it('under the cap, "plan saturday" still places gaming, and only up to the cap', async () => {
     await boot({ blocks: [...CALENDAR, ...held.slice(0, 3)] })
     await say('plan saturday')
     const sat = useMew.getState().blocks.filter((b) => b.dayKey === SAT)
-    expect(sat.filter((b) => /^gaming$/i.test(b.title))).toHaveLength(1)
+    expect(of(sat, 'gaming').map((b) => b.title)).toEqual(['Gaming'])
+    expect(sessions()).toBe(4)
   })
 })
 
@@ -432,6 +443,38 @@ describe('task 102 — a stale pick of the week offer', () => {
     const week = placed(before)
     judgeFrame(week, [...before, ...week])
     expect(total(of(week, 'paperwork'))).toBeGreaterThanOrEqual(240)
+  })
+
+  it('a fresh look with nothing left to offer says only that the week moved', async () => {
+    await boot()
+    await say('plan my week: gaming 3 sessions')
+    const m = lastOffer()
+    /* the owner taps late on Sunday: the week has five minutes left */
+    const late = new Date(2026, 5, 14, 21, 55)
+    vi.setSystemTime(late)
+    useMew.setState({ nowMs: late.getTime() })
+    pick(m)
+    const reply = chat().at(-1)!
+    expect(reply.scenarios ?? []).toEqual([])
+    expect(reply.body).toMatch(/^The week moved under this plan\. /)
+    expect(reply.body).not.toMatch(/fresh look/)
+  })
+})
+
+describe('task 102 — what a bare ask says of the budgets it reads', () => {
+  it('a budget named by an area is named with what it still asks', async () => {
+    const work = rule('budget', 'work', { t: 'budget', unit: 'min', floor: 60 * 60 })
+    await boot({ rules: [...RULES, work] })
+    await say('plan my week')
+    expect(lastOffer().body).toMatch(
+      /\bWork still asks \d+h(?: \d+m)?: it counts every work block, so it is yours to fill by name\./
+    )
+  })
+
+  it('with no budget, the whole week is named as the days’ rules alone', async () => {
+    await boot({ rules: RULES.filter((r) => r.spec?.t !== 'budget') })
+    await say('plan my week')
+    expect(lastOffer().scenarios!.map((sc) => sc.line)).toEqual(["your days' rules"])
   })
 })
 

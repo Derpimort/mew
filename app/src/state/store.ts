@@ -11330,11 +11330,15 @@ export const useMew = create<MewState>((set, get) => {
            re-offer is safe outside a turn (the rescue-offer precedent); a
            fall-through line (one shape, nothing fits) posts as prose. */
         const moved = 'the week moved under this plan, so here is a fresh look.'
-        /* a week ask's option works the week out again from the ask itself */
+        /* a week ask's option works the week out again from the ask itself;
+           with nothing left to offer, its line says only that the week moved */
         const ask = scenario.week
         if (ask) {
           const reoffer = () => {
-            const line = ex().execProposeWeek(ask, moved)
+            const line = ex().execProposeWeek(ask, {
+              picker: moved,
+              alone: 'the week moved under this plan.',
+            })
             if (!line.startsWith(CHOICES_POSTED)) post([mewMsg(line)])
           }
           if (dayPlanner) reoffer()

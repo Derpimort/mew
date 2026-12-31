@@ -4208,7 +4208,10 @@ export function createExecutors(ctx: ExecCtx) {
      picker: the whole week (each day's rules too) and the items alone, each
      with its preview. Proposing mutates nothing; the pick applies the stored
      places through the plan executor, as a scenario's pick does. */
-  function execProposeWeek(args: ProposeWeekArgs, lead = ''): string {
+  function execProposeWeek(
+    args: ProposeWeekArgs,
+    lead: { picker: string; alone: string } = { picker: '', alone: '' }
+  ): string {
     if (!dayPlanner) {
       const away = plannerReload('the week')
       get().noteNotLoaded(away)
@@ -4258,9 +4261,11 @@ export function createExecutors(ctx: ExecCtx) {
       options.push(
         option(
           'your whole week',
-          bare
-            ? "your days' rules, and what your budgets ask around them"
-            : "your days' rules, and what you asked around them",
+          !bare
+            ? "your days' rules, and what you asked around them"
+            : plan.lines.length
+              ? "your days' rules, and what your budgets ask around them"
+              : "your days' rules",
           plan.all
         )
       )
@@ -4275,9 +4280,10 @@ export function createExecutors(ctx: ExecCtx) {
         )
       )
     const live = options.filter((sc) => validateScenario(s.blocks, sc))
-    const opening = lead ? `${Cap(lead)} ` : ''
+    /* a stale pick's lead: its "here is a fresh look" only before a picker */
+    const opening = (t: string) => (t ? `${Cap(t)} ` : '')
     if (!live.length)
-      return `${opening}${plan.short.length ? plan.short.join(' ') : 'This week already holds what you asked, from today to Sunday.'}`
+      return `${opening(lead.alone)}${plan.short.length ? plan.short.join(' ') : 'This week already holds what you asked, from today to Sunday.'}`
     const days = (ks: string[]) =>
       joinHuman(ks.map((k) => (k === todayKey ? 'today' : fmtDowLong(k))))
     const lineOf = (l: WeekLine) =>
@@ -4289,8 +4295,8 @@ export function createExecutors(ctx: ExecCtx) {
         : joinHuman(args.items.map((i) => i.title))
     const head =
       live.length > 1
-        ? `${opening}Here's ${what} from today to Sunday: your whole week, with each day's rules, or ${asked}. One tap places either.`
-        : `${opening}Here's ${what} from today to Sunday. One tap places it.`
+        ? `${opening(lead.picker)}Here's ${what} from today to Sunday: your whole week, with each day's rules, or ${asked}. One tap places either.`
+        : `${opening(lead.picker)}Here's ${what} from today to Sunday. One tap places it.`
     post([scenariosMsg([head, ...plan.lines.map(lineOf), ...plan.short].join('\n'), live)])
     return `${CHOICES_POSTED}: ${live.map((sc) => `"${sc.name}"`).join(' · ')}. END your turn here; the pick (or the user's own typed words) arrives as the next user message.`
   }
