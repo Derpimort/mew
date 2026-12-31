@@ -545,6 +545,31 @@ describe('task 102 — the budgets reader offers one tap that plans what they st
     expect(total(week)).toBeGreaterThanOrEqual(420)
   })
 
+  it('a session budget with a target alone: the tap plans it to its target', async () => {
+    /* gaming as a target of 3 sessions, with no floor, no cap and no flex
+       rule of its own: what the tap places is the item's own */
+    const rules = RULES.flatMap((r) =>
+      r.match !== 'gaming'
+        ? [r]
+        : r.spec?.t === 'budget'
+          ? [rule('budget', 'gaming', { t: 'budget', unit: 'count', target: 3 })]
+          : []
+    )
+    await boot({ rules })
+    const before = useMew.getState().blocks
+    await say('how is gaming this week?')
+    const read = chipMsg()
+    expect(read, 'the reply carries a tap').toBeDefined()
+    expect(read!.choices!.map((c) => c.reply)).toEqual(['plan gaming this week'])
+    await useMew.getState().pickChoice(read!.id, read!.choices![0].id)
+    await vi.dynamicImportSettled()
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    pick(lastOffer())
+    const week = placed(before)
+    judgeFrame(week, [...before, ...week])
+    expect(of(week, 'gaming')).toHaveLength(3)
+  })
+
   it('a budget its week already covers reads so, with no tap', async () => {
     /* GUARD: three gaming sessions this week, its floor */
     const held = WEEK.slice(0, 3).map((d) =>
