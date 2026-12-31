@@ -245,6 +245,39 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
     }
   })
 
+  it('a carry-over card tied with the oldest boot chat row still stops a duplicate', async () => {
+    try {
+      const { useMew } = await coldStore(TUE(8, 31), false, true)
+      closedNight(useMew.getState().settings)
+      const base = TUE(8, 0).getTime()
+      const tied = base + 1
+      fakeDb.chat.set('aaa-old-carry', {
+        id: 'aaa-old-carry',
+        role: 'nudge',
+        body: "Letters isn't done — shall it live today at 9:00?",
+        ts: tied,
+        nudgeType: 'close-loop',
+        payload: { blockId: 'letters' },
+        resolved: 'left open',
+      })
+      for (let i = 0; i <= CHAT_BOOT_PAGE; i++)
+        fakeDb.chat.set(`line-${i}`, {
+          id: `line-${i}`,
+          role: 'mew',
+          body: `A line ${i}`,
+          ts: base + i,
+        })
+      await useMew.getState().hydrate()
+      expect(useMew.getState().chatHasEarlier).toBe(true)
+      expect(useMew.getState().chat[0].ts).toBe(tied)
+      expect(useMew.getState().chat.some((m) => m.id === 'aaa-old-carry')).toBe(false)
+      expect(useMew.getState().queuedNudges.filter((m) => m.nudgeType === 'close-loop')).toEqual([])
+      expect(useMew.getState().chat.filter((m) => m.nudgeType === 'close-loop')).toEqual([])
+    } finally {
+      vi.doUnmock('../../adapters/storage')
+    }
+  })
+
   it('the mover rides the planner chunk: with it out, a placement moves nothing and names what shares its time', async () => {
     vi.doMock('../../domain/dayProposal', () => {
       throw new Error('chunk load failed')

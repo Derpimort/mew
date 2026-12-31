@@ -404,7 +404,7 @@ describe('the morning after: what MEW queued overnight is true at 08:30', () => 
   })
 
   /* A closed app keeps the stored week and chat, but not its in-memory queue. */
-  async function closedAndOpened(d: Date) {
+  async function closedAndOpened(d: Date, flush = true) {
     await writesSettled()
     vi.setSystemTime(d)
     useMew.setState(
@@ -418,7 +418,7 @@ describe('the morning after: what MEW queued overnight is true at 08:30', () => 
       true
     )
     await st().hydrate()
-    tickAt(d)
+    if (flush) tickAt(d)
     await vi.dynamicImportSettled()
   }
 
@@ -435,6 +435,36 @@ describe('the morning after: what MEW queued overnight is true at 08:30', () => 
     await closedAndOpened(at(THU, 8, 32))
     offers = nudges('close-loop')
     expect(offers).toHaveLength(1)
+  })
+
+  it.each<[string, boolean, number]>([
+    ['muted', true, 0],
+    ['unmuted control', false, 1],
+  ])('a %s close-loop at a closed start posts the expected cards', async (_name, muted, added) => {
+    await wednesdayNight()
+    tickAt(at(THU, 8, 30))
+    expect(nudges('close-loop').map((m) => m.payload?.blockId)).toEqual(['letters'])
+    if (muted) {
+      await st().speak('stop suggesting that')
+      expect(st().memory.some((e) => e.kind === 'nudge_mute' && e.nudgeType === 'close-loop')).toBe(
+        true
+      )
+    }
+
+    await closedAndOpened(at(FRI, 8, 31))
+    expect(nudges('close-loop').filter((m) => m.payload?.blockId === 'spec')).toHaveLength(added)
+  })
+
+  it('a same-day restart still posts the card queued before the first start closed', async () => {
+    await wednesdayNight()
+    await closedAndOpened(at(THU, 8, 31), false)
+    expect(st().queuedNudges.some((m) => m.nudgeType === 'close-loop')).toBe(true)
+    expect(nudges('close-loop')).toEqual([])
+
+    await closedAndOpened(at(THU, 8, 32))
+    expect(nudges('close-loop').map((m) => m.payload)).toEqual([
+      { blockId: 'letters', toDayKey: THU, toStartMin: 12 * 60 },
+    ])
   })
 
   it('a closed start posts the same one carry-over as MEW left open overnight', async () => {
