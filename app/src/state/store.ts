@@ -3888,29 +3888,15 @@ export function driftReply(
     ? mover.driftCollisions(blocks, placed, todayKey, nowMin, prefs, holdProtected, hours)
     : staysAll(blocks, placed, prefs)
   let next = blocks
-  const driftedIds: string[] = []
-  const moved: string[] = []
+  let driftedIds: string[] = []
+  let driftPart = ''
   const placedBase = placed.title.split('—')[0].trim()
-  for (const d of res.drifts) {
-    next = week.move(next, d.block.id, d.toDayKey, d.toStartMin)
-    driftedIds.push(d.block.id)
-    const name = d.block.title.split('—')[0].trim()
-    const where = d.toDayKey === placed.dayKey ? '' : `${dayInWords(d.toDayKey, todayKey)} `
-    /* task 105 round 1: a move that bends the block's own rule says so */
-    const bent = d.offUsual != null ? `off its usual ${fmtTime(d.offUsual)}` : (d.bent ?? '')
-    const bend = bent ? ` (${bent})` : ''
-    /* task 107: the block keeps why MEW moved it, and from where */
-    next = withWhy(next, d.block.id, {
-      by: 'mew',
-      act: 'moved',
-      on: todayKey,
-      cleared: placedBase,
-      from: { day: d.block.dayKey, start: d.block.startMin },
-      ...(bent ? { notes: [bent] } : {}),
-    })
-    moved.push(`${name} to ${where}${fmtTime(d.toStartMin)}${bend}`)
+  if (res.drifts.length) {
+    const words = mover!.driftReplyWords(next, res.drifts, placedBase, placed.dayKey, todayKey)
+    next = words.blocks
+    driftedIds = words.driftedIds
+    driftPart = words.note
   }
-  const driftPart = moved.length ? ` — moved ${moved.join(', ')} to clear ${placedBase}` : ''
   // external/fixed never move — the same honest note clashNote has always given
   const fixedPart = clashNote(res.fixed, prefs)
   /* #12: no clean slot to drift to — the note states the fact only; the
@@ -3927,7 +3913,7 @@ export function driftReply(
   const restPart = restRunsOver(res.rests)
   /* PLANNER 5: a block the owner ranks above the new work keeps its time */
   const kept = res.kept ?? []
-  const keptPart = kept.length ? ` — ${keptLine(kept, placedBase)}` : ''
+  const keptPart = kept.length && mover ? ` — ${mover.keptLine(kept, placedBase)}` : ''
   return {
     blocks: next,
     note: `${driftPart}${fixedPart}${stuckPart}${heldPart}${keptPart}${restPart}`,
@@ -3937,16 +3923,6 @@ export function driftReply(
     keptIds: kept.map((b) => b.id),
     keptNote: keptPart,
   }
-}
-
-/** "Personal time comes before Paperwork in your priorities, so it keeps
-    14:00–15:00": why a block stays where the new work wanted to be */
-function keptLine(kept: Block[], placedBase: string): string {
-  const names = kept.map((b) => b.title.split('—')[0].trim())
-  const spans = kept.map((b) => `${fmtTime(b.startMin)}–${fmtTime(b.endMin)}`)
-  const list = (xs: string[]) =>
-    xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}` : xs[0]
-  return `${list(names)} ${kept.length === 1 ? 'comes' : 'come'} before ${placedBase} in your priorities, so ${kept.length === 1 ? 'it keeps' : 'they keep'} ${list(spans)}`
 }
 
 /** Task 105: what moving block `id` to `to` would move out of its way, read
@@ -7305,7 +7281,7 @@ export const useMew = create<MewState>((set, get) => {
               ? { id: `drop-${b.id}`, label: `drop ${base(b)}`, reply }
               : null
           },
-          keptLine
+          dayPlanner.keptLine
         )
       )
     }

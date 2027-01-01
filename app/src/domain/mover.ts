@@ -35,7 +35,8 @@ import {
   type PlacementNote,
 } from './preview'
 import { andList, dayLabel, notesText } from './placement'
-import { fmtDowLong } from './time'
+import { withWhy } from './blockWhy'
+import { dayInWords, fmtDowLong } from './time'
 
 /* ── own-vs-own collision drift (#324) ─────────────────────────────────
    When the user lands new explicit-time work over their OWN FLEXIBLE blocks
@@ -386,6 +387,50 @@ export function heldNote(held: readonly Block[], prefs: readonly PrefPayload[]):
     ...elsewhere,
   ]
   return ` — ${everyOf(parts)}, so ${held.length === 1 ? 'it shares' : 'they share'} that time`
+}
+
+/** The drift receipt's moved rows and words. */
+export function driftReplyWords(
+  blocks: Block[],
+  drifts: readonly FlexDrift[],
+  placedBase: string,
+  placedDay: string,
+  todayKey: string
+): { blocks: Block[]; driftedIds: string[]; note: string } {
+  let next = blocks
+  const driftedIds: string[] = []
+  const moved: string[] = []
+  for (const d of drifts) {
+    next = move(next, d.block.id, d.toDayKey, d.toStartMin)
+    driftedIds.push(d.block.id)
+    const name = baseOf(d.block)
+    const where = d.toDayKey === placedDay ? '' : `${dayInWords(d.toDayKey, todayKey)} `
+    const bent = d.offUsual != null ? `off its usual ${fmtTime(d.offUsual)}` : (d.bent ?? '')
+    const bend = bent ? ` (${bent})` : ''
+    next = withWhy(next, d.block.id, {
+      by: 'mew',
+      act: 'moved',
+      on: todayKey,
+      cleared: placedBase,
+      from: { day: d.block.dayKey, start: d.block.startMin },
+      ...(bent ? { notes: [bent] } : {}),
+    })
+    moved.push(`${name} to ${where}${fmtTime(d.toStartMin)}${bend}`)
+  }
+  return {
+    blocks: next,
+    driftedIds,
+    note: moved.length ? ` — moved ${moved.join(', ')} to clear ${placedBase}` : '',
+  }
+}
+
+/** Why blocks ranked above the new work keep their time. */
+export function keptLine(kept: Block[], placedBase: string): string {
+  const names = kept.map(baseOf)
+  const spans = kept.map((b) => `${fmtTime(b.startMin)}–${fmtTime(b.endMin)}`)
+  const list = (xs: string[]) =>
+    xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}` : xs[0]
+  return `${list(names)} ${kept.length === 1 ? 'comes' : 'come'} before ${placedBase} in your priorities, so ${kept.length === 1 ? 'it keeps' : 'they keep'} ${list(spans)}`
 }
 
 /** What moving block `id` to `to` would move out of its way, from the
