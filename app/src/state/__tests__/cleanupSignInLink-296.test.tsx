@@ -300,4 +300,78 @@ describe('the calendar cleanup card: a Google sign-in from chat (task 296, revie
     expect(chipOn(other), 'a card that starts no sign-in').toBe(false)
     expect(signInLinkFor(CHATGPT_SIGN_IN)).not.toBeNull()
   })
+
+  /* review round 2, m1: two doors reach one Google account. Last in this file: a second
+     sign-in left waiting would be a Google link on offer for the rows after it. */
+  it("Settings' connect while the card's sign-in waits shares it: one link, and one answer opens the picker and finishes the removal", async () => {
+    sent('first', 'stand-in-one')
+    sent('second', 'stand-in-two')
+    const offer = cleanupCard('cleanup-card')
+    useMew.setState({ chat: [offer] })
+    const shell = fakeShell()
+    const clip = fakeClipboard()
+    /* the Calendar API: the account's calendars for the picker, then the deletes */
+    const calls: { method: string; path: string; bearer: string }[] = []
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      const path = new URL(url).pathname
+      calls.push({
+        method: init?.method ?? 'GET',
+        path,
+        bearer: new Headers(init?.headers).get('Authorization') ?? '',
+      })
+      return path.endsWith('/users/me/calendarList')
+        ? new Response(
+            JSON.stringify({ items: [{ id: CAL, summary: 'Work', accessRole: 'owner' }] }),
+            {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }
+          )
+        : new Response(null, { status: 204 })
+    })
+    desk.on = true
+
+    /* the card's tap opens the browser; Settings' "+ connect a calendar" comes while it waits */
+    await st().nudgeAction(offer.id, 'retry-disconnect')
+    await vi.waitFor(() => expect(shell.openedUrls).toHaveLength(1))
+    const connecting = st().connectGoogle()
+    expect(st().connecting).toBe(true)
+    /* time enough for a sign-in of its own to open, at the real clock */
+    for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 10))
+    expect(shell.openedUrls, 'one browser sign-in for both doors').toHaveLength(1)
+    expect(
+      signInLinks().map((l) => l.host),
+      'one Google link on offer'
+    ).toEqual([GOOGLE_SIGN_IN])
+    expect(chipOn(st().chat.find((m) => m.id === offer.id)!), 'the card offers it').toBe(true)
+
+    /* the copied link is the link opened; one answer from the pasted line alone settles both */
+    expect(await copySignInLink(signInLinkFor(GOOGLE_SIGN_IN)!.url)).toBe(true)
+    expect(clip).toEqual([shell.openedUrls[0]])
+    const pasted = new URL(clip[0])
+    shell.answer(
+      `${pasted.searchParams.get('redirect_uri')}/?access_token=tok-both&token_type=Bearer&expires_in=3599&state=${pasted.searchParams.get('state')}`
+    )
+    await connecting
+    await vi.waitFor(() => expect(ledger.size).toBe(0))
+    expect(
+      st().googlePicker?.map((c) => c.id),
+      'the picker opens'
+    ).toEqual([CAL])
+    expect(st().syncError).toBeNull()
+    expect(st().connecting).toBe(false)
+    const events = `/calendar/v3/calendars/${encodeURIComponent(CAL)}/events/`
+    expect(calls.map((c) => [c.method, c.path, c.bearer])).toEqual(
+      expect.arrayContaining([
+        ['GET', '/calendar/v3/users/me/calendarList', 'Bearer tok-both'],
+        ['DELETE', `${events}stand-in-one`, 'Bearer tok-both'],
+        ['DELETE', `${events}stand-in-two`, 'Bearer tok-both'],
+      ])
+    )
+    expect(calls).toHaveLength(3)
+    /* one loopback, which then closed; the chip let go */
+    expect(shell.invokes.filter((c) => c === 'plugin:oauth|start')).toHaveLength(1)
+    expect(shell.invokes).toContain('plugin:oauth|cancel')
+    expect(signInLinks()).toEqual([])
+  })
 })
