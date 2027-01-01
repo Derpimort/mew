@@ -113,12 +113,14 @@ describe('PERF 19: the store commits one turn of day merges', () => {
   it('an id moving between days in one turn leaves only its final row', async () => {
     useMew.setState({ memory: [event(1), event(2)] })
     updates = 0
-    const pass = batched(
-      useMew.getState().memory,
-      () => true,
-      (day) => (day === DAY(1) ? [] : [{ ...event(1), dayKey: DAY(2) }])
+    await mergeInto((event) => isDayEvent(event) && event.dayKey === DAY(1), [], undefined, true)
+    await mergeInto(
+      (event) => isDayEvent(event) && event.dayKey === DAY(2),
+      [{ ...event(1), dayKey: DAY(2) }, event(2)],
+      undefined,
+      true
     )
-    await mergeDays(pass)
+    await flushMergedDays()
     expect(updates).toBe(1)
     expect(h.puts).toBe(0)
     expect(h.deletes).toBe(0)
