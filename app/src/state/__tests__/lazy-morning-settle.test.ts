@@ -70,6 +70,7 @@ afterEach(() => {
 
 describe('the morning settle, cold', () => {
   it('the first flush loads the settle and posts the queued note', async () => {
+    expect(dayKey(new Date(useMew.getState().nowMs))).toBe('2026-06-09')
     await useMew.getState().tick()
     expect(chunk.loads).toBe(1)
     expect(useMew.getState().queuedNudges).toEqual([])
