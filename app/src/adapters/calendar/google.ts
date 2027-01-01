@@ -68,6 +68,8 @@ function toISO(day: string, min: number): string {
 
 export class GoogleAccount implements CalendarAccount {
   private token: { value: string; expiresAt: number } | null = null
+  /** the browser sign-in waiting for its answer, if one is (desktop only) */
+  private signingIn: Promise<{ value: string; expiresAt: number }> | null = null
   private clientId: string
 
   constructor(clientId: string) {
@@ -85,7 +87,14 @@ export class GoogleAccount implements CalendarAccount {
        interactive=true. Token handling below is byte-identical either way. */
     if (isTauri()) {
       if (!interactive) throw new ReauthRequiredError()
-      this.token = await this.authorizeViaLoopback()
+      /* one browser sign-in at a time for this account (task 296, review
+         round 2): Settings' connect and reconnect and the chat cleanup card
+         all reach it, and a tap while a sign-in waits joins that one. So
+         every door offers the same link, and one answer settles them all. */
+      this.signingIn ??= this.authorizeViaLoopback().finally(() => {
+        this.signingIn = null
+      })
+      this.token = await this.signingIn
       return
     }
     const oauth2 = await loadGis()
