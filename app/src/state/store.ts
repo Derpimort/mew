@@ -1334,9 +1334,20 @@ let dayMerges: {
 async function mergeInto(
   inSlice: (event: MemoryEvent) => boolean,
   merged: MemoryEvent[],
+  slice?: DaySlice
+): Promise<boolean>
+async function mergeInto(
+  inSlice: (event: MemoryEvent) => boolean,
+  merged: MemoryEvent[],
+  slice: DaySlice | undefined,
+  defer: true
+): Promise<readonly MemoryEvent[] | false>
+async function mergeInto(
+  inSlice: (event: MemoryEvent) => boolean,
+  merged: MemoryEvent[],
   slice?: DaySlice,
   defer = false
-): Promise<readonly MemoryEvent[] | false> {
+): Promise<boolean | readonly MemoryEvent[]> {
   const current = dayMerges?.current ?? useMew.getState().memory
   const next = mergedSlice(current, inSlice, merged, slice)
   if (!next) return false
@@ -1366,7 +1377,7 @@ async function mergeInto(
   ])
   await put
   await gone
-  return memory
+  return true
 }
 
 async function flushMergedDays(): Promise<void> {
