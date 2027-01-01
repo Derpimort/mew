@@ -280,20 +280,24 @@ describe('Google Calendar: a sign-in link any browser on this computer can finis
     expect(signInLinks()).toEqual([])
   })
 
-  it('an expired link is refused as today: the wait ends on time, the chip lets go, a late answer settles nothing', async () => {
+  it('a Google sign-in waits ten minutes, as a ChatGPT one does; then an expired link is refused as today: the wait ends on time, the chip lets go, a late answer settles nothing', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date(2027, 0, 1, 12, 45, 10))
     const shell = fakeShell()
     const account = googleAccount(freshId())
     const signIn = account.authorize(true)
-    const refused = expect(signIn).rejects.toThrow(/timed out after 120s/)
+    const refused = expect(signIn).rejects.toThrow(/timed out after 600s/)
     await flush()
     const link = signInLinkFor(GOOGLE_SIGN_IN)
     expect(link, 'offered while the loopback waits').not.toBeNull()
-    /* the chip's line reads this: when the loopback stops listening */
-    expect(link!.until).toBe(new Date(2027, 0, 1, 12, 47, 10).getTime())
+    /* the chip's line reads this: when the loopback stops listening, ten
+       minutes on (review m2: time to switch browsers and pass a second factor) */
+    expect(link!.until).toBe(new Date(2027, 0, 1, 12, 55, 10).getTime())
     const emit = shell.listeners.get('oauth://url')!
-    await vi.advanceTimersByTimeAsync(120_000)
+    await vi.advanceTimersByTimeAsync(599_000)
+    expect(signInLinkFor(GOOGLE_SIGN_IN), 'still on offer a second before').not.toBeNull()
+    expect(shell.listeners.has('oauth://url'), 'still listening a second before').toBe(true)
+    await vi.advanceTimersByTimeAsync(1_000)
     await refused
     expect(signInLinks()).toEqual([])
     expect(shell.listeners.has('oauth://url')).toBe(false)

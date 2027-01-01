@@ -185,6 +185,10 @@ beforeAll(async () => {
 beforeEach(async () => {
   ledger.clear()
   desk.on = false
+  /* the store boots on this suite's date; timers stay real, for the
+     loopback's own waits and vi.waitFor */
+  vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: true })
+  vi.setSystemTime(new Date(2027, 0, 1, 12, 40))
   await freshStore(useMew, {
     at: new Date(2027, 0, 1, 12, 40),
     /* one stored block keeps hydrate on the loaded path */
@@ -214,6 +218,7 @@ afterEach(() => {
   while (held.length) held.pop()!()
   desk.on = false
   vi.unstubAllGlobals()
+  vi.useRealTimers()
 })
 
 describe('the calendar cleanup card: a Google sign-in from chat (task 296, review M1)', () => {

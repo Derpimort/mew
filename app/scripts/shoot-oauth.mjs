@@ -156,7 +156,9 @@ check(
   'picking a calendar connects it (Google · Team offsites)'
 )
 
-/* 4 · task 296: the ChatGPT plan card offers its own sign-in's link the same way */
+/* 4 · task 296: the ChatGPT plan card offers its own sign-in's link the same way. The
+   card shows with the ChatGPT plan chosen: OpenAI, reached through a plan. */
+await configure(page, { modelLocation: 'remote', remoteProvider: 'openai', modelAccess: 'plan' })
 const plan = page.locator('button', { hasText: 'Continue with ChatGPT' })
 await plan.scrollIntoViewIfNeeded()
 await plan.click()
