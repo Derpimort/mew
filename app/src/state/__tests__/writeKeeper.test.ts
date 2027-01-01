@@ -22,10 +22,14 @@ function fakeStore() {
     tables,
     settings: null as Settings | null,
     refuse: new Set<string>(),
+    /* a table's writes, or one kind ('blocks put'), held open: they never
+       settle, as a transaction a close cuts off (task 139) */
+    hold: new Set<string>(),
     calls: [] as string[],
   }
   const gate = async (what: string) => {
     db.calls.push(what)
+    if (db.hold.has(what) || db.hold.has(what.split(' ')[0])) await new Promise(() => {})
     if (db.refuse.has(what) || db.refuse.has(what.split(' ')[0]))
       throw new Error('QuotaExceededError')
   }
@@ -403,5 +407,270 @@ describe('what is held travels in an export, and goes with a restore', () => {
     s.keeper.close(false)
     await s.putBlocks([{ id: 'b' } as never])
     expect(db.calls).toEqual(['blocks put'])
+  })
+})
+
+/* Task 276: an export lays what is on its way over the store's copy: each
+   row's one intent, held for a retry or sent and not landed yet. So a copy
+   taken mid-round (a retry moves a row from held to sent) or while a write
+   outlasts the exit's wait is the week on screen. */
+describe('task 276: an export carries what is on its way, held or sent', () => {
+  type BlockPort = { putBlocks: (rows: Row[]) => Promise<void> }
+
+  it('an export taken mid-round carries the row the round has sent and not landed', async () => {
+    const { db, port } = fakeStore()
+    const s = keepWrites(port, hooks())
+    db.tables.blocks.set('b', { id: 'b', v: 1 })
+    db.refuse.add('blocks')
+    await quiet(s.putBlocks([{ id: 'b', v: 2 } as never]))
+    db.refuse.clear()
+    db.hold.add('blocks put') // the round's write stays open
+    await wait(RETRY_MS[0])
+    expect(s.keeper.held(), 'the round has sent it').toBe(0)
+    expect(JSON.parse(await s.exportJson()).blocks).toEqual([{ id: 'b', v: 2 }])
+  })
+
+  /* guard: green on the release, whose export lays no sent row; it holds
+     the new overlay to one version of a row the store and the write both
+     hold (an overlay that added without replacing would show it twice) */
+  it('a row that lands while the export runs appears once: the store holds it, its write still open', async () => {
+    const { db, port } = fakeStore()
+    let land = () => {}
+    ;(port as unknown as BlockPort).putBlocks = async (rows) => {
+      for (const r of rows) db.tables.blocks.set(r.id, r)
+      await new Promise<void>((done) => (land = done))
+    }
+    const s = keepWrites(port, hooks())
+    db.tables.blocks.set('a', { id: 'a', v: 1 })
+    const writing = s.putBlocks([{ id: 'b', v: 2 } as never])
+    expect(JSON.parse(await s.exportJson()).blocks).toEqual([
+      { id: 'a', v: 1 },
+      { id: 'b', v: 2 },
+    ])
+    land()
+    await writing
+  })
+
+  it('a delete still on its way is honoured: the export never brings the row back', async () => {
+    const { db, port } = fakeStore()
+    const s = keepWrites(port, hooks())
+    db.tables.blocks.set('gone', { id: 'gone' })
+    db.tables.blocks.set('kept', { id: 'kept' })
+    db.hold.add('blocks delete')
+    void s.deleteBlocks(['gone'])
+    expect(JSON.parse(await s.exportJson()).blocks).toEqual([{ id: 'kept' }])
+  })
+
+  /* guard: green on the release by design, whose export lays held rows; it
+     holds the new overlay to the row as it moves from sent back to held */
+  it('a sent row whose write fails and returns to held is in the next export', async () => {
+    const { port } = fakeStore()
+    let fail = (_err: Error) => {}
+    ;(port as unknown as BlockPort).putBlocks = () =>
+      new Promise<void>((_done, refuse) => (fail = refuse))
+    const s = keepWrites(port, hooks())
+    const writing = quiet(s.putBlocks([{ id: 'b', v: 2 } as never]))
+    fail(new Error('QuotaExceededError'))
+    await writing
+    expect(s.keeper.held()).toBe(1)
+    expect(JSON.parse(await s.exportJson()).blocks).toEqual([{ id: 'b', v: 2 }])
+  })
+})
+
+describe('task 139: what is on its way, for the journal a close writes', () => {
+  it('a write still open lists its rows, a delete as gone; once it lands it lists nothing', async () => {
+    const { db, port } = fakeStore()
+    const s = keepWrites(port, hooks())
+    db.hold.add('blocks')
+    void s.putBlocks([{ id: 'b1', v: 1 } as never])
+    void s.deleteBlocks(['b2'])
+    expect(s.keeper.pending()).toEqual({ blocks: { b1: { id: 'b1', v: 1 }, b2: null } })
+    await s.putChat([{ id: 'm1', ts: 1 } as never])
+    expect(s.keeper.pending().chat, 'a write that landed is not on its way').toBeUndefined()
+  })
+
+  it('a held row is listed with what is open, and a later write to the row lists the later version', async () => {
+    const { db, port } = fakeStore()
+    const s = keepWrites(port, hooks())
+    db.refuse.add('memory')
+    await quiet(s.putMemory([{ id: 'e1', ts: 1, v: 1 } as never]))
+    db.refuse.clear()
+    db.hold.add('memory')
+    void s.putMemory([{ id: 'e2', ts: 2 } as never])
+    expect(s.keeper.pending()).toEqual({
+      memory: { e1: { id: 'e1', ts: 1, v: 1 }, e2: { id: 'e2', ts: 2 } },
+    })
+    void s.putMemory([{ id: 'e1', ts: 1, v: 2 } as never])
+    expect(s.keeper.pending().memory?.e1).toEqual({ id: 'e1', ts: 1, v: 2 })
+  })
+
+  it('settings travel as the settings, and a start (reset) lists nothing', async () => {
+    const { db, port } = fakeStore()
+    const s = keepWrites(port, hooks())
+    db.hold.add('settings')
+    void s.putSettings({ mewName: 'Pixie' } as Settings)
+    expect(s.keeper.pending()).toEqual({ settings: { settings: { mewName: 'Pixie' } } })
+    s.keeper.reset()
+    expect(s.keeper.pending()).toEqual({})
+  })
+
+  /* task 239: with what it put for each row (the settings, for settings; null
+     for a delete), so a journal waiting unlaid keeps the fields a write left */
+  it('every write sent names its table, its rows and what it put for each (a later write outdates a journal row)', async () => {
+    const { port } = fakeStore()
+    const h = { ...hooks(), sent: vi.fn() }
+    const s = keepWrites(port, h)
+    await s.putBlocks([{ id: 'b1' } as never, { id: 'b2' } as never])
+    await s.deleteChat(['m1'])
+    await s.putSettings({ mewName: 'Pixie' } as Settings)
+    expect(h.sent.mock.calls).toEqual([
+      ['blocks', ['b1', 'b2'], { b1: { id: 'b1' }, b2: { id: 'b2' } }],
+      ['chat', ['m1'], { m1: null }],
+      ['settings', ['settings'], { settings: { mewName: 'Pixie' } }],
+    ])
+  })
+})
+
+/* Task 111: a write that awaits before it lands (the brain ledger's save, and
+   the plain save the store falls back to) reads which copy it belongs to
+   first, and asks before it writes whether that copy is still the one here.
+   A restore, a put-back or a wipe that landed meanwhile, or a start that read
+   the copy again, means no: the copy it belonged to is gone. The rows read
+   the keeper through a cast, so the release fails them at their claims. */
+type Copies = { replaced?: () => number; same?: (copy: number) => Promise<boolean> }
+type Kept = ReturnType<typeof keepWrites<StoragePort>>
+const copyNow = (s: Kept) => (s.keeper as unknown as Copies).replaced?.()
+const stillOn = (s: Kept, copy: number | undefined) =>
+  (s.keeper as unknown as Copies).same?.(copy as number) ?? Promise.resolve(undefined)
+const REPLACES: [string, (s: Kept) => Promise<unknown>][] = [
+  ['a restore', (s) => s.importJson('{}', { restore: true })],
+  ['a put-back', (s) => s.importJson('{}', { putBack: 'restore-1' })],
+  ['a wipe', (s) => s.wipe()],
+]
+
+describe('task 111: a write read before the copy was replaced is told so', () => {
+  it.each(REPLACES)(
+    '%s that lands: a write read before it is told the copy is gone, one read after it goes on',
+    async (_, replace) => {
+      const { port } = fakeStore()
+      const s = keepWrites(port, hooks())
+      const before = copyNow(s)
+      expect(await stillOn(s, before), 'no replace yet: the copy is the same').toBe(true)
+      await replace(s)
+      expect(await stillOn(s, before), 'read before it').toBe(false)
+      expect(await stillOn(s, copyNow(s)), 'read after it').toBe(true)
+    }
+  )
+
+  it('a start reads the copy again: a write read before it is told the copy is gone', async () => {
+    const { port } = fakeStore()
+    const s = keepWrites(port, hooks())
+    const before = copyNow(s)
+    s.keeper.reset()
+    expect(await stillOn(s, before), 'read before the start').toBe(false)
+    expect(await stillOn(s, copyNow(s)), 'read after it').toBe(true)
+  })
+
+  it('while a restore runs, the answer waits for it: one that fails leaves the copy, so the write goes on', async () => {
+    const { port } = fakeStore()
+    const s = keepWrites(port, hooks())
+    let fail!: () => void
+    port.importJson = () =>
+      new Promise<void>((_, reject) => {
+        fail = () => reject(new Error('QuotaExceededError'))
+      })
+    const before = copyNow(s)
+    const restoring = quiet(s.importJson('{}', { restore: true }))
+    let answer: boolean | undefined | 'waiting' = 'waiting'
+    void stillOn(s, before).then((a) => (answer = a))
+    await wait(0)
+    expect(answer, 'no answer while the restore runs').toBe('waiting')
+    fail()
+    await restoring
+    await wait(0)
+    expect(answer, 'the restore failed: the copy is the same').toBe(true)
+  })
+
+  it('while a restore runs, the answer waits for it: one that lands means the copy is gone', async () => {
+    const { port } = fakeStore()
+    const s = keepWrites(port, hooks())
+    let land!: () => void
+    port.importJson = () =>
+      new Promise<void>((done) => {
+        land = done
+      })
+    const before = copyNow(s)
+    const restoring = s.importJson('{}', { restore: true })
+    let answer: boolean | undefined | 'waiting' = 'waiting'
+    void stillOn(s, before).then((a) => (answer = a))
+    await wait(0)
+    expect(answer, 'no answer while the restore runs').toBe('waiting')
+    land()
+    await restoring
+    await wait(0)
+    expect(answer, 'the restore landed: the copy is gone').toBe(false)
+  })
+})
+
+/* Task 281: the keeper says the writes landed (recovered) only once nothing
+   is on its way: no row held, and no write sent and not landed yet. An
+   owner's edit of a held row moves it from held to sent, outside the round,
+   so a round can land everything held while that edit is still out. */
+describe('task 281: recovered waits for every write on its way, held or sent', () => {
+  type BlockPort = { putBlocks: (rows: Row[]) => Promise<void> }
+
+  /** a held block and a held memory row through the trouble line, then the
+      owner's edit of the block, held open at the port (`land` lets it go on) */
+  async function editOutAfterTrouble() {
+    const { db, port } = fakeStore()
+    const h = hooks()
+    let open: Promise<void> | null = null
+    const putBlocks = port.putBlocks
+    ;(port as unknown as BlockPort).putBlocks = async (rows) => {
+      if (open) await open
+      return putBlocks(rows as never)
+    }
+    const s = keepWrites(port, h)
+    db.refuse.add('blocks')
+    db.refuse.add('memory')
+    await quiet(s.putBlocks([{ id: 'b', v: 1 } as never]))
+    await quiet(s.putMemory([{ id: 'e1', ts: 1 } as never]))
+    await wait(RETRY_MS[0] + RETRY_MS[1] + RETRY_MS[2])
+    expect(h.trouble, 'SPEC: the retries kept failing').toHaveBeenCalledTimes(1)
+    db.refuse.clear()
+    let land = () => {}
+    open = new Promise<void>((done) => (land = done))
+    const edit = s.putBlocks([{ id: 'b', v: 2 } as never])
+    expect(s.keeper.held(), 'SPEC: the edit took its row out of held').toBe(1)
+    await wait(RETRY_EVERY_MS) // the next round lands the memory row
+    expect(db.tables.memory.get('e1'), 'SPEC: the round landed the rest').toEqual({
+      id: 'e1',
+      ts: 1,
+    })
+    expect(s.keeper.held(), 'SPEC: nothing is held').toBe(0)
+    return { db, h, s, edit, land }
+  }
+
+  it('an edit still on its way when the round lands the rest: recovered waits for it, then fires once', async () => {
+    const { db, h, edit, land } = await editOutAfterTrouble()
+    expect(h.recovered, 'the edit is still on its way').not.toHaveBeenCalled()
+    land()
+    await edit
+    expect(db.tables.blocks.get('b'), 'SPEC: the edit landed').toEqual({ id: 'b', v: 2 })
+    expect(h.recovered, 'once the edit lands').toHaveBeenCalledTimes(1)
+  })
+
+  it('an edit refused after the round landed the rest goes back to held: nothing is said, and recovered fires once it lands', async () => {
+    const { db, h, s, edit, land } = await editOutAfterTrouble()
+    db.refuse.add('blocks')
+    land()
+    await quiet(edit)
+    expect(s.keeper.held(), 'SPEC: the edit is held again').toBe(1)
+    expect(h.recovered, 'nothing landed it').not.toHaveBeenCalled()
+    expect(h.trouble, 'the open line still says so: no second one').toHaveBeenCalledTimes(1)
+    db.refuse.clear()
+    await wait(RETRY_MS[0])
+    expect(db.tables.blocks.get('b'), 'SPEC: the retry landed it').toEqual({ id: 'b', v: 2 })
+    expect(h.recovered).toHaveBeenCalledTimes(1)
   })
 })

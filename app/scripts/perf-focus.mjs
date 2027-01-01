@@ -38,6 +38,7 @@ await page.addInitScript(() => {
     svgMutations: 0,
     clockMutations: 0,
     longTasks: [],
+    longTaskStarts: [],
     frames: [],
   }
   window.__mewFocusPerf = metrics
@@ -69,7 +70,10 @@ await page.addInitScript(() => {
     onCommitFiberUnmount() {},
   }
   new PerformanceObserver((list) => {
-    for (const entry of list.getEntries()) metrics.longTasks.push(entry.duration)
+    for (const entry of list.getEntries()) {
+      metrics.longTasks.push(entry.duration)
+      metrics.longTaskStarts.push(entry.startTime)
+    }
   }).observe({ entryTypes: ['longtask'] })
   let previous
   const frame = (time) => {
@@ -164,19 +168,42 @@ await page.evaluate(
       check()
     })
 )
+/* Quiet before the first sample. Three reds on CI came from work that is
+   not hover work, landing at the sweep's start. Twice, 1 layout came in the
+   sweep's first step and in no other, with no React commit beyond the
+   hover's own 12 and no clock write counted. A timer wrote to the page just
+   before the counts were reset (the seconds clocks write their text straight
+   into the DOM each second, the 5 s store tick re-renders), and its layout
+   was still owed, so step 0 paid it. Once, a 158 ms task came with no
+   layout, no commit beyond the 12, no clock write and 7 to 18 ms more page
+   script than the sweeps without it (29.0 to 40.3 ms). So the timers pause,
+   two frames pass so a layout already owed is done, the heap is collected so
+   the boot's and the controls' garbage is not collected mid-sweep, and only
+   then do the counts start. Every limit below is as it was. */
+const twoFrames = () =>
+  new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
 await page.evaluate(() => {
+  window.__mewFocusPauseClock = true
+})
+await page.evaluate(twoFrames)
+await cdp.send('HeapProfiler.collectGarbage')
+await page.evaluate(twoFrames)
+const sweepFrom = await page.evaluate(() => {
   const metrics = window.__mewFocusPerf
   metrics.commits = 0
   metrics.dialCommits = 0
   metrics.svgMutations = 0
   metrics.clockMutations = 0
   metrics.longTasks.length = 0
+  metrics.longTaskStarts.length = 0
   metrics.frames.length = 0
-  window.__mewFocusPauseClock = true
+  return performance.now()
 })
 const before = await cdp.send('Performance.getMetrics')
 const layoutSteps = []
-let previousLayouts = before.metrics.find((item) => item.name === 'LayoutCount')?.value ?? 0
+const stepMetric = (metrics, name) => metrics.metrics.find((item) => item.name === name)?.value ?? 0
+let previousLayouts = stepMetric(before, 'LayoutCount')
+let previousTask = stepMetric(before, 'TaskDuration')
 for (let index = 0; index < count; index++) {
   await scroller.evaluate(
     (element, top) => element.scrollTo({ top, behavior: 'auto' }),
@@ -185,9 +212,15 @@ for (let index = 0; index < count; index++) {
   await page.mouse.move(scrollerBox.x + 20, scrollerBox.y + rowH / 2)
   if (process.env.PERF_ARCS !== '0') await page.mouse.move(arcPoints[index].x, arcPoints[index].y)
   const pointMetrics = await cdp.send('Performance.getMetrics')
-  const layouts = pointMetrics.metrics.find((item) => item.name === 'LayoutCount')?.value ?? 0
-  layoutSteps.push({ index, layouts: layouts - previousLayouts })
+  const layouts = stepMetric(pointMetrics, 'LayoutCount')
+  const task = stepMetric(pointMetrics, 'TaskDuration')
+  layoutSteps.push({
+    index,
+    layouts: layouts - previousLayouts,
+    taskMs: Number(((task - previousTask) * 1000).toFixed(1)),
+  })
   previousLayouts = layouts
+  previousTask = task
 }
 const after = await cdp.send('Performance.getMetrics')
 const measured = await page.evaluate(() => window.__mewFocusPerf)
@@ -400,6 +433,23 @@ const result = {
     (metric(after, 'ScriptDuration') - metric(before, 'ScriptDuration')) *
     1000
   ).toFixed(1),
+  /* where the sweep's main-thread time went, so a long task names itself */
+  sweepMainThread: {
+    taskMs: ((metric(after, 'TaskDuration') - metric(before, 'TaskDuration')) * 1000).toFixed(1),
+    styleMs: (
+      (metric(after, 'RecalcStyleDuration') - metric(before, 'RecalcStyleDuration')) *
+      1000
+    ).toFixed(1),
+    layoutMs: ((metric(after, 'LayoutDuration') - metric(before, 'LayoutDuration')) * 1000).toFixed(
+      1
+    ),
+    threadCpuMs: ((metric(after, 'ThreadTime') - metric(before, 'ThreadTime')) * 1000).toFixed(1),
+    heapMB: [before, after].map((m) => (metric(m, 'JSHeapUsedSize') / 2 ** 20).toFixed(1)),
+    longTasks: measured.longTasks.map((ms, i) => ({
+      atMs: (measured.longTaskStarts[i] - sweepFrom).toFixed(1),
+      ms: ms.toFixed(1),
+    })),
+  },
   gapSweeps: [gapAtPace, gapAt4x],
   gapSweepClocksRunning: gapClocksRunning,
   idleScriptMs: (
@@ -472,6 +522,85 @@ result.resize = {
     1000
   ).toFixed(1),
 }
+/* VIEW 5 (task 70): a hover on a chat chip draws the day its pick would make
+   (the dial's ghost layer, the list's ghost rows, the panel's line). Eight
+   enters and leaves on the morning proposal's "use this day" at 4x: the
+   elements restyled and the style time from the trace, layouts, long tasks,
+   and no commit of the dial and no write into its own svg. Beside the row and
+   arc sweep above. */
+const proposalChip = page.locator('.chip-choices button', { hasText: 'use this day' }).last()
+await proposalChip.scrollIntoViewIfNeeded()
+const chipBox = await proposalChip.boundingBox()
+const chipCenter = () =>
+  page.mouse.move(chipBox.x + chipBox.width / 2, chipBox.y + chipBox.height / 2)
+/* The drawing code rides its own chunk and loads on the first hover: that
+   hover is timed apart (page clock, hover to the first ghost on screen) with
+   the scripts it fetched (the drawing code's chunks alone), and the eight
+   below are warm and fetch none. */
+const scriptsFetched = []
+const onScript = (request) => {
+  if (request.resourceType() === 'script') scriptsFetched.push(request.url().split('/').pop())
+}
+page.on('request', onScript)
+await page.mouse.move(2, 2)
+await page.waitForTimeout(400)
+const firstFrom = await page.evaluate(() => performance.now())
+await chipCenter()
+await page.waitForSelector('[data-ghost]')
+const firstAt = await page.evaluate(() => performance.now())
+result.chipFirstHover = {
+  drawnMs: (firstAt - firstFrom).toFixed(1),
+  scriptsFetched: scriptsFetched.splice(0),
+}
+await page.mouse.move(2, 2)
+await page.waitForFunction(() => !document.querySelector('[data-ghost]'))
+await page.waitForTimeout(400)
+/* the clocks paused as for the row sweep: the dial's second and minute
+   ticks re-render it, and they are not hover work */
+await page.evaluate(() => {
+  const metrics = window.__mewFocusPerf
+  metrics.longTasks = []
+  metrics.longTaskStarts = []
+  metrics.dialCommits = 0
+  metrics.svgMutations = 0
+  window.__mewFocusPauseClock = true
+})
+const chipBefore = await cdp.send('Performance.getMetrics')
+await browser.startTracing(page, { categories: ['devtools.timeline'] })
+for (let index = 0; index < 8; index++) {
+  await chipCenter()
+  await page.waitForSelector('[data-ghost]')
+  await page.mouse.move(2, 2)
+  await page.waitForFunction(() => !document.querySelector('[data-ghost]'))
+}
+const chipTrace = JSON.parse((await browser.stopTracing()).toString())
+const chipAfter = await cdp.send('Performance.getMetrics')
+const chipMeasured = await page.evaluate(() => {
+  window.__mewFocusPauseClock = false
+  return window.__mewFocusPerf
+})
+const styleEvents = chipTrace.traceEvents.filter(
+  (event) => event.name === 'UpdateLayoutTree' && event.ph === 'X'
+)
+result.chipHover = {
+  hovers: 8,
+  elementsRestyled: styleEvents.reduce(
+    (sum, event) => sum + (event.args?.elementCount ?? event.args?.data?.elementCount ?? 0),
+    0
+  ),
+  styleMs: (styleEvents.reduce((sum, event) => sum + (event.dur ?? 0), 0) / 1000).toFixed(1),
+  layouts: metric(chipAfter, 'LayoutCount') - metric(chipBefore, 'LayoutCount'),
+  scriptMs: (
+    (metric(chipAfter, 'ScriptDuration') - metric(chipBefore, 'ScriptDuration')) *
+    1000
+  ).toFixed(1),
+  tasksOver50Ms: chipMeasured.longTasks.length,
+  longestTaskMs: Math.max(0, ...chipMeasured.longTasks).toFixed(1),
+  dialCommits: chipMeasured.dialCommits,
+  mainSvgMutations: chipMeasured.svgMutations,
+  scriptsFetched: scriptsFetched.splice(0),
+}
+page.off('request', onScript)
 console.log(JSON.stringify(result, null, 2))
 await csp.assertNone('the hover sweep')
 if (controlDialCommits === 0) throw new Error('dial-commit positive control did not register')
@@ -505,6 +634,26 @@ for (const sweep of [gapAtPace, gapAt4x]) {
 if (Number(gapAtPace.longestFrameMsInShortCrossings) > FRAME_LIMIT_MS)
   throw new Error(
     `1x: a frame inside a gap crossed within the let-go took ${gapAtPace.longestFrameMsInShortCrossings} ms, over two frames' time`
+  )
+if (result.chipHover.tasksOver50Ms !== 0)
+  throw new Error(`${result.chipHover.tasksOver50Ms} tasks of 50 ms or more on a chip hover`)
+/* the drawing code's chunk, and the ghost model it shares with the Week
+   grid's chunk when the grid has yet to load it */
+const firstFetched = result.chipFirstHover.scriptsFetched
+if (
+  !firstFetched.some((name) => name.startsWith('ghostDrawing-')) ||
+  firstFetched.some((name) => !name.startsWith('ghost'))
+)
+  throw new Error(
+    `the first chip hover fetched ${JSON.stringify(firstFetched)}; the drawing code's chunks were expected`
+  )
+if (result.chipHover.scriptsFetched.length !== 0)
+  throw new Error(`the warm chip hovers fetched ${result.chipHover.scriptsFetched.join(', ')}`)
+if (result.chipHover.dialCommits !== 0)
+  throw new Error(`a chip hover committed FocusOrbit ${result.chipHover.dialCommits} times`)
+if (result.chipHover.mainSvgMutations !== 0)
+  throw new Error(
+    `a chip hover wrote into the dial's own svg ${result.chipHover.mainSvgMutations} times`
   )
 if (errors.length) throw new Error(errors.join('\n'))
 await browser.close()

@@ -34,7 +34,8 @@ vi.mock('../../adapters/notify', () => notifyMock())
 vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
-import { useMew } from '../store'
+import { makeExecutor, useMew } from '../store'
+import { runTool } from '../../adapters/model/tools'
 
 const pristine = useMew.getState()
 const TUE = (h: number, m = 0) => new Date(2026, 5, 9, h, m) // Tuesday, June 9
@@ -121,6 +122,13 @@ describe('task 105 — the mover keeps each block to its own rules (the two repo
           protected: true,
         }),
         block({ id: 'spec', title: 'Spec review', startMin: h(11, 30), endMin: h(18) }),
+        block({
+          id: 'tomorrow-early',
+          title: 'Offsite',
+          dayKey: TOMORROW,
+          startMin: h(8),
+          endMin: h(9),
+        }),
       ],
       [WORK_STOP]
     )
@@ -271,6 +279,13 @@ describe('task 105 — one tap puts the moved blocks back', () => {
         }),
         event('w', 'Workshop', h(12), h(18)),
         event('e', 'Dinner out', h(18), h(23, 55)),
+        block({
+          id: 'thu-early',
+          title: 'Offsite',
+          dayKey: THURSDAY,
+          startMin: h(8),
+          endMin: h(9),
+        }),
       ],
       [],
       TUE(15, 30),
@@ -315,6 +330,7 @@ describe('task 105 — one tap puts the moved blocks back', () => {
        paperwork is private and fitness is health, and neither clears) */
     await boot([
       block({ id: 'v2', title: 'Q3 deck v2', dayKey: TOMORROW, startMin: h(8), endMin: h(12) }),
+      block({ id: 'thu-early', title: 'Offsite', dayKey: THURSDAY, startMin: h(8), endMin: h(9) }),
       block({
         id: 'ws',
         title: 'Workshop',
@@ -586,5 +602,171 @@ describe('task 105 — a drag that takes a block away from its own rule asks onc
     useMew.getState().dragMove('fit', TOMORROW, h(5, 45))
     await flush()
     expect(chat().some((m) => m.choices?.some((c) => c.label === 'just today'))).toBe(false)
+  })
+})
+
+describe('task 170 — the way back puts back the slot; what the owner changed since stays', () => {
+  /* the drift moves Lunch to 13:00 to make room for report; the receipt
+     carries "put Lunch back" */
+  const drifted = async () => {
+    await boot([
+      block({ id: 'lunch', title: 'Lunch', tag: 'private', startMin: h(12), endMin: h(12, 45) }),
+    ])
+    await say('block 1h for report today at 12:00')
+    expect(at(byId('lunch'))).toEqual({ dayKey: TODAY, startMin: h(13), endMin: h(13, 45) })
+    return chipMsg('drift-back')!
+  }
+  const edit = async (args: Record<string, unknown>) => {
+    await runTool('edit_block', { query: 'Lunch', at: '13:00', ...args }, await makeExecutor())
+    await flush()
+  }
+  /* the receipt says the block is back in its slot and names what stays */
+  const receipt = (title: string, kept: string) => {
+    const line = chat().at(-1)!.body
+    expect(line).toMatch(new RegExp(`^Back where it was — ${title} 12:00–12:45\\.`))
+    expect(line).toContain(` Your changes since stay: ${kept}.`)
+  }
+  /* the tap takes back the slot and leaves every other field as it is now */
+  const slotOnly = async (offer: ChatMessage, kept: string, title = 'Lunch') => {
+    const live = byId('lunch')
+    await pick(offer, 'drift-back')
+    /* task 107: the reason goes back with the place (none before the move) */
+    expect(byId('lunch')).toEqual({
+      ...live,
+      why: undefined,
+      dayKey: TODAY,
+      startMin: h(12),
+      endMin: h(12, 45),
+    })
+    receipt(title, kept)
+  }
+
+  it('a rename between the move and the tap stays', async () => {
+    const offer = await drifted()
+    await edit({ title: 'Team lunch' })
+    expect(byId('lunch').title).toBe('Team lunch')
+    await slotOnly(offer, 'its new name', 'Team lunch')
+  })
+
+  it('protected, set between the move and the tap, stays', async () => {
+    const offer = await drifted()
+    useMew.getState().toggleProtected('lunch')
+    await flush()
+    expect(byId('lunch').protected).toBe(true)
+    await slotOnly(offer, 'its protection')
+  })
+
+  it('a tag changed between the move and the tap stays', async () => {
+    const offer = await drifted()
+    await edit({ tag: 'health' })
+    expect(byId('lunch').tag).toBe('health')
+    await slotOnly(offer, 'its tag')
+  })
+
+  it('a deadline set between the move and the tap stays', async () => {
+    const offer = await drifted()
+    await edit({ dueMin: h(15) })
+    expect(byId('lunch').due).toBeDefined()
+    await slotOnly(offer, 'its deadline')
+  })
+
+  it('a rule that counts the block apart from work, taught between the move and the tap, keeps its tag (life, task 103)', async () => {
+    await boot([
+      block({ id: 'gaming', title: 'Gaming', tag: 'work', startMin: h(12), endMin: h(12, 45) }),
+    ])
+    await say('block 1h for report today at 12:00')
+    const moved = byId('gaming')
+    expect(moved.startMin).not.toBe(h(12))
+    const offer = chipMsg('drift-back')!
+    useMew.getState().saveStandingPref({
+      kind: 'budget',
+      match: 'gaming',
+      value: 'gaming',
+      stated: 'gaming',
+      spec: { t: 'budget', unit: 'count', floor: 3, cap: 4 },
+      source: 'stated',
+    })
+    /* the rule comes from the settings panel, so no message supersedes the
+       chip; the life pass runs when the next change completes (here a
+       rename of report) and counts gaming apart from work */
+    await runTool('edit_block', { query: 'report', title: 'Report draft' }, await makeExecutor())
+    await flush()
+    const live = byId('gaming')
+    expect(live.tag).not.toBe('work')
+    expect(chipMsg('drift-back')).toBe(offer)
+    const n = chat().length
+    await pick(offer, 'drift-back')
+    /* task 107: the reason goes back with the place (none before the move) */
+    expect(byId('gaming')).toEqual({
+      ...live,
+      why: undefined,
+      dayKey: TODAY,
+      startMin: h(12),
+      endMin: h(12, 45),
+    })
+    /* one true receipt; the life line is said once, before the tap */
+    const lines = chat()
+      .slice(n)
+      .map((m) => m.body)
+      .filter(Boolean)
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toMatch(
+      /^Back where it was — Gaming 12:00–12:45\. Your changes since stay: its tag\./
+    )
+  })
+
+  it("a 'this and following' edit between the move and the tap: the instance stays in the series it is in now", async () => {
+    const WEEKLY_TU = { freq: 'WEEKLY' as const, interval: 1, byday: ['TU' as const] }
+    /* last week's lunch, done, then today's and two to come */
+    const lunches = ['2026-06-02', TODAY, '2026-06-16', '2026-06-23'].map((dayKey, i) =>
+      block({
+        id: `lunch-${i}`,
+        title: 'Lunch',
+        tag: 'private',
+        dayKey,
+        startMin: h(12),
+        endMin: h(12, 45),
+        recurringBlockId: 'lunch-s',
+        rrule: WEEKLY_TU,
+        ...(i === 0 ? { status: 'done' as const } : {}),
+      })
+    )
+    await boot(lunches, [], TUE(8, 31), {
+      seriesFill: { 'lunch-s': { from: '2026-06-02', through: '2099-12-31' } },
+    } as Partial<Settings>)
+    await say('block 1h for report today at 12:00')
+    expect(byId('lunch-1').startMin).toBe(h(13))
+    const offer = chipMsg('drift-back')!
+    await runTool(
+      'edit_block',
+      { query: 'Lunch', at: '13:00', title: 'Team lunch', scope: 'following' },
+      await makeExecutor()
+    )
+    await flush()
+    const live = byId('lunch-1')
+    expect(live.title).toBe('Team lunch')
+    /* today's lunch and the ones after it are a series of their own now */
+    expect(live.recurringBlockId).not.toBe('lunch-s')
+    expect(byId('lunch-0').recurringBlockId).toBe('lunch-s')
+    await pick(offer, 'drift-back')
+    /* task 107: the reason goes back with the place (none before the move) */
+    expect(byId('lunch-1')).toEqual({
+      ...live,
+      why: undefined,
+      dayKey: TODAY,
+      startMin: h(12),
+      endMin: h(12, 45),
+    })
+    expect(byId('lunch-1').recurringBlockId).toBe(live.recurringBlockId)
+    receipt('Team lunch', 'its new name and its series')
+  })
+
+  it('"undo that" after the tap returns the week to just before it, the edit included', async () => {
+    const offer = await drifted()
+    await edit({ title: 'Team lunch' })
+    const before = byId('lunch')
+    await pick(offer, 'drift-back')
+    await say('undo that')
+    expect(byId('lunch')).toEqual(before)
   })
 })

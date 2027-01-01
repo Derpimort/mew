@@ -23,7 +23,7 @@
    file is the contract and the small builders every caller shares; it stays
    in the first-paint bundle. */
 
-import type { Block, Tag } from './types'
+import type { Block, BlockWhy, Tag } from './types'
 import type { Scenario } from './scenarios'
 import { addDaysKey } from './time'
 
@@ -44,6 +44,8 @@ export type PlacementNoteKind =
   | 'length'
   /** PLANNER 8: the place sits before the block the owner's "X after Y" puts first */
   | 'order'
+  /** task 101: a lower-ranked or skippable piece rests so the ask fits */
+  | 'yields'
   /** task 105: the option moves other blocks out of its way ("moves Q3 deck to 18:00") */
   | 'moves'
   /** a stated time today that the clock has already passed (additive) */
@@ -66,7 +68,7 @@ export interface FitReport {
   maxDemandMin: number
   slackAtMinMin: number
   overAtMaxMin: number
-  /** the fit in one line ("fits at your minimums with 30 min to spare") */
+  /** the fit in one line ("has room for your maximums: 30 min free around your blocks") */
   line: string
 }
 
@@ -87,6 +89,8 @@ export interface GhostBlock extends GhostSpan {
   tag: Tag
   /** move and resize: where the block stands now */
   from?: GhostSpan
+  /** a shape's piece, when the option returns it to the day that laid it */
+  setBy?: Block['setBy']
   /** the landing is a window, not a point (drawn hatched): the block starts
       somewhere between the two starts, and runs between the two lengths */
   range?: { earliestStartMin: number; latestStartMin: number; minMin: number; maxMin: number }
@@ -100,15 +104,25 @@ export interface GhostBlock extends GhostSpan {
       changes (PLANNER slice 1b) */
   relinks?: NonNullable<Block['external']>
   /** "put it back" after a merge, split or batch the owner asked for (PLANNER
-      1c): the pick brings this block back exactly as it stood, its id, its
-      fields and its calendar link. On an add, it returns a block the change
-      removed. */
+      1c): the block as it stood. The pick puts back what the change did and
+      keeps the owner's edits since (task 170, mover.ts wayBack). On an add,
+      it returns a block the change removed. */
   restores?: Block
+  /** task 170: the block as the change left it. On a way back's remove,
+      the piece the change added: edited since, it holds the owner's edit, so
+      the way back is stale. On a move or resize, the block the change moved
+      or reshaped: the pick reads it field by field (mover.ts wayBack) */
+  left?: Block
   /** task 105: a block the option moves out of the way of the block this id
       names. The view draws it as any move; the pick's own mover takes it
       there (the same rule a typed time follows), so applying a preview skips
       it */
   clears?: string
+  /** task 107 (review Y2): "put it back" on the owner's own move: the reason
+      the block had where this ghost puts it back, which comes back with the
+      place (null: it had none, placed before reasons were kept). Absent on
+      every other ghost, and on a chip posted before this was kept */
+  backWhy?: BlockWhy | null
 }
 
 /** A block the option changes in a way a ghost cannot draw: a rename, a retag,
@@ -166,7 +180,13 @@ export function applyGhosts(blocks: Block[], p: OptionPreview): Block[] {
     if (!g) out.push(b)
     else if (g.restores) out.push(g.restores)
     else if (g.kind === 'move' || g.kind === 'resize')
-      out.push({ ...b, dayKey: g.dayKey, startMin: g.startMin, endMin: g.endMin })
+      out.push({
+        ...b,
+        dayKey: g.dayKey,
+        startMin: g.startMin,
+        endMin: g.endMin,
+        ...(g.setBy ? { setBy: g.setBy } : {}),
+      })
     /* a remove leaves the block out */
   }
   p.ghosts.forEach((g, i) => {
@@ -208,7 +228,9 @@ export function previewFresh(blocks: Block[], p: OptionPreview, todayKey: string
       b.status === 'open' &&
       b.dayKey === at.dayKey &&
       b.startMin === at.startMin &&
-      b.endMin === at.endMin
+      b.endMin === at.endMin &&
+      /* task 170: a block the way back takes away, edited since */
+      !(g.kind === 'remove' && g.left && !sameBlock(b, g.left))
     )
   })
 }
@@ -267,7 +289,8 @@ export function addGhost(title: string, tag: Tag, at: GhostSpan): GhostBlock {
 /** Whether two versions of a block are the same in every field. */
 function sameBlock(a: Block, b: Block): boolean {
   if (a === b) return true
-  const keys = new Set([...Object.keys(a), ...Object.keys(b)])
+  /* task 107: a block's reason is no edit of the week */
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)].filter((k) => k !== 'why'))
   return [...keys].every(
     (k) =>
       JSON.stringify((a as unknown as Record<string, unknown>)[k]) ===
@@ -277,19 +300,20 @@ function sameBlock(a: Block, b: Block): boolean {
 
 /** The way back after a merge, split or batch the owner asked for (PLANNER
     1c), from the week before and after the change: a block the change added
-    goes, a block it removed comes back, and a block it changed returns as it
-    stood. Every ghost carries the block as it stood (`restores`), so the pick
-    restores the exact prior state, and the view draws each one. */
+    goes, a block it removed comes back, and a block it changed gets back
+    what the change set. Every ghost carries the block as it stood
+    (`restores`) and as the change left it (`left`), and the view draws each
+    one. */
 export function restoreGhosts(before: readonly Block[], after: readonly Block[]): GhostBlock[] {
   const was = new Map(before.map((b) => [b.id, b]))
   const now = new Set(after.map((b) => b.id))
   const out: GhostBlock[] = []
   for (const b of after) {
     const old = was.get(b.id)
-    if (!old) out.push(ghostOf('remove', b))
+    if (!old) out.push({ ...ghostOf('remove', b), left: b })
     else if (!sameBlock(old, b)) {
       const moved = old.dayKey !== b.dayKey || old.startMin !== b.startMin
-      out.push({ ...ghostOf(moved ? 'move' : 'resize', b, old), restores: old })
+      out.push({ ...ghostOf(moved ? 'move' : 'resize', b, old), restores: old, left: b })
     }
   }
   for (const b of before)

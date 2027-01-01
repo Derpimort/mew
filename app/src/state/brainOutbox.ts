@@ -3,6 +3,7 @@
    loads while the switch is off. What it does is described there. */
 
 import {
+  canonicalJson,
   recordHash,
   recordSlug,
   renderRecord,
@@ -12,8 +13,10 @@ import {
   stateSlug,
 } from '../adapters/brain/recordRender'
 import {
+  LET_GO,
   META_SLUG,
   RECORD_V,
+  letGoPref,
   mergedEvents,
   parseRecord,
   prefFromBody,
@@ -63,8 +66,8 @@ import { prefKey } from '../domain/prefMerge'
 import { isDayEvent } from '../domain/memory'
 import { dayKey } from '../domain/time'
 import type { LearnedRule } from '../domain/prefs'
-import type { MemoryEvent, PrefPayload } from '../domain/types'
-import { isSeedRow } from '../domain/seedRow'
+import type { MemoryEvent } from '../domain/types'
+import { isSeedRow, onNoPage } from '../domain/seedRow'
 import { BrainRejected, BrainToolError } from '../adapters/brain/types'
 import { logger } from '../adapters/logger'
 import {
@@ -74,6 +77,18 @@ import {
   type DaySlice,
   type LedgerTimes,
 } from './brainSync'
+
+/** storage, or the store before a brain call, refused because another tab
+    holds the writer seat (task 77, adapters/storage SeatMoved) */
+const isSeatMoved = (err: unknown) => err instanceof Error && err.name === 'SeatMoved'
+
+/** `event` is a row the local copy holds as it is: its id, its time and
+    what it says (an edit by hand changes what it says) */
+function heldAsIs(memory: readonly MemoryEvent[], event: MemoryEvent | null): boolean {
+  if (!event) return false
+  const says = (e: MemoryEvent) => canonicalJson(e.pref ?? e.rule ?? null)
+  return memory.some((e) => e.id === event.id && e.ts === event.ts && says(e) === says(event))
+}
 
 const log = logger.withContext('brain-outbox')
 
@@ -111,13 +126,13 @@ function changeWords(
 const joinWords = (xs: string[]) =>
   xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`
 
-/** The one receipt line an adoption posts; its chip says "undo that". */
+/** The one receipt line an adoption posts; its chip says "keep what I had". */
 function receiptLine(items: string[]): string {
   const list =
     items.length <= 3
       ? joinWords(items)
       : `${items.slice(0, 2).join(', ')} and ${items.length - 2} more`
-  return `From your brain: ${list}. I plan with ${items.length === 1 ? 'that' : 'these'} from now on; say "undo that" to keep what I had.`
+  return `From your brain: ${list}. I plan with ${items.length === 1 ? 'that' : 'these'} from now on, and one tap keeps what I had.`
 }
 
 /** The note for a page left exactly as the brain holds it. */
@@ -145,10 +160,6 @@ const withoutHeld = ({ held: _held, ...rest }: BaseRow): BaseRow => rest
 
 /* ── the move (MEMORY S6) ──────────────────────────────────────────── */
 
-/** The line an older MEW wrote on a rule it let go (senses' forgottenPrefPage,
-    and forgottenRulePage for a learned rule). */
-const LET_GO = /^(.+?) — let go of this rule; MEW no longer applies it\.$/
-
 /** A page an older MEW wrote, read as the row it means, dated `at` (when the
     brain stored it): its rule, from the payload in its fence, or null for its
     "let go" page. Null when the page is neither. */
@@ -167,12 +178,10 @@ function olderPage(
         event: { ...row, kind: 'preference', pref },
       }
     /* the "let go" page names the rule; its kind is what the slug holds
-       before the match (pref/<kind>-<slug of the match>) */
-    const name = LET_GO.exec(body.trim())?.[1]
-    const tail = name === undefined ? '' : `-${slugify(name)}`
-    if (name === undefined || !slug.endsWith(tail) || slug.length <= 5 + tail.length) return null
-    const kind = slug.slice(5, -tail.length) as PrefPayload['kind']
-    return { ref: { rec: 'preference', key: prefKey({ kind, match: name }) }, event: null }
+       before the match (pref/<kind>-<slug of the match>, and for a match
+       whose slug is cut, the 6 hex of its key after it: task 242) */
+    const gone = letGoPref(slug, body)
+    return gone ? { ref: { rec: 'preference', key: prefKey(gone) }, event: null } : null
   }
   if (!slug.startsWith('rule/')) return null
   /* the "let go" page an undo with the switch off writes (forgottenRulePage):
@@ -356,10 +365,11 @@ export async function mergeDays(pass: DayPass): Promise<boolean> {
     const ref: PageRef = { rec: 'events', day }
     const slug = slugOfRef(ref, device)
     /* a row of this device's that its page lacks; the demo week's history
-       is on no page (DS-1), so it marks none */
+       is on no page (DS-1), nor is the sample history (task 185), so they
+       mark none */
     if (
       !queued.has(slug) &&
-      events.some((event) => event.by === device && !ownIds.has(event.id) && !isSeedRow(event))
+      events.some((event) => event.by === device && !ownIds.has(event.id) && !onNoPage(event))
     ) {
       if (!pass.live()) return changed
       await pass.mark(slug, ref)
@@ -452,8 +462,11 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     /* A restored mark carries the event onto this install's page even when
        its origin has already dropped its own copy. A demo row (DS-1) never
        reaches a page, as a row or as a mark: an undo or a restore on the demo
-       week marks it here, and those marks stay on this device. */
-    const marks = eventMarks.filter((mark) => mark.day === ref.day && !isSeedRow(mark))
+       week marks it here, and those marks stay on this device. A sample row
+       (task 185) restored by an undo stays here the same way. */
+    const marks = eventMarks.filter(
+      (mark) => mark.day === ref.day && !isSeedRow(mark) && !mark.event?.sample
+    )
     for (const mark of marks) {
       if (
         mark.by === device &&
@@ -838,8 +851,14 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     const bases = new Map((await s.base(key)).map((b) => [b.slug, b]))
     const retired = await s.retiredAt()
     for (const row of rows) {
-      /* the switch, the brain or the boot changed under us: stop here */
-      if (!brainRecordsOn() || gen !== generation || deps.brainKey() !== key || !deps.brainOn())
+      /* the switch, the brain, the boot or the seat changed under us: stop here */
+      if (
+        !brainRecordsOn() ||
+        !deps.ready() ||
+        gen !== generation ||
+        deps.brainKey() !== key ||
+        !deps.brainOn()
+      )
         return
       const base = bases.get(row.slug)
       /* the brain's page does not read: it stays exactly as it is, and the
@@ -872,6 +891,9 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
           if (base?.deleted) await deps.brain.restorePage(row.slug)
           await deps.brain.putRecord(page)
         } catch (err) {
+          /* the seat moved before the put went (task 77): this tab follows,
+             and the writer sends; nothing here waits a backoff for it */
+          if (isSeatMoved(err)) return
           if (err instanceof BrainRejected) {
             /* the brain refuses this page as written, and asking again soon
                changes nothing: it waits the longest backoff, the rest go on */
@@ -909,10 +931,14 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
         await inLane(() => drainOnce(all, gen))
       } catch (err) {
         /* the device's own side failed (the ledger, or a render): the marks
-           stay, and the next pass waits its backoff like a failed send */
-        failures++
-        holdUntil = deps.now() + backoffMs(failures)
-        log.warn('brain-outbox/local', { note: 'the outbox tries again after a pause' }, err)
+           stay, and the next pass waits its backoff like a failed send. A
+           ledger write refused because the seat moved is no failure: this
+           tab follows (task 77) */
+        if (!isSeatMoved(err)) {
+          failures++
+          holdUntil = deps.now() + backoffMs(failures)
+          log.warn('brain-outbox/local', { note: 'the outbox tries again after a pause' }, err)
+        }
       } finally {
         if (gen === generation) draining = null
       }
@@ -1255,7 +1281,11 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     if (await s.putBack()) return
     const device = await by()
     const moved = () =>
-      !brainRecordsOn() || gen !== generation || deps.brainKey() !== key || !deps.brainOn()
+      !brainRecordsOn() ||
+      !deps.ready() ||
+      gen !== generation ||
+      deps.brainKey() !== key ||
+      !deps.brainOn()
     let state = await s.syncState(key)
     const metaPage = await deps.brain.getPage(META_SLUG)
     if (moved()) return
@@ -1362,6 +1392,8 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       ref: StateRef | null
       updatedAt: string
       code: RecordWarning
+      /** the device that rendered the page */
+      by?: string
     }
     const seen = new Map<string, Seen>()
     /* pages an older MEW wrote again under a slug the move let go */
@@ -1422,6 +1454,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
           ref: { rec: rule.rec, key: rule.key },
           updatedAt,
           code: 'record/bad-shape',
+          by: rule.by,
         })
       } else if (rule && hash !== null && rule.status !== 'active') {
         /* a rule the move let go under an older slug: nothing to read */
@@ -1523,12 +1556,17 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       /* an older MEW's page over what this device landed: what landed is
          the base, also where a build before task 72 held the page */
       const isOlder = 'older' in got.remote
+      /* this device's own page of a row it holds as it is: a late landing
+         (task 77), not an edit */
+      const late =
+        'page' in got.remote && got.by === device && heldAsIs(memory, got.remote.page.event)
+      const remote = late ? { ...got.remote, late } : got.remote
       const step = planReconcile(
         b && (b.held === undefined || isOlder)
           ? { hash: b.hash, ts: b.ts, deleted: b.deleted }
           : undefined,
         local,
-        got.remote
+        remote
       )
       switch (step.do) {
         case 'settle': {
@@ -1544,9 +1582,10 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
              put, which alone would leave it deleted */
           if (b && 'deletedAt' in got.remote)
             baseRows.push({ ...withoutHeld(b), deleted: got.remote.deletedAt })
-          else if (isOlder && b) {
-            /* an older MEW's page: what landed is no longer there, so the
-               send goes even where the render matches it */
+          else if ((isOlder || late) && b) {
+            /* an older MEW's page, or a late one of this device's: what
+               landed is no longer there, so the send goes even where the
+               render matches it */
             baseRows.push({ ...withoutHeld(b), hash: '' })
           } else if (unheld) baseRows.push(unheld)
           break
@@ -1862,8 +1901,9 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
   /** MEMORY S6b: the put-back's plan (see planPutBack) */
   async function plan(id: string, before: readonly MemoryEvent[], was: LedgerTimes) {
     const s = st()
-    /* the brain the restore wrote to, whichever is on now */
-    const restoredTo = await s.brought()
+    /* the brain the restore wrote to, whichever is on now; for a way back a
+       later restore kept, what every restore since brought (task 197) */
+    const restoredTo = await s.brought(id)
     const key = restoredTo.brainKey ?? deps.brainKey()
     const device = await by()
     const now = deps.now()
@@ -1949,10 +1989,17 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
     })
   }
 
+  /* Task 111: whether the copy the rows were read from is still this
+     device's, asked after the write's awaits and right before it: a
+     restore, a put-back, a wipe or a start that landed meanwhile took that
+     copy, and the rows go with it */
+  const sameCopy = async (copy: number | undefined) =>
+    copy === undefined || !deps.sameCopy || (await deps.sameCopy(copy))
+
   return {
     origin: () => (device ? { by: device } : {}),
     /* an event logged before the device id was known is stored with it */
-    async save(events) {
+    async save(events, copy, landed) {
       if (!events.length) return
       const now = deps.now()
       const device = await by()
@@ -1970,11 +2017,13 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
           event,
         })
       }
+      if (!(await sameCopy(copy))) return
       await st().putMemory(stampedEvents, marksFor(deps.brainKey(), device, now), restored)
+      landed?.()
       await schedule()
       await report().catch(() => {})
     },
-    async remove(ids) {
+    async remove(ids, copy, landed) {
       if (!ids.length) return
       const now = deps.now()
       const device = await by()
@@ -1989,11 +2038,13 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
           revision: nextRevision(known, event.id),
           state: 'removed',
         }))
+      if (!(await sameCopy(copy))) return
       await st().deleteMemory(ids, marksFor(deps.brainKey(), device, now), removed)
+      landed?.()
       await schedule()
       await report().catch(() => {})
     },
-    async fold(events, ids) {
+    async fold(events, ids, copy, landed) {
       const now = deps.now()
       const device = await by()
       const known = await st().eventMarks()
@@ -2008,7 +2059,9 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
           revision: nextRevision(known, event.id),
           state: 'removed',
         }))
+      if (!(await sameCopy(copy))) return
       await st().foldMemory(events, ids, marksFor(deps.brainKey(), device, now), removed)
+      landed?.()
       await schedule()
     },
     canFold: writesHere,
@@ -2040,12 +2093,21 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
             .catch((err: unknown) => (err instanceof BrainToolError ? null : Promise.reject(err)))
           if (there?.body && recordHash(there.body) === page.hash) continue
         }
+        if (opts.stop?.()) break
+        /* task 279 (b): heard as it goes, since a write can land with its
+           answer lost (a putRecord that throws) */
+        opts.sent?.(ref)
         await deps.brain.putRecord(page)
         sent++
       }
       return sent
     },
     times: async () => ({ changed: await st().changedAt(), retired: await st().retiredAt() }),
+    /* task 197: a later restore keeps way back `id`: what the last restore
+       brought is kept for it, so its plan lets go of that too */
+    async keepBrought(id) {
+      await st().keepBrought(id)
+    },
     /* MEMORY S6b: plan putting back the copy from before a restore. Every
        page the restore or the snapshot touches goes again as the snapshot
        renders it. A page the backup brought that the snapshot lacks goes

@@ -21,6 +21,7 @@ const BRAIN_PATH = '/brainstub'
 const NEGATION = /\b(never|not|no|without|nothing|neither|nor|cannot)\b|\w+n't/i
 const RELOAD_LINE =
   "Your brain's connection is one reload away: reloading MEW brings it, and MEW plans from your on-device memory meanwhile."
+const WEB_LINE = 'The desktop app reaches your gbrain; here MEW uses on-device memory.'
 
 const brainRow = (page: Page) =>
   page.locator('.set-row', { has: page.locator('.rt', { hasText: /^Brain$/ }) })
@@ -113,5 +114,34 @@ test.describe('PERF 2 — the brain stack loads on first brain use', () => {
     )
     await expect(brainRow(page)).toContainText('enriching')
     await expect(reload).toHaveCount(0)
+  })
+
+  test('a policy-blocked brain says where it is reached and sends no request', async ({ page }) => {
+    await page.addInitScript(() => {
+      const w = window as unknown as { __csp: string[] }
+      w.__csp = []
+      document.addEventListener('securitypolicyviolation', (e) =>
+        w.__csp.push(`${e.effectiveDirective} ${e.blockedURI}`)
+      )
+    })
+    await boot(page)
+    await openSettings(page)
+    const blocked: string[] = []
+    page.on('request', (request) => {
+      if (request.url().startsWith('http://localhost:3131')) blocked.push(request.url())
+    })
+
+    await brainRow(page).getByRole('switch').click()
+    await expect(brainRow(page).locator('.rs')).toHaveText(WEB_LINE)
+    await expect(brainRow(page).getByRole('link', { name: 'Get the desktop app' })).toHaveAttribute(
+      'href',
+      'https://github.com/Derpimort/mew/releases/latest'
+    )
+    await expect(brainRow(page).getByRole('switch')).toBeChecked()
+    await expect(page.getByText(/Shall your gbrain be where I keep my memory\?/)).toHaveCount(0)
+    await expect(page.locator('[data-records]')).toHaveCount(0)
+    await page.waitForTimeout(250)
+    expect(blocked).toEqual([])
+    expect(await page.evaluate(() => (window as unknown as { __csp: string[] }).__csp)).toEqual([])
   })
 })

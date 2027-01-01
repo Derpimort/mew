@@ -4,9 +4,10 @@
 
 import type { Block, ChatMessage } from '../../domain/types'
 import type { LearnedRule } from '../../domain/prefs'
+import { prefKey } from '../../domain/prefMerge'
 import { fmtTime } from '../../domain/time'
 import type { BrainPage, PrefPayload } from './types'
-import { prefFromBody, prefSlug, ruleDims, ruleSlug, slugify } from './records'
+import { letGoPref, prefFromBody, prefSlug, ruleDims, ruleSlug, slugify } from './records'
 import { explicitProjectFrom } from './senseNames'
 
 /* Slugs and the fence reader live in records.ts, the one home of the page
@@ -66,7 +67,9 @@ export function projectsFrom(title: string, known: Iterable<string> = []): strin
   return [...out]
 }
 
-export type BlockEventKind = 'completed' | 'rolled' | 'interrupted'
+/* task 88: 'reopened' follows a 'completed' the owner took back: the day's
+   timeline keeps both, in order, so the page reads as the day went */
+export type BlockEventKind = 'completed' | 'rolled' | 'interrupted' | 'reopened'
 
 /** A block event becomes: the day's timeline entry + an upserted task page
     linked to the day and any people the title names. */
@@ -75,7 +78,11 @@ export function blockEventPage(
   kind: BlockEventKind,
   dayKey: string,
   atMin: number,
-  knownProjects: Iterable<string> = []
+  knownProjects: Iterable<string> = [],
+  /* the day it happened on (task 88 review Y3): named before the time when
+     it is another day than the page's, so Monday's page reads the Wednesday
+     it was checked off */
+  onDay: string = dayKey
 ): BrainPage {
   const title = b.title.split('—')[0].trim()
   const dur = b.endMin - b.startMin
@@ -83,9 +90,10 @@ export function blockEventPage(
   /* outcome words give recall substance: "ran over" is the fact a pre-meeting
      heads-up most wants back. ≥10m past the planned end counts; under that is
      calendar noise, not an outcome. */
-  const overMin = kind === 'completed' ? atMin - b.endMin : 0
+  const overMin = kind === 'completed' && onDay === dayKey ? atMin - b.endMin : 0
   const ranOver = overMin >= 10 ? ` · ran over +${overMin}m` : ''
-  const summary = `${fmtTime(atMin)} ${kind} — ${title} (${dur}m${deep ? ', deep' : ''})${ranOver}`
+  const when = `${onDay === dayKey ? '' : `${onDay} `}${fmtTime(atMin)}`
+  const summary = `${when} ${kind} — ${title} (${dur}m${deep ? ', deep' : ''})${ranOver}`
   const people = peopleFrom(b.title)
   const projects = projectsFrom(b.title, knownProjects)
   return {
@@ -120,6 +128,42 @@ export function forgottenPrefPage(p: Pick<PrefPayload, 'kind' | 'match'>): Brain
     tags: ['mew', 'forgotten-preference', p.kind],
     body: `${p.match} — let go of this rule; MEW no longer applies it.\n`,
   }
+}
+
+/** The rule an older pref page at `slug` holds, by its key: the payload of a
+    live page, or the words of a "let go" page. Null for neither. */
+function olderPrefKey(slug: string, body: string): string | null {
+  const live = prefFromBody(body)
+  if (live) return prefKey(live)
+  const gone = letGoPref(slug, body)
+  return gone ? prefKey(gone) : null
+}
+
+/** Task 242: where an older rule page lands. A rule whose words' slug is cut
+    at 64 has a page of its own (prefSlug), but rc1 put it at the cut slug,
+    where a page an older MEW wrote may hold this same rule, live or let go:
+    then the page goes back there, so the rule keeps one page (no second copy,
+    none left behind). A page there that holds another rule, or no page
+    (null: the brain says it is absent), leaves it at its own slug. A read
+    that goes wrong (it does not answer, or answers with neither a page nor
+    page_not_found) says nothing about where the rule lives, so the page goes
+    nowhere: null, a page that did not go, which the next connect's replay
+    sends (review M1). Every other page is as built. `read` is the brain
+    port's page read. */
+export async function keptPage(
+  page: BrainPage,
+  read: (slug: string) => Promise<BrainPage | null>
+): Promise<BrainPage | null> {
+  const cut = /^(pref\/.+)--[0-9a-f]{6}$/.exec(page.slug)?.[1]
+  const mine = cut && page.body ? olderPrefKey(page.slug, page.body) : null
+  if (!cut || !mine) return page
+  let there: BrainPage | null
+  try {
+    there = await read(cut)
+  } catch {
+    return null
+  }
+  return there?.body && olderPrefKey(cut, there.body) === mine ? { ...page, slug: cut } : page
 }
 
 /** A rule confirmed from repetition (#327) becomes one page, so recall and
@@ -204,7 +248,9 @@ export function makeChatBatcher(
       /* a day rollover mid-batch flushes the old day first */
       if (pending.length && pendingDay !== dayKey) fire()
       pendingDay = dayKey
-      pending.push(turn)
+      const existing = pending.findIndex((t) => t.id === turn.id)
+      if (existing < 0) pending.push(turn)
+      else pending[existing] = turn
       if (!timer) timer = setTimeout(fire, delayMs)
     },
     flushNow() {

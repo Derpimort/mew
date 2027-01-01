@@ -35,6 +35,8 @@ import {
   writeRestoreSnapshot,
   writeSafetyBackup,
 } from '../desktop'
+import * as desktop from '../desktop'
+import { answerHeld, answerOffer, type HeldDoor, type OfferDoor } from '../../state/backupCare'
 
 /* in-memory $DOCUMENT: path → contents, and each file's mode the way unix
    keeps it: set when the file is made, kept by a write over it, carried by a
@@ -48,6 +50,9 @@ function fakeShell() {
   const openedUrls: string[] = []
   const invokes: { cmd: string; args?: Record<string, unknown> }[] = []
   const listeners = new Map<string, (e: { payload: unknown }) => void>()
+  /* every listen, in order: Tauri adds a listener per call, where the map
+     above keeps the last one for a name (task 188 B1 counts them) */
+  const listened: string[] = []
   let destroyed = false
   const t = {
     fs: {
@@ -113,6 +118,7 @@ function fakeShell() {
     },
     event: {
       listen: async (name: string, cb: (e: { payload: unknown }) => void) => {
+        listened.push(name)
         listeners.set(name, cb)
         return () => listeners.delete(name)
       },
@@ -127,6 +133,7 @@ function fakeShell() {
     openedUrls,
     invokes,
     listeners,
+    listened,
     isDestroyed: () => destroyed,
     win: { __TAURI_INTERNALS__: {}, __TAURI__: t },
   }
@@ -456,6 +463,32 @@ describe('desktop adapter', () => {
     expect(await readRestoreSnapshot('put-back')).toBe('{"memory":["set aside"]}')
   })
 
+  it('the copy from before an earlier restore: its own undated file beside the other two, outside the rotation (task 197)', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    expect(await writeRestoreSnapshot('{"memory":["restore"]}')).toBe(true)
+    expect(await writeRestoreSnapshot('{"memory":["set aside"]}', 'put-back')).toBe(true)
+    expect(await readRestoreSnapshot('earlier')).toBeNull()
+    expect(await writeRestoreSnapshot('{"memory":["first"]}', 'earlier')).toBe(true)
+    expect(await readRestoreSnapshot('earlier')).toBe('{"memory":["first"]}')
+    expect(await readRestoreSnapshot()).toBe('{"memory":["restore"]}')
+    expect(await readRestoreSnapshot('put-back')).toBe('{"memory":["set aside"]}')
+    expect(restoreSnapshotPath('earlier')).toBe(
+      'Documents/MEW/mew-backup-before-earlier-restore.json'
+    )
+    vi.useFakeTimers()
+    try {
+      for (let d = 1; d <= 20; d++) {
+        vi.setSystemTime(new Date(2026, 6, d, 12))
+        await writeBackup(`{"day":${d}}`)
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(shell.removed).not.toContain('MEW/mew-backup-before-earlier-restore.json')
+    expect(await readRestoreSnapshot('earlier')).toBe('{"memory":["first"]}')
+  })
+
   it('a way back that is there and does not open rejects, so it stays offered; null only when it is not there (task 141)', async () => {
     const shell = fakeShell()
     vi.stubGlobal('window', shell.win)
@@ -686,6 +719,185 @@ describe('desktop adapter', () => {
     expect(flush).toHaveBeenCalledOnce()
     expect(shell.isDestroyed()).toBe(false)
   })
+
+  /* task 188: a real exit asks for the backup that waits before the shell
+     stops the brain, and goes on when the webview answers */
+  it('exit flush: a dirty backup writes once, then the answer goes back; a clean one answers at once', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    let dirty = true
+    let release = () => {}
+    const flush = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          release = () => {
+            dirty = false
+            resolve()
+          }
+        })
+    )
+    registerCloseFlush(() => dirty, flush)
+    await Promise.resolve() // listen registration is async
+    const ask = shell.listeners.get('mew://flush-backup')
+    expect(ask).toBeDefined()
+    const answers = () => shell.invokes.filter((i) => i.cmd === 'backup_flushed').length
+
+    ask!({ payload: null })
+    expect(flush).toHaveBeenCalledOnce()
+    await Promise.resolve()
+    expect(answers()).toBe(0) // the copy is still being written
+    release()
+    await vi.waitFor(() => expect(answers()).toBe(1))
+    expect(flush).toHaveBeenCalledOnce()
+
+    /* clean: nothing to write, the answer goes back in the same turn */
+    ask!({ payload: null })
+    expect(flush).toHaveBeenCalledOnce()
+    expect(answers()).toBe(2)
+  })
+
+  /* task 188 B1: the backup and the brain outbox both register; the first
+     answer lets the exit go, so one listener answers for all of them, after
+     the last write that has work lands */
+  it('exit flush: one listener answers once, after every flush with work has landed', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    const quick = vi.fn(async () => {})
+    let release = () => {}
+    const writing = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve
+        })
+    )
+    const clean = vi.fn(async () => {})
+    registerCloseFlush(() => true, quick)
+    registerCloseFlush(() => true, writing)
+    registerCloseFlush(() => false, clean)
+    await Promise.resolve()
+    expect(shell.listened.filter((name) => name === 'mew://flush-backup')).toHaveLength(1)
+    const answers = () => shell.invokes.filter((i) => i.cmd === 'backup_flushed').length
+
+    shell.listeners.get('mew://flush-backup')!({ payload: null })
+    expect(quick).toHaveBeenCalledOnce()
+    expect(writing).toHaveBeenCalledOnce()
+    expect(clean).not.toHaveBeenCalled()
+    await new Promise((r) => setTimeout(r, 0))
+    expect(answers()).toBe(0) // the quick one landed; the other is still writing
+    release()
+    await vi.waitFor(() => expect(answers()).toBe(1))
+  })
+
+  it('exit flush: a write that fails still answers, so the exit waits no longer than it must', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    const flush = vi.fn(async () => {
+      throw new Error('disk full')
+    })
+    registerCloseFlush(() => true, flush)
+    await Promise.resolve()
+    shell.listeners.get('mew://flush-backup')!({ payload: null })
+    await vi.waitFor(() =>
+      expect(shell.invokes.filter((i) => i.cmd === 'backup_flushed')).toHaveLength(1)
+    )
+    expect(flush).toHaveBeenCalledOnce()
+  })
+
+  /* task 276: the shell waits 3 s at most; the exit gives each flush the
+     first 1.5 s for writes still on their way, the rest for its backup. The
+     window's close sets no bound: the app lives on */
+  it('exit flush: each flush gets 1.5 s of the 3 s for writes on their way; the close sets no bound', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    const flush = vi.fn(async () => {})
+    registerCloseFlush(() => true, flush)
+    await Promise.resolve()
+    shell.listeners.get('mew://flush-backup')!({ payload: null })
+    expect(flush).toHaveBeenCalledOnce()
+    expect(flush).toHaveBeenLastCalledWith(1_500)
+    await shell.closeHandlers[0]({ preventDefault: () => {} })
+    expect(flush).toHaveBeenCalledTimes(2)
+    expect(flush).toHaveBeenLastCalledWith()
+  })
+})
+
+/* Task 109 (review M1): the copy a reload's line keeps while this device
+   refuses its writes and the close journal too. It has a name of its own,
+   mew-backup-held-<day>.json, that no backup writes and no rotation prunes,
+   and a start lists it to offer it back. Its answer renames it to a kept
+   name, so no start offers it again. Reached by name: the calls are new. */
+describe('task 109: the held copy', () => {
+  type Call = (...a: unknown[]) => Promise<unknown>
+  const shellCall = (name: string) => (desktop as unknown as Record<string, Call>)[name]
+  const keepHeldCopy = (json: string, own?: string) => shellCall('keepHeldCopy')(json, own)
+  const heldCopies = () => shellCall('heldCopies')() as Promise<string[]>
+  const endHeldCopy = (file: string) => shellCall('endHeldCopy')(file)
+  const HELD = `mew-backup-held-${day()}.json`
+
+  it('is written under its own name, the next free one that day, the owner’s alone to read', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    expect(await keepHeldCopy('{"week":"held"}')).toBe(HELD)
+    expect(await keepHeldCopy('{"week":"later"}')).toBe(`mew-backup-held-${day()}-2.json`)
+    expect(shell.files.get(`MEW/${HELD}`)).toBe('{"week":"held"}')
+    expect(shell.modes.get(`MEW/${HELD}`)).toBe(0o600)
+    /* its own name, given again: that copy is written over, whole */
+    expect(await keepHeldCopy('{"week":"newer"}', HELD)).toBe(HELD)
+    expect(shell.files.get(`MEW/${HELD}`)).toBe('{"week":"newer"}')
+  })
+
+  it('outlives every backup: twenty days of them, and mew-backup.json written each time', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    const held = await keepHeldCopy('{"week":"held"}')
+    expect(held, 'SPEC: the held copy is written').toBe(HELD)
+    vi.useFakeTimers()
+    try {
+      for (let d = 1; d <= 20; d++) {
+        vi.setSystemTime(new Date(2026, 6, d, 12))
+        await writeBackup(`{"day":${d}}`)
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(shell.files.get(`MEW/${HELD}`)).toBe('{"week":"held"}')
+    expect(shell.removed).not.toContain(`MEW/${HELD}`)
+  })
+
+  it('a start lists the held copies, oldest first, and reads each by its name', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    shell.files.set('MEW/mew-backup-held-2026-07-02.json', '{"n":3}')
+    shell.files.set('MEW/mew-backup-held-2026-07-01-2.json', '{"n":2}')
+    shell.files.set('MEW/mew-backup-held-2026-07-01.json', '{"n":1}')
+    shell.files.set('MEW/mew-backup-kept-2026-07-01.json', '{"kept":1}')
+    shell.files.set('MEW/mew-backup.json', '{"latest":1}')
+    expect(await heldCopies()).toEqual([
+      'mew-backup-held-2026-07-01.json',
+      'mew-backup-held-2026-07-01-2.json',
+      'mew-backup-held-2026-07-02.json',
+    ])
+    expect(await readBackup('mew-backup-held-2026-07-02.json')).toBe('{"n":3}')
+  })
+
+  it('its answer renames it to a kept name, which a start no longer lists', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    shell.files.set(`MEW/mew-backup-kept-${day()}.json`, '{"kept":1}')
+    expect(await keepHeldCopy('{"week":"held"}'), 'SPEC: the held copy is written').toBe(HELD)
+    const kept = `mew-backup-kept-${day()}-2.json`
+    expect(await endHeldCopy(HELD)).toBe(kept)
+    expect(shell.files.get(`MEW/${kept}`)).toBe('{"week":"held"}')
+    expect(shell.files.has(`MEW/${HELD}`)).toBe(false)
+    expect(await heldCopies()).toEqual([])
+    expect(await readBackup(kept)).toBe('{"week":"held"}')
+  })
+
+  it('a plain browser keeps none and lists none', async () => {
+    vi.stubGlobal('window', {})
+    expect(await heldCopies()).toEqual([])
+    expect(await keepHeldCopy('{}')).toBeNull()
+  })
 })
 
 describe('oauthLoopback', () => {
@@ -868,8 +1080,15 @@ describe('oauth landing page', () => {
   })
 
   /* drive the page's inline script with hand fakes (no jsdom in this suite);
-     the forward fetch settles only when the test says so */
-  function runPage(loc: { hash?: string; search?: string }) {
+     the forward fetch settles only when the test says so. The address is the
+     object passed in: history.replaceState writes it as a browser does, and
+     each forward records what it held at that moment (SEC, task 193) */
+  type Address = { hash?: string; search?: string; pathname?: string }
+  function runPage(loc: Address, opts: { postThrows?: boolean } = {}) {
+    loc.hash ??= ''
+    loc.search ??= ''
+    loc.pathname ??= '/'
+    const atPost: string[] = []
     const els: Record<string, { textContent: string; style: Record<string, string> }> = {
       m: { textContent: /id="m">([^<]*)</.exec(html)![1], style: {} },
       p: { textContent: '', style: { display: 'none' } },
@@ -879,17 +1098,32 @@ describe('oauth landing page', () => {
     const timers: { fn: () => void; ms: number }[] = []
     let closes = 0
     const script = /<script>([\s\S]*)<\/script>/.exec(html)![1]
-    new Function('location', 'document', 'fetch', 'setTimeout', 'window', script)(
-      { hash: loc.hash ?? '', search: loc.search ?? '' },
+    new Function('location', 'history', 'document', 'fetch', 'setTimeout', 'window', script)(
+      loc,
+      {
+        replaceState: (_state: unknown, _title: string, url: string) => {
+          const next = new URL(url, 'http://127.0.0.1')
+          Object.assign(loc, { hash: next.hash, search: next.search, pathname: next.pathname })
+        },
+      },
       { getElementById: (id: string) => els[id] },
       (url: string) => {
+        atPost.push(`${loc.pathname}${loc.search}${loc.hash}`)
+        if (opts.postThrows) throw new Error('the forward failed')
         fetched.push(url)
         return { finally: (cb: () => void) => (settleForward = cb) }
       },
       (fn: () => void, ms: number) => timers.push({ fn, ms }),
       { close: () => closes++ }
     )
-    return { els, fetched, timers, forward: () => settleForward!(), closes: () => closes }
+    return {
+      els,
+      fetched,
+      atPost,
+      timers,
+      forward: () => settleForward!(),
+      closes: () => closes,
+    }
   }
 
   it('is MEW-voiced, fully inline: prompt grammar, both outcome lines, zero external URLs', () => {
@@ -899,7 +1133,9 @@ describe('oauth landing page', () => {
     expect(html).toContain('JetBrains Mono')
     expect(html).toContain('finishing sign-in…')
     expect(html).toContain('✓ connected — you can close this tab')
-    expect(html).toContain('the key went straight to MEW on this device — this tab holds nothing')
+    expect(html).toContain(
+      'the key went straight to MEW on this device — it is gone from this tab’s address'
+    )
     expect(html).toContain("that didn't go through — head back to MEW and try again")
     expect(html).toContain('window.close()')
   })
@@ -932,6 +1168,32 @@ describe('oauth landing page', () => {
     expect(page.fetched).toHaveLength(0)
     expect(page.els.m.textContent).toBe("that didn't go through — head back to MEW and try again")
     expect(page.timers).toHaveLength(0)
+  })
+
+  /* SEC (task 193): the tab keeps the address the page landed on (its address bar
+     and back button), so the page clears it as its first act, before anything can
+     fail */
+  it('the address holds no token when the token leaves the page', () => {
+    const loc: Address = { hash: '#access_token=tok123&state=st' }
+    const page = runPage(loc)
+    expect(page.atPost).toEqual(['/'])
+    expect(page.fetched).toEqual(['/?access_token=tok123&state=st'])
+    page.forward()
+    expect(page.els.m.textContent).toBe('✓ connected — you can close this tab')
+    expect(loc).toEqual({ hash: '', search: '', pathname: '/' })
+  })
+
+  it('a throw after the address is cleared leaves it clear', () => {
+    const loc: Address = { hash: '#access_token=tok123&state=st' }
+    expect(() => runPage(loc, { postThrows: true })).toThrow('the forward failed')
+    expect(loc).toEqual({ hash: '', search: '', pathname: '/' })
+  })
+
+  it('an error in the query is cleared from the address too', () => {
+    const loc: Address = { search: '?error=access_denied' }
+    const page = runPage(loc)
+    expect(page.els.m.textContent).toBe("that didn't go through — head back to MEW and try again")
+    expect(loc).toEqual({ hash: '', search: '', pathname: '/' })
   })
 
   it('a bare hit claims nothing: no response arrived, so no success line', () => {
@@ -1118,16 +1380,34 @@ describe('global capture hotkey (#284)', () => {
     expect(shell.invokes).toContainEqual({ cmd: 'set_capture_hotkey', args: { accel: null } })
   })
 
-  it('a refusing shell resolves false, never throws — collision is a state, not an error', async () => {
-    const shell = fakeShell()
-    shell.win.__TAURI__.core.invoke = async () => {
-      throw new Error('HotKey already registered')
+  /* task 117 review (m2): the answer names the step the OS refused */
+  it.each([new Error('HotKey already registered'), 'HotKey already registered'])(
+    "a refusing shell resolves 'taken', never throws — collision is a state, not an error (%s)",
+    async (refusal) => {
+      const shell = fakeShell()
+      shell.win.__TAURI__.core.invoke = async () => {
+        throw refusal
+      }
+      vi.stubGlobal('window', shell.win)
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      await expect(setCaptureHotkey('CmdOrCtrl+Shift+C')).resolves.toBe('taken')
+      warn.mockRestore()
     }
-    vi.stubGlobal('window', shell.win)
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    await expect(setCaptureHotkey('CmdOrCtrl+Shift+C')).resolves.toBe(false)
-    warn.mockRestore()
-  })
+  )
+
+  it.each(['CmdOrCtrl+Shift+K', null])(
+    "a release the OS refused (the shell's \"release refused: \") resolves 'held': the old key is still MEW's (%s)",
+    async (accel) => {
+      const shell = fakeShell()
+      shell.win.__TAURI__.core.invoke = async () => {
+        throw 'release refused: HotKey is busy'
+      }
+      vi.stubGlobal('window', shell.win)
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      await expect(setCaptureHotkey(accel)).resolves.toBe('held')
+      warn.mockRestore()
+    }
+  )
 })
 
 describe('self-update bridge', () => {
@@ -1152,5 +1432,239 @@ describe('self-update bridge', () => {
     vi.stubGlobal('window', shell.win)
     await applyUpdate()
     expect(shell.invokes.map((i) => i.cmd)).toContain('apply_update')
+  })
+})
+
+/* Task 274: every copy MEW says it kept is its own file. keepBackup (the
+   backup a declined offer named) and endHeldCopy (a held copy answered) each
+   list the folder, pick the next free mew-backup-kept-<day>[-n].json, then
+   write or rename to it. Each row holds the first keep inside that gap (its
+   listing, answered as the folder was when it listed, or its rename) while
+   the second keep runs, then lets it go: the two copies end as two files,
+   each with its own contents, and each answer names its own file. Past the
+   held premise every claim is soft, so a row that fails shows each claim it
+   breaks: the names, the files, and which copy's contents are gone. */
+describe('task 274: two copies kept at the same moment', () => {
+  const KEPT = `mew-backup-kept-${day()}.json`
+  const KEPT_2 = `mew-backup-kept-${day()}-2.json`
+  const HELD = `mew-backup-held-${day()}.json`
+  const HELD_2 = `mew-backup-held-${day()}-2.json`
+  type Shell = ReturnType<typeof fakeShell>
+  /* every promise and timer a keep starts has run */
+  const settle = async () => {
+    for (let i = 0; i < 5; i++) await new Promise<void>((r) => setTimeout(r, 0))
+  }
+  /** The first readDir, or the first rename onto a kept name, waits until
+      `release`. A held readDir answers with the folder as it was when it was
+      called. `reached`: the hold has caught a call. */
+  function holdFirst(shell: Shell, call: 'readDir' | 'rename') {
+    const fs = shell.win.__TAURI__.fs
+    let open = () => {}
+    const gate = new Promise<void>((r) => (open = r))
+    let reached = false
+    if (call === 'readDir') {
+      const list = fs.readDir
+      fs.readDir = async (dir: string) => {
+        if (reached) return list(dir)
+        reached = true
+        const listed = await list(dir)
+        await gate
+        return listed
+      }
+    } else {
+      const move = fs.rename
+      fs.rename = async (from: string, to: string) => {
+        if (reached || !to.startsWith('MEW/mew-backup-kept-')) return move(from, to)
+        reached = true
+        await gate
+        return move(from, to)
+      }
+    }
+    return { release: () => open(), reached: () => reached }
+  }
+  /* the kept names in the folder, sorted ("-2.json" sorts before ".json") */
+  const keptFiles = (shell: Shell) =>
+    [...shell.files.keys()].filter((p) => p.startsWith('MEW/mew-backup-kept-')).sort()
+
+  it('two declined offers at once: two kept files, each named by its own answer', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    const hold = holdFirst(shell, 'readDir')
+    const first = keepBackup('{"week":"first"}')
+    await settle()
+    expect(hold.reached(), 'SPEC: the first keep waits at its listing').toBe(true)
+    const second = keepBackup('{"week":"second"}')
+    await settle()
+    hold.release()
+    expect.soft(await first).toBe(`Documents/MEW/${KEPT}`)
+    expect
+      .soft(await second, 'the second keep names a file of its own')
+      .toBe(`Documents/MEW/${KEPT_2}`)
+    expect.soft(keptFiles(shell)).toEqual([`MEW/${KEPT}`, `MEW/${KEPT_2}`].sort())
+    expect.soft(shell.files.get(`MEW/${KEPT}`)).toBe('{"week":"first"}')
+    expect.soft(shell.files.get(`MEW/${KEPT_2}`)).toBe('{"week":"second"}')
+  })
+
+  it('a held copy answered while a declined offer keeps its backup: two files', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    shell.files.set(`MEW/${HELD}`, '{"week":"held"}')
+    const hold = holdFirst(shell, 'readDir')
+    const ended = desktop.endHeldCopy(HELD)
+    await settle()
+    expect(hold.reached(), 'SPEC: the held copy waits at its listing').toBe(true)
+    const kept = keepBackup('{"week":"declined"}')
+    await settle()
+    hold.release()
+    expect.soft(await ended).toBe(KEPT)
+    expect
+      .soft(await kept, 'the declined backup names a file of its own')
+      .toBe(`Documents/MEW/${KEPT_2}`)
+    expect.soft(keptFiles(shell)).toEqual([`MEW/${KEPT}`, `MEW/${KEPT_2}`].sort())
+    expect.soft(shell.files.get(`MEW/${KEPT}`)).toBe('{"week":"held"}')
+    expect.soft(shell.files.get(`MEW/${KEPT_2}`)).toBe('{"week":"declined"}')
+    expect.soft(shell.files.has(`MEW/${HELD}`)).toBe(false)
+  })
+
+  it('a declined offer keeping its backup while a held copy is answered: two files', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    shell.files.set(`MEW/${HELD}`, '{"week":"held"}')
+    const hold = holdFirst(shell, 'rename')
+    const kept = keepBackup('{"week":"declined"}')
+    await settle()
+    expect(hold.reached(), 'SPEC: the declined backup waits at its rename').toBe(true)
+    const ended = desktop.endHeldCopy(HELD)
+    await settle()
+    hold.release()
+    expect.soft(await kept).toBe(`Documents/MEW/${KEPT}`)
+    expect.soft(await ended, 'the held copy names a file of its own').toBe(KEPT_2)
+    expect.soft(keptFiles(shell)).toEqual([`MEW/${KEPT}`, `MEW/${KEPT_2}`].sort())
+    expect.soft(shell.files.get(`MEW/${KEPT}`)).toBe('{"week":"declined"}')
+    expect.soft(shell.files.get(`MEW/${KEPT_2}`)).toBe('{"week":"held"}')
+    expect.soft(shell.files.has(`MEW/${HELD}`)).toBe(false)
+  })
+
+  it('two held copies from today answered at once: two kept files', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    shell.files.set(`MEW/${HELD}`, '{"week":"one"}')
+    shell.files.set(`MEW/${HELD_2}`, '{"week":"two"}')
+    const hold = holdFirst(shell, 'rename')
+    const one = desktop.endHeldCopy(HELD)
+    await settle()
+    expect(hold.reached(), 'SPEC: the first held copy waits at its rename').toBe(true)
+    const two = desktop.endHeldCopy(HELD_2)
+    await settle()
+    hold.release()
+    expect.soft(await one).toBe(KEPT)
+    expect.soft(await two, 'the second held copy names a file of its own').toBe(KEPT_2)
+    expect.soft(keptFiles(shell)).toEqual([`MEW/${KEPT}`, `MEW/${KEPT_2}`].sort())
+    expect.soft(shell.files.get(`MEW/${KEPT}`)).toBe('{"week":"one"}')
+    expect.soft(shell.files.get(`MEW/${KEPT_2}`)).toBe('{"week":"two"}')
+  })
+
+  it('the lines: "start fresh" and "keep it in the folder" at once name two files', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    shell.files.set(`MEW/${HELD}`, '{"week":"held"}')
+    const said: string[] = []
+    const offerDoor: OfferDoor = {
+      latest: 'mew-backup.json',
+      offered: () => undefined,
+      held: () => '{"week":"declined"}',
+      hold: () => {},
+      save: async () => {},
+      queueBackup: () => {},
+      say: (body) => said.push(body),
+      offer: () => {},
+      restore: async () => 'restored',
+      settleKeep: async () => 'kept',
+      waits: () => {},
+    }
+    const heldDoor: HeldDoor = {
+      say: (body) => said.push(body),
+      restore: async () => 'restored',
+      waits: () => {},
+    }
+    const hold = holdFirst(shell, 'readDir')
+    const fresh = answerOffer('decline', offerDoor)
+    await settle()
+    expect(hold.reached(), 'SPEC: the declined backup waits at its listing').toBe(true)
+    const keep = answerHeld('keep', HELD, heldDoor)
+    await settle()
+    hold.release()
+    await Promise.all([fresh, keep])
+    expect
+      .soft(said.sort())
+      .toEqual([
+        `Kept in the folder as Documents/MEW/${KEPT_2}.`,
+        `Starting fresh. Your earlier backup is kept as Documents/MEW/${KEPT}.`,
+      ])
+    expect.soft(shell.files.get(`MEW/${KEPT}`)).toBe('{"week":"declined"}')
+    expect.soft(shell.files.get(`MEW/${KEPT_2}`)).toBe('{"week":"held"}')
+  })
+
+  it('the lines: two held copies kept in the folder at once name two files', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    shell.files.set(`MEW/${HELD}`, '{"week":"one"}')
+    shell.files.set(`MEW/${HELD_2}`, '{"week":"two"}')
+    const said: string[] = []
+    const door: HeldDoor = {
+      say: (body) => said.push(body),
+      restore: async () => 'restored',
+      waits: () => {},
+    }
+    const hold = holdFirst(shell, 'rename')
+    const one = answerHeld('keep', HELD, door)
+    await settle()
+    expect(hold.reached(), 'SPEC: the first held copy waits at its rename').toBe(true)
+    const two = answerHeld('keep', HELD_2, door)
+    await settle()
+    hold.release()
+    await Promise.all([one, two])
+    expect
+      .soft(said)
+      .toEqual([
+        `Kept in the folder as Documents/MEW/${KEPT}.`,
+        `Kept in the folder as Documents/MEW/${KEPT_2}.`,
+      ])
+    expect.soft(shell.files.get(`MEW/${KEPT}`)).toBe('{"week":"one"}')
+    expect.soft(shell.files.get(`MEW/${KEPT_2}`)).toBe('{"week":"two"}')
+  })
+
+  it('a keep that fails leaves the next one free to run: it takes the first name', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    const fs = shell.win.__TAURI__.fs
+    const write = fs.writeTextFile
+    let refused = false
+    fs.writeTextFile = async (path: string, contents: string, opts?: { mode?: number }) => {
+      if (!refused) {
+        refused = true
+        throw new Error('EACCES')
+      }
+      return write(path, contents, opts)
+    }
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const [first, second] = await Promise.all([
+      keepBackup('{"week":"refused"}'),
+      keepBackup('{"week":"written"}'),
+    ])
+    warn.mockRestore()
+    expect(first).toBeNull()
+    expect(second).toBe(`Documents/MEW/${KEPT}`)
+    expect(shell.files.get(`MEW/${KEPT}`)).toBe('{"week":"written"}')
+  })
+
+  it('one keep alone names its file as before', async () => {
+    const shell = fakeShell()
+    vi.stubGlobal('window', shell.win)
+    shell.files.set(`MEW/${HELD}`, '{"week":"held"}')
+    expect(await keepBackup('{"week":"declined"}')).toBe(`Documents/MEW/${KEPT}`)
+    expect(await desktop.endHeldCopy(HELD)).toBe(KEPT_2)
+    expect(shell.files.get(`MEW/${KEPT}`)).toBe('{"week":"declined"}')
+    expect(shell.files.get(`MEW/${KEPT_2}`)).toBe('{"week":"held"}')
   })
 })

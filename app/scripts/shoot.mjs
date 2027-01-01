@@ -390,7 +390,7 @@ phase = 'day-load'
   assert(
     meter.chips.length === 2 &&
       meter.chips[0] === 'keep it as planned' &&
-      meter.chips[1] === 'trim to my usual',
+      meter.chips[1] === 'move board notes to monday 8:00',
     `meter chips wrong: ${JSON.stringify(meter.chips)}`
   )
   assert(meter.live, 'the meter chips are not tappable while the offer is live')
@@ -878,6 +878,7 @@ phase = 'drag-reschedule'
         .map((e) => e.getBoundingClientRect())
         .find((c) => g.left + g.width / 2 >= c.left && g.left + g.width / 2 < c.right)
       const after = noted ? getComputedStyle(noted, '::after') : null
+      const n = noted?.getBoundingClientRect()
       return {
         text: chip.textContent,
         whole: chip.scrollWidth <= chip.clientWidth,
@@ -885,6 +886,15 @@ phase = 'drag-reschedule'
         chipW: Math.round(r.width),
         colW: col ? Math.round(col.width) : null,
         outline: after ? [after.borderTopStyle, after.zIndex] : null,
+        outlineColor: after?.borderTopColor ?? null,
+        overlap: n
+          ? {
+              left: Math.max(n.left, g.left + 4),
+              top: Math.max(n.top, g.top + 4),
+              right: Math.min(n.right, g.right - 4),
+              bottom: Math.min(n.bottom, g.bottom - 4),
+            }
+          : null,
         ghostZ: getComputedStyle(ghost).zIndex,
       }
     })
@@ -970,7 +980,45 @@ phase = 'drag-reschedule'
     `the noted cue is on ${JSON.stringify(mid.noted)}, expected the team call alone`
   )
   assert(mid.red === 0, 'a drag over held time painted the retired red or bounce')
-  await page.screenshot({ path: `${outDir}/16-drag-noted.png` }) // gitignored — proof, not canon
+  const notedShot = await page.screenshot({ path: `${outDir}/16-drag-noted.png` }) // gitignored — proof, not canon
+  /* z-index alone misses a stacking context. Read the shot itself: the noted
+     neighbour's dashed gold border must reach pixels shared with the ghost. */
+  const outlinePixels = await page.evaluate(
+    async ({ data, probe }) => {
+      const image = new Image()
+      image.src = `data:image/png;base64,${data}`
+      await image.decode()
+      const canvas = document.createElement('canvas')
+      canvas.width = image.width
+      canvas.height = image.height
+      const context = canvas.getContext('2d')
+      if (!context) return -1
+      context.drawImage(image, 0, 0)
+      const gold = probe.outlineColor?.match(/[\d.]+/g)?.map(Number)
+      const area = probe.overlap
+      if (!gold || gold.length < 3 || !area) return -1
+      const left = Math.max(0, Math.floor(area.left))
+      const top = Math.max(0, Math.floor(area.top))
+      const right = Math.min(image.width, Math.ceil(area.right))
+      const bottom = Math.min(image.height, Math.ceil(area.bottom))
+      if (right <= left || bottom <= top) return -1
+      const pixels = context.getImageData(left, top, right - left, bottom - top).data
+      let found = 0
+      for (let i = 0; i < pixels.length; i += 4) {
+        if (
+          pixels[i + 3] > 200 &&
+          Math.abs(pixels[i] - gold[0]) <= 12 &&
+          Math.abs(pixels[i + 1] - gold[1]) <= 12 &&
+          Math.abs(pixels[i + 2] - gold[2]) <= 12
+        )
+          found++
+      }
+      return found
+    },
+    { data: notedShot.toString('base64'), probe: wide }
+  )
+  console.log('drag noted (outline pixels over ghost):', outlinePixels)
+  assert(outlinePixels > 0, 'the noted neighbour’s dashed outline is under the ghost in the pixels')
   await page.mouse.up()
   await sessionSettled('team call')
   assert(
@@ -1206,6 +1254,41 @@ phase = 'web-research'
   await page.waitForTimeout(300)
   await page.screenshot({ path: `${outDir}/17-sources-row.png` }) // gitignored — proof
   console.log('web research: the Settings row and a keyless sources row asserted')
+}
+
+/* task 117 (2): a browser that keeps MEW's copy only as space allows (its
+   answer to navigator.storage.persist is no): the Backup & restore row says so
+   in one line, with a copy to download. Its own context, so every shot above
+   keeps the browser's own answer. */
+{
+  phase = 'storage-kept'
+  const keepCtx = await browser.newContext({ viewport: { width: 1280, height: 840 } })
+  const keep = await keepCtx.newPage()
+  await keep.addInitScript(() => {
+    Object.defineProperty(navigator.storage, 'persist', { value: () => Promise.resolve(false) })
+  })
+  await keep.goto(clockUrl(base, '9:40'))
+  await keep.waitForSelector('.nx-stage', { timeout: 10000 })
+  await configure(keep, { hasSeenOnboarding: true })
+  await keep.waitForSelector('.ob-scrim', { state: 'detached', timeout: 5000 }).catch(() => {})
+  await keep.click('text=settings')
+  const keptRow = keep.locator('[data-storage-kept="false"]')
+  await keptRow.waitFor({ timeout: 4000 })
+  assert(
+    ((await keptRow.textContent()) ?? '').includes(
+      "This browser keeps MEW's copy as space allows. A copy you download keeps your week, memory, and chat safe either way."
+    ),
+    'a browser that may clear MEW’s copy: the Backup & restore row says so'
+  )
+  assert(
+    (await keptRow.locator('button', { hasText: 'download a copy' }).count()) === 1,
+    'the line offers its copy, "download a copy"'
+  )
+  await keptRow.scrollIntoViewIfNeeded()
+  await keep.waitForTimeout(300)
+  await keep.screenshot({ path: `${outDir}/18-storage-kept-row.png` }) // gitignored — proof
+  await keepCtx.close()
+  console.log('storage kept: the Backup & restore line and its chip asserted')
 }
 
 await browser.close()

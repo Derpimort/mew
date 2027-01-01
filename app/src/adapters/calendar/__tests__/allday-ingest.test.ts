@@ -92,12 +92,16 @@ describe('the shared rules', () => {
   })
 })
 
+/** the one entry an event maps to (none reads as null) */
+function mapOne(e: GEvent, calId: string) {
+  const [first, ...rest] = mapGoogleEvent(e, calId)
+  expect(rest).toEqual([])
+  return first ?? null
+}
+
 describe('Google: all-day events arrive (no longer dropped, no longer clamped)', () => {
   it('a date-only holiday arrives as an all-day entry keyed by its DATE string', () => {
-    const ev = mapGoogleEvent(
-      gev({ start: { date: '2026-09-21' }, end: { date: '2026-09-22' } }),
-      CAL.id
-    )
+    const ev = mapOne(gev({ start: { date: '2026-09-21' }, end: { date: '2026-09-22' } }), CAL.id)
     expect(ev).toEqual({
       eventId: 'g1',
       calId: CAL.id,
@@ -111,16 +115,13 @@ describe('Google: all-day events arrive (no longer dropped, no longer clamped)',
   })
 
   it('a date-only OOO keeps every day: end.date is exclusive (Mon–Thu ⇒ last day Wed)', () => {
-    const ev = mapGoogleEvent(
-      gev({ start: { date: '2026-09-21' }, end: { date: '2026-09-24' } }),
-      CAL.id
-    )
+    const ev = mapOne(gev({ start: { date: '2026-09-21' }, end: { date: '2026-09-24' } }), CAL.id)
     expect(ev).toMatchObject({ dayKey: '2026-09-21', endDayKey: '2026-09-23', allDay: true })
   })
 
   it('a missing, malformed or non-later end.date covers the start day alone', () => {
     for (const end of [undefined, { date: 'soon' }, { date: '2026-09-21' }]) {
-      const ev = mapGoogleEvent(gev({ start: { date: '2026-09-21' }, end }), CAL.id)
+      const ev = mapOne(gev({ start: { date: '2026-09-21' }, end }), CAL.id)
       expect(ev).toMatchObject({ dayKey: '2026-09-21', allDay: true })
       expect(ev?.endDayKey).toBeUndefined()
     }
@@ -128,53 +129,56 @@ describe('Google: all-day events arrive (no longer dropped, no longer clamped)',
 
   it('month and year boundaries walk by calendar date', () => {
     expect(
-      mapGoogleEvent(gev({ start: { date: '2026-12-31' }, end: { date: '2027-01-02' } }), CAL.id)
+      mapOne(gev({ start: { date: '2026-12-31' }, end: { date: '2027-01-02' } }), CAL.id)
     ).toMatchObject({ dayKey: '2026-12-31', endDayKey: '2027-01-01' })
   })
 
   it('a malformed start date, a cancelled event, or no start at all is skipped', () => {
-    expect(mapGoogleEvent(gev({ start: { date: 'Sept 21' } }), CAL.id)).toBeNull()
-    expect(
-      mapGoogleEvent(gev({ status: 'cancelled', start: { date: '2026-09-21' } }), CAL.id)
-    ).toBeNull()
-    expect(mapGoogleEvent(gev({}), CAL.id)).toBeNull()
-    expect(mapGoogleEvent(gev({ start: { dateTime: local(21, 9) } }), CAL.id)).toBeNull()
+    expect(mapOne(gev({ start: { date: 'Sept 21' } }), CAL.id)).toBeNull()
+    expect(mapOne(gev({ status: 'cancelled', start: { date: '2026-09-21' } }), CAL.id)).toBeNull()
+    expect(mapOne(gev({}), CAL.id)).toBeNull()
+    expect(mapOne(gev({ start: { dateTime: local(21, 9) } }), CAL.id)).toBeNull()
   })
 
   it("a timed T00:00 → next-day T00:00 event is all-day — the owner's Civic Holiday shape", () => {
-    const ev = mapGoogleEvent(
-      gev({ start: { dateTime: local(21) }, end: { dateTime: local(22) } }),
-      CAL.id
-    )
+    const ev = mapOne(gev({ start: { dateTime: local(21) }, end: { dateTime: local(22) } }), CAL.id)
     expect(ev).toMatchObject({ dayKey: '2026-09-21', startMin: 0, endMin: 0, allDay: true })
     expect(ev?.endDayKey).toBeUndefined()
   })
 
   it('a timed midnight Mon → midnight Thu OOO is one all-day span through Wednesday', () => {
-    const ev = mapGoogleEvent(
+    const ev = mapOne(
       gev({ summary: 'OOO', start: { dateTime: local(21) }, end: { dateTime: local(24) } }),
       CAL.id
     )
     expect(ev).toMatchObject({ dayKey: '2026-09-21', endDayKey: '2026-09-23', allDay: true })
   })
 
-  it("timed events keep today's behaviour: exact same-day span, other multi-day spans clamp", () => {
+  it('timed events: an exact same-day span; an overnight one holds the next morning; a longer one clamps', () => {
     expect(
-      mapGoogleEvent(
+      mapOne(
         gev({ start: { dateTime: local(21, 9, 30) }, end: { dateTime: local(21, 10) } }),
         CAL.id
       )
     ).toMatchObject({ dayKey: '2026-09-21', startMin: 570, endMin: 600 })
+    /* an overnight span holds its evening and the next morning (task 82) */
     const overnight = mapGoogleEvent(
       gev({ start: { dateTime: local(21, 22) }, end: { dateTime: local(22, 2) } }),
       CAL.id
     )
-    expect(overnight).toMatchObject({ dayKey: '2026-09-21', startMin: 1320, endMin: FULL_DAY })
-    expect(overnight?.allDay).toBeUndefined()
+    expect(overnight).toMatchObject([
+      { eventId: 'g1', dayKey: '2026-09-21', startMin: 1320, endMin: 24 * 60 },
+      { eventId: 'g1~morning', dayKey: '2026-09-22', startMin: 0, endMin: 120 },
+    ])
+    expect(overnight.map((e) => e.allDay)).toEqual([undefined, undefined])
+    /* a longer one keeps its first day alone */
+    expect(
+      mapOne(gev({ start: { dateTime: local(21, 22) }, end: { dateTime: local(23, 2) } }), CAL.id)
+    ).toMatchObject({ dayKey: '2026-09-21', startMin: 1320, endMin: FULL_DAY })
   })
 
   it("MEW's own pushed event keeps its marker (loop prevention still sees it)", () => {
-    const ev = mapGoogleEvent(
+    const ev = mapOne(
       gev({
         start: { dateTime: local(21, 9) },
         end: { dateTime: local(21, 10) },
@@ -218,6 +222,8 @@ describe('ICS: VALUE=DATE and midnight spans arrive as all-day entries', () => {
         endMin: 0,
         allDay: true,
         endDayKey: '2026-09-23',
+        /* task 99: each event carries its UID, as Google's carry iCalUID */
+        iCalUID: 'ooo',
       },
       {
         eventId: 'bday',
@@ -227,6 +233,7 @@ describe('ICS: VALUE=DATE and midnight spans arrive as all-day entries', () => {
         startMin: 0,
         endMin: 0,
         allDay: true,
+        iCalUID: 'bday',
       },
     ])
   })
@@ -278,7 +285,7 @@ describe('ICS: VALUE=DATE and midnight spans arrive as all-day entries', () => {
     ])
   })
 
-  it('a timed midnight→midnight VEVENT is all-day; an overnight one keeps the clamp', () => {
+  it('a timed midnight→midnight VEVENT is all-day; an overnight one holds the next morning', () => {
     const at = (d: number, h = 0) => {
       const x = new Date(2026, 8, d, h)
       const p = (n: number) => String(n).padStart(2, '0')
@@ -298,7 +305,11 @@ describe('ICS: VALUE=DATE and midnight spans arrive as all-day entries', () => {
       endDayKey: '2026-09-22',
       allDay: true,
     })
-    expect(out.events[1]).toMatchObject({ dayKey: '2026-09-24', startMin: 1320, endMin: FULL_DAY })
+    /* the overnight deploy holds its evening and the next morning (task 82) */
+    expect(out.events.slice(1)).toMatchObject([
+      { eventId: 'late', dayKey: '2026-09-24', startMin: 1320, endMin: 24 * 60 },
+      { eventId: 'late~morning', dayKey: '2026-09-25', startMin: 0, endMin: 60 },
+    ])
     expect(out.events[1].allDay).toBeUndefined()
   })
 })

@@ -55,7 +55,10 @@ export function detectTaskRules(
     if (e.kind !== 'completed' || !e.title) continue
     const k = normTitle(e.title)
     if (!k) continue
-    groups.set(k, [...(groups.get(k) ?? []), e])
+    /* PERF 10: the group grows in place (a copy per event was quadratic) */
+    const group = groups.get(k)
+    if (group) group.push(e)
+    else groups.set(k, [e])
   }
 
   const out: RuleCandidate[] = []
@@ -489,6 +492,12 @@ export function planDismissLine(pref: PrefPayload): string {
   return pref.kind === 'priority'
     ? `Okay — ${pref.match} stays off your priorities, and I'll leave it there. ${RELEARN_PLACE} brings the offer back.`
     : `Okay — ${pref.match} stays loose, placed wherever it fits best. ${RELEARN_PLACE} brings the offer back.`
+}
+
+/** The receipt for a rule let go from the memory console (task 91): the chat's
+    own forget line (execForget's), with its one undo. */
+export function letGoLine(match: string, value: string): string {
+  return `Let go of ${match} (${value}). "Undo that" brings it back.`
 }
 
 /** The line after "let me learn it": the pattern is open to learn again, and

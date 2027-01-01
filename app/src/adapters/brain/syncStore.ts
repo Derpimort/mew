@@ -188,8 +188,12 @@ export interface OutboxLedger {
   putBack(): Promise<PutBack | null>
   setPutBack(p: PutBack | null): Promise<void>
   /** The brain the last restore marked, and the pages it brought (refIds
-      of its marks). */
-  brought(): Promise<Brought>
+      of its marks). With `id`, the way back kept for (task 197): what every
+      restore since that one brought, so its put-back lets all of it go. */
+  brought(id?: string): Promise<Brought>
+  /** Task 197: a later restore keeps way back `id`: what the last restore
+      brought is kept for it, added to what it kept already. */
+  keepBrought(id: string): Promise<void>
   /** Finish a put-back in one transaction: its marks in, the marks it drops
       out, the retire and change times it sets, what it dropped without a
       mark, and the put-back done. */
@@ -220,6 +224,21 @@ const broughtBy = (marks: DirtyRow[], events: string[]): Brought => ({
   refs: marks.map((m) => refId(m.ref)),
   events,
 })
+
+const NONE_BROUGHT: Brought = { brainKey: null, refs: [] }
+/** task 197: what the restores since way back `id` brought, as kept */
+type KeptBrought = Brought & { id: string }
+/** What the last restore brought (`last`), with what was kept for way back
+    `id` added when it is that one's, on the same brain. */
+function broughtSince(last: Brought, kept: KeptBrought | null | undefined, id: string): Brought {
+  if (kept?.id !== id) return last
+  if (kept.brainKey && last.brainKey && kept.brainKey !== last.brainKey) return last
+  return {
+    brainKey: last.brainKey ?? kept.brainKey,
+    refs: [...new Set([...kept.refs, ...last.refs])],
+    events: [...new Set([...(kept.events ?? []), ...(last.events ?? [])])],
+  }
+}
 
 /** MEMORY S6b: putting back the copy from before a restore, as the ledger
     keeps it until it is done. */
@@ -292,6 +311,8 @@ const PUT_BACK_KEY = 'brainPutBack'
 const DROPPED_KEY = 'brainPutBackDropped'
 /** kv key of the pages the last restore brought, by refId (MEMORY S6b) */
 const BROUGHT_KEY = 'brainRestoreBrought'
+/** kv key of what the restores since a kept way back brought (task 197) */
+const BROUGHT_SINCE_KEY = 'brainRestoreBroughtSince'
 
 const keptAfter = (prev: unknown, add: KeptRule[]): Record<string, KeptRule> => ({
   ...((prev ?? {}) as Record<string, KeptRule>),
@@ -500,8 +521,15 @@ export function createMemoryOutboxLedger(t: OutboxTables): OutboxLedger & {
       if (p) tables.kv.set(PUT_BACK_KEY, p)
       else tables.kv.delete(PUT_BACK_KEY)
     },
-    async brought() {
-      return (tables.kv.get(BROUGHT_KEY) as Brought | undefined) ?? { brainKey: null, refs: [] }
+    async brought(id) {
+      const last = (tables.kv.get(BROUGHT_KEY) as Brought | undefined) ?? NONE_BROUGHT
+      if (id === undefined) return last
+      return broughtSince(last, tables.kv.get(BROUGHT_SINCE_KEY) as KeptBrought | undefined, id)
+    },
+    async keepBrought(id) {
+      const last = (tables.kv.get(BROUGHT_KEY) as Brought | undefined) ?? NONE_BROUGHT
+      const kept = tables.kv.get(BROUGHT_SINCE_KEY) as KeptBrought | undefined
+      tables.kv.set(BROUGHT_SINCE_KEY, { ...broughtSince(last, kept, id), id })
     },
     async restorePending() {
       const at = tables.kv.get(RESTORE_PENDING_KEY)
@@ -709,13 +737,18 @@ export function createDexieOutboxLedger(): OutboxLedger {
       if (p) await db.kv.put({ key: PUT_BACK_KEY, value: p })
       else await db.kv.delete(PUT_BACK_KEY)
     },
-    async brought() {
-      return (
-        ((await db.kv.get(BROUGHT_KEY))?.value as Brought | undefined) ?? {
-          brainKey: null,
-          refs: [],
-        }
-      )
+    async brought(id) {
+      const last = ((await db.kv.get(BROUGHT_KEY))?.value as Brought | undefined) ?? NONE_BROUGHT
+      if (id === undefined) return last
+      const kept = (await db.kv.get(BROUGHT_SINCE_KEY))?.value as KeptBrought | undefined
+      return broughtSince(last, kept, id)
+    },
+    async keepBrought(id) {
+      await db.transaction('rw', [db.kv], async () => {
+        const last = ((await db.kv.get(BROUGHT_KEY))?.value as Brought | undefined) ?? NONE_BROUGHT
+        const kept = (await db.kv.get(BROUGHT_SINCE_KEY))?.value as KeptBrought | undefined
+        await db.kv.put({ key: BROUGHT_SINCE_KEY, value: { ...broughtSince(last, kept, id), id } })
+      })
     },
     async restorePending() {
       const at = (await db.kv.get(RESTORE_PENDING_KEY))?.value

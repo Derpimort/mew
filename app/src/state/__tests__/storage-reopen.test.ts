@@ -13,14 +13,23 @@ import Dexie from 'dexie'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS, type Block, type Capture, type Settings } from '../../domain/types'
 import { dayKey } from '../../domain/time'
-import { aiAdapterMock, brainMock, desktopMock, notifyMock } from './storeHarness'
+import {
+  aiAdapterMock,
+  brainMock,
+  desktopMock,
+  fencePerTest,
+  fenceStorage,
+  notifyMock,
+  suiteClockPerTest,
+} from './storeHarness'
+import { TEST_NOW } from './testClock'
 
 vi.mock('../../adapters/desktop', () => desktopMock())
 vi.mock('../../adapters/notify', () => notifyMock())
 vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
-const TODAY = dayKey(new Date())
+const TODAY = dayKey(TEST_NOW)
 const block = (id: string, title: string, startMin: number): Block => ({
   id,
   title,
@@ -60,6 +69,7 @@ async function ownersWeek() {
 /** A start: the app's modules, fresh, over the same database. */
 async function launch() {
   vi.resetModules()
+  fenceStorage()
   const { useMew } = await import('../store')
   const { writesSettled } = await import('../pendingWrites')
   const at = Date.now()
@@ -111,6 +121,9 @@ async function clearSiteData() {
   return asked
 }
 
+fencePerTest()
+/* task 134: real timers and the real database, Date from the suite clock */
+suiteClockPerTest()
 beforeEach(async () => {
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   for (const c of connections()) c.close()

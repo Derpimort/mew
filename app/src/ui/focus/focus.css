@@ -188,11 +188,18 @@
   box-shadow: inset 0 0 0 1px var(--chip-ring, var(--ice-bd));
 }
 .focus-view .focus-allday-chip:focus-visible,
-.focus-view .focus-now-open:focus-visible,
 .focus-view .focus-now-resume:focus-visible,
 .focus-view .focus-now-demote:focus-visible {
   outline: var(--focus-ring);
   outline-offset: 2px;
+}
+.focus-view .focus-now-open:focus-visible {
+  outline: none;
+}
+.focus-view .focus-now-title:has(.focus-now-open:focus-visible) {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: 6px;
 }
 .focus-list-day {
   display: flex;
@@ -346,7 +353,29 @@
   box-shadow: inset 0 0 0 1px var(--line);
 }
 .focus-row.past {
-  opacity: 0.42;
+  /* a past row stays quieter than a coming one by colour and fill, never by
+     fading it: at 0.42 its time read 2.39 / 1.61:1 and its title 3.43 / 2.60:1.
+     Its title and time are the readable --muted (4.5:1 or more), the row loses
+     its tint, and the ink is kept for what is coming. The chip keeps its fill,
+     which tells a fixed time from a range or a float */
+  background: transparent;
+}
+.focus-row.past .focus-row-title {
+  color: var(--muted);
+  font-weight: 600;
+}
+.focus-row.past .focus-row-chip {
+  color: var(--muted);
+}
+/* Pet White: each pet's light accent is set at 4.5:1 on the bare surface, and the
+   chip's own 10% tint takes it to 4.0-4.5:1 (--muted to 4.1-4.5:1). Some of the
+   ink brings a coming time to 5.6:1 or more and a past one to 5.0:1 or more, for
+   every pet, and the past one stays the quieter (task 89) */
+.nx.sys.sys--light .focus-row-chip {
+  color: color-mix(in srgb, var(--row-accent) 75%, var(--ink));
+}
+.nx.sys.sys--light .focus-row.past .focus-row-chip {
+  color: color-mix(in srgb, var(--muted) 85%, var(--ink));
 }
 .focus-row-chip {
   padding: 5px 9px;
@@ -409,8 +438,8 @@
   color: var(--muted);
 }
 .focus-view .focus-row-hit:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: -2px;
+  outline: var(--focus-ring-strong);
+  outline-offset: -3px;
 }
 .focus-day-empty {
   margin: 12px;
@@ -586,4 +615,104 @@
 }
 .focus-threads:empty {
   display: none;
+}
+
+/* ── VIEW 5: ghost previews ──────────────────────────────────────────────
+   The day an option would make, while it is pointed at. A ghost reads as "not
+   yet": a dashed outline or a dashed arc in its block's colour, on a lighter
+   tint. Text in a ghost keeps the theme's own ink (4.5:1 or better); only the
+   tint and the dashes say "not yet". Opacity animates, nothing else. */
+@keyframes focus-ghost-in {
+  from {
+    opacity: 0;
+  }
+}
+.focus-dial-ghosts {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+.focus-dial-ghosts svg {
+  display: block;
+  overflow: visible;
+}
+.focus-ghost-arc {
+  fill: none;
+  stroke-width: 7;
+  stroke-linecap: round;
+  stroke-dasharray: 10 7;
+  opacity: 0.7;
+  animation: focus-ghost-in 0.16s ease;
+}
+.focus-ghost-arc.work {
+  stroke: var(--ice);
+}
+.focus-ghost-arc.life {
+  stroke: var(--teal);
+}
+/* a window: a wide tinted band over the hours MEW picks from at the tap */
+.focus-ghost-arc.range {
+  stroke-width: 11;
+  stroke-dasharray: none;
+  opacity: 0.3;
+}
+.focus-ghost-arc.from,
+.focus-ghost-arc.remove {
+  stroke-dasharray: 3 7;
+  opacity: 0.34;
+}
+.focus-ghost-arc.touch {
+  stroke-width: 13;
+  stroke-dasharray: none;
+  opacity: 0.3;
+}
+.focus-ghost-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-weight: 600;
+  fill: var(--ink);
+  paint-order: stroke;
+  stroke: var(--panel);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+  animation: focus-ghost-in 0.16s ease;
+}
+.focus-row.ghost {
+  background: linear-gradient(90deg, var(--row-soft), transparent 70%);
+  outline: 1px dashed var(--row-accent);
+  outline-offset: -1px;
+  animation: focus-ghost-in 0.16s ease;
+}
+.focus-row.ghost-remove .focus-row-title {
+  text-decoration: line-through;
+}
+.focus-row.touched {
+  box-shadow: inset 0 0 0 1px var(--row-accent);
+}
+.focus-row.touched .focus-row-hit {
+  grid-template-columns: max-content minmax(0, 1fr) max-content max-content;
+}
+.focus-row-touch {
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px dashed var(--row-accent);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--ink);
+}
+.focus-preview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+  animation: focus-ghost-in 0.16s ease;
+}
+.focus-preview-item {
+  padding: 3px 8px;
+  border-radius: 9px;
+  border: 1px dashed var(--line2);
+  font-size: 12px;
+  color: var(--ink);
 }

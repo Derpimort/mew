@@ -311,6 +311,18 @@ const learned = () =>
     .map((e) => e.rule!.match)
 const STANDUP: LearnedRule = { match: 'standup', durationMin: 15 }
 
+/* task 86: the "make it a to-do" tap, on the receipt that offers it */
+async function todoTap() {
+  const TODO = 'make it a to-do'
+  const line = useMew.getState().chat.findLast((m) => m.choices?.some((c) => c.label === TODO))!
+  await useMew.getState().pickChoice(line.id, line.choices!.find((c) => c.label === TODO)!.id)
+  await settle((ms) => vi.advanceTimersByTime(ms))
+  await run(0)
+}
+const paperwork = () => rulebook().filter((r) => r.startsWith('paperwork'))
+const EARLIER = 'remember that paperwork comes after partner time'
+const MISREAD = 'paperwork after taxes'
+
 /* a standing rule told in chat, landed on the brain as its record */
 async function gymAtSeven() {
   await boot()
@@ -598,6 +610,80 @@ describe('MEMORY S6 fix (task 72): the switch off and on again', () => {
     })
   })
 
+  it('moved, switch off, the to-do tap puts back an order only the brain held, as its record', async () => {
+    await gymAtSeven()
+    await switchTo(false)
+    const earlier: PrefPayload = {
+      kind: 'ordering',
+      match: 'paperwork',
+      value: 'after partner time',
+      stated: '',
+    }
+    const theirs = renderRecord({
+      rec: 'preference',
+      status: 'active',
+      key: 'ordering:paperwork',
+      ts: WED.getTime() - 60_000,
+      by: 'other-device',
+      event: {
+        id: 'p-paperwork-earlier',
+        ts: WED.getTime() - 60_000,
+        kind: 'preference',
+        dayKey: DAY,
+        by: 'other-device',
+        pref: earlier,
+      },
+    })
+    brainSide.put(theirs.slug, theirs.body, theirs.tags)
+    await relaunch()
+    await run(2_000)
+    expect(paperwork()).toEqual(['paperwork after partner time'])
+
+    await say(MISREAD)
+    await run(2_000)
+    expect(paperwork()).toEqual(['paperwork after taxes'])
+    expect(slugOf(newest('preference'))).toBe(theirs.slug)
+
+    await todoTap()
+    await run(2_000)
+    expect(paperwork()).toEqual(['paperwork after partner time'])
+    expect(onBrain(theirs.slug)).toMatchObject({
+      rec: 'preference',
+      status: 'active',
+      event: { pref: { value: 'after partner time' } },
+    })
+  })
+
+  /* task 86 (round 2, m2): the to-do tap takes back exactly the row its line
+     wrote, and the brain's record follows, as after "undo that" */
+  it('moved, switch off, the to-do tap on an order said bare: the order kept before stands again, as its record', async () => {
+    await boot()
+    await switchTo(false)
+    await say(EARLIER)
+    const slug = slugOf(newest('preference'))
+    await say(MISREAD)
+    await run(2_000)
+    expect(paperwork()).toEqual(['paperwork after taxes'])
+    expect(onBrain(slug)).toMatchObject({
+      status: 'active',
+      event: { pref: { value: 'after taxes' } },
+    })
+
+    await todoTap()
+    await run(2_000)
+    expect(paperwork()).toEqual(['paperwork after partner time'])
+    expect(onBrain(slug)).toMatchObject({
+      rec: 'preference',
+      status: 'active',
+      event: { pref: { value: 'after partner time' } },
+    })
+
+    await switchTo(true)
+    await nextSync()
+    expect(held()).toEqual([])
+    expect(paperwork()).toEqual(['paperwork after partner time'])
+  })
+
   it('a launch replay that reads the switch off (a restore, then a reload: #263 check E) sends a rule let go here as its let-go record, never an older page', async () => {
     await boot()
     await say('remember that piano is always at 7am')
@@ -823,7 +909,7 @@ describe('MEMORY S6 fix (task 72): a page an older MEW wrote over a record', () 
     expect(mewSaid(/leaving your brain's page/)).toEqual([])
     expect(activePrefsFrom(memory(), null)).toEqual([gym('starts 08:00')])
     expect(mewSaid(/^From your brain/).map((m) => m.body)).toEqual([
-      'From your brain: gym → starts 08:00. I plan with that from now on; say "undo that" to keep what I had.',
+      'From your brain: gym → starts 08:00. I plan with that from now on, and one tap keeps what I had.',
     ])
     /* and the page is rewritten in this build's format */
     expect(onBrain(SLUG)).toMatchObject({
@@ -896,6 +982,41 @@ describe('MEMORY S6 fix (task 72): a brain MEW has not moved into, switch off', 
     expect(rulebook().filter((r) => r.startsWith('squash'))).toEqual([])
   })
 
+  /* task 86 (round 2, m2): the to-do tap with the legacy mirror */
+  it('the to-do tap on an order said bare: the order kept before stands again, here and on its page', async () => {
+    await bootOff()
+    await say(EARLIER)
+    await run(2_000)
+    const earlier = newest('preference')
+    await say(MISREAD)
+    await run(2_000)
+    expect(paperwork()).toEqual(['paperwork after taxes'])
+
+    await todoTap()
+    await run(2_000)
+    expect(paperwork()).toEqual(['paperwork after partner time'])
+    expect(h.pages.get('pref/ordering-paperwork')?.body).toBe(prefPage(earlier.pref!).body)
+    await relaunch()
+    await run(2_000)
+    expect(paperwork()).toEqual(['paperwork after partner time'])
+  })
+
+  it('the to-do tap with no order kept before: the order goes, here and on its page, and stays gone at the next launch', async () => {
+    await bootOff()
+    await say(MISREAD)
+    await run(2_000)
+    const misread = newest('preference')
+    expect(h.pages.get('pref/ordering-paperwork')?.body).toBe(prefPage(misread.pref!).body)
+
+    await todoTap()
+    await run(2_000)
+    expect(paperwork()).toEqual([])
+    expect(h.pages.get('pref/ordering-paperwork')?.body).toBe(forgottenPrefPage(misread.pref!).body)
+    await relaunch()
+    await run(2_000)
+    expect(paperwork()).toEqual([])
+  })
+
   it("M11: an undo the brain does not take stays, and the next launch lets the brain's copy go", async () => {
     await bootOff()
     await say('remember that rugby is always at 6am')
@@ -940,6 +1061,32 @@ describe('MEMORY S6 fix (task 72): a brain MEW has not moved into, switch off', 
     await run(2_000)
     expect(rulebook().filter((r) => r.startsWith('cycling'))).toEqual(['cycling starts 07:00'])
     expect(h.pages.get('pref/time-default-cycling')?.body).toBe(prefPage(earlier).body)
+  })
+
+  it("the to-do tap puts back an order only the brain held, with the legacy mirror's page", async () => {
+    const earlier: PrefPayload = {
+      kind: 'ordering',
+      match: 'paperwork',
+      value: 'after partner time',
+      stated: '',
+    }
+    brainSide.put('pref/ordering-paperwork', prefPage(earlier).body!, [
+      'mew',
+      'preference',
+      'ordering',
+    ])
+    await bootOff()
+    await run(2_000)
+    expect(paperwork()).toEqual(['paperwork after partner time'])
+
+    await say(MISREAD)
+    await run(2_000)
+    expect(paperwork()).toEqual(['paperwork after taxes'])
+
+    await todoTap()
+    await run(2_000)
+    expect(paperwork()).toEqual(['paperwork after partner time'])
+    expect(h.pages.get('pref/ordering-paperwork')?.body).toBe(prefPage(earlier).body)
   })
 
   it('M11: undo of a remember that changed a rule held here puts the brain back to it', async () => {

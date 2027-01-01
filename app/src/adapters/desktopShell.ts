@@ -8,6 +8,7 @@
 import { logger } from './logger'
 import type { Caller, McpHttpRequest, McpHttpResponse } from './mcp/server'
 import { CLAUDE_SETUP_URL, isTauri, OAUTH_PORTS, SNAPSHOT_FILE, type Snapshot } from './desktop'
+import { OAUTH_RESPONSE_HTML } from './oauthLandingPage'
 
 const log = logger.withContext('desktop')
 
@@ -61,9 +62,13 @@ const LATEST = `${DIR}/mew-backup.json`
 const KEEP = 14
 const DATED = /^mew-backup-(\d{4}-\d{2}-\d{2})\.json$/
 /* DS-1: the files a restore offer may read: mew-backup.json, or a copy kept
-   from it. A name from settings is checked here, so it never reaches outside
-   the folder */
-const OFFERABLE = /^mew-backup(-kept-\d{4}-\d{2}-\d{2}(-\d+)?)?\.json$/
+   from it (task 109: or a held copy). A name from settings is checked here,
+   so it never reaches outside the folder */
+const OFFERABLE = /^mew-backup(-(kept|held)-\d{4}-\d{2}-\d{2}(-\d+)?)?\.json$/
+/* Task 109: the copies a reload's line keeps while this device refuses its
+   writes and the close journal too. No backup writes one, and the rotation
+   below prunes only mew-backup-<day>.json */
+const HELD = /^mew-backup-held-(\d{4}-\d{2}-\d{2})(?:-(\d+))?\.json$/
 
 /* DATA-SAFETY m2: every copy MEW writes to Documents/MEW goes to a temp file
    first and is renamed over its name, so a write cut off partway leaves the
@@ -250,6 +255,18 @@ async function copyGone(t: TauriApi, file: string): Promise<boolean> {
   }
 }
 
+/* Task 274: a kept name is picked and taken in one line. keepBackup and
+   endHeldCopy each list the folder, pick the next free
+   mew-backup-kept-<day>[-n].json, then write or rename to it: two at once
+   would pick one name, and the second rename would replace the first copy.
+   Each keep starts once the one before it has ended, however it ended. */
+let keptLine: Promise<unknown> = Promise.resolve()
+function inKeptLine<T>(keep: () => Promise<T>): Promise<T> {
+  const turn = keptLine.then(keep)
+  keptLine = turn.catch(() => {})
+  return turn
+}
+
 /** DS-1: the backup a declined restore offer named, kept as
     mew-backup-kept-<day>.json (a second one that day takes -2, -3, …). The
     rotation above only prunes mew-backup-<day>.json, so it never reaches
@@ -259,18 +276,99 @@ export async function keepBackup(json: string): Promise<string | null> {
   const t = api()
   if (!t) return null
   const baseDir = t.path.BaseDirectory.Document
+  return inKeptLine(async () => {
+    try {
+      await t.fs.mkdir(DIR, { baseDir, recursive: true })
+      const names = new Set((await t.fs.readDir(DIR, { baseDir })).map((e) => e.name))
+      const day = localDay()
+      let name = `mew-backup-kept-${day}.json`
+      for (let n = 2; names.has(name); n++) name = `mew-backup-kept-${day}-${n}.json`
+      await writeWhole(t, `${DIR}/${name}`, json)
+      return `Documents/${DIR}/${name}`
+    } catch (err) {
+      log.warn(
+        'backup/keep',
+        { note: 'the earlier backup stays as it is until a copy is kept' },
+        err
+      )
+      return null
+    }
+  })
+}
+
+/** The names in Documents/MEW. */
+const namesIn = async (t: TauriApi): Promise<Set<string>> =>
+  new Set((await t.fs.readDir(DIR, { baseDir: t.path.BaseDirectory.Document })).map((e) => e.name))
+
+/** The next free name in `names`: `<stem>.json`, then `<stem>-2.json`, … */
+function freeName(names: Set<string>, stem: string): string {
+  let name = `${stem}.json`
+  for (let n = 2; names.has(name); n++) name = `${stem}-${n}.json`
+  return name
+}
+
+/** Task 109: the copy a reload's line keeps while this device refuses its
+    writes and the close journal too, as mew-backup-held-<day>.json (a second
+    that day takes -2, -3, …), written whole. `own`, the name the line's copy
+    has already, is written over. Each start offers every held copy back,
+    the newest first by when it was written, until it is answered
+    (endHeldCopy). The name written, or null when none could be
+    (in a plain browser too). */
+export async function keepHeldCopy(json: string, own?: string): Promise<string | null> {
+  const t = api()
+  if (!t) return null
   try {
-    await t.fs.mkdir(DIR, { baseDir, recursive: true })
-    const names = new Set((await t.fs.readDir(DIR, { baseDir })).map((e) => e.name))
-    const day = localDay()
-    let name = `mew-backup-kept-${day}.json`
-    for (let n = 2; names.has(name); n++) name = `mew-backup-kept-${day}-${n}.json`
+    await t.fs.mkdir(DIR, { baseDir: t.path.BaseDirectory.Document, recursive: true })
+    const name =
+      own && HELD.test(own) ? own : freeName(await namesIn(t), `mew-backup-held-${localDay()}`)
     await writeWhole(t, `${DIR}/${name}`, json)
-    return `Documents/${DIR}/${name}`
+    return name
   } catch (err) {
-    log.warn('backup/keep', { note: 'the earlier backup stays as it is until a copy is kept' }, err)
+    log.warn('backup/held', { note: 'the line offers a download in its place' }, err)
     return null
   }
+}
+
+/** Task 109: the held copies in the folder, oldest first (by day, then by
+    number). A folder that does not read lists none, and the next start
+    reads it again. */
+export async function heldCopies(): Promise<string[]> {
+  const t = api()
+  if (!t) return []
+  const order = (name: string) => {
+    const [, day, n] = HELD.exec(name)!
+    return `${day}/${String(Number(n ?? 1)).padStart(6, '0')}`
+  }
+  try {
+    return [...(await namesIn(t))]
+      .filter((name) => HELD.test(name))
+      .sort((a, b) => order(a).localeCompare(order(b)))
+  } catch {
+    return []
+  }
+}
+
+/** Task 109: a held copy answered, renamed to the next free
+    mew-backup-kept-<its day>.json, which no start offers. The kept name, or
+    null when the copy stays as it is (and the next start offers it again). */
+export async function endHeldCopy(file: string): Promise<string | null> {
+  const t = api()
+  const day = HELD.exec(file)?.[1]
+  if (!t || !day) return null
+  const baseDir = t.path.BaseDirectory.Document
+  return inKeptLine(async () => {
+    try {
+      const name = freeName(await namesIn(t), `mew-backup-kept-${day}`)
+      await t.fs.rename(`${DIR}/${file}`, `${DIR}/${name}`, {
+        oldPathBaseDir: baseDir,
+        newPathBaseDir: baseDir,
+      })
+      return name
+    } catch (err) {
+      log.warn('backup/held', { note: 'offered again at the next start' }, err)
+      return null
+    }
+  })
 }
 
 /** DS-1: whether mew-backup.json (or the kept copy named) is on disk. When
@@ -330,8 +428,53 @@ export async function openBackupFolder(): Promise<void> {
     destroys the window whenever a handler returns unclaimed, which would tear
     down what the shell just hid. Then a dirty backup flushes in the
     background — the snapshot lands at the "I closed it" moment instead of
-    waiting out the 30s coalescer under a hidden window's throttled timers. */
-export function registerCloseFlush(isDirty: () => boolean, flush: () => Promise<void>): void {
+    waiting out the 30s coalescer under a hidden window's throttled timers.
+    A real exit (the tray's quit, the macOS app menu's Quit, an update's
+    install) asks for every registered flush through mew://flush-backup
+    before the shell stops the brain (task 188). ONE listener answers that
+    ask, however many flushes registered (the backup, the brain outbox): it
+    runs each one that has work (dirty, or a write still under way) and
+    sends the one answer, `backup_flushed`, after the last of them settles,
+    at once when none has work. The first answer lets the exit go on, so a
+    second answerer would cut the slower write (B1). The shell waits 3
+    seconds at most. Task 276: the exit offers each flush WRITES_SHARE ms
+    of them for writes still on their way. The store's takes it, and its
+    held copy and backup have the rest; the brain outbox's flush takes no
+    share, and the answer waits for it. Past the share the 3 s is the
+    shell's cut (the temp file keeps the last backup whole). The window's
+    close sets no bound (the app lives on). */
+type ExitFlush = { isDirty: () => boolean; flush: (writesWithin?: number) => Promise<void> }
+/** Task 276: the first half of the shell's 3 s (FLUSH_WAIT in the shell's
+    lib.rs), for a write still on its way: the held copy (rows held or
+    sent), the backup's export and its write through the temp file have
+    the second half */
+const WRITES_SHARE = 1_500
+/* the flushes an exit asks for, kept with the shell they listen on (one
+   shell per app; a test's fake shell starts a list of its own) */
+let exitAsk: { shell: TauriApi; flushes: ExitFlush[] } | null = null
+
+function answerExit(t: TauriApi, flushes: readonly ExitFlush[]): void {
+  const answer = () => {
+    t.core.invoke('backup_flushed').catch((err) => log.warn('backup/exit-answer', {}, err))
+  }
+  const due = flushes.filter((f) => f.isDirty())
+  if (!due.length) {
+    answer()
+    return
+  }
+  /* each runs now; a sync throw becomes that flush's rejection */
+  void Promise.allSettled(due.map((f) => (async () => f.flush(WRITES_SHARE))())).then((results) => {
+    for (const r of results) {
+      if (r.status === 'rejected') log.warn('backup/exit-time', {}, r.reason)
+    }
+    answer()
+  })
+}
+
+export function registerCloseFlush(
+  isDirty: () => boolean,
+  flush: (writesWithin?: number) => Promise<void>
+): void {
   const t = api()
   if (!t) return
   try {
@@ -344,6 +487,16 @@ export function registerCloseFlush(isDirty: () => boolean, flush: () => Promise<
   } catch (err) {
     log.warn('close-hook/unavailable', {}, err)
   }
+  const ask = exitAsk && exitAsk.shell === t ? exitAsk : listenForExit(t)
+  ask.flushes.push({ isDirty, flush })
+}
+
+/** The one exit listener on this shell, with the list it answers for. */
+function listenForExit(t: TauriApi): { shell: TauriApi; flushes: ExitFlush[] } {
+  const ask = { shell: t, flushes: [] as ExitFlush[] }
+  exitAsk = ask
+  void t.event.listen('mew://flush-backup', () => answerExit(t, ask.flushes))
+  return ask
 }
 
 /** Raise the MEW window — show if hidden, unminimize, focus — for a
@@ -362,41 +515,6 @@ export async function focusMainWindow(): Promise<void> {
 }
 
 /* ── OAuth loopback (Google blocks sign-in inside embedded webviews) ──── */
-
-/* Served by the loopback for every hit. The token arrives in the URL
-   FRAGMENT (implicit grant), which never reaches a server — this page
-   forwards it as a query string so the listener can see it. Everything is
-   inline (the one-shot listener serves no assets, and nothing on the key
-   path may load off-machine), so the carbon/default-pet terminal values are
-   frozen literals here. The script branches BEFORE claiming success: an
-   error= outcome must never read as connected — but its fragment is still
-   forwarded, so the app-side flow settles the same way a token does. */
-const OAUTH_RESPONSE_HTML = [
-  '<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="dark"><title>MEW</title></head>',
-  "<body style=\"margin:0;min-height:100vh;display:grid;place-items:center;background:#060708;color:#8f97a3;font-family:'JetBrains Mono',ui-monospace,'SF Mono',monospace;font-size:13px;line-height:1.9\">",
-  '<main>',
-  '<p style="margin:0"><span style="color:#e9b96b;font-weight:600">mew</span> <span style="color:#555c66">❯</span> <span id="m">finishing sign-in…</span></p>',
-  '<p id="p" style="margin:6px 0 0;padding-left:6ch;color:#555c66;display:none">the key went straight to MEW on this device — this tab holds nothing</p>',
-  '</main>',
-  '<script>',
-  'var h = location.hash.slice(1)',
-  "var r = h + '&' + location.search.slice(1)",
-  "var m = document.getElementById('m')",
-  'function done() {',
-  '  if (/(^|&)error=/.test(r)) {',
-  '    m.textContent = "that didn\'t go through — head back to MEW and try again"',
-  "    m.style.color = '#ecedef'",
-  '  } else if (/(^|&)(access_token|code)=/.test(r)) {',
-  "    m.textContent = '✓ connected — you can close this tab'",
-  "    m.style.color = '#d4c8a8'",
-  "    document.getElementById('p').style.display = 'block'",
-  '    setTimeout(() => window.close(), 400)',
-  '  }',
-  '}',
-  "if (h) fetch('/?' + h).finally(done)",
-  'else done()',
-  '</scr' + 'ipt></body></html>',
-].join('\n')
 
 /** The state a loopback hit carries: from its query, or from a fragment (the
     landing page re-posts a fragment as a query). Null when it carries none. */
@@ -538,7 +656,9 @@ export function onUpdateReady(cb: (version: string) => void): void {
   void t.event.listen<string>('mew://update-ready', (e) => cb(String(e.payload)))
 }
 
-/** Hand the staged update to the installer — exits the app by design. */
+/** Hand the staged update to the installer. On Windows the installer takes over and MEW
+    exits; on macOS and Linux the shell installs it, shuts MEW down as a quit does and starts
+    it again. Either way MEW goes by design; an install that fails rejects with its words. */
 export async function applyUpdate(): Promise<void> {
   const t = api()
   if (!t) throw new Error('updates need the desktop shell')
@@ -573,12 +693,19 @@ export function onShellTick(cb: () => void): void {
   void t.event.listen('mew://tick', () => cb())
 }
 
+/** The shell's words for a release the OS refused (mew-agent
+    release_refused): the key MEW holds stays bound. */
+const RELEASE_REFUSED = 'release refused: '
+
 /** Register the OS-global quick-capture hotkey, or release it (null) — #284.
-    The shell validates by registering: false means the OS refused (the
-    binding is owned elsewhere, or the accelerator didn't parse) and the
-    previous binding kept working. Off the shell this resolves true without
-    doing anything — the in-app ⌘/Ctrl+Shift+C carries quick capture there. */
-export async function setCaptureHotkey(accel: string | null): Promise<boolean> {
+    The shell validates by registering: true when the OS took it, else the
+    step it refused (task 117 review, m2): 'held', a release the OS refused
+    (alone, or a rebind's first step), so the key MEW holds stays bound and
+    nothing new is; 'taken', a registration the OS refused (the binding is
+    owned elsewhere, or the accelerator didn't parse), and the previous
+    binding kept working. Off the shell this resolves true without doing
+    anything — the in-app ⌘/Ctrl+Shift+C carries quick capture there. */
+export async function setCaptureHotkey(accel: string | null): Promise<true | 'held' | 'taken'> {
   const t = api()
   if (!t) return true
   try {
@@ -586,7 +713,8 @@ export async function setCaptureHotkey(accel: string | null): Promise<boolean> {
     return true
   } catch (err) {
     log.warn('hotkey/refused', { accel }, err)
-    return false
+    const words = err instanceof Error ? err.message : String(err)
+    return words.startsWith(RELEASE_REFUSED) ? 'held' : 'taken'
   }
 }
 
@@ -795,6 +923,11 @@ export function installLinkHook(): () => void {
   return () => window.removeEventListener('click', onClick)
 }
 
+/** How MEW starts Claude Code for the plan route (mew-agent PlanRoute, task 195): with the
+    owner's environment as it is, or, as the owner chose in Settings, with any
+    ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN in it set aside. */
+export type ClaudePlanRoute = 'asIs' | 'withoutKeys'
+
 export interface AgentProbe {
   installed: boolean
   path: string | null
@@ -803,6 +936,14 @@ export interface AgentProbe {
   supported: boolean
   loggedIn: boolean
   authMethod: string | null
+  /** Sent by every desktop side since task 195. */
+  route?: ClaudePlanRoute
+  /** ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN is set in MEW's environment. */
+  environmentKey?: boolean
+  /** ANTHROPIC_BASE_URL is set in MEW's environment. */
+  environmentGateway?: boolean
+  /** The sign-in Claude Code reports with those two set aside, when it reports one. */
+  asideMethod?: string | null
 }
 
 export interface ClaudeSession {
@@ -820,7 +961,9 @@ export interface ClaudeExit {
   reason: string
 }
 
-export async function claudeProbe(): Promise<AgentProbe> {
+/** `keysAside` is the owner's choice in Settings to run on the plan here, the two
+    credentials set aside (task 195): the probe answers for the environment the child gets. */
+export async function claudeProbe(keysAside = false): Promise<AgentProbe> {
   const t = api()
   if (!t)
     return {
@@ -831,19 +974,21 @@ export async function claudeProbe(): Promise<AgentProbe> {
       loggedIn: false,
       authMethod: null,
     }
-  return await t.core.invoke('claude_probe')
+  return await t.core.invoke('claude_probe', { keysAside })
 }
 
 /** Start the installed Claude Code. `webSearch` is the Web research switch: on, the
-    child's one built-in tool is WebSearch; off, it has MEW's tools only. */
+    child's one built-in tool is WebSearch; off, it has MEW's tools only. `keysAside` is the
+    owner's choice to run on the plan here, the two credentials set aside (task 195). */
 export async function claudeStart(
   model: string,
   voice: string,
-  webSearch: boolean
+  webSearch: boolean,
+  keysAside = false
 ): Promise<ClaudeSession> {
   const t = api()
   if (!t) throw new Error('Claude Code needs the desktop app')
-  return await t.core.invoke('claude_start', { model, voice, webSearch })
+  return await t.core.invoke('claude_start', { model, voice, webSearch, keysAside })
 }
 
 /** One owner turn for the running child: the text only. Rust builds the user

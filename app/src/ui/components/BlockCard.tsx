@@ -1,15 +1,16 @@
 /* The block detail card — shared by both views (DESIGN_LANGUAGE §3).
    Actions resolve through the store; external (calendar) events get no
-   move/hold — not ours to move. An all-day entry (#27) is a label on the day:
+   move/hold until their owner takes a copy. An all-day entry (#27) is a label on the day:
    no clock line, no Done (a holiday isn't a mew), nothing that starts, moves
    or holds it — only Remove, when the label is MEW's own. */
 
-import { useState, type CSSProperties } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { useMew } from '../../state/store'
 import type { Block } from '../../domain/types'
 import { fmtDow, fmtTime } from '../../domain/time'
 import { duration, isAllDay } from '../../domain/week'
 import { carriedBy } from '../../domain/calendarLinks'
+import type { DockAct } from './weekKeys'
 
 export function BlockCard({
   block,
@@ -19,6 +20,8 @@ export function BlockCard({
   variant,
   pinned,
   offDay,
+  onStep,
+  onActed,
 }: {
   block: Block
   isNow: boolean
@@ -36,13 +39,23 @@ export function BlockCard({
       never before it happens, exactly as today and Week never offer Done for an
       upcoming block. */
   offDay?: 'past' | 'future'
+  /** The Week dock's 'longer' and 'shorter' (task 89): one step of the grid's
+      snap at the block's end. Returns why the block holds, or null when it
+      changed. Only a view that passes it shows the two buttons. */
+  onStep?: (dir: 1 | -1) => string | null
+  /** Each action, once the store has acted (task 92): the Week reads it out in
+      its status line. `before` is the block as the card showed it. */
+  onActed?: (before: Block, act: DockAct) => void
 }) {
   const toggleComplete = useMew((s) => s.toggleComplete)
+  const reopenBlock = useMew((s) => s.reopenBlock)
   const startNow = useMew((s) => s.startNow)
   const interruptBlock = useMew((s) => s.interruptBlock)
   const moveToNextFree = useMew((s) => s.moveToNextFree)
   const toggleProtected = useMew((s) => s.toggleProtected)
   const removeBlock = useMew((s) => s.removeBlock)
+  const makeOwnCopy = useMew((s) => s.makeOwnCopy)
+  const splitInTwo = useMew((s) => s.splitInTwo)
   /* a meeting on more than one calendar names them (#80); read only then */
   const carried = useMew((s) =>
     block.external?.alsoOn?.length ? carriedBy(block, s.settings.calendars) : null
@@ -51,8 +64,9 @@ export function BlockCard({
   const done = block.status === 'done'
   const allDay = isAllDay(block)
   const life = block.tag !== 'work'
-  const act = (fn: () => void) => () => {
+  const act = (fn: () => void, kind: DockAct) => () => {
     fn()
+    onActed?.(block, kind)
     onClose()
   }
 
@@ -61,9 +75,58 @@ export function BlockCard({
      the chat proposal's "remove it" chip runs (store.removeBlock). External
      (calendar) events aren't ours to delete, so they never show it. */
   const [confirming, setConfirming] = useState(false)
+
+  /* task 89: a step the block could not take says why, in the tag's place,
+     while the block is as it was when the button held */
+  const [held, setHeld] = useState<{
+    id: string
+    startMin: number
+    endMin: number
+    why: string
+  } | null>(null)
+  const holdLine =
+    held && held.id === block.id && held.startMin === block.startMin && held.endMin === block.endMin
+      ? held.why
+      : null
+  const step = (dir: 1 | -1) => () => {
+    const why = onStep?.(dir) ?? null
+    setHeld(why ? { id: block.id, startMin: block.startMin, endMin: block.endMin, why } : null)
+  }
+  const copyControl =
+    variant === 'dock' && block.external && !done && !allDay ? (
+      <button type="button" className="ca sec" onClick={act(() => makeOwnCopy(block.id), 'copy')}>
+        make it my own copy
+      </button>
+    ) : null
+  const splitControl =
+    variant === 'dock' && !done && !allDay ? (
+      <button type="button" className="ca sec" onClick={act(() => splitInTwo(block.id), 'split')}>
+        split in two
+      </button>
+    ) : null
+
+  /* the confirm takes the place of "Remove", so it takes its focus too, and
+     cancel hands focus back (task 91): never to the page's body */
+  const confirmRef = useRef<HTMLButtonElement>(null)
+  const removeRef = useRef<HTMLButtonElement>(null)
+  const asked = useRef(false)
+  useEffect(() => {
+    if (confirming) {
+      asked.current = true
+      confirmRef.current?.focus()
+    } else if (asked.current) {
+      asked.current = false
+      removeRef.current?.focus()
+    }
+  }, [confirming])
   const removeControl = block.external ? null : confirming ? (
     <>
-      <button type="button" className="ca pri" onClick={act(() => removeBlock(block.id))}>
+      <button
+        ref={confirmRef}
+        type="button"
+        className="ca pri"
+        onClick={act(() => removeBlock(block.id), 'remove')}
+      >
         {done ? 'Remove the mew?' : 'Remove?'}
       </button>
       <button type="button" className="ca sec" onClick={() => setConfirming(false)}>
@@ -72,6 +135,7 @@ export function BlockCard({
     </>
   ) : (
     <button
+      ref={removeRef}
       type="button"
       className="ca sec"
       title={
@@ -116,27 +180,62 @@ export function BlockCard({
           {block.optional ? " · tentative — doesn't hold the time" : ''}
           {carried ? ` · ${carried}` : ''}
         </div>
-        <span className={'ctag' + (life ? ' life' : '')}>
-          {block.external
-            ? allDay
-              ? 'calendar · all day'
-              : 'calendar'
-            : allDay
-              ? 'all day'
-              : block.tag === 'work'
-                ? 'work'
-                : block.tag === 'rest'
-                  ? 'rest · earned'
-                  : 'life'}
-          {block.optional ? ' · optional' : ''}
-        </span>
+        {holdLine ? (
+          <div className="cwhy" title={holdLine}>
+            {holdLine}
+          </div>
+        ) : (
+          <span className={'ctag' + (life ? ' life' : '')}>
+            {block.external
+              ? allDay
+                ? 'calendar · all day'
+                : 'calendar'
+              : allDay
+                ? 'all day'
+                : block.tag === 'work'
+                  ? 'work'
+                  : block.tag === 'rest'
+                    ? 'rest · earned'
+                    : 'life'}
+            {block.optional ? ' · optional' : ''}
+          </span>
+        )}
       </div>
-      {/* an all-day label holds no clock: its only action is Remove, when it's MEW's own */}
+      {/* the pointer's other way to resize: one grid step through the same
+          dragMove rule, with any overlap named and a way back */}
+      {onStep && !done && !allDay && !block.external && (
+        <div className="csteps" role="group" aria-label="length">
+          <button
+            type="button"
+            className="ca step"
+            title="end it 5 minutes later; undo that takes it back"
+            onClick={step(1)}
+          >
+            longer
+          </button>
+          <button
+            type="button"
+            className="ca step"
+            title="end it 5 minutes sooner; undo that takes it back"
+            onClick={step(-1)}
+          >
+            shorter
+          </button>
+        </div>
+      )}
+      {/* an all-day label holds no clock: Remove for MEW's own, take a copy for a calendar's */}
       {allDay && !done && !block.external && <div className="cacts">{removeControl}</div>}
+      {allDay && !done && block.external && <div className="cacts">{copyControl}</div>}
       {!done && !allDay && (
         <div className="cacts">
+          {copyControl}
+          {splitControl}
           {offDay === 'past' ? (
-            <button type="button" className="ca pri" onClick={act(() => toggleComplete(block.id))}>
+            <button
+              type="button"
+              className="ca pri"
+              onClick={act(() => toggleComplete(block.id), 'done')}
+            >
               Done — a mew
             </button>
           ) : offDay === 'future' ? null : isNow || block.startedAt != null ? (
@@ -144,7 +243,7 @@ export function BlockCard({
               <button
                 type="button"
                 className="ca pri"
-                onClick={act(() => toggleComplete(block.id))}
+                onClick={act(() => toggleComplete(block.id), 'done')}
               >
                 Done — a mew
               </button>
@@ -153,7 +252,7 @@ export function BlockCard({
                   type="button"
                   className="ca sec"
                   title="stop here; the remaining minutes roll to the next free slot"
-                  onClick={act(() => interruptBlock(block.id))}
+                  onClick={act(() => interruptBlock(block.id), 'interrupt')}
                 >
                   Interrupt — finish later
                 </button>
@@ -161,7 +260,11 @@ export function BlockCard({
             </>
           ) : (
             !block.external && (
-              <button type="button" className="ca pri" onClick={act(() => startNow(block.id))}>
+              <button
+                type="button"
+                className="ca pri"
+                onClick={act(() => startNow(block.id), 'start')}
+              >
                 Start now
               </button>
             )
@@ -173,7 +276,7 @@ export function BlockCard({
                   type="button"
                   className="ca sec"
                   title="re-place this block in the next free slot"
-                  onClick={act(() => moveToNextFree(block.id))}
+                  onClick={act(() => moveToNextFree(block.id), 'move')}
                 >
                   Move
                 </button>
@@ -186,7 +289,7 @@ export function BlockCard({
                     ? 'held = protected. Release lets MEW move it when right-sizing, and frees the slot.'
                     : 'Hold protects this block: MEW never moves it, and calendars show you as busy.'
                 }
-                onClick={act(() => toggleProtected(block.id))}
+                onClick={act(() => toggleProtected(block.id), block.protected ? 'release' : 'hold')}
               >
                 {block.protected ? 'Release hold' : 'Hold (protect)'}
               </button>
@@ -196,8 +299,22 @@ export function BlockCard({
         </div>
       )}
       {/* a done block keeps its ✓ but is no longer walled off (#334): the same
-          remove control, one-line confirm, deletes the block and its mew. */}
-      {done && !block.external && <div className="cacts">{removeControl}</div>}
+          remove control, one-line confirm, deletes the block and its mew.
+          Task 88: "Open again" takes the mew back with a receipt, and "undo
+          that" marks it done again */}
+      {done && (
+        <div className="cacts">
+          <button
+            type="button"
+            className="ca sec"
+            title="takes its mew back and opens the block again; undo that marks it done again"
+            onClick={act(() => reopenBlock(block.id), 'reopen')}
+          >
+            Open again
+          </button>
+          {!block.external && removeControl}
+        </div>
+      )}
     </div>
   )
 }

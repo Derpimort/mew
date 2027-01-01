@@ -1,0 +1,117 @@
+/* VIEW 5: the Week grid's ghosts (WeekGhosts.tsx). A ghost reads as "not
+   yet": a dashed outline in its block's colour on a solid tint, so its text
+   keeps the theme's ink (4.5:1 or better). Opacity animates, nothing else. */
+@keyframes wk-preview-in {
+  from {
+    opacity: 0;
+  }
+}
+.wk-preview-ghosts {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+}
+.wk-preview-ghost {
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  padding: 2px 7px;
+  overflow: hidden;
+  border-radius: 8px;
+  border: 1.5px dashed var(--teal);
+  background: linear-gradient(var(--teal-soft), var(--teal-soft)), var(--panel);
+  color: var(--ink);
+  font-size: 11px;
+  line-height: 1.2;
+  animation: wk-preview-in 0.16s ease;
+}
+.wk-preview-ghost.work {
+  border-color: var(--ice);
+  background: linear-gradient(var(--ice-soft), var(--ice-soft)), var(--panel);
+}
+/* a time MEW picks at the tap: its window, a hatched band the day's blocks
+   show through, its words on a solid chip at the top */
+.wk-preview-ghost.range {
+  justify-content: flex-start;
+  background: repeating-linear-gradient(135deg, var(--teal-soft) 0 4px, transparent 4px 8px);
+}
+.wk-preview-ghost.work.range {
+  background: repeating-linear-gradient(135deg, var(--ice-soft) 0 4px, transparent 4px 8px);
+}
+.wk-preview-ghost.range > span {
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 0 4px;
+  border-radius: 6px;
+  background: var(--panel);
+}
+.wk-preview-ghost.from,
+.wk-preview-ghost.remove {
+  background: transparent;
+  opacity: 0.55;
+}
+.wk-preview-ghost.remove .wk-preview-title {
+  text-decoration: line-through;
+}
+.wk-preview-title,
+.wk-preview-time {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wk-preview-title {
+  font-weight: 600;
+}
+.wk-preview-time {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+}
+/* A window's words read whole at every width MEW lays the Week out at. The
+   words ("between 12:00 and 18:00", 23 mono characters) need a column of
+   172 px; the Week's 730 px block gives today 173.5 px, and a narrower
+   window shrinks the block. A column too narrow for them shows the window's
+   two times with a dash instead, which wrap after the dash before they would
+   ever be cut, and the narrowest columns (an 800 px window with the chat
+   open) tighten the band's padding and the times' size. The title may still
+   end in an ellipsis there, as a tile's does. Without container queries the
+   words show, as before. */
+.wk-preview-ghosts {
+  container: wk-ghosts / inline-size;
+}
+.wk-preview-short {
+  display: none;
+}
+@container wk-ghosts (width < 172px) {
+  .wk-preview-ghost.range .wk-preview-time {
+    display: none;
+  }
+  .wk-preview-ghost.range .wk-preview-time.wk-preview-short {
+    display: block;
+    white-space: normal;
+  }
+}
+@container wk-ghosts (width < 99px) {
+  .wk-preview-ghost.range {
+    padding: 2px 3px;
+  }
+  .wk-preview-ghost.range > span {
+    padding: 0 2px;
+  }
+}
+@container wk-ghosts (width < 60px) {
+  .wk-preview-ghost.range {
+    padding: 2px;
+  }
+  .wk-preview-ghost.range > span {
+    padding: 0 1px;
+  }
+  .wk-preview-ghost.range .wk-preview-time.wk-preview-short {
+    font-size: 9px;
+  }
+}

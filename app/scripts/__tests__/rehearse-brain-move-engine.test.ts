@@ -11,7 +11,15 @@
 
 import 'fake-indexeddb/auto'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { aiAdapterMock, desktopMock, notifyMock } from '../../src/state/__tests__/storeHarness'
+import type { MemoryEvent } from '../../src/domain/types'
+import {
+  aiAdapterMock,
+  desktopMock,
+  fencePerTest,
+  fenceStorage,
+  notifyMock,
+  suiteClockPerTest,
+} from '../../src/state/__tests__/storeHarness'
 import {
   desktopFakes,
   launchPort,
@@ -21,14 +29,22 @@ import {
   type Timing,
 } from '../../src/state/__tests__/brainRehearsal'
 import { MARKER, rehearsalBackup } from '../../src/state/__tests__/rehearsalFixture'
+import { seed } from '../../src/domain/__tests__/seed2026_9'
+import { parseRecord } from '../../src/adapters/brain/records'
 import { renderReport, vetReport } from '../lib/rehearsalReport.mjs'
 
 const h = vi.hoisted(() => ({
   world: null as ReturnType<typeof newWorld> | null,
   brain: null as ReturnType<typeof memoryBrain> | null,
 }))
+/* each launch's store gets the storage fenced to its test (storeHarness):
+   a launch an earlier test left puts nothing back into this test's
+   database. The rehearsal command sets no such step */
 function world() {
-  return (h.world ??= newWorld('http://rehearsal.invalid', 'rehearsal-token'))
+  return (h.world ??= {
+    ...newWorld('http://rehearsal.invalid', 'rehearsal-token'),
+    afterReset: fenceStorage,
+  })
 }
 function brain() {
   return (h.brain ??= memoryBrain())
@@ -50,6 +66,9 @@ vi.mock('../../src/adapters/brain/gbrainHttp', async (importOriginal) => ({
 /* the in-memory brain answers at once, so a launch settles fast */
 const FAST: Timing = { quietMs: 300, moveCapMs: 60_000, launchCapMs: 30_000 }
 
+fencePerTest()
+/* task 134: real timers and the real database, Date from the suite clock */
+suiteClockPerTest()
 beforeEach(async () => {
   /* a fresh machine for each run: no profile, no brain */
   h.world = null
@@ -60,9 +79,11 @@ beforeEach(async () => {
   })
 })
 
-const run = (fault = '', prefs = 0) =>
-  rehearse(
-    JSON.stringify(rehearsalBackup({ prefs })),
+const run = (fault = '', prefs = 0, more: MemoryEvent[] = []) => {
+  const backup = rehearsalBackup({ prefs })
+  backup.memory.push(...more)
+  return rehearse(
+    JSON.stringify(backup),
     world(),
     brain().port(() => true),
     {
@@ -71,6 +92,7 @@ const run = (fault = '', prefs = 0) =>
       losePage: (slug) => brain().drop(slug),
     }
   )
+}
 
 describe('the rehearsal engine, on the in-memory brain', () => {
   it('every check passes on a sound move, in the vocabulary, with no record text', async () => {
@@ -143,5 +165,40 @@ describe('the rehearsal engine, on the in-memory brain', () => {
     const failed = report.checks.filter((c) => c.verdict !== 'PASS')
     expect(failed.map((c) => ({ name: c.name, counts: c.counts }))).toEqual([])
     expect(report.verdict).toBe('PASS')
+  }, 120_000)
+
+  /* Task 185: the owner's copy run reads a profile 2026.9.0 made, which
+     holds the sample history that build's seed wrote (plain ids, so DS-1's
+     mark misses it). Every check passes with it held here: the backup's
+     rows come back marked, the brain holds none of them, and the move says
+     so in its own line. */
+  it("task 185: a backup holding 2026.9.0's sample history passes every check, that history kept here", async () => {
+    const sample = seed(new Date(2026, 8, 18, 14, 10)).memory
+    const report = await run('', 0, sample)
+    /* the brain holds no sample row on any page, and no page for a day the
+       sample alone fills */
+    const held = [...brain().pages.entries()].filter(([, p]) => p.deletedAt === null)
+    expect(sample.filter((e) => held.some(([, p]) => p.body.includes(e.id))).length).toBe(0)
+    const days = [...new Set(sample.map((e) => e.dayKey))]
+    const onSampleDays = held.flatMap(([slug, p]) => {
+      const day = days.find((d) => slug.includes(d))
+      if (!day) return []
+      const r = parseRecord(p.body)
+      return [{ day, rows: r && 'events' in r ? r.events.length : -1 }]
+    })
+    expect(onSampleDays).toEqual([])
+    const failed = report.checks.filter((c) => c.verdict !== 'PASS')
+    expect(failed.map((c) => ({ name: c.name, counts: c.counts }))).toEqual([])
+    expect(report.verdict).toBe('PASS')
+    expect(report.load.verdict).toBe('PASS')
+    const [one, two, , , five, six] = report.checks
+    /* marked once, by the restore's own start pass or, when that had not
+       ended as the load was read, by the move's start */
+    expect(report.load.counts.sampleMarked + one.counts.sampleMarked).toBe(sample.length)
+    expect(one.counts.changed).toBe(0)
+    expect(two.counts.onDevice).toBe(sample.length)
+    expect(five.counts.backupRowsChanged).toBe(0)
+    expect(six.receipts).toEqual({ 'moved-in': 1, 'sample-kept': 1 })
+    expect(vetReport(report)).not.toBeNull()
   }, 120_000)
 })

@@ -24,8 +24,13 @@ const LAZY: { module: string; loader: string }[] = [
   { module: 'adapters/calendar/ics.ts', loader: 'state/store.ts' },
   { module: 'adapters/calendar/allDay.ts', loader: 'state/store.ts' },
   { module: 'state/seed.ts', loader: 'state/store.ts' },
+  /* task 233: the sample week's plans and marks, for the seed and the push */
+  { module: 'domain/sampleWeek.ts', loader: 'state/store.ts' },
+  { module: 'adapters/model/tools.ts', loader: 'state/store.ts' },
   { module: 'domain/mover.ts', loader: 'state/store.ts' },
   { module: 'state/backupCare.ts', loader: 'state/store.ts' },
+  /* task 185: the sample pass, loaded at a start whose memory may hold one */
+  { module: 'domain/sampleHistory.ts', loader: 'state/store.ts' },
   { module: 'adapters/desktopShell.ts', loader: 'adapters/desktop.ts' },
   { module: 'ui/components/CommandPalette.tsx', loader: 'ui/components/CommandPaletteHost.tsx' },
   { module: 'ui/components/GlobalSearch.tsx', loader: 'ui/components/CommandPaletteHost.tsx' },
@@ -43,6 +48,11 @@ const LAZY: { module: string; loader: string }[] = [
   { module: 'ui/components/allDayLane.ts', loader: 'ui/pages/MainPage.tsx' },
   { module: 'ui/components/lanes.ts', loader: 'ui/pages/MainPage.tsx' },
   { module: 'ui/components/hoverPreview.ts', loader: 'ui/pages/MainPage.tsx' },
+  /* VIEW 5: the drawing of an option's picture, loaded on the first hover or
+     focus on an option (ui/focus/ghostLoad.ts) */
+  { module: 'ui/focus/ghostDrawing.ts', loader: 'ui/focus/ghostLoad.ts' },
+  { module: 'ui/focus/ghostLayers.tsx', loader: 'ui/focus/ghostLoad.ts' },
+  { module: 'ui/focus/ghostModel.ts', loader: 'ui/focus/ghostLoad.ts' },
   /* PERF 17: the key probe, which only the key screens (Onboarding, opened from
      MainPage; Settings) import. The build's `app` group takes every module on
      the entry's static chain, so this guard is what keeps it in their chunk. */
@@ -54,6 +64,21 @@ const LAZY: { module: string; loader: string }[] = [
   { module: 'adapters/model/rules.ts', loader: 'adapters/model/keylessChunk.ts' },
   { module: 'adapters/model/lineReads.ts', loader: 'adapters/model/keylessChunk.ts' },
   { module: 'domain/chipEffect.ts', loader: 'adapters/model/keylessChunk.ts' },
+  /* task 86: the plain-talk rule readers, which only the grammar reads */
+  { module: 'domain/plainRules.ts', loader: 'adapters/model/keylessChunk.ts' },
+  /* PERF 5 (task 63): Motion's animation features, loaded after the first paint */
+  { module: 'ui/motion/motionFeatures.ts', loader: 'ui/motion/lazyFeatures.ts' },
+  /* PERF 25 (task 204): the tool executors, loaded at idle once the week is on
+     screen, and the modules only they import */
+  { module: 'state/executors.ts', loader: 'state/executorsChunk.ts' },
+  { module: 'domain/batch.ts', loader: 'state/executorsChunk.ts' },
+  { module: 'domain/dayShape.ts', loader: 'state/executorsChunk.ts' },
+  { module: 'domain/fit.ts', loader: 'state/executorsChunk.ts' },
+  { module: 'domain/listing.ts', loader: 'state/executorsChunk.ts' },
+  { module: 'domain/planAcross.ts', loader: 'state/executorsChunk.ts' },
+  { module: 'domain/planningContext.ts', loader: 'state/executorsChunk.ts' },
+  { module: 'domain/split.ts', loader: 'state/executorsChunk.ts' },
+  { module: 'domain/timeRange.ts', loader: 'state/executorsChunk.ts' },
 ]
 
 function sourceFiles(dir: string): string[] {
@@ -152,7 +177,10 @@ describe('PERF 1 — what loads on first use stays out of the first load', () =>
       expect(chain!.at(-1), module).toBe(module)
     }
   })
-})
+  /* a source walk: under v8 coverage (the desktop workflow's coverage job) its first row, which
+     builds the import graph, took 2,476 ms in run 53035824599 and 4,530 ms in run 53039154253.
+     The run varies about 2.2x between runners, so 30 s is about 6.6x the slower one */
+}, 30_000)
 
 /* PERF 16 (task 135): DS-1's answers to the restore offer live in
    state/backupCare.ts, and their lines in state/backupLines.ts, which rides
@@ -226,4 +254,38 @@ describe('PERF 16 — the answers to the restore offer stay in their chunk', () 
     for (const name of ANSWERS.names) expect(names.has(name), name).toBe(true)
     for (const line of ANSWERS.lines) expect(text.includes(line), line).toBe(true)
   })
-})
+  /* a source walk: under v8 coverage (the desktop workflow's coverage job) its first row took
+     1,482 ms in run 53035824599 and 3,112 ms in run 53039154253. The run varies about
+     2.2x between runners, so 30 s is about 9.6x the slower one */
+}, 30_000)
+
+/* Task 86: the readers for a rule said in plain talk ("I stop work at 16:45")
+   are the keyless floor's grammar's alone. A module the first load reaches
+   that declares one (planPrefs.ts is one: the console and the store read it)
+   puts its regexes back in main, +2.9 KB the first time. */
+const PLAIN_READERS = {
+  module: 'domain/plainRules.ts',
+  names: ['plainRule', 'parseFlexSaid', 'parseWorkStop', 'parseWeeklyCount', 'parseOrderSaid'],
+}
+
+describe('task 86 — the plain-talk readers stay in the keyless floor’s chunk', () => {
+  it('no file the first load reaches declares one', () => {
+    const eager = eagerFiles()
+    expect(eager.has(path.join(SRC, 'domain/planPrefs.ts'))).toBe(true)
+    expect(eager.has(path.join(SRC, PLAIN_READERS.module))).toBe(false)
+    const found = [...eager].flatMap((file) =>
+      PLAIN_READERS.names
+        .filter((name) => declaredNames(file).has(name))
+        .map((name) => `${path.relative(SRC, file)} declares ${name}`)
+    )
+    expect(found).toEqual([])
+  })
+
+  it('their module declares each, so the guard looks for what is there', () => {
+    const names = declaredNames(path.join(SRC, PLAIN_READERS.module))
+    for (const name of PLAIN_READERS.names) expect(names.has(name), name).toBe(true)
+  })
+  /* a source walk: under v8 coverage (the desktop workflow's coverage job) its first row took
+     6,546 ms in run 53035824599 and 14,266 ms in run 53039154253. The run varies about
+     2.2x between runners, so 60 s is about 4.2x the slower one */
+}, 60_000)

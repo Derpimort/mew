@@ -41,8 +41,8 @@
    fixtures, its own clock and its own `beforeEach` — this replaces the copied
    plumbing, not the test's own setup. */
 
-import { vi } from 'vitest'
-import { chatOrder } from '../../adapters/storage-port'
+import { afterEach, beforeEach, vi } from 'vitest'
+import { chatOrder, type StoragePort } from '../../adapters/storage-port'
 import { dayKey } from '../../domain/time'
 import { isSeedRow, SEED_ROW } from '../../domain/seedRow'
 import { NOT_LOADED } from '../firstUse'
@@ -64,6 +64,67 @@ export function clearTimersKeepClock(): void {
   vi.clearAllTimers()
   vi.setSystemTime(now)
   if (Date.now() !== now) throw new Error('a relaunch lost the test clock')
+}
+
+/** Task 134: a store suite on real timers boots at the suite clock. Each
+    test fakes Date alone, from the suite clock (vitest.config.ts
+    fakeTimers.now, TEST_NOW in testClock.ts), moving with real time, so its
+    timers, the database and its waits stay real and its day and hour are the
+    same in every zone and at every hour. Call it at the top of the file, above
+    the hooks that build a profile or start the store; a date a suite builds
+    at import is TEST_NOW's. */
+export function suiteClockPerTest(): void {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: true })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+}
+
+/* ── a store left running by an earlier test (task 275) ──────────────── */
+
+/* A file that starts the app's modules fresh (vi.resetModules) over the real
+   storage leaves each start's store running when its test ends, and deletes
+   'mew' before the next test. The delete closes that store's copy, and its
+   port takes the close for a copy cleared under a running app (DATA-SAFETY
+   M6): the store puts its whole screen back into the NEXT test's database,
+   where a start can take those rows for its own (a first start in
+   landing-settings.test.ts read 26 such put-backs). The fence lets a store
+   put back only while the test that started it runs, so a clear inside a
+   test (the M6 rows) still puts back. The port still warns that its copy
+   was cleared: it sees the close before the fence. The test number lives on
+   globalThis, so every copy of this module reads the same one. */
+const fence = ((globalThis as { __mewStoreFence?: { test: number } }).__mewStoreFence ??= {
+  test: 0,
+})
+
+/** Number the file's tests. Call it at the top of the file, above the
+    `beforeEach` that deletes 'mew', so a test has its number before the
+    delete closes the earlier tests' copies. */
+export function fencePerTest(): void {
+  beforeEach(() => {
+    fence.test++
+  })
+}
+
+/** `port`, whose put-back runs only in the test that made it. */
+export function fenceLost<P extends Pick<StoragePort, 'onLost'>>(port: P): P {
+  const mine = fence.test
+  return {
+    ...port,
+    onLost: (handler: () => void) => port.onLost?.(() => mine === fence.test && handler()),
+  }
+}
+
+/** After a start's vi.resetModules(): the store it imports next gets the
+    real storage, fenced. A file that mocks the storage itself fences its
+    port with `fenceLost` instead. */
+export function fenceStorage(): void {
+  vi.doMock('../../adapters/storage', async (real) => {
+    const mod = await real<typeof import('../../adapters/storage')>()
+    return { ...mod, createDexieStorage: () => fenceLost(mod.createDexieStorage()) }
+  })
 }
 
 /* ── the in-memory database every store test writes through ────────── */
@@ -134,6 +195,10 @@ export const desktopMock = () => ({
   restoreSnapshotPath: () => '',
   writeRestoreSnapshot: async () => null,
   readRestoreSnapshot: async () => null,
+  /* task 109: no held copy is kept or offered */
+  keepHeldCopy: async () => null,
+  heldCopies: async () => [],
+  endHeldCopy: async () => null,
   openBackupFolder: async () => {},
   onUpdateReady: () => {},
   applyUpdate: async () => {},
@@ -144,6 +209,8 @@ export const desktopMock = () => ({
   onShellTick: () => {},
   onTrayAction: () => {},
   updateTray: async () => {},
+  /* the capture shortcut a desktop start registers (hydrate), taken */
+  setCaptureHotkey: async () => true,
   /* the shell's calls are in (PERF 6; lazy-desktop.test.ts covers their load) */
   desktopShellReady: async () => true,
   desktopShellLoaded: () => true,
@@ -163,6 +230,9 @@ export const SHELL_MISSING: Record<string, { args: unknown[]; answer: unknown }>
   keepBackup: { args: ['{}'], answer: null },
   hasBackup: { args: [], answer: true },
   readBackup: { args: [], answer: null },
+  keepHeldCopy: { args: ['{}'], answer: null },
+  heldCopies: { args: [], answer: [] },
+  endHeldCopy: { args: ['mew-backup-held-2026-07-01.json'], answer: null },
   latestBackupDate: { args: [], answer: null },
   openBackupFolder: { args: [], answer: undefined },
   focusMainWindow: { args: [], answer: undefined },
@@ -284,7 +354,10 @@ export const aiAdapterMock = () => ({
     The sample week's history carries their own ids, and the week no longer
     reads as the untouched seed: DS-1's print goes, as the first backup after
     the owner's change lets it go. The sample week itself never reaches a
-    brain, so a test of what a brain hears from history starts here. `db` is
+    brain, so a test of what a brain hears from history starts here. Its rows
+    keep the seed's exact shape, which task 185's start pass knows as
+    2026.9.0's sample history, so the profile carries the owner's word to
+    send that history too (`sampleSent`, as after "send them too"). `db` is
     the suite's in-memory database, which the next start reads. */
 export function ownersWeek(
   useMew: {
@@ -300,7 +373,8 @@ export function ownersWeek(
   )
   db.memory.clear()
   for (const e of own) db.memory.set(e.id, e)
-  const { seedPrint: _print, ...theirs } = settings
+  const { seedPrint: _print, ...rest } = settings
+  const theirs: Settings = { ...rest, sampleSent: true }
   db.settings = theirs
   useMew.setState({ memory: own, settings: theirs })
 }

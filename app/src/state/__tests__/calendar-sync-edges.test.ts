@@ -43,7 +43,8 @@ vi.mock('../../adapters/calendar/google', () => ({
   }),
 }))
 
-import { useMew } from '../store'
+import { makeExecutor, useMew } from '../store'
+import { runTool } from '../../adapters/model/tools'
 
 const pristine = useMew.getState()
 const CAL = 'work@acme'
@@ -209,7 +210,9 @@ describe('#80 m12 — one meeting on two calendars, through the store', () => {
     expect(st().settings.dismissedEvents ?? []).not.toContain(`${FAMILY.id}:b1`)
     await st().syncNow()
     expect(reviews()).toHaveLength(1)
-    expect(reviews()[0].external?.alsoOn).toEqual([{ calId: FAMILY.id, eventId: 'b1' }])
+    expect(reviews()[0].external?.alsoOn).toEqual([
+      { calId: FAMILY.id, eventId: 'b1', iCalUID: 'meet-1' },
+    ])
   })
 
   it('disconnecting one calendar keeps the meeting on the other', () => {
@@ -220,6 +223,63 @@ describe('#80 m12 — one meeting on two calendars, through the store', () => {
       id,
       calendarRefs: [FAMILY.id],
       external: { calId: FAMILY.id, eventId: 'b1' },
+    })
+  })
+})
+
+describe('task 170 B2 — the way back after a split, then the next sync', () => {
+  const tick = () => settle((ms) => vi.advanceTimersByTime(ms))
+  const review = () => st().blocks.find((b) => b.id === 'review')!
+  const week = () => st().blocks.filter((b) => b.id !== 'anchor')
+  const said = () => st().chat.at(-1)!.body
+  const split = async () => {
+    await st().speak('split the design review around 10:30-10:45')
+    await tick()
+    expect(week()).toHaveLength(2)
+    expect(review().external).toBeUndefined() // MEW's own copy now
+  }
+  const pickBack = async () => {
+    const offer = st()
+      .chat.filter((m) => m.choices?.length)
+      .at(-1)!
+    const back = offer.choices!.find((c) => c.label === 'put it back')!
+    await st().pickChoice(offer.id, back.id)
+    await tick()
+  }
+
+  it("a copy renamed since stays MEW's own: the sync keeps its new name and brings no second block", async () => {
+    await split()
+    await runTool(
+      'edit_block',
+      { query: 'design review', at: '10:00', title: 'Roadmap review' },
+      await makeExecutor()
+    )
+    await tick()
+    await pickBack()
+    expect(review()).toMatchObject({ title: 'Roadmap review', startMin: 10 * 60, endMin: 11 * 60 })
+    expect(review().external).toBeUndefined()
+    expect(st().settings.dismissedEvents).toContain(`${CAL}:ev-review`)
+    expect(said()).toBe(
+      "Back where it was — Roadmap review 10:00–11:00. Your changes since stay: its new name. Roadmap review stays MEW's own copy with your edits, and your calendar keeps the original."
+    )
+    const back = week()
+    await st().syncNow()
+    expect(week()).toEqual(back)
+  })
+
+  it('control: a copy untouched since is linked again, and the sync keeps it as the event', async () => {
+    await split()
+    await pickBack()
+    expect(review()).toEqual({ ...imported, tagBy: review().tagBy })
+    expect(st().settings.dismissedEvents ?? []).not.toContain(`${CAL}:ev-review`)
+    expect(said()).toBe(
+      'Back as it was — Design review 10:00–11:00, your calendar events linked to your calendar again.'
+    )
+    await st().syncNow()
+    expect(week()).toHaveLength(1)
+    expect(review()).toMatchObject({
+      title: 'Design review',
+      external: { calId: CAL, eventId: 'ev-review' },
     })
   })
 })

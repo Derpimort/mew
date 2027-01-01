@@ -146,6 +146,8 @@ describe('a nudge or resize on a chip speaks — the door never opens', () => {
       { kind: 'nudge', deltaMin: 0, deltaDay: 1 },
       { kind: 'resize', deltaMin: 15 },
       { kind: 'resize', deltaMin: -15 },
+      { kind: 'resize-start', deltaMin: 15 },
+      { kind: 'resize-start', deltaMin: -15 },
     ] as const) {
       expect(weekKeyCommand(chip('holiday', 3), intent, WEEK)).toEqual({
         kind: 'edge',

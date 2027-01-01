@@ -42,17 +42,17 @@ const PAPER: Block = {
   estimateSource: 'user',
 }
 
-const boot = async () => {
+const boot = async (extra: Block[] = []) => {
   vi.setSystemTime(WED)
   await freshStore(useMew, {
     at: WED,
-    blocks: [PAPER],
+    blocks: [PAPER, ...extra],
     settings: { sustenance: 'off' },
     pristine,
   })
 }
 const tick = () => settle((ms) => vi.advanceTimersByTime(ms))
-const paper = () => useMew.getState().blocks.find((b) => b.id === 'paper')!
+const paper = (id = 'paper') => useMew.getState().blocks.find((b) => b.id === id)!
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -64,7 +64,7 @@ afterEach(() => {
 describe('PLANNER slice 0 — makeExecutor, from outside a chat turn', () => {
   it('a move lands through the store and one undo takes it back; each leaves its card', async () => {
     await boot()
-    const exec = makeExecutor()
+    const exec = await makeExecutor()
     const moved = await runTool(
       'move_task',
       { query: 'paperwork', toDayOffset: 0, toStartMin: 17 * 60 },
@@ -85,7 +85,7 @@ describe('PLANNER slice 0 — makeExecutor, from outside a chat turn', () => {
 
   it('a change made outside a turn: the next chat message can still undo it, once', async () => {
     await boot()
-    const exec = makeExecutor()
+    const exec = await makeExecutor()
     await runTool('move_task', { query: 'paperwork', toDayOffset: 0, toStartMin: 17 * 60 }, exec)
     await tick()
     expect(paper().startMin).toBe(17 * 60)
@@ -108,7 +108,7 @@ describe('PLANNER slice 0 — makeExecutor, from outside a chat turn', () => {
 
   it('a read changes nothing, and chips it posts carry previews', async () => {
     await boot()
-    const exec = makeExecutor()
+    const exec = await makeExecutor()
     const before = JSON.stringify(useMew.getState().blocks)
     await runTool('list_blocks', { day: 0 }, exec)
     expect(JSON.stringify(useMew.getState().blocks)).toBe(before)
@@ -128,13 +128,58 @@ describe('PLANNER slice 0 — makeExecutor, from outside a chat turn', () => {
     expect(chips.map((c) => c.preview?.ghosts.length)).toEqual([1, 0])
   })
 
+  it('uncomplete_task reopens by title with the same receipt and one undo, ignoring an id-like extra', async () => {
+    await boot()
+    useMew.getState().toggleComplete('paper')
+    await tick()
+    const exec = await makeExecutor()
+    const receipt = await runTool(
+      'uncomplete_task',
+      { query: 'Paperwork', blockId: 'made-up-id' },
+      exec
+    )
+    expect(receipt).toBe(
+      'Paperwork (today 14:00) is open again: zero mews today; say "undo that" and it\'s done again.'
+    )
+    expect(paper().status).toBe('open')
+    expect(useMew.getState().memory.filter((e) => e.kind === 'completed')).toEqual([])
+
+    await runTool('undo_last_action', {}, exec)
+    await tick()
+    expect(paper().status).toBe('done')
+    expect(useMew.getState().memory.filter((e) => e.kind === 'completed')).toHaveLength(1)
+  })
+
+  it('uncomplete_task reads title + day, and two done names ask which before anything opens', async () => {
+    await boot([{ ...PAPER, id: 'paper-yesterday', dayKey: '2026-06-09' }])
+    useMew.getState().toggleComplete('paper')
+    await tick()
+    useMew.getState().toggleComplete('paper-yesterday')
+    await tick()
+    const exec = await makeExecutor()
+
+    const ask = await runTool('uncomplete_task', { query: 'Paperwork' }, exec)
+    expect(ask).toBe(
+      'The options are on screen as clickable chips: "today 14:00" · "Tuesday 14:00". END your turn here; the pick (or the user\'s own typed words) arrives as the next user message.'
+    )
+    expect(paper().status).toBe('done')
+    expect(paper('paper-yesterday').status).toBe('done')
+
+    const receipt = await runTool('uncomplete_task', { query: 'Paperwork', fromDayOffset: 0 }, exec)
+    expect(receipt).toBe(
+      'Paperwork (today 14:00) is open again: zero mews today; say "undo that" and it\'s done again.'
+    )
+    expect(paper().status).toBe('open')
+    expect(paper('paper-yesterday').status).toBe('done')
+  })
+
   it('the hooks a caller lends are called where a turn calls them', async () => {
     await boot()
     const acts: string[] = []
     const labels: string[] = []
     let cardsAhead = 0
     const keys: string[] = []
-    const exec = makeExecutor({
+    const exec = await makeExecutor({
       onAct: () => acts.push('act'),
       working: (l) => labels.push(l),
       beforeCard: () => cardsAhead++,

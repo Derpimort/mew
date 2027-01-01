@@ -419,10 +419,15 @@ describe('PLANNER slice 0 — no week-changing pick previews as an unmarked []',
 /* ── the source pin: one door for options into a chat message ─────────── */
 
 const STORE = fileURLToPath(new URL('../store.ts', import.meta.url))
+/* PERF 25 (task 204): the executors moved, as they were, to their own chunk,
+   so the pin reads both files */
+const EXECUTORS = fileURLToPath(new URL('../executors.ts', import.meta.url))
 
-describe('PLANNER slice 0 — store.ts gives a message options only through the two builders', () => {
+describe('PLANNER slice 0 — store.ts (and its executors, executors.ts) gives a message options only through the two builders', () => {
   it('every `choices:` / `scenarios:` written into an object sits in choicesMsg / scenariosMsg, or marks a pick', () => {
-    const sf = ts.createSourceFile(STORE, readFileSync(STORE, 'utf8'), ts.ScriptTarget.Latest, true)
+    const files = [STORE, EXECUTORS].map((f) =>
+      ts.createSourceFile(f, readFileSync(f, 'utf8'), ts.ScriptTarget.Latest, true)
+    )
     const seen: string[] = []
     const stray: string[] = []
     const enclosingFn = (n: ts.Node): string => {
@@ -447,17 +452,43 @@ describe('PLANNER slice 0 — store.ts gives a message options only through the 
         /* the lazy reply reader's refill reads the previews of chips posted
            before it loaded: the same options, their previews filled in */
         const fillsPreviews = where === 'refillUnreadPreviews'
-        if (where !== 'choicesMsg' && where !== 'scenariosMsg' && !marksAPick && !fillsPreviews)
+        /* task 77 (H8): a stored row as a tab that does not hold its copy
+           shows it: the same options, fewer (a view; the stored row keeps
+           them all) */
+        const narrowsTheView = where === 'wayBackHere'
+        /* task 197: a line can offer two ways back; the one whose copy is
+           gone gives up its own options and the other's stay: the same
+           options, fewer, stored */
+        const dropsAGoneWayBack = where === 'dropPutBackChip'
+        /* task 106 (review M2): a count shown in place, under the Settings row
+           or console rule a rule changed from, that a tap answered gives up
+           its taps; its line takes their place: the same options, none */
+        const answersAFitInPlace = where === 'fitAnswered'
+        if (
+          where !== 'choicesMsg' &&
+          where !== 'scenariosMsg' &&
+          !marksAPick &&
+          !fillsPreviews &&
+          !narrowsTheView &&
+          !dropsAGoneWayBack &&
+          !answersAFitInPlace
+        )
           stray.push(text)
       }
       n.forEachChild(walk)
     }
-    walk(sf)
+    files.forEach(walk)
     /* anti-vacuous: the reader found both builders and both pick marks */
     expect(seen.filter((s) => s.startsWith('choicesMsg')).length).toBe(1)
     expect(seen.filter((s) => s.startsWith('scenariosMsg')).length).toBe(1)
     expect(seen.filter((s) => s.startsWith('refillUnreadPreviews')).length).toBe(1)
+    expect(seen.filter((s) => s.startsWith('wayBackHere')).length).toBe(1)
+    expect(seen.filter((s) => s.startsWith('dropPutBackChip')).length).toBe(1)
+    expect(seen.filter((s) => s.startsWith('fitAnswered')).length).toBe(1)
     expect(seen.length).toBeGreaterThanOrEqual(4)
     expect(stray).toEqual([])
-  })
+    /* a source walk: under v8 coverage (the desktop workflow's coverage job) this row
+       took 709 ms in run 53035824599 and 1,680 ms in run 53039154253. The run varies
+       about 2.2x between runners, so 30 s is about 17.9x the slower one */
+  }, 30_000)
 })

@@ -1,11 +1,5 @@
 import { rPolar } from '../components/dialGeometry'
-import {
-  DIAL_NUMERALS,
-  labelBudget,
-  OG,
-  revealAnchor,
-  wrapLabel,
-} from '../components/orbitGeometry'
+import { DIAL_NUMERALS, OG, REVEAL_NUMERAL_OFFSET, wrapLabel } from '../components/orbitGeometry'
 
 /* The reveal is HTML screen text over a scaled dial, so its sizes are screen px
    and the dial's are SVG units; one SVG unit is `scale` screen px. */
@@ -64,32 +58,41 @@ const overlaps = (a: Rect, b: Rect, clear: number) =>
 
 /** Where a hover/keyboard reveal sits: at its callout, then moved just enough
     that its opaque backdrop covers no hour numeral, the top bar or the bottom
-    readout. The 12 and 6 push it sideways (away from the dial's axis); the 3 and
-    9 push it up or down; the top bar and readout bound it vertically. Text
-    widths are estimated at 0.58em (title) and 0.6em (mono time), wider than
-    the rendered glyphs, and the proof measures the real boxes. */
+    readout, and stays inside the SVG's edge. The box is fitted inside the edge
+    first: the anchor moves in from the callout until the time note and 14
+    title characters fit, and the title wraps into the room left. Then the 12
+    and 6 push it sideways (away from the dial's axis), or past the numeral
+    (down from the 12, up from the 6) where the edge leaves no room beside it;
+    the 3 and 9 push it up or down; the top bar and readout bound it
+    vertically. Text widths are estimated at 0.58em (title) and 0.6em (mono
+    time), wider than the rendered glyphs, and the proof measures the real
+    boxes. `notePx`: the note's screen size (the dial's ghost label draws its
+    whole line at the title's size). */
 export function placeReveal(
   label: RevealLabel,
   title: string,
   timeNote: string,
   scale: number,
-  numerals: Rect[]
+  numerals: Rect[],
+  notePx = REVEAL_TIME_PX
 ): RevealPlacement {
   const unit = 1 / scale
   const font = REVEAL_TITLE_PX * unit
   const padX = REVEAL_PAD_X * unit
   const clear = REVEAL_CLEAR_PX * unit
+  /* the room the text has: the SVG edge, less the clearance and the backdrop's pad */
+  const textLeft = -OG.ox + clear + padX
+  const textRight = -OG.ox + OG.w - clear - padX
+  const noteW = timeNote.length * notePx * unit * 0.6
   const height = (lines: string[]) =>
     (lines.length * REVEAL_TITLE_PX * REVEAL_TITLE_LINE +
-      REVEAL_TIME_PX * REVEAL_TIME_LINE +
+      notePx * REVEAL_TIME_LINE +
       2 * REVEAL_PAD_Y) *
     unit
   const layout = (anchor: number, centerY: number): RevealPlacement => {
-    const lines = wrapLabel(title, labelBudget(anchor, label.right, font))
-    const textW = Math.max(
-      Math.max(...lines.map((line) => line.length)) * font * 0.58,
-      timeNote.length * REVEAL_TIME_PX * unit * 0.6
-    )
+    const room = label.right ? textRight - anchor : anchor - textLeft
+    const lines = wrapLabel(title, Math.max(0, Math.floor(room / (font * 0.58))))
+    const textW = Math.max(Math.max(...lines.map((line) => line.length)) * font * 0.58, noteW)
     const h = height(lines)
     const left = label.right ? anchor - padX : anchor - textW - padX
     return {
@@ -99,6 +102,8 @@ export function placeReveal(
       box: { left, right: left + textW + 2 * padX, top: centerY - h / 2, bottom: centerY + h / 2 },
     }
   }
+  const insideEdge = (place: RevealPlacement) =>
+    place.box.left >= -OG.ox + clear - 1e-9 && place.box.right <= -OG.ox + OG.w - clear + 1e-9
   const topLimit = (TOPBAR_TOP_PX + TOPBAR_SHIFT_PX * scale + TOPBAR_HEIGHT_PX) * unit + clear
   const bottomLimit = READOUT_TOP - clear
   const bounded = (place: RevealPlacement) => {
@@ -107,14 +112,32 @@ export function placeReveal(
     return centerY === place.centerY ? place : layout(place.anchor, centerY)
   }
 
-  let place = bounded(layout(revealAnchor(label.x, label.y, label.right, font), label.y))
+  /* the callout's x, stepped outward in the upper half (away from the 12),
+     then moved in until the note and 14 title characters fit */
+  const need = Math.max(Math.ceil(14 * font * 0.58) + 1, noteW)
+  const stepped =
+    label.y >= OG.cy
+      ? label.x
+      : label.x + (label.right ? REVEAL_NUMERAL_OFFSET : -REVEAL_NUMERAL_OFFSET)
+  const fitted = label.right
+    ? Math.min(stepped, textRight - need)
+    : Math.max(stepped, textLeft + need)
+  let place = bounded(layout(fitted, label.y))
   const [twelve, three, six, nine] = numerals
   for (const numeral of [twelve, six]) {
     if (!numeral || !overlaps(place.box, numeral, clear)) continue
     const anchor = label.right
       ? place.anchor + (numeral.right + clear - place.box.left)
       : place.anchor - (place.box.right - (numeral.left - clear))
-    place = bounded(layout(anchor, place.centerY))
+    const beside = layout(anchor, place.centerY)
+    if (insideEdge(beside)) {
+      place = bounded(beside)
+      continue
+    }
+    const h = place.box.bottom - place.box.top
+    const centerY =
+      numeral === twelve ? numeral.bottom + clear + h / 2 : numeral.top - clear - h / 2
+    place = bounded(layout(place.anchor, centerY))
   }
   for (const numeral of [three, nine]) {
     if (!numeral || !overlaps(place.box, numeral, clear)) continue

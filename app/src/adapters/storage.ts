@@ -1,7 +1,13 @@
 /* StoragePort + Dexie implementation. Local-first: everything lives in
    IndexedDB on this device. The Tauri vehicle swaps this file for SQLite. */
 
-import Dexie, { type DexieOptions, type EntityTable, type Table } from 'dexie'
+import Dexie, {
+  type DBCore,
+  type DBCoreMutateRequest,
+  type DexieOptions,
+  type EntityTable,
+  type Table,
+} from 'dexie'
 import type { Block, Capture, ChatMessage, MemoryEvent, Settings } from '../domain/types'
 import type { SyncEntry } from './calendar/types'
 import type { BaseRow, BrainSyncStore, ChatDigest, DirtyRow } from './brain/syncStore'
@@ -9,6 +15,7 @@ import type { BaseRow, BrainSyncStore, ChatDigest, DirtyRow } from './brain/sync
 /* The contract now lives in storage-port.ts (Dexie-free, so MEW Core can
    import it). Re-exported here so existing callers are unchanged. */
 import {
+  BROUGHT_IN_KEY,
   CHAT_BOOT_PAGE,
   LEGACY_DIGESTS_MARKER,
   PUT_BACK_LANDED_KEY,
@@ -29,12 +36,14 @@ import type {
   StoragePort,
   ValidationError,
 } from './storage-port'
+import { SCHEMA_VERSION } from './storage-port'
+import { askToKeep } from './persistAnswer'
 export type { AuditEntry, PersistedState, StoragePort, ValidationError } from './storage-port'
 export { CHAT_BOOT_PAGE } from './storage-port'
 
-/** The Dexie schema version this file ships. A bump here adds a `.version(n)`
-    block below and is recorded in the audit log on the load that first sees it. */
-export const SCHEMA_VERSION = 4
+/* The Dexie schema version (storage-port.ts, where a close's journal reads
+   it too without this file): a bump adds a `.version(n)` block below */
+export { SCHEMA_VERSION }
 
 /* ── Schema validation ─────────────────────────────────────────────────────
    A pure check over already-loaded state. Industry migration tools (Flyway,
@@ -176,8 +185,149 @@ function splitUsable(state: PersistedState): AsideRow[] {
   return aside
 }
 
+/* ── the writer seat (task 77): one writing tab per profile ──────────────
+
+   The seat is a row in kv, `{ n, tab }`: a number every claim moves on, and
+   the tab that holds it (the pair, so a copy whose row was cleared and
+   claimed again never matches a seat held from before). A claim is a
+   compare-and-swap of that row in one transaction, so of two tabs claiming
+   at once exactly one wins.
+
+   Every write checks the seat inside its own transaction: every read-write
+   transaction takes kv into its scope, and each write reads the row on that
+   same transaction before it goes down (IndexedDB runs read-write
+   transactions that share a store one after another, across connections).
+   A tab whose seat has moved writes nothing, on any connection to this
+   database: the store's, the brain outbox's ledger, a load's heal. The
+   write is refused with SeatMoved, and the tab follows and reads again.
+
+   Exempt: the seat row itself (written only by a claim, which compares and
+   swaps on its own transaction). Not covered: `wipe()` deletes the whole
+   database (the dev helper __mewReset only). Until this tab claims or
+   follows (`seatGuard.on`), writes pass as before: tests and tools that open
+   the database without a seat. */
+
+export interface SeatRow {
+  n: number
+  tab: string
+}
+export const SEAT_KEY = 'writerSeat'
+/** this tab's seat, per page: `held` is null while it follows */
+const seatGuard: { on: boolean; held: SeatRow | null } = { on: false, held: null }
+
+/** A write refused because this tab does not hold the seat. */
+export class SeatMoved extends Error {
+  constructor() {
+    super('the writer seat is held by another tab')
+    this.name = 'SeatMoved'
+  }
+}
+export const isSeatMoved = (err: unknown): boolean =>
+  err instanceof Error && err.name === 'SeatMoved'
+
+const sameSeat = (a: SeatRow | null | undefined, b: SeatRow | null | undefined) =>
+  !!a && !!b && a.n === b.n && a.tab === b.tab
+
+/** the one write that never checks the seat: the claim's own */
+function seatRowOnly(table: string, req: DBCoreMutateRequest): boolean {
+  if (table !== 'kv') return false
+  if (req.type === 'put' || req.type === 'add')
+    return req.values.every((v) => (v as { key?: unknown } | null)?.key === SEAT_KEY)
+  if (req.type === 'delete') return req.keys.every((k) => k === SEAT_KEY)
+  return false
+}
+
+function seatCheck(down: DBCore): Partial<DBCore> {
+  return {
+    ...down,
+    transaction(stores, mode, options) {
+      const scope = mode === 'readwrite' && !stores.includes('kv') ? [...stores, 'kv'] : stores
+      return down.transaction(scope, mode, options)
+    },
+    table(name) {
+      const table = down.table(name)
+      return {
+        ...table,
+        async mutate(req) {
+          if (seatGuard.on && !seatRowOnly(name, req)) {
+            const held = seatGuard.held
+            const row = held
+              ? ((await down.table('kv').get({ trans: req.trans, key: SEAT_KEY })) as
+                  { value?: SeatRow } | undefined)
+              : undefined
+            /* #291 M6 x task 77: a copy cleared under the app comes back with
+               no seat at all. The tab that wrote it still writes: its seat
+               goes back in this same transaction, so a claim made meanwhile
+               (one transaction on kv as well) either came first and holds the
+               row, which refuses this write, or comes after and finds it */
+            if (held && row === undefined) {
+              await down
+                .table('kv')
+                .mutate({ type: 'put', trans: req.trans, values: [{ key: SEAT_KEY, value: held }] })
+              return table.mutate(req)
+            }
+            if (!held || !sameSeat(row?.value, held)) throw new SeatMoved()
+          }
+          return table.mutate(req)
+        },
+      }
+    },
+  }
+}
+
+/** The seat's side of storage, for the writer seat (state/writer.ts). */
+export interface SeatStore {
+  /** the seat as storage holds it */
+  read(): Promise<SeatRow | null>
+  /** In one transaction: when storage holds `expected` (or whatever it
+      holds, for 'any', the claim of a tab that has the Web Lock or the
+      owner's "use MEW here"), this tab takes the next seat and holds it;
+      null when another tab took it first. */
+  claim(expected: SeatRow | null | 'any', tab: string): Promise<SeatRow | null>
+  /** this tab holds no seat: every write it makes is refused */
+  drop(): void
+  /** Whether this tab still holds the seat storage records (true while no
+      seat is in play, and while a cleared copy holds none): for what no
+      transaction checks, a call to the brain or the calendar, a file. A read: the seat can move right after it, so
+      it guards what cannot be taken back, and the writes stay checked. */
+  holds(): Promise<boolean>
+}
+
+export function createSeatStore(): SeatStore {
+  const db = new MewDb()
+  const read = async () => ((await db.kv.get(SEAT_KEY))?.value as SeatRow | undefined) ?? null
+  return {
+    read,
+    async claim(expected, tab) {
+      const won = await db.transaction('rw', db.kv, async () => {
+        const now = await read()
+        if (expected !== 'any' && !(now === null ? expected === null : sameSeat(now, expected)))
+          return null
+        const next: SeatRow = { n: (now?.n ?? 0) + 1, tab }
+        await db.kv.put({ key: SEAT_KEY, value: next })
+        return next
+      })
+      if (won) Object.assign(seatGuard, { on: true, held: won })
+      return won
+    },
+    drop() {
+      Object.assign(seatGuard, { on: true, held: null })
+    },
+    async holds() {
+      if (!seatGuard.on) return true
+      const held = seatGuard.held
+      if (!held) return false
+      /* a copy cleared under the app holds no seat: no other tab claimed
+         it, so it is still this tab's, and its next write puts it back */
+      const now = await read()
+      return now === null || sameSeat(now, held)
+    },
+  }
+}
+
 /** The one IndexedDB schema. Exported for the brain outbox's ledger
-    (adapters/brain/syncStore.ts), which opens its own connection to it. */
+    (adapters/brain/syncStore.ts), which opens its own connection to it.
+    Every connection checks the writer seat on each write (seatCheck). */
 export class MewDb extends Dexie {
   blocks!: EntityTable<Block, 'id'>
   captures!: EntityTable<Capture, 'id'>
@@ -218,16 +368,21 @@ export class MewDb extends Dexie {
       brainDirty: '[brainKey+slug], brainKey',
       brainBase: '[brainKey+slug], brainKey',
     })
+    this.use({ stack: 'dbcore', name: 'writerSeat', create: seatCheck })
   }
+}
+
+/** a write a follower's read makes (a heal, the trail): refused, it is the
+    writer's to make */
+const unlessSeatMoved = (err: unknown) => {
+  if (!isSeatMoved(err)) throw err
 }
 
 export function createDexieStorage(): StoragePort & BrainSyncStore {
   const db = new MewDb()
 
-  /* Ask the browser not to evict the user's week under storage pressure. */
-  if (typeof navigator !== 'undefined' && navigator.storage?.persist) {
-    navigator.storage.persist().catch(() => {})
-  }
+  /* Ask the browser to keep the owner's week under storage pressure. */
+  askToKeep()
 
   /* DATA-SAFETY M6: the database closed under a running app. That is a
      delete (devtools, a site-data clear), an eviction, or a newer MEW in
@@ -325,7 +480,8 @@ export function createDexieStorage(): StoragePort & BrainSyncStore {
         details,
       })
     } catch (err) {
-      console.warn('[mew/storage] could not write audit entry', err)
+      /* a follower's read leaves the trail to the writer (task 77) */
+      if (!isSeatMoved(err)) console.warn('[mew/storage] could not write audit entry', err)
     }
   }
 
@@ -348,39 +504,54 @@ export function createDexieStorage(): StoragePort & BrainSyncStore {
       /* A bump can leave the DB at a higher version than this build last saw.
          Note it once per load so the trail shows which schema served the data.
          The note is the trail's, never the load's (DATA-SAFETY M5): a store
-         that refuses it (a full disk) is still read, and noted next time. */
-      try {
-        const seen = (await db.kv.get('schemaVersion'))?.value
-        if (seen !== SCHEMA_VERSION) {
-          await db.kv.put({ key: 'schemaVersion', value: SCHEMA_VERSION })
-          await audit(
-            'migrate',
-            `schema now at v${SCHEMA_VERSION}${typeof seen === 'number' ? ` (was v${seen})` : ' (first run on this version)'}`
-          )
+         that refuses it (a full disk) is still read, and noted next time.
+         PERF 10: it is noted while the tables are read, and done before
+         anything else is written to the trail */
+      const noted = (async () => {
+        try {
+          const seen = (await db.kv.get('schemaVersion'))?.value
+          if (seen !== SCHEMA_VERSION) {
+            await db.kv.put({ key: 'schemaVersion', value: SCHEMA_VERSION })
+            await audit(
+              'migrate',
+              `schema now at v${SCHEMA_VERSION}${typeof seen === 'number' ? ` (was v${seen})` : ' (first run on this version)'}`
+            )
+          }
+        } catch (err) {
+          /* a follower's read leaves the note to the writer (task 77) */
+          if (!isSeatMoved(err))
+            console.warn('[mew/storage] could not note the schema version', err)
         }
-      } catch (err) {
-        console.warn('[mew/storage] could not note the schema version', err)
-      }
+      })()
 
       /* Chat hydrates as the newest window only (#250 phase 2): boot stays
          flat however long the profile has lived. `reverse().limit(n)` walks
          the (ts, id) index from the newest end; re-reversing restores the
          ascending order the full `orderBy('ts')` scan used to return. Older
          pages come through loadChatBefore on demand; exportJson still reads
-         the whole table. */
-      const [blocks, captures, chatWindow, memory, settingsRow] = await Promise.all([
+         the whole table. PERF 10: one row past the window says whether older
+         rows wait, in the same read (a count after it was a round trip). */
+      const [blocks, captures, chatWindow, memory, settingsRow, broughtIn] = await Promise.all([
         db.blocks.toArray(),
         db.captures.toArray(),
-        db.chat.orderBy('ts').reverse().limit(CHAT_BOOT_PAGE).toArray(),
+        db.chat
+          .orderBy('ts')
+          .reverse()
+          .limit(CHAT_BOOT_PAGE + 1)
+          .toArray(),
         db.memory.orderBy('ts').toArray(),
         db.kv.get('settings'),
+        db.kv.get(BROUGHT_IN_KEY),
       ])
+      await noted
       const state: PersistedState = {
         blocks,
         captures,
-        chat: chatWindow.reverse(),
+        chat: chatWindow.slice(0, CHAT_BOOT_PAGE).reverse(),
         memory,
         settings: (settingsRow?.value as Settings) ?? null,
+        ...(broughtIn ? { broughtIn: true as const } : {}),
+        chatHasEarlier: chatWindow.length > CHAT_BOOT_PAGE,
       }
 
       /* Validate the loaded state (chat: the hydrated window — rows outside
@@ -405,10 +576,10 @@ export function createDexieStorage(): StoragePort & BrainSyncStore {
            read, with brain records on, as every rule in it let go. */
         const aside = splitUsable(state)
         if (aside.length) {
-          await db.transaction(
-            'rw',
-            [db.blocks, db.captures, db.chat, db.memory, db.kv],
-            async () => {
+          /* a tab that follows keeps nothing aside and says nothing of it:
+             the writer's own load does (task 77); it shows what it can read */
+          const kept = await db
+            .transaction('rw', [db.blocks, db.captures, db.chat, db.memory, db.kv], async () => {
               await keepAside(aside, 'load')
               for (const table of ROW_TABLES) {
                 const ids = aside.flatMap((a) =>
@@ -419,8 +590,12 @@ export function createDexieStorage(): StoragePort & BrainSyncStore {
                 )
                 if (keys.length) await db[table].bulkDelete(keys as string[])
               }
-            }
-          )
+            })
+            .then(
+              () => true,
+              (err: unknown) => (unlessSeatMoved(err), false)
+            )
+          if (!kept) return state
           state.setAside = aside.length
           await audit(
             'fallback',
@@ -594,6 +769,9 @@ export function createDexieStorage(): StoragePort & BrainSyncStore {
             })
           }
           if (aside.length) await keepAside(aside, 'restore')
+          /* task 199: this profile has brought something in, so its empty
+             tables are the owner's and no start seeds them */
+          await db.kv.put({ key: BROUGHT_IN_KEY, value: true })
           /* MEMORY restore safety (M1): what landed on any brain is no guide
              to the restored copy, so it goes with the import, and the outbox
              finishes the restore whenever it next runs, whatever the switch */

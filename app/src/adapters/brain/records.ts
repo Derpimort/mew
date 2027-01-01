@@ -33,7 +33,7 @@ import { isDayEvent, isoWeekKey } from '../../domain/memory'
 import type { LearnedRule } from '../../domain/prefs'
 import { prefKey } from '../../domain/prefMerge'
 import type { MemoryEvent, PrefPayload } from '../../domain/types'
-import { META_SLUG, slugify } from './senseNames'
+import { META_SLUG, slugCuts, slugify } from './senseNames'
 
 /* slugify lives with the names the store reads on first paint (senseNames.ts,
    PERF 2); the page format keeps exporting it, so every caller reads the same */
@@ -133,9 +133,50 @@ export type WarnFn = (code: RecordWarning, detail: string) => void
 
 /* ── slugs ─────────────────────────────────────────────────────────── */
 
-/** pref/<kind>-<slug(match)>: today's slug, so pages upgrade in place */
+/** pref/<kind>-<slug(match)>: today's slug, so pages upgrade in place. A
+    match whose slug is cut at 64 takes `--` and 6 hex of its key (task 242):
+    the slug its record takes (recordRender's stateSlug), so two rules alike
+    for their first 64 characters keep two pages, and the move upgrades a
+    long rule's page in place. Its page from before sits at the cut slug;
+    senses' keptPage sends the rule back there while that page holds it. */
 export function prefSlug(p: Pick<PrefPayload, 'kind' | 'match'>): string {
-  return `pref/${p.kind}-${slugify(p.match)}`
+  const plain = `pref/${p.kind}-${slugify(p.match)}`
+  return slugCuts(p.match) ? `${plain}--${hash64(prefKey(p)).slice(0, 6)}` : plain
+}
+
+/** The line an older MEW writes on a rule it let go (senses'
+    forgottenPrefPage, and forgottenRulePage for a learned rule). */
+export const LET_GO = /^(.+?) — let go of this rule; MEW no longer applies it\.$/
+
+/** The rule an older "let go" page at `slug` names: its words, under the kind
+    the slug holds before them (pref/<kind>-<slug of the words>, and for words
+    whose slug is cut, that and the `--` and 6 hex prefSlug adds). Null when
+    the page is no let-go page for a rule at that slug. */
+export function letGoPref(slug: string, body: string): Pick<PrefPayload, 'kind' | 'match'> | null {
+  const name = LET_GO.exec(body.trim())?.[1]
+  if (name === undefined || !slug.startsWith('pref/')) return null
+  const tail = `-${slugify(name)}`
+  const base = slug.replace(/--[0-9a-f]{6}$/, '')
+  if (!base.endsWith(tail) || base.length <= 5 + tail.length) return null
+  const kind = base.slice(5, -tail.length) as PrefPayload['kind']
+  /* a suffixed slug is the rule's own: its 6 hex are the rule's key's */
+  return base === slug || prefSlug({ kind, match: name }) === slug ? { kind, match: name } : null
+}
+
+/** 64-bit non-cryptographic hash (cyrb53's mixing, both lanes kept), as 16
+    hex chars. It detects change and names a long rule's page; it guards
+    nothing. */
+export function hash64(s: string): string {
+  let h1 = 0xdeadbeef
+  let h2 = 0x41c6ce57
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i)
+    h1 = Math.imul(h1 ^ c, 2654435761)
+    h2 = Math.imul(h2 ^ c, 1597334677)
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909)
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909)
+  return (h2 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(8, '0')
 }
 
 /** rule/<slug(match)>: today's slug */

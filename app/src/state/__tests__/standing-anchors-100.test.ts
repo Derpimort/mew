@@ -227,7 +227,7 @@ describe('round of #298: what a real morning trips on', () => {
     await say('my priorities are fitness, paperwork')
     await say('does tomorrow fit?')
     expect(mew().at(-1)!.body).toMatch(
-      /^Tomorrow fits at your maximums with .* to spare \(measured/
+      /^Tomorrow has room for your maximums: .* free around your blocks \(measured/
     )
   })
 
@@ -354,6 +354,97 @@ describe('task 96 (4689): a side chip on a proposal, and its undo', () => {
     expect(mew().at(-1)!.body).toBe(
       'Fitness 6:30–7:30 is placed today. "undo that" takes it back in one step.'
     )
+  })
+})
+
+/* SEC 3's offer taps beside a side chip's change: the two undo paths meet in one
+   undo step. Offer taps in a row stack, newest first; a change made before them is
+   out of reach, as any earlier change is; and the proposal's chips come back with
+   the chip's own undo only, whichever earlier tap the stack brings back. The offer
+   message is the one a turn that read the web posts, put straight into the chat. */
+describe('a side chip and offer taps, one undo path (SEC 3 with task 96)', () => {
+  const proposal = () =>
+    chat()
+      .filter((m) => m.choices?.some((c) => c.id === 'day-use'))
+      .at(-1)!
+  const start = () => useMew.getState().settings.plannableHours.startMin
+  const chipsBack = () =>
+    mew().filter((m) => m.body === "Tomorrow's shapes are one tap away again.")
+  const plumber = () => useMew.getState().captures.some((c) => c.title === 'call the plumber')
+  const rules = () => useMew.getState().memory.length
+  const WEB_OFFER: ChatMessage = {
+    id: 'web-offer',
+    role: 'mew',
+    body: 'This turn read the web, so these 2 changes wait for your tap, each on its own or all at once:',
+    ts: at(0, 5, 30).getTime(),
+    choices: [
+      {
+        id: 'offer-do-web-0',
+        label: 'do it',
+        reply: 'do it',
+        lasting: true,
+        side: true,
+        appliesTool: {
+          name: 'capture_intention',
+          input: { title: 'call the plumber' },
+          line: 'jot "call the plumber"',
+        },
+      },
+      {
+        id: 'offer-do-web-1',
+        label: 'do it',
+        reply: 'do it',
+        lasting: true,
+        side: true,
+        appliesTool: {
+          name: 'remember',
+          input: { kind: 'fact', match: 'meetings', value: 'none before noon' },
+          line: 'keep the rule "meetings: none before noon" (fact)',
+        },
+      },
+    ],
+  }
+  const tapBoth = async () => {
+    useMew.setState((s) => ({ chat: [...s.chat, WEB_OFFER] }))
+    await pick(WEB_OFFER, 'offer-do-web-0')
+    await pick(WEB_OFFER, 'offer-do-web-1')
+  }
+
+  it('the start chip, then two offer taps: "undo that" takes back each tap, newest first, and the chips stay put', async () => {
+    await boot(at(0, 5, 30))
+    for (const t of TEACH) await say(t)
+    await say('propose tomorrow')
+    await pick(proposal(), 'day-start')
+    expect(start()).toBe(345)
+    const taught = rules()
+    await tapBoth()
+    expect(plumber()).toBe(true)
+    expect(rules()).toBe(taught + 1)
+
+    await say('undo that')
+    expect(rules()).toBe(taught)
+    expect(plumber()).toBe(true)
+    expect(start()).toBe(345)
+    expect(chipsBack()).toHaveLength(0)
+
+    await say('undo that')
+    expect(plumber()).toBe(false)
+    expect(start()).toBe(345)
+    expect(chipsBack()).toHaveLength(0)
+  })
+
+  it('two offer taps, then the start chip: "undo that" puts the start back and the chips come back once', async () => {
+    await boot(at(0, 5, 30))
+    for (const t of TEACH) await say(t)
+    await tapBoth()
+    await say('propose tomorrow')
+    await pick(proposal(), 'day-start')
+    expect(start()).toBe(345)
+
+    await say('undo that')
+    expect(start()).toBe(480)
+    expect(chipsBack()).toHaveLength(1)
+    expect(plumber()).toBe(true)
   })
 })
 

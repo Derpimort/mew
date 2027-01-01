@@ -210,6 +210,7 @@ const driftWeek = (): Block[] => [
   }),
   block({ id: 'wall-am', title: 'Offsite', startMin: 8 * 60, endMin: 14 * 60 }),
   block({ id: 'wall-pm', title: 'Offsite', startMin: 15.5 * 60, endMin: 22.5 * 60 }),
+  block({ id: 'wed-early', title: 'Offsite', dayKey: WED, startMin: 8 * 60, endMin: 9 * 60 }),
   block({ id: 'wed-wall', title: 'Workshop', dayKey: WED, startMin: 10 * 60, endMin: 22.5 * 60 }),
 ]
 
@@ -276,10 +277,10 @@ describe('#94 — a day-relative chip picked after midnight changes nothing, and
     await settle()
     const offer = loadOffer()
     expect(offer.choices!.find((c) => c.id === 'trim')!.reply).toBe(
-      'move the budget model to tomorrow'
+      'move the budget model to tomorrow at 8:00'
     )
     rollTo(WED_0005)
-    await expectStalePick(offer.id, 'trim', 'trim to my usual')
+    await expectStalePick(offer.id, 'trim', 'move budget model to tomorrow 8:00')
   })
 })
 
@@ -292,13 +293,15 @@ describe('#94 — a chip that still means what it offered acts as before', () =>
     await settle()
     const offer = loadOffer()
     expect(offer.choices!.find((c) => c.id === 'trim')!.reply).toBe(
-      'move the budget model to thursday'
+      'move the budget model to thursday at 8:00'
     )
     rollTo(WED_0005)
     await useMew.getState().pickChoice(offer.id, 'trim')
     await settle()
     expect(
-      chat().some((m) => m.role === 'user' && m.body === 'move the budget model to thursday')
+      chat().some(
+        (m) => m.role === 'user' && m.body === 'move the budget model to thursday at 8:00'
+      )
     ).toBe(true)
     expect(blocks().find((b) => b.title === 'budget model')!.dayKey).toBe(THU)
   })

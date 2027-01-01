@@ -4,14 +4,18 @@
 
 import type { Settings } from '../../domain/types'
 import type { AiAdapterSpec } from './aiAdapter'
-import { PROVIDER_CONTRACT } from './contract'
+/* the default ids alone, not the whole contract: this module rides in main
+   (PERF 14, task 203) */
+import { DEFAULT_MODEL } from './defaultModels'
 import { keyless } from './keylessChunk'
 import type { ChatTurn, ModelPort, ToolExecutor, WeekContext } from './types'
 
 export type {
   ChatTurn,
   BatchArgs,
+  RuleToTodoArgs,
   CompleteArgs,
+  UncompleteArgs,
   DuplicateArgs,
   EditArgs,
   FindSlotArgs,
@@ -21,19 +25,23 @@ export type {
   ModelPort,
   MoveArgs,
   ToolExecutor,
+  ToolOffer,
   WeekContext,
   OfferChoicesArgs,
   PlaceSpec,
   PlanArgs,
   ProposeScenariosArgs,
+  ProposeWeekArgs,
   RelativeMoveArgs,
   ResizeArgs,
   SuggestSlotsArgs,
   RemoveArgs,
+  RememberAllArgs,
   ReorderPrioritiesArgs,
   PlanningContextArgs,
   ProposeDayArgs,
   SplitArgs,
+  SwapArgs,
   FreeSpec,
   ChoiceOption,
   ScenarioTaskSpec,
@@ -94,6 +102,7 @@ function createLazyClaude(options: {
   reasoning?: boolean
   planMode?: Settings['planMode']
   webResearch?: boolean
+  keysAside?: boolean
 }): ModelPort {
   let real: Promise<ModelPort> | null = null
   const get = () => {
@@ -157,18 +166,17 @@ export function selectAdapters(settings: Settings, now: () => Date): ModelPort[]
           reasoning,
           planMode,
           webResearch,
+          keysAside: settings.claudeKeysAside === true,
         })
       )
     } else if (settings.remoteProvider === 'openai' && settings.modelAccess === 'plan') {
-      chain.push(
-        createLazyChatGpt(settings.chatgptPlanModel || PROVIDER_CONTRACT.openai.defaultModel)
-      )
+      chain.push(createLazyChatGpt(settings.chatgptPlanModel || DEFAULT_MODEL.openai))
     } else if (settings.remoteProvider === 'openai' && settings.openaiKey.trim()) {
       chain.push(
         createLazyAi({
           provider: 'openai',
           apiKey: settings.openaiKey.trim(),
-          model: settings.openaiModel || PROVIDER_CONTRACT.openai.defaultModel,
+          model: settings.openaiModel || DEFAULT_MODEL.openai,
           reasoning,
           planMode,
           webResearch,
@@ -179,7 +187,7 @@ export function selectAdapters(settings: Settings, now: () => Date): ModelPort[]
         createLazyAi({
           provider: 'anthropic',
           apiKey: settings.anthropicKey.trim(),
-          model: settings.anthropicModel || PROVIDER_CONTRACT.anthropic.defaultModel,
+          model: settings.anthropicModel || DEFAULT_MODEL.anthropic,
           reasoning,
           planMode,
           webResearch,
@@ -195,7 +203,7 @@ export function selectAdapters(settings: Settings, now: () => Date): ModelPort[]
         /* parity with the remote branches (#152): an emptied model field falls
            back to the contract default instead of riding an empty id to the
            server. */
-        model: settings.ollamaModel || PROVIDER_CONTRACT.ollama.defaultModel,
+        model: settings.ollamaModel || DEFAULT_MODEL.ollama,
         reasoning,
         planMode,
         webResearch,

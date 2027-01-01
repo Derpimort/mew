@@ -39,6 +39,7 @@ import { canonicalJson, dayLogSlug } from '../../adapters/brain/recordRender'
 import { PAGE_OF, isStateRef, isoWeekKey, refsOf, rowsFor } from '../../domain/memorySync'
 import type { ChatMessage, MemoryEvent } from '../../domain/types'
 import { dayKey } from '../../domain/time'
+import { onNoPage } from '../../domain/seedRow'
 
 /** What the fakes and the engine share; each test file makes one in vi.hoisted. */
 export interface World {
@@ -58,6 +59,9 @@ export interface World {
   seq: number
   safetyAt: number
   firstPutAt: number
+  /** a test file's own step after each launch's module reset (its mocks
+      registered again); the rehearsal command sets none */
+  afterReset?: () => void
 }
 
 export const newWorld = (url: string, token: string): World => ({
@@ -93,7 +97,6 @@ export const LIVE_TIMING: Timing = {
 export function desktopFakes(world: () => World) {
   return {
     isTauri: () => world().tauri,
-    setCaptureHotkey: async () => true,
     brainEndpoint: async () => {
       const h = world()
       return h.open ? { url: h.url, token: h.token } : null
@@ -252,7 +255,14 @@ export type CheckName =
   | 'move-receipts'
 type Phase = 'load' | 'move' | 'second-launch' | 'switch' | 'restore' | 'report'
 type ReceiptKind =
-  'moved-in' | 'taken-from-brain' | 'page-left-as-is' | 'read-only' | 'restored' | 'nudge' | 'other'
+  | 'moved-in'
+  | 'sample-kept'
+  | 'taken-from-brain'
+  | 'page-left-as-is'
+  | 'read-only'
+  | 'restored'
+  | 'nudge'
+  | 'other'
 type Counts = Record<string, number>
 export interface Check {
   check: number
@@ -298,6 +308,7 @@ interface Launch {
 
 async function launch(h: World): Promise<Launch> {
   vi.resetModules()
+  h.afterReset?.()
   h.live = h.calls.length
   const { useMew } = await import('../store')
   const sync = await import('../brainSync')
@@ -405,7 +416,9 @@ const bump = (into: Record<string, Counts>, key: string, field: string, by = 1) 
 }
 
 /** Rows before and after, by id. A row from before origins may come back
-    carrying this device's id; that stamp is the move's, and counted apart. */
+    carrying this device's id; that stamp is the move's, and counted apart.
+    So is the mark task 185's start pass puts on a row of 2026.9.0's sample
+    history (`sample`: it stays on this device), counted as `sampleMarked`. */
 function compareRows(before: MemoryEvent[], after: MemoryEvent[]) {
   const afterById = new Map(after.map((e) => [e.id, e]))
   const beforeIds = new Set(before.map((e) => e.id))
@@ -413,6 +426,7 @@ function compareRows(before: MemoryEvent[], after: MemoryEvent[]) {
   const days: Record<string, Counts> = {}
   const devices = new Set<string>()
   let stamped = 0
+  let sampleMarked = 0
   for (const e of before) {
     bump(byKind, e.kind, 'before')
     if (isDayRow(e)) bump(days, e.dayKey, 'before')
@@ -427,6 +441,11 @@ function compareRows(before: MemoryEvent[], after: MemoryEvent[]) {
       const { by, ...rest } = a
       devices.add(by)
       stamped++
+      seen = rest
+    }
+    if (e.sample === undefined && seen.sample) {
+      const { sample: _sample, ...rest } = seen
+      sampleMarked++
       seen = rest
     }
     if (!same(seen, e)) {
@@ -457,6 +476,7 @@ function compareRows(before: MemoryEvent[], after: MemoryEvent[]) {
       added: total('added'),
       stamped,
       stampDevices: devices.size,
+      sampleMarked,
       days: Object.keys(days).length,
       daysDiffering: Object.keys(off).length,
     },
@@ -498,8 +518,11 @@ function weekTotals(rows: MemoryEvent[]): Map<string, Counts> {
 }
 
 /** The brain against the local copy: one page per rule, every day's and
-    week's rows on the pages, and the weeks' totals equal. */
-function brainAgainst(view: BrainView, local: MemoryEvent[], digests: number, device: string) {
+    week's rows on the pages, and the weeks' totals equal. A row on no page
+    by design (DS-1's demo rows, task 185's sample history) stays out of
+    both sides, counted as `onDevice`. */
+function brainAgainst(view: BrainView, held: MemoryEvent[], digests: number, device: string) {
+  const local = held.filter((e) => !onNoPage(e))
   const byKind: Record<string, Counts> = {}
   const days: Record<string, Counts> = {}
   const weeks: Record<string, Counts> = {}
@@ -636,6 +659,7 @@ function brainAgainst(view: BrainView, local: MemoryEvent[], digests: number, de
     narrativePages: view.narrative,
     digestsLocal: digests,
     digestsBrain: brainDigests,
+    onDevice: held.length - local.length,
   }
   const ok =
     meta === 1 &&
@@ -657,6 +681,8 @@ function receiptKind(m: ChatMessage): ReceiptKind {
   if (m.role === 'nudge') return 'nudge'
   if (m.role !== 'mew') return 'other'
   if (m.body.startsWith('Your memory now lives in your brain')) return 'moved-in'
+  /* task 185: the sample history that stays here, with its one tap */
+  if (/^\d+ sample entr(y|ies) an earlier MEW started you with/.test(m.body)) return 'sample-kept'
   if (m.body.startsWith("I'm leaving your brain's page")) return 'page-left-as-is'
   if (m.body.startsWith("Your brain keeps MEW's memory in a newer format")) return 'read-only'
   if (m.body.startsWith('Restored —')) return 'restored'

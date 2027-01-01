@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { adoptOrphanedExternals, dropCalendar, mergePull } from '../merge'
-import { adoptRemoteLedger, runSync } from '../sync'
+import { adoptRemoteLedger, runSync, twinEvents } from '../sync'
 import type { CalendarAccount, PushEventBody, RemoteEvent, SyncEntry } from '../types'
 import type { Block, ConnectedCalendar, RoutingMatrix } from '../../../domain/types'
 import { carriedBy } from '../../../domain/calendarLinks'
@@ -169,6 +169,56 @@ describe('m10 — an aborted run leaves one event, never two', () => {
   })
 })
 
+describe('task 77 — a push made twice is one event', () => {
+  const block = mk({ id: 'w1', title: 'dev work' })
+  const hash = `${block.title}|${block.dayKey}|${block.startMin}|${block.endMin}`
+
+  it('an event created twice for one block (a tab whose seat moved, and the writer) is one after the next run', async () => {
+    const cal = fakeCalendar()
+    const map = ledger([])
+    const deps = {
+      account: cal.account,
+      calendars: [WORK],
+      matrix: MATRIX,
+      now: NOW,
+      getBlocks: () => [block],
+      setBlocks: () => {},
+      loadSyncMap: map.load,
+      saveSyncMap: map.save,
+    }
+    await runSync(deps)
+    /* the other tab's create landed too; its ledger write was refused */
+    await cal.account.createEvent(WORK.id, cal.created[0])
+    expect([...cal.events.values()].filter((e) => e.mewBlockId === 'w1')).toHaveLength(2)
+
+    const report = await runSync(deps)
+    expect(report.pushed).toEqual({ created: 0, updated: 0, deleted: 1 })
+    expect([...cal.events.keys()]).toEqual(['g-1'])
+    expect(map.rows()).toEqual([expect.objectContaining({ blockId: 'w1', eventId: 'g-1' })])
+    /* and the run after changes nothing */
+    expect((await runSync(deps)).pushed).toEqual({ created: 0, updated: 0, deleted: 0 })
+  })
+
+  it("only a second copy of the slot's own listed event is one; a slot whose event is gone is claimed instead", () => {
+    const slot = (eventId: string): SyncEntry => ({
+      id: 'w1:work@acme',
+      blockId: 'w1',
+      calId: WORK.id,
+      eventId,
+      hash,
+    })
+    const own = remote({ eventId: 'g-1', title: 'dev work', mewBlockId: 'w1' })
+    const copy = remote({ eventId: 'g-2', title: 'dev work', mewBlockId: 'w1' })
+    const meeting = remote({ eventId: 'm-1' })
+    const external = remote({ eventId: 'g-3', mewBlockId: 'not-in-the-week' })
+    expect(twinEvents([slot('g-1')], [own, copy, meeting, external], [block])).toEqual([
+      { calId: WORK.id, eventId: 'g-2' },
+    ])
+    expect(twinEvents([slot('ev-dead')], [own, copy], [block])).toEqual([])
+    expect(twinEvents([], [own, copy], [block])).toEqual([])
+  })
+})
+
 describe('m12 — one meeting on two calendars is one block', () => {
   const both = [WORK, FAMILY]
 
@@ -276,7 +326,9 @@ describe('m12 — one meeting on two calendars is one block', () => {
     )
     expect(r.blocks.map((x) => x.id)).toEqual(['x1'])
     expect(r.removed).toBe(1)
-    expect(r.blocks[0].external?.alsoOn).toEqual([{ calId: FAMILY.id, eventId: 'b1' }])
+    expect(r.blocks[0].external?.alsoOn).toEqual([
+      { calId: FAMILY.id, eventId: 'b1', iCalUID: 'meet-1' },
+    ])
   })
 
   it('the fold keeps the block the owner marked done', () => {
@@ -328,7 +380,7 @@ describe('m12 — one meeting on two calendars is one block', () => {
     )
     expect(r.blocks).toHaveLength(1)
     expect(r.blocks[0].id).toBe(merged[0].id)
-    expect(r.blocks[0].external).toEqual({ calId: FAMILY.id, eventId: 'b1' })
+    expect(r.blocks[0].external).toEqual({ calId: FAMILY.id, eventId: 'b1', iCalUID: 'meet-1' })
     expect(r.blocks[0].calendarRefs).toEqual([FAMILY.id])
   })
 
@@ -363,7 +415,7 @@ describe('m12 — one meeting on two calendars is one block', () => {
       calendarRefs: [FAMILY.id],
     })
     const family = dropCalendar(merged, FAMILY.id)
-    expect(family.blocks[0].external).toEqual({ calId: WORK.id, eventId: 'a1' })
+    expect(family.blocks[0].external).toEqual({ calId: WORK.id, eventId: 'a1', iCalUID: 'meet-1' })
     /* a block on that calendar alone leaves with it, as before */
     const solo = mk({
       id: 's1',

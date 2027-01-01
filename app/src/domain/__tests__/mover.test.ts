@@ -5,7 +5,8 @@
    The rows from the two browser reports come first. */
 
 import { describe, expect, it } from 'vitest'
-import { driftCollisions, ownStarts, ruleBentBy, usualStartOf } from '../mover'
+import { driftCollisions, ownStarts, ruleBentBy, usualStartOf, wayBack } from '../mover'
+import { restoreGhosts } from '../preview'
 import type { Block, PlannableHours, PrefPayload, PrefSpec } from '../types'
 
 const D = '2026-06-09' // Tuesday
@@ -80,7 +81,10 @@ const rows: Row[] = [
     name: '#287 7a: the held deep work is never sent past the work stop',
     own: mk({ title: 'Q3 deck — deep work', startMin: h(9), endMin: h(11, 30), protected: true }),
     placed: mk({ title: 'paperwork', startMin: h(9), endMin: h(10) }),
-    around: [mk({ title: 'Spec review', startMin: h(11, 30), endMin: h(18) })],
+    around: [
+      mk({ title: 'Spec review', startMin: h(11, 30), endMin: h(18) }),
+      mk({ title: 'Early offsite', dayKey: NEXT, startMin: h(8), endMin: h(9) }),
+    ],
     prefs: [WORK_STOP],
     expect: { to: { dayKey: NEXT, startMin: h(9) } },
   },
@@ -179,11 +183,30 @@ const rows: Row[] = [
   },
   {
     kind: 'hours',
-    name: 'a moved block stays inside the owner’s hours (the next day when today has none left)',
+    name: 'hours from 08:00, tomorrow free only 08:00-09:00: it moves to 08:00',
     own: mk({ title: 'errand', tag: 'private', startMin: h(16), endMin: h(17) }),
     placed: mk({ title: 'review', startMin: h(16), endMin: h(17, 30) }),
+    around: [mk({ title: 'Offsite', dayKey: NEXT, startMin: h(9), endMin: h(18) })],
     hours: { startMin: h(8), endMin: h(18) },
-    expect: { to: { dayKey: NEXT, startMin: h(9) } },
+    expect: { to: { dayKey: NEXT, startMin: h(8) } },
+  },
+  {
+    kind: 'hours',
+    name: 'hours from 07:00, tomorrow free only 07:00-08:00: it moves to 07:00',
+    own: mk({ title: 'errand', tag: 'private', startMin: h(16), endMin: h(17) }),
+    placed: mk({ title: 'review', startMin: h(16), endMin: h(17, 30) }),
+    around: [mk({ title: 'Offsite', dayKey: NEXT, startMin: h(8), endMin: h(18) })],
+    hours: { startMin: h(7), endMin: h(18) },
+    expect: { to: { dayKey: NEXT, startMin: h(7) } },
+  },
+  {
+    kind: 'hours',
+    name: 'hours from 10:00 with tomorrow free from 09:00: the mover and chip agree at 10:00',
+    own: mk({ title: 'errand', tag: 'private', startMin: h(16), endMin: h(17) }),
+    placed: mk({ title: 'review', startMin: h(16), endMin: h(17, 30) }),
+    around: [mk({ title: 'Offsite', dayKey: NEXT, startMin: h(11), endMin: h(18) })],
+    hours: { startMin: h(10), endMin: h(18) },
+    expect: { to: { dayKey: NEXT, startMin: h(10) } },
   },
   {
     kind: 'hours',
@@ -361,5 +384,87 @@ describe('task 105 — the mover keeps each block to its own rules', () => {
     const r = driftCollisions([journal, reading, wall, late, next, admin], admin, D, NOW, [usual])
     expect(r.drifts.map((d) => [d.block.id, d.toStartMin])).toEqual([[reading.id, h(21, 30)]])
     expect(r.stuck.map((b) => b.id)).toEqual([journal.id])
+  })
+})
+
+describe('task 170 — wayBack reads each field three ways', () => {
+  /* a calendar event the change took as MEW's own copy and cut to 14:00–15:00 */
+  const was = mk({
+    id: 'plan',
+    title: 'Planning session',
+    startMin: h(14),
+    endMin: h(16),
+    external: { calId: 'work', eventId: 'plan-ev' },
+  })
+  const { external: _link, ...copy } = was
+  const left: Block = { ...copy, endMin: h(15) }
+  const ghosts = restoreGhosts([was], [left])
+
+  it('a copy untouched since is linked again, with nothing named', () => {
+    const { back, since } = wayBack([left], ghosts)
+    expect(back.get('plan')).toEqual(was)
+    expect(since).toBe('')
+  })
+
+  it("a copy made tentative since stays MEW's own: the next sync writes the event's tentative mark over a linked block", () => {
+    const { back, since } = wayBack([{ ...left, optional: true }], ghosts)
+    expect(back.get('plan')).toEqual({ ...copy, optional: true })
+    expect(since).toBe(
+      " Your changes since stay: its tentative mark. Planning session stays MEW's own copy with your edits, and your calendar keeps the original."
+    )
+  })
+
+  it("SEC 5b: a copy it holds as MEW's own keeps where its words came from, as the copy does now", () => {
+    /* the copy as the change took it (outsideText.ts ownCopy): its title still the invite's */
+    const taken: Block = { ...left, takenFrom: 'work' }
+    const marked = restoreGhosts([was], [taken])
+    const { back } = wayBack([{ ...taken, optional: true }], marked)
+    expect(back.get('plan')).toEqual({ ...copy, optional: true, takenFrom: 'work' })
+    /* renamed in new words since, the copy is the owner's alone */
+    const renamed = { ...taken, title: 'Roadmap session', takenFrom: undefined }
+    const { back: theirs } = wayBack([renamed], marked)
+    expect(back.get('plan')?.external).toBeUndefined()
+    expect(theirs.get('plan')).toMatchObject({ title: 'Roadmap session' })
+    expect(theirs.get('plan')?.takenFrom).toBeUndefined()
+    expect(theirs.get('plan')?.external).toBeUndefined()
+  })
+
+  it('a copy linked again since keeps its link: the pick holds back only a link it would make', () => {
+    const live = { ...left, title: 'Roadmap session', external: was.external }
+    const { back, since } = wayBack([live], ghosts)
+    expect(back.get('plan')).toEqual({ ...was, title: 'Roadmap session' })
+    expect(since).toBe(' Your changes since stay: its new name.')
+  })
+
+  it('a ghost with no `left` (a drift, or an offer an older session left) puts back the slot and link and keeps every other field', () => {
+    const drift = ghosts.map(({ left: _l, ...g }) => g)
+    const live = { ...left, protected: true }
+    const { back, since } = wayBack([live], drift)
+    expect(back.get('plan')).toEqual({ ...was, protected: true })
+    expect(since).toBe(' Your changes since stay: its protection.')
+  })
+
+  /* task 245: a shape's mark stays on the day the shape laid it, so a move to
+     another day leaves it behind, and the way back brings it home with the slot */
+  it('a shape’s piece moved to another day comes back with its mark, with or without `left`, and names no edit', () => {
+    const piece = mk({
+      id: 'piece',
+      title: 'Paperwork',
+      startMin: h(9),
+      endMin: h(10),
+      setBy: 'shape',
+    })
+    const { setBy: _mark, ...unmarked } = piece
+    const moved: Block = { ...unmarked, dayKey: NEXT, startMin: h(11), endMin: h(12) }
+    const ghosts245 = restoreGhosts([piece], [moved])
+    const drift = ghosts245.map(({ left: _l, ...g }) => g)
+    for (const [why, gs] of [
+      ['with `left`', ghosts245],
+      ['a drift, no `left`', drift],
+    ] as const) {
+      const { back, since } = wayBack([moved], gs)
+      expect(back.get('piece'), why).toEqual(piece)
+      expect(since, why).toBe('')
+    }
   })
 })

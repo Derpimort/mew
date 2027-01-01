@@ -2,7 +2,8 @@
    adapters (PRD §9: everything degrades gracefully). The Claude adapter
    produces the same ScheduleIntent through strict tool use. */
 
-import type { ScheduleIntent, Tag } from './types'
+import type { Rrule, Weekday } from './recurrence'
+import type { ScheduleIntent, Tag, TimeWindow, WhyAsk } from './types'
 import {
   addDaysKey,
   dayKey,
@@ -10,21 +11,263 @@ import {
   fmtShortDate,
   fmtTime,
   fromDayKey,
+  minOfDay,
   weekdayOffset,
 } from './time'
 import { parseClockRange } from './split'
-import { parseBudget, parseFlex, parsePlannerPref, parsePriorityList } from './planPrefs'
+import { clockMin, parseBudget, parseFlex, parsePlannerPref, parsePriorityList } from './planPrefs'
+import { plainRule, TODO_VERB } from './plainRules'
 import { inferTag } from './parseWords'
+import { UNDO_MENU_ASK } from './dayOneAsks'
+import { PART_SPAN } from './week'
 
 /* PERF 8 (task 119): the root tag and the onboarding box's ask stay in the
    first load (parseWords.ts); the parser itself rides the keyless floor's
    chunk. Re-exported here, so a reader of the parser finds them where they were. */
 export { asDayDump, inferTag, ownTag, workThing } from './parseWords'
 
+/* the parts of the day a line names. The afternoon, and the morning's end,
+   are the placement's (week.PART_SPAN). A morning said here starts at 9:00,
+   where a block said for "the morning" is laid; a placement inside the
+   morning may start earlier (PART_SPAN.morning starts at 0:00) */
 const PARTS: Record<string, { start: number; end: number }> = {
-  morning: { start: 9 * 60, end: 12 * 60 },
-  afternoon: { start: 13 * 60, end: 17 * 60 },
+  morning: { start: 9 * 60, end: PART_SPAN.morning.until },
+  afternoon: { start: PART_SPAN.afternoon.from, end: PART_SPAN.afternoon.until },
   evening: { start: 18 * 60, end: 21 * 60 },
+}
+
+/* task 161: "every wednesday", "every mon and thu", "every day", "every
+   weekday", "every other week", "every 2 weeks", "every second week", "each
+   wednesday": the place repeats, and the words are never part of its title. Round 2: the series is offered before it
+   is made ("repeat …" makes it), "for 4 weeks", "for 10 days" and "this week"
+   bound it, "every" leading a title is the title's, and "every month" or
+   "every year" leaves the title and the block is held once. */
+const EVERY_WD =
+  "(monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tues?|wed|thu(?:rs?)?|fri|sat|sun)s?\\b(?!['\u2019]s)"
+const EVERY_UNIT =
+  "(day|morning|evening|night|afternoon|weekday|weekend|week|fortnight|month|year)s?\\b(?!['\u2019]s)"
+const COUNT_WORDS = [
+  'a',
+  'one',
+  'two',
+  'three',
+  'four',
+  'five',
+  'six',
+  'seven',
+  'eight',
+  'nine',
+  'ten',
+  'eleven',
+  'twelve',
+]
+const WORD_VALUES: Record<string, number> = {
+  a: 1,
+  an: 1,
+  'a couple of': 2,
+  one: 1,
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+  eleven: 11,
+  twelve: 12,
+}
+/** a title that points at a block instead of naming one */
+const POINTER = /^(?:that|this|it|them|these|those|same)(?:\s+(?:one|ones|block|blocks))?$/i
+/* round 3: "every second week" is every two weeks */
+const ORDINALS = ['second', 'third', 'fourth', 'fifth', 'sixth']
+const EVERY = new RegExp(
+  `\\b(?:every|each)\\s+(?:(other|first|last|\\d+(?:st|nd|rd|th)?|${[...COUNT_WORDS.slice(2), ...ORDINALS].join('|')})\\s+)?(?:${EVERY_UNIT}|${EVERY_WD}(?:\\s*(?:,|and|&)\\s*${EVERY_WD})*)`,
+  'i'
+)
+/* round 5: a bound MEW does not read yet keeps the series an offer */
+const UNREAD_BOUND = /\b(?:until|till|through|thru)\b/i
+const BOUND =
+  /\s+(?:for\s+(\d+|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(weeks?|days?|times?)|this\s+week)\b/i
+const WD_NAMES: Record<string, string> = {
+  mo: 'Monday',
+  tu: 'Tuesday',
+  we: 'Wednesday',
+  th: 'Thursday',
+  fr: 'Friday',
+  sa: 'Saturday',
+  su: 'Sunday',
+}
+const DOW_KEYS = ['su', 'mo', 'tu', 'we', 'th', 'fr', 'sa']
+interface Every {
+  /** absent: a repeat MEW does not make ("every month"), held once */
+  rrule?: Rrule
+  /** the words to lift from the title: the phrase, and its bound */
+  words: RegExp[]
+  dayOffset?: number
+  /** "every Wednesday", as the chips say it */
+  say: string
+  bound?: { said: string; days?: number; count?: number; thisWeek?: true }
+  /** round 5 (the manager's ruling): "every <weekday(s)>", "every day" or
+      "every weekday", with no count and no bound left unread: the owner typed
+      the series, so it is made as typed */
+  plain?: true
+}
+/** the series `rest` (the ask past its verb) names, read only past the
+    title's first word; its first day is the soonest one it names */
+function everyRepeat(rest: string, now: Date): Every | null {
+  const m = rest.match(EVERY)
+  if (!m || !/\w/.test(rest.slice(0, m.index))) return null
+  const words = [new RegExp(EVERY.source, 'i')]
+  const w = m[1]?.toLowerCase()
+  /* round 4 (Y4): after a count the day stays plural ("every two Wednesdays") */
+  const many = !!w && (COUNT_WORDS.slice(2).includes(w) || +w > 1)
+  const say = m[0]
+    .replace(
+      new RegExp(EVERY_WD, 'gi'),
+      (d) => `${WD_NAMES[d.slice(0, 2).toLowerCase()]}${many ? 's' : ''}`
+    )
+    .replace(/\s*&\s*/g, ' and ')
+    .replace(/\s+/g, ' ')
+    .toLowerCase()
+    .replace(/^each/, 'every')
+    .replace(
+      /(monday|tuesday|wednesday|thursday|friday|saturday|sunday)/g,
+      (d) => d[0].toUpperCase() + d.slice(1)
+    )
+    /* round 5 (Y1, ruled): "every second Wednesday" is every other one, said
+       in those words so the reading shows */
+    .replace(/^every second (?=[A-Z])/, 'every other ')
+  const unit = m[2]?.toLowerCase()
+  /* round 5 (Y1, ruled): an ordinal before a weekday names a place in the
+     month ("every 1st Monday", "every last Friday"), and "first" or "last"
+     names one before a unit too: each is held once, as "every month" is */
+  const placeInMonth =
+    w === 'first' ||
+    w === 'last' ||
+    (!unit && !!w && w !== 'second' && (/\d(?:st|nd|rd|th)$/.test(w) || ORDINALS.includes(w)))
+  if (unit === 'month' || unit === 'year' || placeInMonth) return { words, say }
+  const n =
+    w == null
+      ? 1
+      : w === 'other'
+        ? 2
+        : ORDINALS.includes(w)
+          ? ORDINALS.indexOf(w) + 2
+          : Math.max(
+              1,
+              Math.min(52, COUNT_WORDS.includes(w) ? COUNT_WORDS.indexOf(w) : parseInt(w))
+            )
+  const b = rest.match(BOUND)
+  const k = b?.[1]
+    ? /^\d+$/.test(b[1])
+      ? +b[1]
+      : Math.max(1, COUNT_WORDS.indexOf(b[1].toLowerCase()))
+    : 0
+  const bound: Every['bound'] = b
+    ? {
+        said: b[0].trim().toLowerCase(),
+        ...(!b[2]
+          ? { thisWeek: true as const }
+          : /^time/i.test(b[2])
+            ? { count: k }
+            : { days: /^week/i.test(b[2]) ? 7 * k : k }),
+      }
+    : undefined
+  const plain =
+    !w &&
+    /^every/i.test(m[0]) &&
+    (!unit || unit === 'day' || unit === 'weekday') &&
+    !UNREAD_BOUND.test(rest)
+  const out = (rrule: Rrule, dayOffset?: number): Every => ({
+    rrule,
+    words: b ? [...words, new RegExp(BOUND.source, 'i')] : words,
+    say,
+    ...(dayOffset != null ? { dayOffset } : {}),
+    ...(bound ? { bound } : {}),
+    ...(plain ? { plain: true as const } : {}),
+  })
+  const dow = now.getDay()
+  if (unit === 'week' || unit === 'fortnight')
+    return out({ freq: 'WEEKLY', interval: unit === 'fortnight' ? 2 : n })
+  if (unit === 'weekday')
+    return out(
+      { freq: 'WEEKLY', interval: 1, byday: ['MO', 'TU', 'WE', 'TH', 'FR'] },
+      dow === 0 ? 1 : dow === 6 ? 2 : 0
+    )
+  if (unit === 'weekend')
+    return out({ freq: 'WEEKLY', interval: 1, byday: ['SA', 'SU'] }, dow === 0 ? 0 : 6 - dow)
+  if (unit) return out({ freq: 'DAILY', interval: n })
+  const days = [...m[0].matchAll(new RegExp(EVERY_WD, 'gi'))].map((d) => d[1].toLowerCase())
+  const byday = days.map((d) => d.slice(0, 2).toUpperCase() as Weekday)
+  const dayOffset = Math.min(...days.map((d) => weekdayOffset(d.slice(0, 3), now) ?? 7))
+  return out({ freq: 'WEEKLY', interval: n, byday }, dayOffset)
+}
+
+/** What a read repeat puts on its place: the series with its bound, and,
+    unless the verb was "repeat", either the chip that holds its first day
+    alone (a plain series, made as typed) or the offer that makes it (one
+    chip) or holds that day (the other); "every month" is held once */
+function repeatOf(
+  e: Every,
+  title: string,
+  clause: string,
+  dayOffset: number | undefined,
+  time: number | null | undefined,
+  verb: string | undefined,
+  now: Date
+) {
+  if (!e.rrule) return { repeatOnce: true as const }
+  const today = dayKey(now)
+  const first = addDaysKey(today, dayOffset ?? 0)
+  const b = e.bound
+  const rrule: Rrule = {
+    ...e.rrule,
+    ...(b?.count
+      ? { count: b.count }
+      : b?.days
+        ? { until: addDaysKey(first, b.days - 1) }
+        : b?.thisWeek
+          ? { until: addDaysKey(today, (7 - now.getDay()) % 7) }
+          : {}),
+  }
+  if (verb === 'repeat') return { rrule }
+  /* a weekly series' one day is named by its weekday, beside "every Wednesday" */
+  const w = rrule.byday?.length ? null : dayWord(first, today)
+  const day = w === 'today' || w === 'tomorrow' ? w : WD_NAMES[DOW_KEYS[fromDayKey(first).getDay()]]
+  /* round 5 (the manager's ruling): a plain series is made as typed, and
+     one chip holds the other reading: that day alone, the rest taken back */
+  if (e.plain)
+    return {
+      rrule,
+      oneDay: {
+        label: `just ${day}`,
+        body: `If you meant one day, one tap keeps ${title} ${w === 'today' || w === 'tomorrow' ? w : `on ${day}`} alone and takes the rest of the series back.`,
+      },
+    }
+  let once = clause
+  for (const x of e.words) once = once.replace(x, ' ')
+  once = once
+    .replace(/^\s*(?:block|schedule|add|hold|plan)\b/i, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return {
+    rrule,
+    offer: {
+      prompt: `One tap makes ${title} repeat ${e.say}${time != null ? ` at ${fmtTime(time)}` : ''}${b ? ` ${b.said}` : ''}, or holds just ${day}.`,
+      series: {
+        label: e.say,
+        reply: `repeat ${clause.replace(/^\s*(?:block|schedule|add|hold|plan)\b/i, '').trim()}`,
+        family: 'series' as const,
+      },
+      once: {
+        label: `just ${day}`,
+        family: 'series' as const,
+        reply: `add ${once} ${w === 'today' || w === 'tomorrow' ? w : `on ${day.toLowerCase()}`}`,
+      },
+    },
+  }
 }
 
 function parseDayOffset(
@@ -87,6 +330,24 @@ function stripRemoveDayPhrases(text: string): string {
          the phrase leaves here instead of two steps later. */
       .replace(new RegExp(`(\\S)\\s+on\\s+${REMOVE_DOW}\\b`, 'gi'), '$1 ')
   )
+}
+
+/** task 88's browser walk, finding B, as ruled: the day a reopen names, read
+    inside this week (Monday to Sunday), past days included, so the offset may
+    be negative. The phrases are remove's (#62): today / tomorrow, "on
+    <weekday>", "<weekday>'s", plus yesterday. A weekday at the front of a
+    title ("the friday demo") stays the title's. */
+function reopenDayPin(text: string, now: Date): number | null {
+  const lower = text.toLowerCase()
+  if (/\btoday\b/.test(lower)) return 0
+  if (/\byesterday\b/.test(lower)) return -1
+  if (/\btomorrow\b/.test(lower)) return 1
+  const m =
+    lower.match(new RegExp(`\\bon\\s+${REMOVE_DOW}\\b`)) ??
+    lower.match(new RegExp(`(?<!\\bnext\\s+)\\b${REMOVE_DOW}['’]s\\b`))
+  const ahead = m ? weekdayOffset(m[1], now) : null
+  if (ahead == null) return null
+  return ((now.getDay() + 6) % 7) + ahead > 6 ? ahead - 7 : ahead
 }
 
 /** #72 peer review: "next <weekday>" names a day MEW never pins (this week's or
@@ -173,15 +434,26 @@ function stripAttentionWords(s: string): string {
   return s.replace(BG_CUE, ' ').replace(DUE_CUE, ' ')
 }
 
+const WORD_DURATION = new RegExp(
+  `\\b(${Object.keys(WORD_VALUES).join('|')})\\s+(hours?|hrs?|minutes?|mins?)\\b`,
+  'i'
+)
 function parseDuration(text: string): number | null {
   const h = text.match(/\b(\d+(?:\.\d+)?)\s*h(?:ours?|rs?)?\b/i)
   if (h) return Math.round(Number(h[1]) * 60)
   const m = text.match(/\b(\d+)\s*m(?:ins?|inutes?)?\b/i)
   if (m) return Number(m[1])
-  /* a length in words: "half an hour", "an hour" (review of #292 at b0a4772);
+  /* a length in words: "half an hour", "two hours" (review of #292 at b0a4772);
      "the one hour challenge" is a name (at 0acf6fe) */
   if (/\bhalf\s+an\s+hour\b/i.test(text)) return 30
-  if (/(?<!\bthe\s+)\b(?:an|one)\s+hour\b/i.test(text)) return 60
+  const words = text.match(WORD_DURATION)
+  if (
+    words &&
+    !(words[1].toLowerCase() === 'one' && /\bthe\s+$/i.test(text.slice(0, words.index)))
+  ) {
+    const amount = WORD_VALUES[words[1].toLowerCase()]
+    return /^h/i.test(words[2]) ? amount * 60 : amount
+  }
   return null
 }
 
@@ -279,7 +551,10 @@ function readStated(text: string, now: Date): Stated {
     }
   }
   const f = out.rest.match(
-    /\bfor\s+(\d+(?:\.\d+)?\s*(?:h|hrs?|hours?|m|mins?|minutes?)|half\s+an\s+hour|(?:an|one)\s+hour)\b/i
+    new RegExp(
+      `\\bfor\\s+(\\d+(?:\\.\\d+)?\\s*(?:h|hrs?|hours?|m|mins?|minutes?)|half\\s+an\\s+hour|${WORD_DURATION.source})\\b`,
+      'i'
+    )
   )
   if (f) {
     out.dur ??= parseDuration(f[1]) ?? undefined
@@ -299,6 +574,10 @@ function cleanTitle(raw: string): string {
     .replace(/\s+/g, ' ')
     .trim()
 }
+
+const QUOTED = /"([^"]+)"|“([^”]+)”/
+const maskQuoted = (text: string) =>
+  text.replace(new RegExp(QUOTED.source, 'g'), (quoted) => ' '.repeat(quoted.length))
 
 /** The item in a capture said as one, or null (#348): an intent for the inbox,
     said in chat. The phrasing is stripped so the item is the thing itself
@@ -320,18 +599,34 @@ export function captureLeadIn(text: string): string | null {
 }
 
 /** Strip scheduling words so they never leak into block titles. */
-function stripTimeWords(s: string): string {
+function stripTimeWords(s: string, keepOpeningPart = false): string {
   /* a length takes its "of" with it: "an hour of piano" is piano; "at your
      usual time" is the rule's time, never the title (ruling 5116) */
   return s
     .replace(/\b(?:at\s+)?(?:your|my|the)\s+usual\s+time\b/gi, ' ')
     .replace(
       /\b(today|tomorrow|tonight|monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|morning|afternoon|evening)\b/gi,
-      ' '
+      (word, _group, offset) =>
+        keepOpeningPart &&
+        /^(?:morning|afternoon|evening)$/i.test(word) &&
+        !s.slice(0, offset).trim() &&
+        stripTails(stripTimeWords(s.slice(offset + word.length))).trim()
+          ? word
+          : ' '
     )
     .replace(/\bat\s+\d{1,2}(?::\d{2})?(?!\d)(?:\s*[ap]\.?m\b\.?)?/gi, ' ')
     .replace(/\b\d+(?:\.\d+)?\s*h(?:ours?|rs?)?\b(?:\s+of\b)?/gi, ' ')
     .replace(/\b\d+\s*m(?:ins?|inutes?)?\b(?:\s+of\b)?/gi, ' ')
+    .replace(
+      new RegExp(`\\b(?:for\\s+)?${WORD_DURATION.source}(?:\\s+of\\b)?`, 'gi'),
+      (match, word, _unit, offset, whole) => {
+        const before = whole.slice(0, offset)
+        return (word.toLowerCase() === 'one' && /\bthe\s+$/i.test(before)) ||
+          (word.toLowerCase() === 'an' && /\bhalf\s+$/i.test(before))
+          ? match
+          : ' '
+      }
+    )
     .replace(/\b(?:for\s+)?(?:half\s+an|an|(?<!\bthe\s+)one)\s+hour\b(?:\s+of\b)?/gi, ' ')
     .replace(/\bon\s*$/i, ' ')
 }
@@ -498,6 +793,47 @@ const ruleSubject = (raw: string): string =>
     .replace(/^(?:my|the)\s+/i, '')
     .trim()
 const ASK_VERB = /^(?:block|schedule|add|plan|put|find|move|hold|book|make|set|keep|free)\b/i
+/* task 161's series chip verb: a line led by "repeat" reads as it did
+   before task 86 (a series MEW makes, or the inbox), never as a rule */
+const REPEAT_LEAD = /^repeat\b/i
+/* task 86 (g): a note kept in the owner's words is named by all of them, so
+   two notes alike in their first words stay two notes, and the to-do tap on
+   one lets that one go (a fact's name is its words before "is", cut to 40) */
+function noteOf(raw: string): NonNullable<ScheduleIntent['pref']> {
+  const said = raw.trim().replace(/\.+$/, '')
+  return { kind: 'fact', match: said, value: said, stated: said }
+}
+/* task 86 (g): the words that make a line read as a standing rule */
+const RULE_SHAPED =
+  /\b(?:every|always|each\s+(?:week|day|morning|evening|night|month)|(?:\d+|once|twice|one|two|three|four|five|six|seven)\s*(?:times?|x)?\s+(?:a|per|each)\s+week|comes?\s+(?:before|after)|priority|priorities)\b|^i\s+(?:stop|start)\b/i
+
+const SPENT_CHIP_LABELS = new Set([
+  'keep it in my brain',
+  'keep it on this device',
+  'make it a to-do',
+  'use this day',
+  'at your minimums',
+  'meals only',
+  'keep what i had',
+  'send them too',
+  'end it where it was',
+  'bring them in',
+  'let them go',
+  'keep both',
+  'keep it here',
+  'just today',
+  'leave as-is',
+  'keep the day as it is',
+  'keep them',
+  'keep it as planned',
+  'keep them as they are',
+  'keep things as they are',
+  'not now',
+  // Chips stored before family ids keep their original roll label.
+  'roll to tomorrow',
+])
+const SPENT_SERIES_LABEL =
+  /^(?:every (?:other )?|just )(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)$/
 
 /** "today" / "tomorrow" / "tonight" / a weekday → days from today */
 function dayWordOffset(word: string, now: Date): number | null {
@@ -507,13 +843,239 @@ function dayWordOffset(word: string, now: Date): number | null {
   return /^[a-z]{3,}$/.test(w) ? weekdayOffset(w, now) : null
 }
 
+type Places = NonNullable<ScheduleIntent['places']>
+
+/** The tasks of a braindump list, one place each, with the length or time
+    each was given, so every task the owner named lands. Commas, new lines
+    and "then" split the list; " and " splits only when each side carries its
+    own time or length ("gym 1h and paperwork 30m"), so "call mom and dad"
+    and "lunch and learn 12:00" stay one task each. `serial` (task 90): in a
+    list with commas, the last part's one " and " is the list's own
+    ("paperwork, fitness and team sync"). `evening`: a task with no time of
+    its own goes in the evening window ("tonight: partner time"). */
+function listPlaces(list: string, opts: { serial?: boolean; evening?: boolean } = {}): Places {
+  const timed = (x: string) => parseDuration(x) != null || parseDestTime(x) != null
+  const parts = list.split(/\s*[,;\n]\s*|\s+then\s+/i)
+  const items = parts.flatMap((part, i) => {
+    const sides = part.split(/\s+and\s+/i)
+    const serial =
+      opts.serial === true && parts.length > 1 && i === parts.length - 1 && sides.length === 2
+    return serial || sides.every(timed) ? sides : [part]
+  })
+  return items.flatMap((item) => {
+    const title = cleanTitle(
+      stripTimeWords(item).replace(/\b\d{1,2}(?::\d\d)?\s*(?:am|pm)\b|\b\d{1,2}:\d\d\b/gi, ' ')
+    )
+    if (!title) return []
+    const time = parseDestTime(item)
+    const dur = parseDuration(item)
+    return [
+      {
+        title,
+        tag: inferTag(title),
+        ...(time != null ? { startMin: time } : opts.evening ? { window: 'evening' as const } : {}),
+        ...(dur != null ? { durationMin: dur } : {}),
+        protected: true,
+      },
+    ]
+  })
+}
+
+/** "I need to do …": the one opener that says the words after it are tasks.
+    Looser ones ("I've got to …", "I must …") open sign-offs as often as lists
+    ("I've got to run, thanks!"), so they read as before (review round 1) */
+const NEED_TO = /^i\s+need\s+to\s+do\s+([\s\S]+)$/i
+
+/** a part of a list that is chat, not a task: a question, a greeting, a
+    thanks or a sign-off ("tomorrow: sounds good, thanks!"). Narrower than the
+    line's own check (parseCommandInner), since a task may start "do …" */
+const CHAT_PART =
+  /\?|^(?:hi|hey|hello|yo|thanks?|thank\s+you|thx|ok(?:ay)?|cool|nice|great|good|bye|goodbye|cheers|sure|sorry|please|sounds\s+good|got\s+it|will\s+do|see\s+(?:you|ya)|talk\s+to\s+you|speak\s+soon|catch\s+you|later|lol|haha)\b/i
+/** a part that is a sentence, news or a reply ("tomorrow — I'm out all day",
+    "today: I think so"): it starts with who it is about */
+const SENTENCE_PART = /^(?:i|we|you|he|she|they|it['’]s|that['’]s|there['’]s)\b/i
+/** words that are chat or a sentence, never a block's name: a list's part,
+    and the name a completion or a block said with no verb leads with */
+const chatWords = (s: string) => CHAT_PART.test(s) || SENTENCE_PART.test(s)
+const chatPart = (p: Places[number]) => chatWords(p.title)
+/** conversation is conversation — greetings, acks, questions never become
+    tasks: the whole line's check (parseCommandInner), which a block said with
+    no verb reads too, since its clause is placed before that check runs */
+const CHAT_LINE =
+  /^(hi|hey|hello|yo|thanks?|thank you|ok(ay)?|cool|nice|great|good( morning| afternoon| evening| night)?|how|what|when|where|why|who|can you|could you|are you|is |do |does )/i
+
+/** the day a list ends with ("…, team sync tomorrow", "… on friday") */
+const DAY_TAIL =
+  /^([\s\S]+?)\s+(?:on\s+)?(today|tonight|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday)$/i
+
+/** the words of a standing rule ("lunch is 45 minutes, any time between
+    11:00 and 13:30", "fitness 40 min, three times a week", "paperwork comes
+    after partner time"): a list that says one is the rule's, never tasks.
+    "times", since "time" alone names a task ("tonight: partner time") */
+const RULE_WORDS =
+  /\b(?:is|are|every|always|each|between|before|after|times|weeks?|weekly|daily|per|priorit(?:y|ies))\b/i
+
+/** Task 90: a list said without "plan my day:" is that braindump, on the day
+    the line ends with, today when it names none: two or more tasks, the
+    route "plan my day: …" takes. `lengthEach`: each task gives its own
+    length (a bare list); otherwise the lead-in already said these are tasks
+    ("I need to do …"), and the last " and " is the list's own. Null for one
+    task; for a list whose tasks name a day of their own (the line then names
+    two days); for a list in a rule's words; and for a list with a part that
+    is chat. Each of those reads as the grammar read it before. */
+function listOnDay(text: string, now: Date, opts: { lengthEach: boolean }): ScheduleIntent | null {
+  const tail = text.match(DAY_TAIL)
+  const list = tail ? tail[1] : text
+  const dayOffset = tail ? dayWordOffset(tail[2], now) : 0
+  if (dayOffset == null || parseDayOffset(list, now) || EVENING_CUE.test(list)) return null
+  if (RULE_WORDS.test(list)) return null
+  const places = listPlaces(list, {
+    serial: !opts.lengthEach,
+    evening: /^tonight$/i.test(tail?.[2] ?? ''),
+  })
+  if (places.length < 2 || places.some(chatPart)) return null
+  if (opts.lengthEach && !places.every((p) => p.durationMin != null)) return null
+  return { kind: 'proposeDay', proposeDay: { dayOffset, apply: true }, places }
+}
+
+/** Task 90: the lists typed in chat, read in one place, after the grammar
+    and after the check that keeps a question or a greeting as chat (review
+    round 1). First a list led by its day ("tomorrow: paperwork 1h, fitness
+    40 min", "tonight: partner time"): the braindump "plan my day: …" takes,
+    on that day. A line whose list starts with its own verb ("tomorrow: block
+    gym 1h") reads as that verb says. Then "I need to do …", then a bare list
+    with a length on each task. Each leaves a list in a rule's words to the
+    rule's readers, and a list with a part that is chat as it was. */
+function listRead(text: string, now: Date): ScheduleIntent | null {
+  const t = text.replace(/[.!]+$/, '')
+  const led = t.match(/^(today|tonight|tomorrow|[a-z]+day)(?:\s*:|\s+[—–-])\s*([\s\S]+)$/i)
+  const ledOffset = led ? dayWordOffset(led[1], now) : null
+  if (led && ledOffset != null) {
+    if (ASK_VERB.test(led[2]) || RULE_WORDS.test(led[2])) return null
+    const places = listPlaces(led[2], { evening: /^tonight$/i.test(led[1]) })
+    return places.length && !places.some(chatPart)
+      ? { kind: 'proposeDay', proposeDay: { dayOffset: ledOffset, apply: true }, places }
+      : null
+  }
+  const needM = t.match(NEED_TO)
+  return listOnDay(needM ? needM[1] : t, now, { lengthEach: !needM })
+}
+
 /* "how is personal time this week?" names its subject; these name the week
    itself, and stay with the week's own readers */
 const NOT_A_BUDGET =
   /^(?:it|things|everything|the\s+week|my\s+week|week|today|my\s+day|the\s+day)$/i
 
+/* task 107: "what are my rules" · "show my rules" · "what do you know
+   about my week" ask for the standing rules, grouped */
+const RULES_ASK =
+  /^(?:(?:what(?:'s|’s|\s+is|\s+are)|show(?:\s+me)?|list|tell\s+me|remind\s+me\s+of)\s+(?:all\s+)?my\s+(?:standing\s+)?rules|(?:my\s+)?(?:standing\s+)?rules|what\s+do\s+you\s+know\s+about\s+my\s+week)\??$/i
+
+/* task 107: what a "why" may name instead of a block: the day, the week,
+   everything (each has its own readers, or none) */
+const NOT_A_BLOCK =
+  /^(?:everything|anything|something|nothing|all(?:\s+of\s+(?:it|this|them))?|things|stuff|today|tonight|tomorrow|(?:the|my|this)\s+(?:day|week|calendar|schedule|plan))$/i
+const WHY_WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']
+
+/** task 107: the place a "why" names after the block: "there", "at 21:15
+    on friday", "to 15:30 tomorrow". Null when the words name no place. */
+function whyPlace(words: string): Omit<WhyAsk, 'query' | 'moved'> | null {
+  const w = words.trim().toLowerCase()
+  if (/^(?:there|here|where\s+it\s+is)$/.test(w)) return {}
+  const out: Omit<WhyAsk, 'query' | 'moved'> = {}
+  const at = w.match(/(?:^|\s)(?:at|to|for)\s+(\d{1,2}(?:[:.]\d{2})?\s*(?:am|pm)?|noon)(?=\s|$)/)
+  const atMin = at ? clockMin(at[1]) : null
+  if (atMin != null) out.startMin = atMin
+  const day = w.match(
+    /(?:^|\s)(today|tonight|tomorrow|(?:on\s+)?(?:mon|tues|wednes|thurs|fri|satur|sun)day)(?=\s|$)/
+  )
+  if (day) {
+    const d = day[1].replace(/^on\s+/, '')
+    if (d === 'tomorrow') out.dayOffset = 1
+    else if (d === 'today' || d === 'tonight') out.dayOffset = 0
+    else out.weekday = WHY_WEEKDAYS.indexOf(d.slice(0, 3))
+  }
+  /* every word is the place's: a time, a day, and the words that join them */
+  const rest = w
+    .replace(/(?:^|\s)(?:at|to|for)\s+(?:\d{1,2}(?:[:.]\d{2})?\s*(?:am|pm)?|noon)(?=\s|$)/, ' ')
+    .replace(
+      /(?:^|\s)(?:on\s+)?(?:today|tonight|tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day)(?=\s|$)/,
+      ' '
+    )
+    .replace(/\b(?:there|here|again)\b/g, ' ')
+    .trim()
+  return Object.keys(out).length && !rest ? out : null
+}
+
+/** task 107: "why is paperwork there?" · "why is budget review at 21:15 on
+    friday?" · "why did you move gaming?" · "why was lunch moved to 15:30
+    tomorrow" · "why did the report move?": the block named, the place
+    named, and whether the ask is about a move. A "why" about anything but a
+    block of the week reads as it does without this. */
+function parseWhyAsk(t: string): WhyAsk | null {
+  const q = t.replace(/\s*\?+$/, '')
+  let moved = false
+  let said: string | null = null
+  let placeNeeded = false
+  const youM = q.match(
+    /^why\s+(?:did|have|would)\s+you\s+(move|moved|put|place|placed|schedule|scheduled|add|added|plan|planned|book|booked)\s+(.+)$/i
+  )
+  const didM = q.match(
+    /^why\s+(?:did|does|has)\s+(.+?)\s+(?:move|get\s+moved|been\s+moved)(?:\s+(.+))?$/i
+  )
+  const wasM = q.match(
+    /^why\s+(?:was|were|is|are|has|have)\s+(.+?)\s+(?:been\s+)?moved(?:\s+(.+))?$/i
+  )
+  const isM = q.match(/^why\s+(?:is|are|’s|'s)\s+(.+)$/i)
+  if (youM) {
+    moved = /^move/i.test(youM[1])
+    said = youM[2]
+  } else if (didM) {
+    moved = true
+    said = didM[2] ? `${didM[1]} ${didM[2]}` : didM[1]
+  } else if (wasM) {
+    moved = true
+    said = wasM[2] ? `${wasM[1]} ${wasM[2]}` : wasM[1]
+  } else if (isM) {
+    said = isM[1]
+    placeNeeded = true
+  }
+  if (!said) return null
+  /* the block's name, then the place: the first split whose tail is a place */
+  const words = said.trim().split(/\s+/)
+  let name = said.trim()
+  let place: Omit<WhyAsk, 'query' | 'moved'> | null = null
+  for (let i = 1; i < words.length; i++) {
+    const p = whyPlace(words.slice(i).join(' '))
+    if (p) {
+      name = words.slice(0, i).join(' ')
+      place = p
+      break
+    }
+  }
+  if (placeNeeded && !place) return null
+  const query = name
+    .replace(/^(?:my|the|your)\s+(?=\S+\s*\S)/i, '')
+    .replace(/\s+(?:block|session|slot|one)$/i, '')
+    .trim()
+  if (!query || NOT_A_BLOCK.test(query)) return null
+  return { query, ...(moved ? { moved: true } : {}), ...place }
+}
+
 function parsePlannerAsk(text: string, now: Date): ScheduleIntent | null {
   const t = text.trim().replace(/[.!]+$/, '')
+  /* task 101 item 5: "does my week fit?" · "is my week too full?" · "fit
+     check for the week" ask about the week as a week */
+  if (
+    /^(?:does|will|can)\s+(?:my|this|the)\s+week\s+(?:fit|work|hold(?:\s+it\s+all|\s+everything)?)(?:\s+(?:it\s+)?all|\s+everything)?\??$/i.test(
+      t
+    ) ||
+    /^(?:is|will)\s+(?:my|this|the)\s+week\s+(?:be\s+)?(?:too\s+full|overbooked|over\s*full)\??$/i.test(
+      t
+    ) ||
+    /^fit\s+check\s+(?:for\s+)?(?:my|this|the)\s+week\??$/i.test(t)
+  )
+    return { kind: 'fit', fit: { dayOffset: 0, week: true } }
   /* PLANNER slice 3: "does today fit?" · "will thursday fit?" · "fit check" */
   const fitM =
     t.match(
@@ -522,7 +1084,16 @@ function parsePlannerAsk(text: string, now: Date): ScheduleIntent | null {
     t.match(
       /^(?:is|will)\s+(today|tomorrow|[a-z]+day)\s+(?:too\s+full|overbooked|over\s*full)\??$/i
     ) ??
-    t.match(/^fit\s+check(?:\s+(?:for\s+)?(today|tomorrow|[a-z]+day))?\??$/i)
+    t.match(/^fit\s+check(?:\s+(?:for\s+)?(today|tomorrow|[a-z]+day))?\??$/i) ??
+    /* task 93: "what fits today?" · "how much free time do I have today?" ·
+       "do I have time for a 2 hour session today?" */
+    t.match(/^what\s+(?:still\s+)?fits\s+(today|tonight|tomorrow|[a-z]+day)\??$/i) ??
+    t.match(
+      /^how\s+much\s+(?:free\s+)?time\s+do\s+i\s+have(?:\s+left)?\s+(today|tonight|tomorrow|[a-z]+day)\??$/i
+    ) ??
+    t.match(
+      /^do\s+i\s+have\s+(?:the\s+)?time\s+for\s+.+?\s+(today|tonight|tomorrow|[a-z]+day)\??$/i
+    )
   if (fitM) {
     const dayOffset = dayWordOffset(fitM[1] ?? 'today', now)
     if (dayOffset != null) return { kind: 'fit', fit: { dayOffset } }
@@ -530,14 +1101,22 @@ function parsePlannerAsk(text: string, now: Date): ScheduleIntent | null {
   /* PLANNER slice 6: "plan my day" · "shape tomorrow" · "set up thursday"
      set the day; "propose today" (a chip's reply: "propose today again")
      offers it */
-  const dayM = t.match(
-    /^(plan(?:\s+out)?|shape|set\s+up|lay\s+out|propose)\s+(?:my\s+|the\s+)?(today|tonight|tomorrow|day|[a-z]+day)(?:\s+again)?\??$/i
-  )
+  const dayM = t
+    /* task 93: "help me plan my day" is "plan my day" */
+    .replace(/^(?:(?:can|could|will)\s+you\s+)?help\s+me\s+(?:to\s+)?(?=plan\b)/i, '')
+    .match(
+      /^(plan(?:\s+out)?|shape|set\s+up|lay\s+out|propose)\s+(?:my\s+|the\s+)?(today|tonight|tomorrow|day|[a-z]+day)(?:\s+again)?\??$/i
+    )
   if (dayM) {
     const dayOffset = dayWordOffset(/^day$/i.test(dayM[2]) ? 'today' : dayM[2], now)
     if (dayOffset != null)
       return { kind: 'proposeDay', proposeDay: { dayOffset, apply: !/^propose$/i.test(dayM[1]) } }
   }
+  /* task 93: "what should I do today?" asks for the day's shape: offered */
+  const whatM = t.match(/^what\s+should\s+i\s+(?:do|work\s+on)\s+(today|tomorrow|[a-z]+day)\??$/i)
+  const whatOffset = whatM ? dayWordOffset(whatM[1], now) : null
+  if (whatOffset != null)
+    return { kind: 'proposeDay', proposeDay: { dayOffset: whatOffset, apply: false } }
   /* "plan my day: paperwork 1h, call the bank, gym" sets the day, and the
      braindump after the colon goes in on it: one place per task, each with
      the length or time it was given, so every task the owner named lands */
@@ -546,31 +1125,7 @@ function parsePlannerAsk(text: string, now: Date): ScheduleIntent | null {
   )
   if (dumpM) {
     const dayOffset = dayWordOffset(/^day$/i.test(dumpM[1]) ? 'today' : dumpM[1], now)
-    /* commas, new lines and "then" split the list; " and " splits only when
-       each side carries its own time or length ("gym 1h and paperwork 30m"),
-       so "call mom and dad" and "lunch and learn 12:00" stay one task each */
-    const timed = (x: string) => parseDuration(x) != null || parseDestTime(x) != null
-    const items = dumpM[2].split(/\s*[,;\n]\s*|\s+then\s+/i).flatMap((part) => {
-      const sides = part.split(/\s+and\s+/i)
-      return sides.every(timed) ? sides : [part]
-    })
-    const places = items.flatMap((item) => {
-      const title = cleanTitle(
-        stripTimeWords(item).replace(/\b\d{1,2}(?::\d\d)?\s*(?:am|pm)\b|\b\d{1,2}:\d\d\b/gi, ' ')
-      )
-      if (!title) return []
-      const time = parseDestTime(item)
-      const dur = parseDuration(item)
-      return [
-        {
-          title,
-          tag: inferTag(title),
-          ...(time != null ? { startMin: time } : {}),
-          ...(dur != null ? { durationMin: dur } : {}),
-          protected: true,
-        },
-      ]
-    })
+    const places = listPlaces(dumpM[2], { evening: /^tonight$/i.test(dumpM[1]) })
     if (dayOffset != null && places.length)
       return { kind: 'proposeDay', proposeDay: { dayOffset, apply: true }, places }
   }
@@ -599,6 +1154,10 @@ function parsePlannerAsk(text: string, now: Date): ScheduleIntent | null {
     /^(?:my\s+)?priorities\??$/i.test(t)
   )
     return { kind: 'priorities', priorities: { op: 'show' } }
+  /* task 107: the rules by kind, and what placed a block */
+  if (RULES_ASK.test(t)) return { kind: 'rules' }
+  const why = parseWhyAsk(t)
+  if (why) return { kind: 'why', why }
   /* a move names its rank in words ("first", "last") or as a number; a
      number counts only beside "priority", "place" or "on my priorities", so
      "put the review on 12th" stays a date. A bare word rank ("put dinner
@@ -626,6 +1185,18 @@ function parsePlannerAsk(text: string, now: Date): ScheduleIntent | null {
      most", "work comes first" (task 73) */
   const said =
     /^(?!(?:wh\w*|how|(?:every|some|no|any)(?:one|body|thing)|it|this|that|s?he|they|we|i|you|do|does|did|is|are|should|must|can|could|will|would)\b)/i
+  /* task 86 (a): "fitness is my top priority, then paperwork, then work"
+     ranks the whole list, as "priorities: fitness, paperwork, work" does */
+  const chainM = said.test(t)
+    ? t.match(
+        /^(.+?)\s+(?:is|are)\s+my\s+(?:top|first|number\s+one)\s+priority\s*,\s*((?:and\s+)?then\s+[^,]+?(?:\s*,\s*(?:and\s+)?then\s+[^,]+?)*)$/i
+      )
+    : null
+  if (chainM) {
+    const rest = chainM[2].split(/\s*,\s*/).map((x) => x.replace(/^(?:and\s+)?then\s+/i, ''))
+    const chain = parsePriorityList(`priorities: ${[chainM[1], ...rest].join(', ')}`)
+    if (chain) return { kind: 'priorities', priorities: { op: 'set', order: chain }, plain: true }
+  }
   const saidM = said.test(t)
     ? (t.match(/^(.+?)\s+(?:is|are)\s+my\s+(?:top|first|number\s+one)\s+priority$/i) ??
       t.match(/^(.+?)\s+(?:matters?\s+most|comes?\s+first)$/i))
@@ -683,8 +1254,37 @@ function parsePlannerAsk(text: string, now: Date): ScheduleIntent | null {
   if (!ASK_VERB.test(t)) {
     const pref = parseBudget(t) ?? parseFlex(t, t, true)
     if (pref) return { kind: 'remember', pref }
+    /* task 86: a rule said in plain talk writes its documented form's records */
+    const plain = plainRule(t)
+    if (plain) return { kind: 'remember', ...plain, plain: true }
+    const weekly = weeklySaid(t, now)
+    if (weekly) return weekly
   }
   return null
+}
+
+/* task 86 (e): a weekly time said as a standing fact, "team sync tuesdays
+   10:00" or "team sync every tuesday at 10:00", is the documented weekly form
+   "add team sync every tuesday at 10:00": the series itself. A bare weekday
+   ("team sync tuesday 10:00") stays the one day it names. */
+const WD_FULL = '(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)'
+const WD_ANY = `(?:${WD_FULL.slice(3, -1)}|mon|tues?|wed|thu(?:rs?)?|fri|sat|sun)`
+const WD_LIST = (d: string) => `${d}(?:\\s*(?:,|and|&)\\s*${d})*`
+const WEEKLY_SAID = new RegExp(
+  `^(.+?)\\s+(?:(?:every|each)\\s+(${WD_LIST(WD_ANY)})|(?:on\\s+)?(${WD_LIST(`${WD_FULL}s`)}))\\s+(?:at\\s+)?(\\d{1,2}:\\d{2}\\s*(?:am|pm)?|\\d{1,2}\\s*(?:am|pm))$`,
+  'i'
+)
+function weeklySaid(t: string, now: Date): ScheduleIntent | null {
+  const m = t.match(WEEKLY_SAID)
+  if (!m || REPEAT_LEAD.test(t) || /\d/.test(m[1]) || m[1].split(/\s+/).length > 5) return null
+  const days = (m[2] ?? m[3]).replace(/(day)s\b/gi, '$1')
+  const ask = parseCommandInner(`add ${m[1]} every ${days} at ${m[4]}`, now)
+  const place = ask.kind === 'plan' && ask.places?.length === 1 ? ask.places[0] : null
+  if (!place?.rrule) return null
+  const standing = { ...place, standing: true as const }
+  /* the owner said it weekly: no one-day reading to offer */
+  delete standing.oneDay
+  return { ...ask, places: [standing] }
 }
 
 /* ── conversational referents (#320) ──────────────────────────────────────
@@ -701,10 +1301,39 @@ function parsePlannerAsk(text: string, now: Date): ScheduleIntent | null {
     block. week.resolveReferent swaps it for the session's lastReferent id. */
 export const REFERENT = '@referent'
 
+/** Plural sentinel (task 88, review r1 on #345): "them", "these", "those"
+    point to more than one block, so the reopen grammar asks which rather than
+    reading a title. week.resolveReferent finds none for it, and the store
+    answers with its own question. */
+export const PLURAL_REFERENT = '@them'
+const PLURAL_POINTER = /^(?:them|these|those)(?:\s+(?:ones|blocks))?$/i
+function trimCourtesy(phrase: string): string {
+  return phrase
+    .trim()
+    .replace(/^please\s+/i, '')
+    .replace(/[?.!]+$/, '')
+    .replace(/\s+(?:please|pls|thanks)$/i, '')
+    .replace(/[?.!]+$/, '')
+    .trim()
+}
+
+function pluralQuery(phrase: string): string | null {
+  return PLURAL_POINTER.test(trimCourtesy(phrase)) ? PLURAL_REFERENT : null
+}
+
+/** Done-pick sentinel (task 88, review r1 on #345): "the one", "the block"
+    and "the thing" describe, and a day or a time after them is the
+    description ("reopen the one at 9", "the block on monday", "the 9am
+    one"). The reopen picks among this week's done blocks by that day and
+    time (the intent's `fromDayOffset` and `at`), or asks. */
+export const DONE_PICK = '@done'
+const DESCRIPTIVE_HEAD = /^(?:the|that|this)\s+(?:one|block|thing)$/i
+
 const DEICTIC =
   /^(it|that|this|that one|this one|the one|the block|the thing|it again|the same( one)?|the last (one|thing)( i (added|made|placed|created|did))?|the (one|thing) i just (added|made|placed|created|did))$/i
 const NEXT_ONE = /^(my |the )?next( (block|one|thing|task|up|meeting|event))?$/i
-const AT_TIME = /^the (\d{1,2})(:(\d{2}))?\s*(am|pm)?( (block|one|meeting|thing|slot|event))?$/i
+const AT_TIME =
+  /^(?:the|my) (\d{1,2})(:(\d{2}))?\s*(am|pm)?( (block|one|meeting|thing|slot|event))?$/i
 const AFTER_ONE =
   /^(the )?(one |block |task |thing |meeting |event )*(right )?after (the |my )?(.+)$/i
 const BEFORE_ONE =
@@ -765,7 +1394,7 @@ const BATCH_YES = /\s*[—–-]+\s*yes,?\s+all\s+(\d+)(?:\s*·\s*([a-z0-9]+))?\s
 const BATCH_CLOCK = String.raw`noon|\d{1,2}(?::\d{2})?\s*(?:am|pm)?`
 const BATCH_WINDOW = String.raw`(?:\s+after\s+(${BATCH_CLOCK}))?(?:\s+(?:and\s+)?before\s+(${BATCH_CLOCK}))?`
 const BATCH_SHIFT = new RegExp(
-  String.raw`^(?:push|move|shift|bring|pull)\s+(everything|all(?:\s+(work|private|health|rest))?(?:\s+"([^"]*)")?(?:\s+(blocks))?)` +
+  String.raw`^(?:push|move|shift|bring|pull)\s+(everything|all(?:\s+my)?(?:\s+(work|private|health|rest))?(?:\s+"([^"]*)")?(?:\s+(blocks))?)` +
     BATCH_WINDOW +
     String.raw`(?:\s+(today|tomorrow|on\s+(?:[a-z]+|\d{4}-\d{2}-\d{2})))?\s+(.+)$`
 )
@@ -840,7 +1469,13 @@ function parseBatch(text: string, now: Date): ScheduleIntent | null {
     confirmToken = yes[2]
     lower = lower.slice(0, yes.index).trim()
   }
-  lower = betweenAsEdges(lower)
+  /* task 93: "I'm running late, push everything by 30 minutes": what is
+     still to come today goes later by that much */
+  const late = lower.match(/^i['’]?m\s+running\s+(?:late|behind)\W+/)
+  lower = betweenAsEdges(lower.slice(late?.[0].length ?? 0)).replace(
+    /^(push\s+(?:everything|all(?:\s+my)?(?:\s+blocks)?))\s+by\s+/,
+    '$1 back by '
+  )
   const confirm = {
     ...(confirmCount != null ? { confirmCount } : {}),
     ...(confirmToken ? { confirmToken } : {}),
@@ -882,10 +1517,17 @@ function parseBatch(text: string, now: Date): ScheduleIntent | null {
 
   /* a shift: minutes later or earlier, the same day */
   const shiftM = lower.match(BATCH_SHIFT)
-  const deltaMin = shiftM ? parseTimeShift(shiftM[8]) : null
+  const deltaMin = shiftM ? (parseTimeShift(shiftM[8])?.minutes ?? null) : null
   if (shiftM && deltaMin != null) {
     const [, who, tag, quoted, blocks, after, before, dayBefore, tail] = shiftM
-    if (who === 'all' && !tag && quoted == null && !blocks && after == null && before == null)
+    if (
+      /^all(?: my)?$/.test(who) &&
+      !tag &&
+      quoted == null &&
+      !blocks &&
+      after == null &&
+      before == null
+    )
       return null
     const win = windowOf(after, before)
     if (!win) return null
@@ -903,6 +1545,11 @@ function parseBatch(text: string, now: Date): ScheduleIntent | null {
       kind: 'batch',
       batch: {
         ...(dayOffset != null ? { dayOffset } : {}),
+        /* the task's check: a shift that names nothing moves what is still
+           to come today, whatever leads it (review round 1) */
+        ...((late || (!tag && quoted == null && before == null)) && !dayOffset && !after
+          ? { afterMin: minOfDay(now) }
+          : {}),
         ...win.window,
         ...(tag ? { tag: tag as Tag } : {}),
         ...(quoted?.trim() ? { titleQuery: quoted.trim() } : {}),
@@ -1001,28 +1648,67 @@ function parseBatch(text: string, now: Date): ScheduleIntent | null {
 /** "undo", "undo that", "no, put it back", "take that back", "revert it" —
     the whole message, with an optional lead-in ("no", "oops", "actually") and a
     closing "please" (#118). */
-const UNDO_ASK =
-  /^(?:(?:no|oops|actually|wait|hmm)[,.!]*\s+)?(?:undo(?:\s+(?:that|it|this|the\s+last\s+(?:one|change|step)))?|put\s+(?:it|that|them)\s+back|take\s+(?:it|that)\s+back|revert\s+(?:that|it))(?:[,\s]+please)?[.!]*$/
+const OOPS = String.raw`(?:no|oops|actually|wait|hmm)[,.!]*\s+`
+const UNDO_ASK = new RegExp(
+  String.raw`^(?:${OOPS})?(?:undo(?:\s+(?:that|it|this|the\s+last\s+(?:one|change|step)))?|put\s+(?:it|that|them)\s+back|take\s+(?:it|that)\s+back|revert\s+(?:that|it))(?:[,\s]+please)?[.!]*$`
+)
 
 /** A relative TIME shift for move — signed minutes, needing both an amount
     ("30 min", "an hour", "half an hour") and a direction (earlier/later, push
     back, move up). Returns null when either is missing, so a plain duration
-    ("90m") or a directionless mention ("in an hour") never reads as a shift. */
-function parseTimeShift(text: string): number | null {
-  const t = text.toLowerCase()
-  const earlier = /\b(earlier|sooner)\b/.test(t) || /\bup\b/.test(t)
-  const later = /\b(later|back|backwards?|forward|out|delayed?)\b/.test(t)
+    ("90m") or a directionless mention ("in an hour") never reads as a shift.
+    A bare at/to number is a clock whatever leads; elsewhere a number with no
+    move lead needs a unit. A bare amount after a move lead touches its direction
+    or "by"; a number right after "the" names the target. With no move lead,
+    "in <amount>" is a time from now. The result carries the amount's own text
+    and index for the caller to strip. */
+function parseTimeShift(text: string): { minutes: number; text: string; index: number } | null {
+  const t = text
+  const lower = t.toLowerCase()
+  const earlier = /\b(earlier|sooner)\b/.test(lower) || /\bup\b/.test(lower)
+  const later = /\b(later|back|backwards?|forward|out|delayed?)\b/.test(lower)
   if (!earlier && !later) return null
+  const moveLead = /^(?:move|push|shift|bring|pull|nudge)\b/.test(lower)
+  if (
+    !moveLead &&
+    /\bin\s+(?:\d+(?:\.\d+)?\s*(?:h(?:ours?|r)?|m(?:in(?:utes?)?)?)?|half an hour|an hour)\b/.test(
+      lower
+    )
+  )
+    return null
+  const unit = t.match(/(?<![\w:])(\d+(?:\.\d+)?)\s*(h(?:ours?|rs?)?|m(?:in(?:utes?)?)?)\b/i)
+  const bare =
+    moveLead && !unit
+      ? [...t.matchAll(/(?<![\w:])(\d+(?:\.\d+)?)(?=\s|$)/g)].filter(
+          (m) => !/\bthe\s+$/i.test(t.slice(0, m.index))
+        )
+      : []
+  const num =
+    unit ??
+    bare.find((m) =>
+      /\b(?:earlier|sooner|later|back|backwards?|forward|out|delayed?|up|by)\s+$/i.test(
+        t.slice(0, m.index)
+      )
+    ) ??
+    bare.find((m) =>
+      /^\s+(?:earlier|sooner|later|back|backwards?|forward|out|delayed?|up)\b/i.test(
+        t.slice(m.index + m[0].length)
+      )
+    ) ??
+    null
+  if (num && !num[2] && num.index != null && /\b(?:at|to)\s+$/i.test(t.slice(0, num.index)))
+    return null
+  const words = num ? null : t.match(/\b(?:half an hour|an hour)\b/i)
   let amount: number | null = null
-  const num = t.match(/(\d+(?:\.\d+)?)\s*(h(?:ours?|r)?|m(?:in(?:utes?)?)?)?\b/)
   if (num) {
-    const unit = num[2] ?? 'm'
+    const unit = (num[2] ?? 'm').toLowerCase()
     amount = /^h/.test(unit) ? Math.round(parseFloat(num[1]) * 60) : Math.round(parseFloat(num[1]))
-  } else if (/\bhalf an hour\b/.test(t)) amount = 30
-  else if (/\ban hour\b/.test(t)) amount = 60
-  if (amount == null || amount <= 0) return null
+  } else if (words?.[0].toLowerCase() === 'half an hour') amount = 30
+  else if (words) amount = 60
+  const read = num ?? words
+  if (amount == null || amount <= 0 || !read) return null
   const sign = earlier && !later ? -1 : 1
-  return sign * amount
+  return { minutes: sign * amount, text: read[0], index: read.index ?? 0 }
 }
 
 /** A relative or absolute DURATION edit aimed at a referent/positional target
@@ -1165,7 +1851,12 @@ function parseRelmove(text: string, now: Date): ScheduleIntent | null {
   if (!/^(?:move|push|shift|bring|pull|nudge|bump)\b/.test(lower)) return null
   // an absolute destination (a clock time or a day word) means this is an
   // ordinary move, not a relative nudge — leave it to the move grammar
-  if (parseDestTime(lower) != null || parseDayOffset(lower, now) != null) return null
+  if (
+    parseDestTime(lower) != null ||
+    /\bto\s+\d{1,2}(?::\d{2})?\s*$/.test(lower) ||
+    parseDayOffset(lower, now) != null
+  )
+    return null
   const nextFree =
     /\bnext\s+(?:free\s+|open\s+|available\s+)?(?:slot|opening|time|window)\b/.test(lower) ||
     /\ba\s+new\s+slot\b/.test(lower)
@@ -1247,25 +1938,34 @@ export function extractSeriesScope(text: string): {
 /** The typed split ask (#73). The target's own time ("the 12:00 deck", "deck
     at 12:00") pins which of several same-named blocks; the around side is a
     clock range or another block, whose time pins which ("the 1pm call"). A
-    trailing day phrase (today, tomorrow, on <weekday>) pins the day. The
-    rescue chip's exact ask ("…, keep 45m after") rides ahead of this grammar
+    trailing day phrase (today, tomorrow, on <weekday>) pins the day. "In two",
+    "in half" and "into two 30 min blocks" request contiguous pieces instead.
+    The rescue chip's exact ask ("…, keep 45m after") rides ahead of this grammar
     in the rules floor (rescue.ts parseSplitAsk) and never reaches here. */
 const SPLIT_DAY =
   /\s+(?:on\s+)?(today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)$/i
 
 function parseSplit(text: string, now: Date): ScheduleIntent | null {
-  const m = text.match(/^split\s+(.+?)\s+around\s+(.+?)\.?$/i)
-  if (!m) return null
-  let around = m[2].trim()
+  const restApproved = /\s*,\s*then the rest(?=\s|$)/i.test(text)
+  if (restApproved) text = text.replace(/\s*,\s*then the rest(?=\s|$)/i, '')
   let dayOffset: number | undefined
-  const dayM = around.match(SPLIT_DAY)
+  const dayM = text.match(SPLIT_DAY)
   if (dayM && dayM.index != null) {
     const d = parseDayOffset(dayM[1], now)
     if (d) {
       dayOffset = d.offset
-      around = around.slice(0, dayM.index).trim()
+      text = text.slice(0, dayM.index).trim()
     }
   }
+  const m = text.match(/^split\s+(.+?)\s+around\s+(.+?)\.?$/i)
+  const timed = m
+    ? null
+    : text.match(/^split\s+(.+?)\s+into\s+two\s+(\d+)\s*(?:m|min(?:ute)?s?)\s+blocks?\.?$/i)
+  const halves =
+    m || timed ? null : text.match(/^split\s+(.+?)\s+(?:in\s+(?:two|half)|into\s+two)\.?$/i)
+  const targetWords = m?.[1] ?? timed?.[1] ?? halves?.[1]
+  if (!targetWords) return null
+  let around = m?.[2].trim() ?? ''
   /* a split chip re-asking a rescue split carries its length: ", keep 45m after" */
   let tailMin: number | undefined
   const keepM = around.match(/\s*,\s*keep\s+(\d+)\s*m(?:in(?:ute)?s?)?\s+after$/i)
@@ -1273,10 +1973,10 @@ function parseSplit(text: string, now: Date): ScheduleIntent | null {
     tailMin = Number(keepM[1])
     around = around.slice(0, keepM.index).trim()
   }
-  const refQ = referentQuery(m[1])
-  const target = extractTargetAt(m[1])
+  const refQ = referentQuery(targetWords)
+  const target = extractTargetAt(targetWords)
   const query = refQ ?? cleanTitle(stripTimeWords(target.rest))
-  if (!query || !around) return null
+  if (!query) return null
   const base = {
     kind: 'split' as const,
     query,
@@ -1286,6 +1986,18 @@ function parseSplit(text: string, now: Date): ScheduleIntent | null {
     ...(dayOffset != null ? { dayOffset } : {}),
     ...(tailMin != null && tailMin > 0 ? { tailMin } : {}),
   }
+  if (timed)
+    return {
+      ...base,
+      split: {
+        into: { headMin: Number(timed[2]) },
+        ...(restApproved ? { restApproved: true } : {}),
+        ...day,
+      },
+      orCapture: text,
+    }
+  if (halves) return { ...base, split: { into: 'halves', ...day }, orCapture: text }
+  if (!around) return null
   const range = parseClockRange(around)
   if (range) {
     return { ...base, split: { gapStartMin: range.startMin, gapEndMin: range.endMin, ...day } }
@@ -1307,6 +2019,43 @@ const FILLER = /^(?:something|some\s*time|me|it|this|that|anything|stuff)?$/i
 /** the verb's own particle ("plan around the dentist", "add up my hours"):
     what follows it is what the ask is about, never the block's title */
 const PARTICLE = /^(?:around|up|out|over|through|about|ahead|back|off)\b/i
+const SCHEDULING_PREFIX_WORDS = new Set([
+  ...COUNT_WORDS,
+  'an',
+  'the',
+  'my',
+  'this',
+  'some',
+  'couple',
+  'few',
+  'whole',
+  'rest',
+  'bit',
+  'little',
+  'of',
+  'or',
+  'so',
+  'time',
+  'half',
+  'day',
+  'hour',
+  'hours',
+  'hr',
+  'hrs',
+  'minute',
+  'minutes',
+  'min',
+  'mins',
+])
+function schedulingOnly(prefix: string): boolean {
+  const words = stripTimeWords(prefix).toLowerCase().trim()
+  return (
+    !words ||
+    parseDuration(prefix) != null ||
+    PARTICLE.test(prefix.trim()) ||
+    words.split(/\s+/).every((word) => SCHEDULING_PREFIX_WORDS.has(word))
+  )
+}
 /** a choice ("or") or a second clause after the ask: the sentence is a
     question, and reads as it did before (ruling 4473) */
 const CHOICE = /\b(?:or|if|so|because|but|unless|since|while|when)\b/i
@@ -1328,7 +2077,148 @@ function stripTails(s: string): string {
     .trim()
 }
 
+/* Task 93 (the day-one sentences). A name a completion or a stated time
+   leads with is a block's only when it reads as one: chat or a sentence
+   (chatWords), a to-do led by what to do ("call the bank at 5", #406's
+   TODO_VERB) and a rule's words ("is", "are") name none */
+const SAYS_IS = /\b(?:is|are|am|was|were|be|been)\b/i
+const DONE_WORD = String.raw`(?:done|finished|complete(?:d)?)`
+/** what makes a "done" something other than done: praise ("well done", "good
+    job"), a part ("half done", "almost finished"), a "not" or a "yet", a
+    condition ("once paperwork is done") or a stretch ("finished for the
+    day"). The completion's alone */
+const NOT_DONE =
+  /^(?:well|nicely|job|already|finally|over|for)\b|\b(?:not|never|almost|nearly|half|partly|mostly|still|yet|when|once|until|if|unless)\b/i
+
+/** "done", "finished", "mark it done" (the block the conversation is about),
+    "I finished paperwork", "paperwork is done", "paperwork done", "mark
+    paperwork as done": a completion, as "done with paperwork" reads. Null
+    for a question, and for a name that leads a sentence ("I am done with
+    this job and …" reads as before) */
+function plainCompletion(text: string): ScheduleIntent | null {
+  if (/\?\s*$/.test(text)) return null
+  const t = text
+    .toLowerCase()
+    .replace(/[.!\s]+$/, '')
+    .trim()
+  if (new RegExp(String.raw`^(?:all\s+)?${DONE_WORD}$`).test(t))
+    return { kind: 'complete', query: REFERENT }
+  const named =
+    t.match(new RegExp(String.raw`^mark\s+(.+?)\s+(?:as\s+)?${DONE_WORD}$`))?.[1] ??
+    t.match(/^i(?:\s+have|['’]ve)?\s+(?:just\s+)?(?:finished|completed)\s+(.+)$/)?.[1] ??
+    /* "paperwork's done" is "paperwork is done" (review round 1, m3) */
+    t.match(
+      new RegExp(String.raw`^(.+?)(?:\s+(?:is|was)|['’]s)\s+(?:all\s+)?${DONE_WORD}$`)
+    )?.[1] ??
+    t.match(new RegExp(String.raw`^(.+?)\s+${DONE_WORD}$`))?.[1]
+  if (!named) return null
+  const phrase = named.replace(/^(that|it|this)['’]s$/, '$1')
+  const refQ = referentQuery(phrase)
+  if (refQ) return { kind: 'complete', query: refQ }
+  if (
+    chatWords(phrase) ||
+    TODO_VERB.test(phrase) ||
+    SAYS_IS.test(phrase) ||
+    NOT_DONE.test(phrase) ||
+    phrase.split(/\s+/).length > 5
+  )
+    return null
+  const { at, rest } = extractTargetAt(phrase)
+  const query = cleanTitle(rest)
+  return query ? { kind: 'complete', query, ...(at ? { at } : {}) } : null
+}
+
+/** a day said on its own: "tomorrow", "on friday", "next monday" */
+const DAY_SAID = String.raw`(?:on\s+)?(?:today|tomorrow|(?:next\s+)?(?:mon|tues|wednes|thurs|fri|satur|sun)day)`
+/** "fitness at 6pm", "team sync tomorrow at 10", "I have a dentist
+    appointment on friday at 10am", "personal time after dinner": a block said
+    by its name and when, with no verb. The name is one to three words that
+    read as one, outside a rule's words, and nothing follows the time but a
+    day ("call the bank at 5 about the loan" stays the inbox's). "I have"
+    leads a name with its article only ("I have to call mom at 5", "I have
+    time at 3" read as before) */
+const I_HAVE_A = /^\s*i\s+have\s+an?\s+/i
+const VERBLESS = new RegExp(
+  String.raw`^(i\s+have\s+an?\s+)?(.+?)(?:\s+${DAY_SAID})?\s+(?:at\s+\d{1,2}(?::\d\d)?\s*(?:am|pm)?|after\s+dinner|tonight|this\s+evening)(?:\s+${DAY_SAID})?$`,
+  'i'
+)
+/* task 93: a move said the day-one way, to a day or a clock time, reads as
+   "move X to Y": "push paperwork to tomorrow", "reschedule the dentist to next
+   monday", "change it to 3pm", "make it 4pm", "no, I meant tomorrow", "I'll do
+   fitness tomorrow instead". A clock needs its am or pm: after "make" or
+   "change", "to 1:30" is a length (lineReads.ts reword) */
+const TO_SAID = String.raw`(${DAY_SAID}|(?:at\s+)?\d{1,2}(?::\d\d)?\s*[ap]m)`
+const MOVE_SAID = new RegExp(
+  String.raw`^(?:${OOPS})?(?:(?:push|reschedule|change)\s+(.+?)\s+to|make\s+(it|that|this)|i\s+meant|i['’]?ll\s+do\s+(.+?))\s+${TO_SAID}(?:\s+instead)?$`
+)
+function asMove(lower: string): string {
+  const m = lower.match(MOVE_SAID)
+  return m && (m[3] == null || /instead$/.test(lower))
+    ? `move ${m[1] ?? m[2] ?? m[3] ?? 'it'} to ${m[4]}`
+    : lower
+}
+/** a name that says where the owner is ("home at 6", "busy tonight") */
+const STATUS_WORD = /^(?:home|out|in|busy|free|off|away|back|late|around|here|online|offline)$/i
+/** a name that ends in its own verb or a contracted "is" ("work starts at 9",
+    "the gym opens at 6", "dinner's at 7"): a time a thing keeps, said as news */
+const SAYS_WHEN = /['’]s$|\b(?:starts|ends|begins|opens|closes|leaves|arrives|lands|finishes)$/i
+/** a line the whole-line chat check takes by a whole word ("thanks, …",
+    "good morning, …", "is …"), or by a greeting said longer, then a pause
+    ("hiya, …", "heyy, …"): a name that starts with a chat word's letters
+    ("yoga", "hike", "cooldown") is a name. The line's own check keeps its
+    reach ("goodnight", "hiya") */
+function chatLed(line: string): boolean {
+  const m = CHAT_LINE.exec(line)
+  if (!m) return false
+  const rest = line.slice(m[0].length)
+  return /\s$/.test(m[0]) || !/^[a-z]/i.test(rest) || /^[a-z]*[,.!]/i.test(rest)
+}
+function verblessBlock(clause: string, line: string): boolean {
+  /* a line that is chat is chat, whichever clause says a time ("thanks, see
+     you at 5", "ok, lunch at 12:30") */
+  if (/\?\s*$/.test(line) || chatLed(line.trim())) return false
+  const m = clause
+    .trim()
+    .replace(/[.!]+$/, '')
+    .match(VERBLESS)
+  const name = m?.[2]
+  /* a rule's words ("paperwork every day at 9") are the rule readers' */
+  return (
+    name != null &&
+    name.split(/\s+/).length <= 3 &&
+    /* numbers inside the words ("read chapters 2-3 tonight") are the inbox's */
+    !/\d/.test(name) &&
+    !chatWords(name) &&
+    /* after "I have a", the name is a thing ("I have a call at 3") */
+    (m?.[1] != null || !TODO_VERB.test(name)) &&
+    !SAYS_IS.test(name) &&
+    !SAYS_WHEN.test(name) &&
+    !STATUS_WORD.test(name) &&
+    !RULE_WORDS.test(name)
+  )
+}
+
 export function parseCommand(text: string, now: Date): ScheduleIntent {
+  const pluralReopen = trimCourtesy(text).toLowerCase()
+  const pluralDay = reopenDayPin(pluralReopen, now)
+  const pluralHead =
+    pluralDay == null
+      ? pluralReopen
+      : stripRemoveDayPhrases(pluralReopen)
+          .replace(/\b(?:today|yesterday|tomorrow)\b/g, ' ')
+          .trim()
+  if (pluralHead === 'reopen all of them' || pluralHead === 'reopen all them')
+    return {
+      kind: 'uncomplete',
+      query: '@done-all',
+      ...(pluralDay != null ? { fromDayOffset: pluralDay } : {}),
+    }
+  if (pluralHead === 'reopen both')
+    return {
+      kind: 'uncomplete',
+      query: '@done-both',
+      ...(pluralDay != null ? { fromDayOffset: pluralDay } : {}),
+    }
   /* "2.30pm" is 2:30pm (ruling 3988); "7:30 a.m." is 7:30am (ruling 4329) */
   const said = text
     /* "7:30p.m." and "7p.m." too: a digit gives no word boundary (aab12ed) */
@@ -1375,9 +2265,12 @@ function parseSaid(text: string, now: Date): ScheduleIntent {
   const cmd = parseCommandInner(scoped, now)
   return scope &&
     (cmd.kind === 'edit' ||
+      /* task 161: a move on a series takes the scope its words gave */
+      cmd.kind === 'move' ||
       cmd.kind === 'remove' ||
       cmd.kind === 'resize' ||
       cmd.kind === 'split' ||
+      cmd.kind === 'swap' ||
       /* #75 slice 3: a sweep takes the same answer, so the scope chips can
          re-issue a batch ask ("push all work after 5pm back 30 min just this one") */
       cmd.kind === 'batch')
@@ -1395,6 +2288,81 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
      move and "undo the laundry" stays whatever it was. */
   if (UNDO_ASK.test(lower)) return { kind: 'undo' }
 
+  /* task 94, B1-B3: day-one asks that read or converse, with no capture.
+     These ride ahead of every rule or placement reader on purpose. */
+  if (/^(?:what(?:'s|’s| is) next|what now)[?.!]*$/.test(lower))
+    return { kind: 'list', list: { day: 0, next: true } }
+  if (/^am i free\s+at\s+/.test(lower)) {
+    const at = parseTime(lower)
+    const day = parseDayOffset(lower, now)
+    if (at != null) {
+      /* the floor's bare due-hour rule: 1–7 read as afternoon */
+      const bare = lower.match(/\bat\s+(\d{1,2})(?::\d{2})?\s*(?:am|pm)?\b/)
+      const afternoon =
+        bare && !/(?:am|pm)\b/.test(bare[0]) && Number(bare[1]) >= 1 && Number(bare[1]) <= 7
+      return {
+        kind: 'list',
+        list: { day: day?.offset ?? 0, at: at + (afternoon ? 12 * 60 : 0) },
+      }
+    }
+  }
+  if (UNDO_MENU_ASK.test(lower)) {
+    if (/^(?:help|what can you do)[?.!]*$/.test(lower)) return { kind: 'chat', help: true }
+    if (lower.startsWith('wrong day')) return { kind: 'chat', correction: 'day' }
+    return { kind: 'chat', correction: 'wrong' }
+  }
+  if (/^show me how to keep a rule[?.!]*$/.test(lower)) return { kind: 'chat', helpRule: true }
+  if (/^pick a day[?.!]*$/.test(lower)) return { kind: 'chat', pickDay: true }
+
+  /* task 94, B6-B9: the other day-one acts and readouts */
+  if (/^clear (?:my|this) afternoon(?: blocks)?[?.!]*$/.test(lower))
+    return { kind: 'clear', scope: 'afternoon' }
+  if (/^clear my morning[?.!]*$/.test(lower)) return { kind: 'clear', scope: 'morning' }
+  if (/^clear my day[?.!]*$/.test(lower)) return { kind: 'clear', scope: 'today' }
+  const swap = trimmed.match(/^swap\s+(.+?)\s+and\s+(.+?)[?.!]*$/i)
+  if (swap) {
+    const first = extractTargetAt(swap[1])
+    const second = extractTargetAt(swap[2])
+    const firstName = cleanTitle(stripTimeWords(first.rest))
+    const secondName = cleanTitle(stripTimeWords(second.rest))
+    if (firstName && secondName)
+      return {
+        kind: 'swap',
+        swap: {
+          first: firstName,
+          second: secondName,
+          ...(first.at ? { firstAt: first.at } : {}),
+          ...(second.at ? { secondAt: second.at } : {}),
+        },
+        orCapture: text,
+      }
+  }
+  if (/^(?:what did i get done today|how am i doing today)[?.!]*$/.test(lower))
+    return { kind: 'list', list: { day: 0, progress: true } }
+  if (/^stop suggesting that[?.!]*$/.test(lower)) return { kind: 'silence' }
+
+  /* task 86: "make it a to-do: <words>", the one tap on a note or an order
+     said bare: the words go to the inbox, and the record their line wrote
+     goes. The words are read as that line was, by this same grammar, so the
+     record named is exactly the one it wrote (round 2, n1); words that read
+     as no such rule go to the inbox alone */
+  const todoM = trimmed.match(/^make\s+(?:it|that|this)\s+a\s+to-?do:\s*(.+)$/i)
+  if (todoM) {
+    const line = parseCommand(todoM[1], now)
+    const kept =
+      line.kind === 'remember' &&
+      line.pref &&
+      !line.more?.length &&
+      (line.note || (line.plain && line.pref.kind === 'ordering'))
+        ? line.pref
+        : null
+    return {
+      kind: 'capture',
+      title: cleanTitle(kept?.stated ?? todoM[1]),
+      ...(kept ? { letGo: kept } : {}),
+    }
+  }
+
   const plannerAsk = parsePlannerAsk(trimmed, now)
   if (plannerAsk) return plannerAsk
 
@@ -1404,7 +2372,12 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
   const lead = captureLeadIn(trimmed)
   if (lead) return { kind: 'capture', title: cleanTitle(lead) }
   const remM = trimmed.match(/^remember\s+(?:that\s+)?(.+)$/i)
-  if (remM) return { kind: 'remember', pref: parsePref(remM[1]) }
+  if (remM) {
+    /* task 86: "remember that I stop work at 16:45" is the work stop too */
+    const plain = plainRule(remM[1], true)
+    if (plain) return { kind: 'remember', ...plain, plain: true }
+    return { kind: 'remember', pref: parsePref(remM[1]) }
+  }
 
   /* "show insights" — a read-only ask: surface what the local memory already
      computed (#287). The adapter renders the reply from the shared presenter;
@@ -1471,12 +2444,13 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
      "the deck 30 min later". A direction word + amount is the signal; gate off
      placement verbs so "block gym an hour later" stays a plan, not a move. */
   if (!/^(?:block|schedule|add|hold|plan|keep|free)\b/.test(lower)) {
-    const shift = parseTimeShift(lower)
+    const shift = parseTimeShift(trimmed)
     if (shift != null) {
-      const target = trimmed
+      const target = (
+        trimmed.slice(0, shift.index) + ` ${trimmed.slice(shift.index + shift.text.length)}`
+      )
         .replace(/^(?:move|push|shift|bring|pull|nudge)\s+/i, '')
         .replace(/\bby\s+/gi, ' ')
-        .replace(/\d+(?:\.\d+)?\s*(?:h(?:ours?|r)?|m(?:in(?:utes?)?)?)\b/gi, ' ')
         .replace(
           /\b(half an hour|an hour|earlier|sooner|later|backwards?|back|forward|out|delayed?|up|minutes?|mins?|hours?)\b/gi,
           ' '
@@ -1484,7 +2458,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
         .replace(/\s+/g, ' ')
         .trim()
       const q = referentQuery(target) ?? (target ? cleanTitle(target) : REFERENT)
-      return { kind: 'move', query: q, relStartMin: shift }
+      return { kind: 'move', query: q, relStartMin: shift.minutes }
     }
     /* #335: a relative nudge WITHOUT an amount ("push it later", "to the next
        free slot", "to the next day") — the amount-carrying cases returned above. */
@@ -1574,7 +2548,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
 
   /* targeted removal: "drop the prod release" · "remove both doc reviews" ·
      "remove the sleep block 22:30-5" (a start time pins which of several) */
-  const dropM = lower.match(/^(?:drop|remove|delete|cancel|scrap)\s+(.+)$/)
+  const dropM = lower.match(/^(?:drop|remove|delete|cancel|scrap|skip)\s+(.+)$/)
   if (dropM && !/\bfree\b/.test(dropM[1])) {
     /* "drop it" / "delete that one" / "remove the one after lunch" — a referent
        removal carries no time/all pins; hand the sentinel straight through */
@@ -1614,6 +2588,59 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
       }
   }
 
+  /* task 88: a completion taken back ("not done with the deck", "the deck is
+     not done", "reopen the deck", "undo done on the deck", "mark the deck as
+     not done"): the named done block opens again, with a receipt and "undo
+     that". A name+time handle pins which, as for done (#334) */
+  const undoneM =
+    lower.match(
+      /^(?:not\s+done\s+with|undo\s+(?:the\s+)?done\s+(?:on|for|with)|re-?open|un-?complete|unmark)\s+(.+)$/
+    ) ??
+    lower.match(/^(.+?)\s+(?:is|was)(?:\s+not|n't)\s+done(?:\s+yet)?$/) ??
+    lower.match(/^mark\s+(.+?)\s+(?:as\s+)?(?:not\s+done|undone|open)$/)
+  if (undoneM) {
+    /* finding B: a day of this week pins which done block opens again. The
+       pointer is read after each thing that comes off the line, the day
+       (review r1 Y1) and then the time (push 4): "reopen it on monday at 9"
+       is the block "it" points to, which knows its own day and time. Them,
+       these and those point to more than one, so they ask which. Only it,
+       that and this point (push 5): "the one at 9", "the block on monday"
+       and "the 9am one" are descriptions, a DONE_PICK by their day and time */
+    const day = reopenDayPin(undoneM[1], now)
+    const named =
+      day == null
+        ? undoneM[1]
+        : stripRemoveDayPhrases(undoneM[1]).replace(/\b(?:today|yesterday|tomorrow)\b/g, ' ')
+    const { at, rest } = extractTargetAt(named)
+    const whole = referentQuery(trimCourtesy(named))
+    const atRef = whole?.match(/^@at:(\d+)$/)
+    const head = rest
+      .trim()
+      .replace(/^please\s+/i, '')
+      .replace(/[?.!]+$/, '')
+      .trim()
+    if (atRef || ((at || day != null) && DESCRIPTIVE_HEAD.test(head))) {
+      const min = atRef ? Number(atRef[1]) : null
+      const pinAt =
+        min != null ? `${Math.floor(min / 60)}:${String(min % 60).padStart(2, '0')}` : at
+      return {
+        kind: 'uncomplete',
+        query: DONE_PICK,
+        ...(pinAt ? { at: pinAt } : {}),
+        ...(day != null ? { fromDayOffset: day } : {}),
+      }
+    }
+    const refQ = whole ?? referentQuery(rest) ?? pluralQuery(rest)
+    const query = refQ ?? cleanTitle(rest)
+    if (query)
+      return {
+        kind: 'uncomplete',
+        query,
+        ...(!refQ && at ? { at } : {}),
+        ...(!refQ && day != null ? { fromDayOffset: day } : {}),
+      }
+  }
+
   /* completions: "done with the deck", "finished the walk", "done with it",
      "done with the release at 19:45" (a name+time handle pins which, #334) */
   const doneM = lower.match(/^(?:done(?:\s+with)?|finished?|completed?)\s+(.+)$/)
@@ -1626,6 +2653,9 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
       ...(!refQ && at ? { at } : {}),
     }
   }
+  /* task 93: "done", "I finished paperwork", "paperwork is done" */
+  const plainDone = plainCompletion(trimmed)
+  if (plainDone) return plainDone
 
   /* split (#73): "split the deck around the 1pm call" · "split the deck around
      13:00-13:45" · "split the 12:00 deck around 1-1:45pm on friday". */
@@ -1689,12 +2719,23 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
 
   /* move: "move the deck to thursday [at 9]" · "move the one after lunch to 4pm" ·
      "move the release at 19:45 to friday" — the target time pins which (#334),
-     distinct from the destination time after "to" */
-  const moveM = lower.match(/^move\s+(.+?)\s+to\s+(.+)$/)
+     distinct from the destination time after "to". A bare 1–7 reads afternoon,
+     as the file's due-time and positional-target rules already read it. */
+  const moveM = asMove(lower).match(/^move\s+(.+?)\s+to\s+(.+)$/)
   if (moveM) {
     const day = parseDayOffset(moveM[2], now)
-    const time = parseDestTime(moveM[2]) ?? parsePart(moveM[2])?.start ?? undefined
-    const refQ = referentQuery(moveM[1])
+    const withoutDay = day
+      ? moveM[2]
+          .replace(new RegExp(`\\b(?:(?:on|next|this)\\s+)?${day.matched}\\b`, 'i'), ' ')
+          .trim()
+      : moveM[2]
+    const bareHour = withoutDay.match(/^(?:at\s+)?([1-9]|1\d|2[0-3])$/)
+    const hour = bareHour ? Number(bareHour[1]) : 0
+    const bareHourMin = bareHour ? hour * 60 + (hour <= 7 ? 12 * 60 : 0) : undefined
+    const time = bareHourMin ?? parseDestTime(moveM[2]) ?? parsePart(moveM[2])?.start ?? undefined
+    const refQ =
+      referentQuery(moveM[1]) ??
+      referentQuery(moveM[1].replace(/\b(?:back|up|forward)\s*$/i, '').trim())
     /* #160: the TARGET half reads its day with the SAME reader remove has used
        since #72 — removeDayPin to pin it, stripRemoveDayPhrases to lift it out
        of the title — rather than a second reader that could drift from it. So
@@ -1710,6 +2751,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
       query: refQ ?? cleanTitle(rest),
       toDayKey: day ? String(day.offset) : undefined, // offset; store resolves to key
       toStartMin: time,
+      ...(bareHour ? { bareHour: true, ...(hour <= 7 ? { morningStartMin: hour * 60 } : {}) } : {}),
       ...(fromDay != null ? { fromDayOffset: fromDay } : {}),
       ...(!refQ && at ? { at } : {}),
     }
@@ -1736,7 +2778,13 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
   }
 
   const places: NonNullable<ScheduleIntent['places']> = []
-  const frees: { dayOffset: number; startMin: number; endMin: number; label: string }[] = []
+  const frees: {
+    dayOffset: number
+    startMin: number
+    endMin: number
+    label: string
+    part: TimeWindow
+  }[] = []
   /* task 73: what a line says past its blocks, and the ask of the block before */
   const left: NonNullable<ScheduleIntent['left']> = []
   let ask = ''
@@ -1763,16 +2811,22 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
     const cl = clause.toLowerCase()
 
     /* "keep friday afternoon free" / "keep friday free" */
-    const freeM = cl.match(/^(?:keep|hold)\s+(.+?)\s+free$/)
+    const freeM = cl.match(/^(?:keep|hold)\s+(.+?)\s+free$|^free\s+up\s+(.+)$/)
     if (freeM) {
-      const day = parseDayOffset(freeM[1], now)
-      const part = parsePart(freeM[1]) ?? PARTS.afternoon
-      if (day) {
+      const span = freeM[1] ?? freeM[2]
+      const day = parseDayOffset(span, now)
+      /* "keep friday free" is its afternoon; "free up" names its part
+         ("free up tomorrow morning"), and "free up 2 hours tomorrow" reads
+         as before (task 93, review round 1) */
+      const part =
+        parsePart(span) ?? (freeM[1] != null ? { ...PARTS.afternoon, matched: 'afternoon' } : null)
+      if (day && part) {
         frees.push({
           dayOffset: day.offset,
           startMin: part.start,
           endMin: part.end,
           label: clause,
+          part: part.matched as TimeWindow,
         })
         continue
       }
@@ -1781,58 +2835,136 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
     /* "block thursday morning for the deck" · "block 2h for X [tomorrow] [at 9]" · "schedule X thursday at 9"
        — and verb-less asks whose cues make the intent unmistakable:
        "swap iphone 3h in the background due 1pm" (duration + background/due) */
+    const schedulingClause = maskQuoted(clause)
+    const schedulingCl = schedulingClause.toLowerCase()
     const st = readStated(clause, now)
-    const blockM = st.rest
+    const schedulingSt = schedulingClause === clause ? st : readStated(schedulingClause, now)
+    const verbM = st.rest
       .trim()
-      .toLowerCase()
-      .match(/^(block|schedule|add|hold|plan)(?:\s+(.+))?$/)
+      .match(/^(block|schedule|add|hold|plan|repeat|fit\s+in)(?:\s+(.+))?$/i)
+    const verb = verbM?.[1].toLowerCase()
+    /* round 3: "repeat" is the series chip's verb, so a line that names no
+       series ("repeat that") reads as it did before the verb */
+    const blockM = verb === 'repeat' && !everyRepeat(verbM?.[2] ?? '', now)?.rrule ? null : verbM
     /* a stated range, or a time with its length ("1h at 2pm paperwork"), is
        a block too, said without the verb */
     const cueM =
       !blockM &&
-      (((st.start != null || st.flip != null) && st.verbless) ||
-        ((st.dur ?? parseDuration(cl)) != null &&
-          (parseTime(cl) != null || BG_CUE.test(cl) || DUE_CUE.test(cl))))
+      (((schedulingSt.start != null || schedulingSt.flip != null) && schedulingSt.verbless) ||
+        ((schedulingSt.dur ?? parseDuration(schedulingCl)) != null &&
+          (parseTime(schedulingCl) != null ||
+            BG_CUE.test(schedulingCl) ||
+            DUE_CUE.test(schedulingCl))) ||
+        /* task 93: "fitness at 6pm", "personal time after dinner" */
+        verblessBlock(clause, trimmed))
     if (blockM || cueM) {
       let rest = blockM ? (blockM[2] ?? '') : st.rest
+      /* "I have a dentist appointment on friday at 10am" (task 93) */
+      if (!blockM) rest = rest.replace(I_HAVE_A, '')
+      let quotedTitle: string | null = null
+      const quotedM = rest.match(QUOTED)
+      const quoteAt = quotedM?.index ?? 0
+      let outsideQuote = quotedM
+        ? `${rest.slice(0, quoteAt)} ${rest.slice(quoteAt + quotedM[0].length)}`
+        : rest
+      const every = everyRepeat(maskQuoted(rest), now)
+      if (every) {
+        const cutRepeat = (text: string, word: RegExp) => {
+          const match = maskQuoted(text).match(word)
+          if (match?.index == null) return text
+          return `${text.slice(0, match.index)} ${text.slice(match.index + match[0].length)}`
+        }
+        for (const w of every.words) {
+          rest = cutRepeat(rest, w)
+          outsideQuote = cutRepeat(outsideQuote, w)
+        }
+      }
+      if (quotedM) {
+        const cleanOutside = (text: string) =>
+          cleanTitle(
+            stripTails(stripTimeWords(stripAttentionWords(unEvening(text)), true)).replace(
+              /^\s*for(?:\s+|$)/i,
+              ''
+            )
+          )
+        const outsideFor = outsideQuote.match(/^(.*?)\s+for(?:\s+|$)([\s\S]*)$/)
+        const outsideTitle =
+          outsideFor && schedulingOnly(outsideFor[1])
+            ? cleanOutside(outsideFor[2])
+            : cleanOutside(outsideQuote)
+        if (!outsideTitle) {
+          quotedTitle = quotedM[1] ?? quotedM[2] ?? ''
+          rest = outsideQuote
+        }
+      }
+      const stripTitleOutsideQuotes = (text: string, keepOpeningPart = false) => {
+        const quotes: string[] = []
+        const marked = text.replace(new RegExp(QUOTED.source, 'g'), (quote) => {
+          quotes.push(quote)
+          return `\uE000${quotes.length - 1}\uE001`
+        })
+        return stripTails(
+          stripTimeWords(stripAttentionWords(unEvening(marked)), keepOpeningPart)
+        ).replace(/\uE000(\d+)\uE001/g, (_mark, index) => quotes[+index])
+      }
       let title: string
       const forM = rest.match(/^(.*?)\s+for\s+(.+)$/)
-      const eveningM = clause.match(EVENING_CUE)
-      if (forM && blockM) {
-        title = stripTails(stripTimeWords(stripAttentionWords(unEvening(forM[2])))) // "spec review tomorrow at 9" → "spec review"
+      const eveningM = schedulingClause.match(EVENING_CUE)
+      if (quotedTitle !== null) {
+        title = quotedTitle
+      } else if (forM && blockM && schedulingOnly(forM[1])) {
+        /* only a scheduling-only prefix makes "for" lead the title: "1h for X";
+           "Training plan for new hires" keeps its own "for" */
+        title = stripTitleOutsideQuotes(forM[2])
         rest = forM[1]
       } else {
-        /* "schedule the deck thursday morning" — title is what's left after day/part/time words */
-        title = stripTails(stripTimeWords(stripAttentionWords(unEvening(rest))))
+        /* "schedule the deck thursday morning" — title is what's left after day/part/time words;
+           an opening part with more title after it is the title's ("Morning run") */
+        title = stripTitleOutsideQuotes(rest, true)
       }
-      const dayP = st.offset == null ? parseDayOffset(clause, now) : null
-      const dayOffset = st.offset ?? dayP?.offset
+      const dayP = schedulingSt.offset == null ? parseDayOffset(schedulingClause, now) : null
+      const dayOffset = schedulingSt.offset ?? every?.dayOffset ?? dayP?.offset
       /* a bare "at 1" to "at 7" is the afternoon, as a range reads, and a
          guess, so the other half of the day is the one tap (ruling 3988) */
       /* … and a stated morning ("at 7 tomorrow morning", "at 7 a.m.") is the
          morning; "at 4:30" is a guess as "at 4" is (review of #292) */
-      const morning = /\bmorning\b/i.test(clause)
-      const bareAt =
-        st.start == null && !morning
-          ? clause.match(/\bat\s+([1-7])\b(?![:.]\d|\s*[ap]\.?m\b)/i)
+      const quotedMorningWord = quotedM != null && /\bmorning\b/i.test(quotedM[0])
+      const quotedBareAt =
+        quotedMorningWord && schedulingSt.start == null
+          ? schedulingClause.match(/\bat\s+([1-7])\b(?![:.]\d|\s*[ap]\.?m\b)/i)
           : null
-      const halfDay = bareAt != null || (st.halfDay === true && !morning)
+      const quotedMorning =
+        quotedMorningWord &&
+        ((schedulingSt.halfDay === true &&
+          schedulingSt.start != null &&
+          schedulingSt.start >= 300) ||
+          (quotedBareAt != null && +quotedBareAt[1] >= 5))
+      const morning = /\bmorning\b/i.test(schedulingClause) || quotedMorning
+      const bareAt =
+        schedulingSt.start == null && !morning
+          ? schedulingClause.match(/\bat\s+([1-7])\b(?![:.]\d|\s*[ap]\.?m\b)/i)
+          : null
+      const halfDay = bareAt != null || (schedulingSt.halfDay === true && !morning)
       const time =
-        st.start != null
-          ? st.start + (halfDay ? 720 : 0)
+        schedulingSt.start != null
+          ? schedulingSt.start + (halfDay ? 720 : 0)
           : bareAt
             ? +bareAt[1] * 60 + 720
-            : parseTime(clause)
+            : parseTime(schedulingClause)
       /* an evening cue with no clock time is the evening window (#117) */
       const evening = eveningM != null && time == null
-      const part = evening ? null : parsePart(clause)
-      const due = parseDue(clause)
-      const background = BG_CUE.test(clause)
-      const dur = st.dur ?? parseDuration(rest) ?? parseDuration(clause)
+      const part = evening ? null : parsePart(schedulingClause)
+      /* task 93: "add paperwork this afternoon" is paperwork inside the
+         afternoon at its usual length; "block thursday morning" holds it all */
+      const inPart = part != null && time == null && /^(?:add|schedule|plan|fit)/.test(verb ?? '')
+      const due = parseDue(schedulingClause)
+      const background = BG_CUE.test(schedulingClause)
+      const dur =
+        schedulingSt.dur ?? parseDuration(maskQuoted(rest)) ?? parseDuration(schedulingClause)
       /* "block 14:00 to 15:00 for paperwork": with the range read, "for" leads */
-      title = cleanTitle(title.replace(/^\s*for\s+/i, ''))
-      if (st.flip) {
-        const [a, b] = st.flip.map(fmtTime)
+      if (quotedTitle === null) title = cleanTitle(title.replace(/^\s*for\s+/i, ''))
+      if (schedulingSt.flip) {
+        const [a, b] = schedulingSt.flip.map(fmtTime)
         return {
           kind: 'chat',
           reply: `"${a} to ${b}" ends before it starts. Did you mean ${b}–${a}? "block ${b} to ${a}${title ? ` for ${title}` : ''}" puts it there.`,
@@ -1842,6 +2974,15 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
         leave(clause)
         continue
       }
+      /* round 4 (B1; the manager's ruling): a pointer ("that", "it", "the
+         same") names no block, so a series asks which one repeats */
+      if (every?.rrule && POINTER.test(title)) {
+        const when = `${every.say}${time != null ? ` at ${fmtTime(time)}` : ''}`
+        return {
+          kind: 'chat',
+          reply: `Which block repeats ${when}? Name it, as in "repeat gym ${when}", which sets up the series at once.`,
+        }
+      }
       places.push({
         title,
         tag: inferTag(title),
@@ -1850,19 +2991,24 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
            fires on truly un-pinned items. Every consumer defaults absent to 0
            (runIntent `?? 0`), so classic placement is byte-unchanged. */
         dayOffset,
-        startMin: time ?? part?.start,
-        endMin: time != null || part == null ? undefined : part.end,
-        durationMin: dur ?? (part && time == null ? part.end - part.start : undefined), // unstated stays open for duration prefs; place() still defaults 60
+        startMin: time ?? (inPart ? undefined : part?.start),
+        endMin: time != null || part == null || inPart ? undefined : part.end,
+        durationMin: dur ?? (part && time == null && !inPart ? part.end - part.start : undefined), // unstated stays open for duration prefs; place() still defaults 60
         protected: true,
         ...(background ? { attention: 'background' as const } : {}),
         ...(due != null ? { due } : {}),
-        ...(evening ? { window: 'evening' as const } : {}),
+        ...(evening
+          ? { window: 'evening' as const }
+          : inPart
+            ? { window: part.matched as TimeWindow }
+            : {}),
         ...(evening && /after\s+dinner/i.test(eveningM![0]) ? { afterDinner: true } : {}),
         ...(dayP?.aWeekOn ? { aWeekOn: true } : {}),
         ...(halfDay ? { halfDay: true } : {}),
-        ...(st.offset != null ? { dated: true } : {}),
+        ...(schedulingSt.offset != null ? { dated: true } : {}),
         /* "add" always makes a new block (task 73) */
-        ...(blockM?.[1] === 'add' ? { fresh: true } : {}),
+        ...(verb === 'add' ? { fresh: true } : {}),
+        ...(every ? repeatOf(every, title, clause, dayOffset, time, verb, now) : {}),
       })
       /* the second span is a block of its own: "add" always makes one */
       ask = `add ${title}`
@@ -1870,14 +3016,15 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
       const key = addDaysKey(today, dayOffset ?? 0)
       askOn = dayOffset == null ? '' : ` ${dayWord(key, today) ?? fmtShortDate(key).toLowerCase()}`
       /* past midnight: the rest of the range on the next day */
-      if (st.next)
+      if (schedulingSt.next)
         places.push({
           title,
           tag: inferTag(title),
           dayOffset: (dayOffset ?? 0) + 1,
           startMin: 0,
-          durationMin: st.next,
+          durationMin: schedulingSt.next,
           protected: true,
+          continues: true,
         })
       continue
     }
@@ -1907,17 +3054,41 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
         startMin: f.startMin,
         endMin: f.endMin,
         label: f.label,
+        part: f.part,
       })),
       ...(left.length ? { left } : {}),
     }
   }
 
-  /* conversation is conversation — greetings, acks, questions never become tasks */
-  const conversational =
-    /^(hi|hey|hello|yo|thanks?|thank you|ok(ay)?|cool|nice|great|good( morning| afternoon| evening| night)?|how|what|when|where|why|who|can you|could you|are you|is |do |does )/i
-  if (conversational.test(trimmed) || /\?$/.test(trimmed)) {
+  /* conversation is conversation (CHAT_LINE) */
+  if (CHAT_LINE.test(trimmed) || /\?$/.test(trimmed)) {
     return { kind: 'chat' }
   }
+
+  /* known chip-label shapes are conversation with or without the chip in chat;
+     the typed-line router answers spent ones. An ordinary series or move has
+     already returned above by the time these fallbacks run */
+  const spentLabel = trimmed.toLowerCase().replace(/[.!?]+$/, '')
+  if (SPENT_CHIP_LABELS.has(spentLabel) || SPENT_SERIES_LABEL.test(spentLabel))
+    return { kind: 'chat' }
+
+  /* task 86 (g): a line that reads as a standing rule is kept as one: the
+     kind it fits, or in the owner's words, never a to-do */
+  if (RULE_SHAPED.test(trimmed) && !REPEAT_LEAD.test(trimmed)) {
+    const pref = parsePref(trimmed)
+    return pref.kind === 'fact'
+      ? { kind: 'remember', pref: noteOf(trimmed), note: true }
+      : { kind: 'remember', pref, plain: true }
+  }
+
+  /* task 90: the lists typed in chat ("tomorrow: paperwork 1h, fitness 40
+     min", "I need to do …", a bare list with lengths) are the braindump "plan
+     my day: …" takes (listRead). They are read here, after the grammar above
+     and after a question or a greeting, so a line that places a block or
+     asks something ("can you add gym at 6pm, 2 hours if possible", "tomorrow:
+     what do I have?") reads as before */
+  const dump = listRead(trimmed, now)
+  if (dump) return dump
 
   /* bare intention → capture ("call the bank") */
   if (/^[a-z]/i.test(trimmed) && trimmed.split(' ').length <= 8) {

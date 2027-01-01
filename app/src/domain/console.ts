@@ -27,7 +27,7 @@ import {
 import type { LearnedRule } from './prefs'
 import type { MemoryEvent, PrefPayload } from './types'
 import { ENERGY_BANDS, type EnergyProfile, type FocusClass } from './energy'
-import { prefValueText, prioritiesFrom } from './planPrefs'
+import { prefValueText, prioritiesFrom, rankIn, saysOnce } from './planPrefs'
 
 export const MEMORY_CONSOLE_TITLE = "what i've picked up about you"
 
@@ -63,6 +63,8 @@ export interface StandingRuleView {
       seeded there) — shown with a quiet source mark, forgettable like any other.
       Present only when true, so a local-only console is byte-identical. */
   fromBrain?: true
+  /** A priority the rulebook does not rank; its row says it stays a note. */
+  unranked?: true
 }
 
 /** A pattern MEW is about to ask about — the next learn-offer, shown before
@@ -112,6 +114,11 @@ export interface MemoryConsoleData {
   priorities?: PriorityView[]
   budgets?: BudgetView[]
   shapes?: ShapeView[]
+  /** task 256: the series the owner made, blocks that repeat, each in words
+      (seriesNamed). Only the spoken console carries them: the keyless reply
+      adds them to this data (adapters/model/rules.ts), so the Settings card
+      shows no series row and seriesNamed stays off the app's main chunk */
+  series?: string[]
   pending: PendingOfferView[]
   /** matches on the won't-learn list (dismissed offers + forgotten rules),
       each re-enablable */
@@ -233,6 +240,7 @@ export function memoryConsole(input: ConsoleInputs): MemoryConsoleData {
     value: prefValueText(p),
     stated: p.stated,
     pref: p,
+    ...(p.kind === 'priority' && rankIn(p, prefs) == null ? { unranked: true as const } : {}),
     ...brainMark(p),
   }))
   /* PLANNER slice 2: the planner's rules, grouped for the console's sections */
@@ -310,7 +318,10 @@ export function consoleSummary(data: MemoryConsoleData): string[] {
   const lines: string[] = [data.title]
   for (const r of data.taskRules) lines.push(`• ${r.title}: ${r.label} (${r.claim})`)
   for (const r of data.rhythm) lines.push(`• ${r.label}: ${r.value}`)
-  for (const r of data.standingRules) lines.push(`• ${ruleSource(r)}: ${r.match} → ${r.value}`)
+  for (const r of data.standingRules)
+    lines.push(`• ${ruleSource(r)}: ${saysOnce(r.pref) ? r.match : `${r.match} → ${r.value}`}`)
+  /* task 256: a series is blocks, not a rule, said once as such */
+  if (data.series?.length) lines.push(`• repeating blocks: ${data.series.join(' · ')}`)
   if (data.pending.length)
     lines.push(`about to ask about: ${data.pending.map((p) => p.match).join(', ')}`)
   if (data.dismissed.length) lines.push(`not learning (your call): ${data.dismissed.join(', ')}`)

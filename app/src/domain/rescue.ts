@@ -135,6 +135,7 @@ export function rescueOptions(
   if (slot) {
     out.push({
       id: 'shift',
+      family: 'rescue',
       label: `shift to ${fmtTime(slot.startMin)}`,
       reply: `move the ${q} to ${day} at ${fmtTime(slot.startMin)}`,
     })
@@ -150,6 +151,7 @@ export function rescueOptions(
   ) {
     out.push({
       id: 'split',
+      family: 'rescue',
       label: 'split around it',
       reply: splitReply(q, meeting.startMin, meeting.endMin, tail, day),
     })
@@ -160,6 +162,7 @@ export function rescueOptions(
   if (rollDay && findFreeSlot(blocks, rollKey, dur, 9 * 60, hours.endMin)) {
     out.push({
       id: 'roll',
+      family: 'rescue',
       label: `roll to ${rollDay}`,
       reply: `move the ${q} to ${rollDay}`,
     })

@@ -242,7 +242,7 @@ describe('PLANNER slice 2 — the remember tool carries the spec and forgets', (
   it('a priority at a rank is one move: the others shift, and one undo takes it back (review #255)', async () => {
     await boot()
     await say('priorities: fitness, paperwork, work')
-    const exec = makeExecutor()
+    const exec = await makeExecutor()
     const out = await runTool(
       'remember',
       { kind: 'priority', match: 'work', value: 'priority 1', spec: { rank: 1, tag: 'work' } },
@@ -262,7 +262,7 @@ describe('PLANNER slice 2 — the remember tool carries the spec and forgets', (
 
   it('a planner rule sent as a spec alone keeps its words from the spec', async () => {
     await boot()
-    const exec = makeExecutor()
+    const exec = await makeExecutor()
     await runTool(
       'remember',
       { kind: 'budget', match: 'paperwork', spec: { unit: 'min', floor: 120 } },
@@ -281,7 +281,7 @@ describe('PLANNER slice 2 — the remember tool carries the spec and forgets', (
 
   it('spec and source ride a set; op forget lets the rule go; each is one undo step', async () => {
     await boot()
-    const exec = makeExecutor()
+    const exec = await makeExecutor()
     await runTool(
       'remember',
       {
@@ -307,6 +307,115 @@ describe('PLANNER slice 2 — the remember tool carries the spec and forgets', (
     expect(await runTool('remember', { op: 'forget', match: 'dinner' }, exec)).toMatch(
       /^Your standing rules stay as they are/
     )
+  })
+
+  it('an identical remember is one row, says so, and undo finds no change', async () => {
+    await boot()
+    const exec = await makeExecutor()
+    const pref: PrefPayload = {
+      kind: 'ordering',
+      match: 'meetings',
+      value: 'none before noon',
+      stated: 'meetings: none before noon',
+    }
+    const remembered = async (p: PrefPayload) => runTool('remember', p, exec)
+    await remembered(pref)
+    expect
+      .soft(await remembered(pref))
+      .toBe('I already hold "meetings none before noon". Nothing changed.')
+    expect(priorityEvents()).toEqual([])
+    expect(rulebook()).toEqual([pref])
+    expect(useMew.getState().memory.filter((e) => e.kind === 'preference')).toHaveLength(1)
+    await say('undo that')
+    expect(lastMew()).toBe('the week is as it was — the last step left it unchanged.')
+    expect(rulebook()).toEqual([pref])
+  })
+
+  it('the same fact in other casing and spacing is one row', async () => {
+    await boot()
+    const exec = await makeExecutor()
+    const first: PrefPayload = {
+      kind: 'ordering',
+      match: 'Meetings',
+      value: 'none  before noon',
+      stated: 'Meetings: none before noon',
+    }
+    const second: PrefPayload = {
+      ...first,
+      match: 'meetings',
+      value: 'none before noon',
+    }
+    await runTool('remember', first, exec)
+    expect
+      .soft(await runTool('remember', second, exec))
+      .toBe('I already hold "meetings none before noon". Nothing changed.')
+    expect(useMew.getState().memory.filter((e) => e.kind === 'preference')).toHaveLength(1)
+  })
+
+  it('a rule older than the prompt cap is still held', async () => {
+    await boot()
+    const exec = await makeExecutor()
+    const prefs: PrefPayload[] = Array.from({ length: PREF_CAP + 1 }, (_, i) => ({
+      kind: 'ordering',
+      match: `rule ${i}`,
+      value: 'before work',
+      stated: `rule ${i} before work`,
+    }))
+    for (const pref of prefs) await runTool('remember', pref, exec)
+    expect
+      .soft(await runTool('remember', prefs[0], exec))
+      .toBe('I already hold "rule 0 before work". Nothing changed.')
+    expect(useMew.getState().memory.filter((e) => e.kind === 'preference')).toHaveLength(
+      PREF_CAP + 1
+    )
+  })
+
+  it('a rule remembered after its forget is live again', async () => {
+    await boot()
+    const exec = await makeExecutor()
+    const pref: PrefPayload = {
+      kind: 'ordering',
+      match: 'meetings',
+      value: 'none before noon',
+      stated: 'meetings: none before noon',
+    }
+    await runTool('remember', pref, exec)
+    await runTool('remember', { op: 'forget', kind: pref.kind, match: pref.match }, exec)
+    expect(rulebook()).toEqual([])
+    expect(await runTool('remember', pref, exec)).toBe('Remembered — meetings none before noon.')
+    expect(rulebook()).toEqual([pref])
+  })
+
+  it('spacing inside a rule name does not make a second rule', async () => {
+    await boot()
+    const exec = await makeExecutor()
+    const first: PrefPayload = {
+      kind: 'ordering',
+      match: 'lunch  break',
+      value: 'before work',
+      stated: 'lunch  break before work',
+    }
+    await runTool('remember', first, exec)
+    expect
+      .soft(await runTool('remember', { ...first, match: 'lunch break' }, exec))
+      .toBe('I already hold "lunch break before work". Nothing changed.')
+    expect(useMew.getState().memory.filter((e) => e.kind === 'preference')).toHaveLength(1)
+  })
+
+  it('a different substance keeps the existing update path', async () => {
+    await boot()
+    const exec = await makeExecutor()
+    const first: PrefPayload = {
+      kind: 'ordering',
+      match: 'meetings',
+      value: 'none before noon',
+      stated: 'meetings: none before noon',
+    }
+    await runTool('remember', first, exec)
+    const changed = { ...first, value: 'none before 1pm' }
+    expect(await runTool('remember', changed, exec)).toBe('Remembered — meetings none before 1pm.')
+    expect(rulebook()).toEqual([changed])
+    expect(useMew.getState().memory.filter((e) => e.kind === 'preference')).toHaveLength(2)
   })
 })
 

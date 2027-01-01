@@ -18,9 +18,11 @@ const SRC = path.resolve(__dirname, '../..')
 
 /** The brain calls the gate lets through. `ingestWord` is the owner's own
     word (a rule page); `putRecord` and `restorePage` are the records'
-    writes. Reads (a page by slug, the change feed, health, the rule list)
-    carry nothing of the week. */
-const PASSING = new Set(['ingestWord', 'putRecord', 'restorePage'])
+    writes. `ingestClaimed` is a page whose claim was written with the gate
+    open and landed under the writer seat (task 77 × task 108, F3). Reads
+    (a page by slug, the change feed, health, the rule list) carry nothing
+    of the week. */
+const PASSING = new Set(['ingestWord', 'putRecord', 'restorePage', 'ingestClaimed'])
 
 /** Every place a passing call is made from, and why it carries none of the
     sample week. `fn`: the nearest named function. */
@@ -72,6 +74,30 @@ const NAMED: { file: string; fn: string; call: string; why: string }[] = [
     fn: 'offWrite',
     call: 'putRecord',
     why: "the owner's rule change with the switch off, at any time (the offer may be open): its refs are rule refs only (StateRef: a preference or a learned rule), and the sample week holds no rule (below)",
+  },
+  {
+    file: 'state/store.ts',
+    fn: 'ingestBlockEvent',
+    call: 'ingestClaimed',
+    why: "a live event of the owner's, claimed only after brainHears() answered (the line above it returns while the gate is shut), sent once its claim landed",
+  },
+  {
+    file: 'state/store.ts',
+    fn: 'maybeBackfillBrain',
+    call: 'ingestClaimed',
+    why: 'the backfill, which starts only with the gate open, asks it again before each claim, and leaves seed rows out (isSeedRow)',
+  },
+  {
+    file: 'state/store.ts',
+    fn: 'seatedPut',
+    call: 'putRecord',
+    why: "the writer seat's wrap of the port (seatedBrain, task 77): it forwards the outbox's own putRecord (named above) from the tab that holds the seat, and makes none of its own",
+  },
+  {
+    file: 'state/store.ts',
+    fn: 'seatedRestore',
+    call: 'restorePage',
+    why: 'the same wrap, forwarding the drain’s restorePage',
   },
 ]
 
@@ -244,4 +270,7 @@ describe('task 108 — every brain sender goes through the gate, or is named her
       'state/brainOutbox.ts:3 sendTheWeek putRecord',
     ])
   })
-})
+  /* a source walk: under v8 coverage (the desktop workflow's coverage job) its first row took
+     2,563 ms in run 53035824599 and 5,498 ms in run 53039154253. The run varies about
+     2.2x between runners, so 30 s is about 5.5x the slower one */
+}, 30_000)

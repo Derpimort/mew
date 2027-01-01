@@ -13,7 +13,12 @@
 import { readFileSync, existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, resolve } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { REMOTE_OFFERS, REMOTE_ORIGIN } from '../model/contract'
+import { DEFAULT_SETTINGS } from '../../domain/types'
+import { effectiveBrain, WEB_ORIGINS } from '../brain/sidecar'
+
+afterEach(() => vi.unstubAllGlobals())
 
 const here = dirname(fileURLToPath(import.meta.url)) // app/src/adapters/__tests__
 const APP = resolve(here, '../../..') //                app/
@@ -123,6 +128,70 @@ describe('CSP — the desktop names no Google origin', () => {
     for (const name of ['script-src', 'style-src', 'frame-src', 'connect-src'])
       expect(directive(web, name)).toContain(GIS_ORIGIN)
     expect(directive(web, 'img-src')).toContain('https://*.gstatic.com')
+  })
+})
+
+/* FIX (task 192): each build reaches every model provider Settings offers. The list
+   comes from the code that offers them: Settings draws its remote choice from
+   REMOTE_OFFERS, and its local choice reaches the default Ollama URL. A provider
+   added there and not to a policy fails here. The web and desktop connect-src
+   differ only in the origins named below, each with its reason. */
+describe('CSP — connect-src reaches every provider Settings offers', () => {
+  const sources = (csp: string) => directive(csp, 'connect-src').split(/\s+/).slice(1)
+  const OFFERED = [
+    ...REMOTE_OFFERS.map(({ id }) => REMOTE_ORIGIN[id]),
+    new URL(DEFAULT_SETTINGS.ollamaUrl).origin,
+  ]
+
+  it.each(POLICIES)('%s admits the origin of every provider Settings offers', (_label, csp) => {
+    expect(OFFERED.filter((origin) => !sources(csp()).includes(origin))).toEqual([])
+  })
+
+  it('Settings draws its remote choice from that list, with no provider written inline', () => {
+    const page = readFileSync(resolve(APP, 'src/ui/pages/SettingsPage.tsx'), 'utf8')
+    expect(page).toContain('options={REMOTE_OFFERS.map(')
+    expect(page).not.toMatch(/\{ id: '(anthropic|openai)', label:/)
+  })
+
+  const WEB_ONLY: Record<string, string> = {
+    [GIS_ORIGIN]: 'Google sign-in on the web; the desktop signs in through the system browser',
+  }
+  const DESKTOP_ONLY: Record<string, string> = {
+    'http://localhost:3131': 'a local brain serve on its default port',
+    'http://127.0.0.1:3131': 'the same serve by its loopback address',
+    'http://127.0.0.1:*': 'the brain sidecar, on a port chosen fresh each launch',
+  }
+
+  it('the web and desktop connect-src differ only where named', () => {
+    const web = sources(webCsp())
+    const desktop = sources(desktopCsp())
+    expect(web.filter((source) => !desktop.includes(source))).toEqual(Object.keys(WEB_ONLY))
+    expect(desktop.filter((source) => !web.includes(source))).toEqual(Object.keys(DESKTOP_ONLY))
+  })
+
+  it('the Brain row agrees with every web connect-src origin, in both directions', () => {
+    vi.stubGlobal('location', { origin: 'https://mew.example' })
+    const offers = (brainUrl: string) =>
+      effectiveBrain({ brainEnabled: true, brainUrl, brainToken: '' }, false).on
+    const allowed = sources(webCsp()).filter((source) => source.startsWith('http'))
+    expect(WEB_ORIGINS).toEqual(allowed)
+    const known = [
+      ...new Set([
+        ...allowed,
+        'https://api.anthropic.com',
+        'https://api.openai.com',
+        'https://www.googleapis.com',
+        'https://accounts.google.com',
+        'http://localhost:11434',
+        'http://127.0.0.1:11434',
+        'http://localhost:3131',
+        'https://elsewhere.example',
+      ]),
+    ]
+    for (const origin of known) expect(offers(origin), origin).toBe(allowed.includes(origin))
+
+    expect(offers('https://mew.example/brain'), "connect-src 'self'").toBe(true)
+    expect(offers('https://elsewhere.example/brain')).toBe(false)
   })
 })
 

@@ -17,10 +17,31 @@ import type { ChatDigest } from './brain/syncStore'
    constant so the list can't drift out from under the redaction. */
 export const SECRET_SETTING_KEYS = ['anthropicKey', 'openaiKey', 'brainToken'] as const
 
-/** Return a copy of `settings` with every secret field blanked to ''. Null
-    passes through. Pure + Dexie-free so both storage vehicles share it and a
-    backup can never carry a key. */
+/** Task 195: what this device alone decides, which no backup carries: whether its
+    Claude Code runs on the plan with the key or token in MEW's environment set aside. A
+    backup restored on another machine never makes that choice there. */
+export const DEVICE_ONLY_KEYS = ['claudeKeysAside'] as const
+
+/** The Dexie schema version this app ships. A bump adds a `.version(n)`
+    block in storage.ts and is recorded in the audit log on the load that
+    first sees it; a close's journal is written under it (task 139). */
+export const SCHEMA_VERSION = 4
+
+/** Return a copy of `settings` with every secret field blanked to '', and with
+    what this device alone decides (DEVICE_ONLY_KEYS) left out: what may leave
+    this device. Null passes through. Pure + Dexie-free so both storage
+    vehicles share it and a backup can never carry a key. */
 export function stripSecrets(settings: Settings | null): Settings | null {
+  const out = blankSecrets(settings)
+  if (out) for (const k of DEVICE_ONLY_KEYS) delete out[k]
+  return out
+}
+
+/** Return a copy of `settings` with every secret field blanked to '', and
+    what this device alone decides kept: what may sit in this device's own
+    storage and come back to it, as a close's journal does (task 139). Null
+    passes through. */
+export function blankSecrets(settings: Settings | null): Settings | null {
   if (!settings) return settings
   const out = { ...settings }
   for (const k of SECRET_SETTING_KEYS) out[k] = ''
@@ -39,7 +60,18 @@ export interface RestoreAside {
   ollama?: string
   /** the backup's capture shortcut, which has no Ctrl, Alt or Cmd key */
   hotkey?: string
+  /** task 184: the names of this device's own switches that a restore left
+      as they were, where the backup would have set them otherwise */
+  device?: string[]
 }
+
+/** Task 184: this device's own switches, each with the name the restore's
+    line gives it */
+const DEVICE_OWN = [
+  ['model access', 'modelAccess', 'claudePlanModel', 'chatgptPlanModel', 'claudeKeysAside'],
+  ['web research setting', 'webResearch'],
+  ['tool server', 'mcpServer'],
+] as const
 
 /* A system-wide shortcut holds one of these, so it never takes a key other
    apps type with (Shift alone is a capital letter). The names are the ones
@@ -75,9 +107,10 @@ function hostOf(url: string): string {
 
 /** Task 113: the settings that describe THIS device, not the owner's data:
     DS-1's print of the seed this profile started as, the hold and offer on
-    its own Documents/MEW backup, the copy it kept of one and the dated copy
-    it writes while one is owed (backupDated, #291), and the debrief pages
-    it still owes its brains (task 108). A restore, a bring-back and
+    its own Documents/MEW backup, the copy it kept of one, the dated copy
+    it writes while one is owed (backupDated, #291) and the day of its last
+    dated copy (backupDatedDay, PERF 22), and the debrief pages and block
+    events it still owes its brains (tasks 108 and 88). A restore, a bring-back and
     the start-up offer's accept never take them from a backup: a backup's
     hold would let a backup be written over one still owed a copy. A
     put-back's copy was taken on this device, so it brings back what it held
@@ -89,7 +122,9 @@ export const MACHINE_KEYS = [
   'backupOffer',
   'backupKept',
   'backupDated',
+  'backupDatedDay',
   'brainDebriefOwed',
+  'brainEventsOwed',
 ] as const
 export type MachineKey = (typeof MACHINE_KEYS)[number]
 
@@ -214,6 +249,23 @@ export function restoredSettings(
     if (mine[key] === undefined) delete settings[key]
     else (settings as Record<MachineKey, unknown>)[key] = mine[key]
   }
+  /* task 184: how this device reaches its models and its tool server are
+     its own, whatever a backup says; web research is the profile's choice
+     when the backup carries it. A switch a backup's MEW did not have yet
+     stays as this device has it. A put-back's copy is this device's own,
+     so it brings them back as they were. Keys that describe the backup's
+     own tables (its series marks) ride with the tables. */
+  const device: string[] = []
+  for (const [name, ...keys] of DEVICE_OWN) {
+    let stayed = false
+    for (const k of keys) {
+      if (backup[k] === undefined || (!opts.putBack && k !== 'webResearch'))
+        (settings as unknown as Record<string, unknown>)[k] = own[k]
+      stayed ||= (backup[k] ?? DEFAULT_SETTINGS[k]) !== settings[k]
+    }
+    if (stayed) device.push(name)
+  }
+  if (device.length) aside.device = device
   const backfill = restoredBackfill(own.brainBackfillAt, backup.brainBackfillAt)
   if (backfill) settings.brainBackfillAt = backfill
   else delete settings.brainBackfillAt
@@ -236,6 +288,14 @@ export interface PersistedState {
   /** `load()` only: how many saved rows this load kept aside because they
       miss a field MEW reads (see `usableRow`). Absent when none. */
   setAside?: number
+  /** `load()` only (PERF 10): whether chat rows older than the boot window
+      are stored, from the load's own read. Absent from a load that does not
+      say (the desktop's core store), which the start then counts. */
+  chatHasEarlier?: boolean
+  /** `load()` only: this profile has brought something in
+      (`BROUGHT_IN_KEY`). Absent when it never has, and in a vehicle that
+      keeps no such row. */
+  broughtIn?: true
 }
 
 /** The four tables whose rows a load and a restore check one by one. */
@@ -313,6 +373,15 @@ export const RESTORE_PENDING_KEY = 'brainRestorePending'
     other import clears it in its own. So it is set exactly when the last
     import that committed was that put-back's, whatever was cut off after. */
 export const PUT_BACK_LANDED_KEY = 'putBackLanded'
+
+/** The kv key saying this profile has brought something in (task 199): a
+    restore, a put-back, the start-up offer's accept. Every import writes it
+    in its own transaction, and nothing clears it but a wipe of the whole
+    copy. A start seeds the sample week only where it is absent, so empty
+    tables a profile brought in stay the owner's. It is this device's row:
+    a backup holds the tables and the settings row, so none carries it, and
+    each import writes its own. */
+export const BROUGHT_IN_KEY = 'broughtIn'
 
 /** The kv key holding rows a load or a restore kept aside (`usableRow`):
     `{ table, row, at, from }`, newest last. They stay on this device. */
@@ -401,7 +470,8 @@ export interface StoragePort {
       (`RESTORE_PENDING_KEY`). A put-back leaves it off: it brings the
       ledger's own state back. `putBack`: the copy is a put-back of that
       restore, and the same transaction names it (`PUT_BACK_LANDED_KEY`);
-      every other import clears the name in its own. */
+      every other import clears the name in its own. Every import marks the
+      profile as having brought something in (`BROUGHT_IN_KEY`). */
   importJson(
     json: string,
     opts?: { restore?: boolean; putBack?: string }

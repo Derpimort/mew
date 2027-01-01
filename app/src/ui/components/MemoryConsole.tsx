@@ -12,9 +12,12 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import type { MemoryConsoleData, StandingRuleView, TaskRuleView } from '../../domain/console'
 import { ruleSource } from '../../domain/console'
-import type { LearnedRule } from '../../domain/prefs'
-import type { PrefPayload, TimeWindow } from '../../domain/types'
-import { Tgl } from '../primitives'
+import { budgetSpecOf, saysOnce } from '../../domain/planPrefs'
+import { batchAdminRule, type LearnedRule } from '../../domain/prefs'
+import { orderFor } from '../../domain/plannerTerms'
+import type { ChatChoice, PrefPayload, TimeWindow } from '../../domain/types'
+import { neighbourOf, useLayer } from '../layers'
+import { Button, Tgl } from '../primitives'
 import { focusAfterBringBack, type KeptRuleView, type RecordsView } from './memoryRecords'
 
 const LABEL: CSSProperties = {
@@ -28,10 +31,32 @@ const LABEL: CSSProperties = {
 /* PLANNER 8 round 3: the small source lines and the row buttons read 4.5:1 or
    better in every theme (--muted; --faint measured 2.6-3.1:1 at this size) */
 const SRC: CSSProperties = { fontSize: 10.5, color: 'var(--muted)', marginTop: 2 }
+const FIT: CSSProperties = { fontSize: 12, marginTop: 8 }
 const BTN: CSSProperties = { fontSize: 10.5, color: 'var(--muted)' }
 const PRIMARY: CSSProperties = { fontSize: 10.5, color: 'var(--gold)' }
 
 const WINDOWS: (TimeWindow | 'any')[] = ['morning', 'afternoon', 'evening', 'any']
+const NO_SPEC: Partial<Record<PrefPayload['kind'], string>> = {
+  budget: 'I read no weekly budget in these words, so I keep them as a note.',
+  anchor: 'I read no anchor time in these words, so I keep them as a note.',
+  flex: 'I read no flexible window in these words, so I keep them as a note.',
+  float: 'I read no held time in these words, so I keep them as a note.',
+  'if-then': 'I read no if-then rule in these words, so I keep them as a note.',
+  ordering: 'I read no ordering in these words, so I keep them as a note.',
+  priority: 'I read no priority rank in these words, so I keep them as a note.',
+}
+
+function noSpecNote(pref: PrefPayload, unranked?: boolean): string | undefined {
+  if (pref.spec) return undefined
+  if (pref.kind === 'ordering') {
+    return orderFor(pref.match, [pref]) || batchAdminRule([pref]) ? undefined : NO_SPEC.ordering
+  }
+  /* the domain row carries the rulebook's own rankIn result: a priority with
+     no rank says it stays a note; a ranked one, in words or numbered, does not */
+  if (pref.kind === 'priority') return unranked ? NO_SPEC.priority : undefined
+  if (pref.kind === 'budget') return budgetSpecOf(pref) ? undefined : NO_SPEC.budget
+  return NO_SPEC[pref.kind]
+}
 
 /* the words on a tint read 4.5:1 in both themes (--mem-*, components.css) */
 const TINT: Record<'teal' | 'ice' | 'gold', CSSProperties> = {
@@ -69,8 +94,66 @@ export interface MemoryConsoleProps {
   onConfirm: (rule: LearnedRule) => void
   onForget: (match: string) => void
   onReEnable: (match: string) => void
-  onSavePref: (pref: PrefPayload) => void
+  /** a rule's text that carries a key is held, and its line comes back (task 234) */
+  onSavePref: (pref: PrefPayload) => unknown
   onForgetPref: (pref: PrefPayload) => void
+  /** Task 106 (review M2): the count of the placed blocks outside a rule
+      saved here, shown under that rule, with its two taps */
+  fitHere?: FitHereView | null
+  onFitHere?: (choiceId: string) => void
+}
+
+/** A count in place: the line, and the chat's taps for it (none once a tap
+    has answered; the line then says what it did). */
+export interface FitHereView {
+  match: string
+  body: string
+  choices: ChatChoice[]
+}
+
+/** Task 106 (review M2): the count of the placed blocks outside a rule the
+    owner changed here, in place, with the chat's two taps as tinted rounded
+    chips; the tap's line takes its place. A live region that stands empty
+    until it speaks. The week's drawing on hover stays in chat, where the
+    week is on screen beside it.
+
+    A rule in the memory console speaks in this one region: the line a held
+    key comes back with (task 234, `held`) is said here too. A held save keeps
+    no rule, so it brings no count; while an edit holds a line, that line is
+    what the region says, and a count from an earlier save waits until the
+    edit ends. A rule whose edited words give no planner spec says it stays as a
+    note in this same region, but only when it has no fit and its taps to show. */
+export function FitInPlace({
+  fit,
+  onPick,
+  held,
+  note,
+}: {
+  fit?: FitHereView | null
+  onPick?: (choiceId: string) => void
+  held?: string
+  note?: string
+}) {
+  if (held || (note && !fit))
+    return (
+      <div role="status" style={SRC}>
+        {held || note}
+      </div>
+    )
+  return (
+    <div role="status" style={fit ? FIT : undefined}>
+      {fit?.body}
+      {fit && fit.choices.length > 0 && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+          {fit.choices.map((c) => (
+            <Button key={c.id} variant="chip" size="sm" onClick={() => onPick?.(c.id)}>
+              {c.label}
+            </Button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
 }
 
 export function MemoryConsole({
@@ -83,6 +166,8 @@ export function MemoryConsole({
   onReEnable,
   onSavePref,
   onForgetPref,
+  fitHere,
+  onFitHere,
 }: MemoryConsoleProps) {
   /* a bring-back takes its row away: focus moves on once the card shows it */
   const card = useRef<HTMLDivElement>(null)
@@ -93,6 +178,23 @@ export function MemoryConsole({
     broughtBack.current = null
     focusAfterBringBack(card.current, was.match, was.index)
   }, [kept])
+  /* a forget (or "not a rule") takes its row away too: focus moves to the row
+     next to it, the row itself and none of its buttons, so a second Enter acts
+     on nothing (task 91) */
+  const forgot = useRef<{ row: Element; before: Element[] } | null>(null)
+  const rowsNow = () => [...(card.current?.querySelectorAll('.set-row[tabindex]') ?? [])]
+  const leaving = (from: Element) => {
+    const row = from.closest('.set-row')
+    if (row) forgot.current = { row, before: rowsNow() }
+  }
+  useEffect(() => {
+    const was = forgot.current
+    if (!was) return
+    forgot.current = null
+    if (was.row.isConnected) return
+    const next = neighbourOf(was.before, was.row, rowsNow()) ?? card.current?.querySelector('h2')
+    if (next instanceof HTMLElement) next.focus()
+  }, [data])
   return (
     <div className="set-card" data-card="memory" ref={card}>
       <h2 tabIndex={-1}>{data.title}</h2>
@@ -137,7 +239,15 @@ export function MemoryConsole({
                 task rules
               </div>
               {data.taskRules.map((r) => (
-                <TaskRuleRow key={r.match} r={r} onConfirm={onConfirm} onForget={onForget} />
+                <TaskRuleRow
+                  key={r.match}
+                  r={r}
+                  onConfirm={onConfirm}
+                  onForget={(match, from) => {
+                    leaving(from)
+                    onForget(match)
+                  }}
+                />
               ))}
             </>
           )}
@@ -169,7 +279,12 @@ export function MemoryConsole({
                   key={`${r.pref.kind}:${r.match}`}
                   r={r}
                   onSave={onSavePref}
-                  onForget={onForgetPref}
+                  onForget={(pref, from) => {
+                    leaving(from)
+                    onForgetPref(pref)
+                  }}
+                  fit={fitHere?.match === r.match ? fitHere : null}
+                  onFit={onFitHere}
                 />
               ))}
             </>
@@ -181,7 +296,7 @@ export function MemoryConsole({
                 about to ask
               </div>
               {data.pending.map((p) => (
-                <div key={p.match} data-claim="support" className="set-row">
+                <div key={p.match} data-claim="support" tabIndex={-1} className="set-row">
                   <div style={{ minWidth: 0 }}>
                     <div className="rt" style={{ fontWeight: 500 }}>
                       {p.offer}
@@ -201,7 +316,10 @@ export function MemoryConsole({
                       type="button"
                       className="mono"
                       style={BTN}
-                      onClick={() => onForget(p.match)}
+                      onClick={(e) => {
+                        leaving(e.currentTarget)
+                        onForget(p.match)
+                      }}
                     >
                       not a rule
                     </button>
@@ -283,11 +401,12 @@ function TaskRuleRow({
 }: {
   r: TaskRuleView
   onConfirm: (rule: LearnedRule) => void
-  onForget: (match: string) => void
+  onForget: (match: string, from: Element) => void
 }) {
   const [editing, setEditing] = useState(false)
   const [dur, setDur] = useState(r.rule.durationMin != null ? String(r.rule.durationMin) : '')
   const [win, setWin] = useState<TimeWindow | 'any'>(r.rule.window ?? 'any')
+  const { rowRef, editorRef, fieldRef, editRef } = useEditorLayer(editing, () => setEditing(false))
 
   const save = () => {
     const durationMin = dur.trim() ? Math.max(5, Math.round(Number(dur))) : undefined
@@ -302,6 +421,7 @@ function TaskRuleRow({
 
   return (
     <div
+      ref={rowRef}
       data-claim="support"
       data-match={r.match}
       tabIndex={-1}
@@ -314,6 +434,7 @@ function TaskRuleRow({
         <div style={SRC}>{r.claim}</div>
         {editing && (
           <div
+            ref={editorRef}
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -334,11 +455,21 @@ function TaskRuleRow({
             >
               min
               <input
+                ref={fieldRef}
                 type="number"
                 min={5}
                 step={5}
+                aria-label={`edit rule: ${r.title}, minutes`}
                 value={dur}
                 onChange={(e) => setDur(e.target.value)}
+                onKeyDown={(e) => {
+                  /* the save hands focus to "edit" inside this keydown; without
+                     preventDefault the same Enter would press it and reopen */
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    save()
+                  }
+                }}
                 style={{
                   width: 56,
                   font: 'inherit',
@@ -352,6 +483,7 @@ function TaskRuleRow({
               />
             </label>
             <select
+              aria-label={`edit rule: ${r.title}, time of day`}
               value={win}
               onChange={(e) => setWin(e.target.value as TimeWindow | 'any')}
               className="mono"
@@ -381,10 +513,21 @@ function TaskRuleRow({
       </div>
       {!editing && (
         <div className="rc" style={{ gap: 10 }}>
-          <button type="button" className="mono" style={BTN} onClick={() => setEditing(true)}>
+          <button
+            ref={editRef}
+            type="button"
+            className="mono"
+            style={BTN}
+            onClick={() => setEditing(true)}
+          >
             edit
           </button>
-          <button type="button" className="mono" style={BTN} onClick={() => onForget(r.match)}>
+          <button
+            type="button"
+            className="mono"
+            style={BTN}
+            onClick={(e) => onForget(r.match, e.currentTarget)}
+          >
             forget
           </button>
         </div>
@@ -397,22 +540,44 @@ function StandingRuleRow({
   r,
   onSave,
   onForget,
+  fit,
+  onFit,
 }: {
   r: StandingRuleView
-  onSave: (pref: PrefPayload) => void
-  onForget: (pref: PrefPayload) => void
+  onSave: (pref: PrefPayload) => unknown
+  onForget: (pref: PrefPayload, from: Element) => void
+  fit?: FitHereView | null
+  onFit?: (choiceId: string) => void
 }) {
   const [editing, setEditing] = useState(false)
   const [value, setValue] = useState(r.value)
+  /* task 234: the line a held key comes back with; the edit stays open */
+  const [held, setHeld] = useState('')
+  const closeEditor = () => {
+    setHeld('')
+    setEditing(false)
+  }
+  const { rowRef, editorRef, fieldRef, editRef } = useEditorLayer(editing, closeEditor)
+  /* task 86: a note kept in your words says them once, in its title */
+  const once = saysOnce(r.pref)
+  const said =
+    r.stated && !(once && r.stated.trim().toLowerCase() === r.match.trim().toLowerCase())
+      ? `: "${r.stated}"`
+      : ''
+  const note = noSpecNote(r.pref, r.unranked)
 
   const save = () => {
     const v = value.trim()
-    if (v && v !== r.value) onSave({ ...r.pref, value: v, stated: `${r.match} ${v}` })
-    setEditing(false)
+    const out =
+      v !== '' && v !== r.value ? onSave({ ...r.pref, value: v, stated: `${r.match} ${v}` }) : 0
+    const line = typeof out === 'string' ? out : ''
+    setHeld(line)
+    if (!line) setEditing(false)
   }
 
   return (
     <div
+      ref={rowRef}
       /* #71: a brain-only rule traces to the brain; a local one to your own words */
       data-claim={r.fromBrain ? 'brain' : 'stated'}
       data-match={r.match}
@@ -423,12 +588,21 @@ function StandingRuleRow({
       <div style={{ minWidth: 0, flex: 1 }}>
         <div className="rt">{r.match}</div>
         {editing ? (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
+          <div
+            ref={editorRef}
+            style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}
+          >
             <input
+              ref={fieldRef}
+              aria-label={`edit rule: ${r.match}`}
               value={value}
               onChange={(e) => setValue(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') save()
+                /* as the task rule's field: the same Enter must not press "edit" */
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  save()
+                }
               }}
               style={{
                 font: 'inherit',
@@ -444,30 +618,63 @@ function StandingRuleRow({
             <button type="button" className="mono" style={PRIMARY} onClick={save}>
               save
             </button>
-            <button type="button" className="mono" style={BTN} onClick={() => setEditing(false)}>
+            <button type="button" className="mono" style={BTN} onClick={closeEditor}>
               cancel
             </button>
           </div>
         ) : (
           <>
-            <div className="rs">{r.value}</div>
+            {!once && <div className="rs">{r.value}</div>}
             <div style={SRC}>
               {ruleSource(r)}
-              {r.stated ? `: "${r.stated}"` : ''}
+              {said}
             </div>
           </>
         )}
+        {/* the row's one live region stands from the first paint: the held line,
+            the count in place, or the note that the words give no planner spec.
+            The same element either way, so it is never mounted afresh */}
+        <FitInPlace fit={fit} onPick={onFit} held={held} note={note} />
       </div>
       {!editing && (
         <div className="rc" style={{ gap: 10 }}>
-          <button type="button" className="mono" style={BTN} onClick={() => setEditing(true)}>
+          <button
+            ref={editRef}
+            type="button"
+            className="mono"
+            style={BTN}
+            onClick={() => setEditing(true)}
+          >
             edit
           </button>
-          <button type="button" className="mono" style={BTN} onClick={() => onForget(r.pref)}>
+          <button
+            type="button"
+            className="mono"
+            style={BTN}
+            onClick={(e) => onForget(r.pref, e.currentTarget)}
+          >
             forget
           </button>
         </div>
       )}
     </div>
   )
+}
+
+/* a rule's editor is a layer (task 91): "edit" puts focus in its first field,
+   Escape cancels it (ahead of Settings' own Escape), and a save or a cancel
+   brings focus back to that rule's "edit" */
+function useEditorLayer(editing: boolean, close: () => void) {
+  const rowRef = useRef<HTMLDivElement>(null)
+  const editorRef = useRef<HTMLDivElement>(null)
+  const fieldRef = useRef<HTMLInputElement>(null)
+  const editRef = useRef<HTMLButtonElement>(null)
+  useLayer(editing, {
+    root: () => editorRef.current,
+    close,
+    scope: () => [rowRef.current],
+    initial: () => fieldRef.current,
+    returnTo: () => editRef.current,
+  })
+  return { rowRef, editorRef, fieldRef, editRef }
 }

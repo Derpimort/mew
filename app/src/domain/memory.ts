@@ -20,6 +20,7 @@ export const PAGE_OF: Record<MemoryKind, PageKind> = {
   drift: 'events',
   interruption: 'events',
   nudge_outcome: 'events',
+  nudge_mute: 'events',
   rest_kept: 'events',
   rest_skipped: 'events',
 }
@@ -45,13 +46,13 @@ export function aggregates(events: MemoryEvent[], today: Date): MemoryAggregates
   const todayKey = dayKey(today)
 
   /* realistic best: per-day sum of completed deep minutes, trailing 14 days (excl. today) */
+  const floor14 = addDaysKey(todayKey, -14)
   const deepByDay = new Map<string, number>()
   for (const e of events) {
     if (e.kind !== 'completed' || !e.deep || !e.plannedMin) continue
-    if (e.dayKey >= todayKey) continue
+    if (e.dayKey >= todayKey || e.dayKey < floor14) continue
     deepByDay.set(e.dayKey, (deepByDay.get(e.dayKey) ?? 0) + e.plannedMin)
   }
-  const floor14 = addDaysKey(todayKey, -14)
   const recent = [...deepByDay.entries()].filter(([k]) => k >= floor14).map(([, v]) => v / 60)
   recent.sort((a, b) => a - b)
   const realisticBestH =
@@ -67,18 +68,21 @@ export function aggregates(events: MemoryEvent[], today: Date): MemoryAggregates
      number alone restarts at 1 every January, which emptied the window for the
      first four weeks of a year, and repeats every year, which merged a week
      with the same-numbered week a year earlier. */
+  /* the four weeks before this one, by date */
+  const thisWeek = weekKey(today)
+  const firstWeek = addDaysKey(thisWeek, -28)
   const byWeek = new Map<string, { rolled: number; completed: number }>()
   for (const e of events) {
     if (e.kind !== 'rolled' && e.kind !== 'completed') continue
+    /* PERF 10: a day outside those weeks is passed over by its key before a
+       Date is made of it (a week's key is its Monday's day key) */
+    if (e.dayKey < firstWeek || e.dayKey >= thisWeek) continue
     const wk = weekKey(fromDayKey(e.dayKey))
     const slot = byWeek.get(wk) ?? { rolled: 0, completed: 0 }
     if (e.kind === 'rolled') slot.rolled++
     else slot.completed++
     byWeek.set(wk, slot)
   }
-  /* the four weeks before this one, by date */
-  const thisWeek = weekKey(today)
-  const firstWeek = addDaysKey(thisWeek, -28)
   const weeks = [...byWeek.entries()]
     .filter(([wk]) => wk < thisWeek && wk >= firstWeek)
     .sort(([a], [b]) => (a < b ? -1 : 1))
@@ -167,10 +171,12 @@ export function consolidate(
   const dropped: string[] = []
   for (const e of events) {
     /* state, not history — a standing/learned rule (or a recorded dismissal)
-       never ages out; compacting it would un-teach MEW (#327). */
+       never ages out; compacting it would un-teach MEW (#327). The sample
+       history stays raw (task 185): no summary the brain holds counts it,
+       and every backup keeps each row. */
     if (STATE_KINDS.has(e.kind) || e.dayKey >= floor) kept.push(e)
     else if (isSeedRow(e)) dropped.push(e.id)
-    else if (canFold(e)) old.push(e)
+    else if (canFold(e) && !e.sample) old.push(e)
     else kept.push(e)
   }
   if (!old.length) return { kept, removedIds: dropped, summaries: [] }

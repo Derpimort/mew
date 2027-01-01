@@ -127,7 +127,6 @@ vi.mock('../../adapters/brain/syncStore', async (importOriginal) => {
 vi.mock('../../adapters/desktop', () => ({
   ...desktopMock(),
   isTauri: () => h.tauri,
-  setCaptureHotkey: async () => true,
   safetyBackupPath: () => 'Documents/MEW/mew-backup-before-brain.json',
   /* the first copy written is the one kept */
   writeSafetyBackup: async (json: () => Promise<string>) => {
@@ -220,6 +219,7 @@ vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
 import { activePrefsFrom, useMew } from '../store'
 import { isSeedRow } from '../../domain/seedRow'
+import { untouchedSeed } from '../seedPrint'
 import { setSidecarBrain } from '../../adapters/brain/sidecar'
 import { brainRecordsStatus } from '../brainSync'
 
@@ -806,10 +806,6 @@ describe('DS-1: a seeded boot and the built-in brain, moved into already or not 
         ]
       })
   afterEach(() => setSidecarBrain(null))
-  /* the window closes: every hook with something waiting flushes */
-  const closeWindow = async () => {
-    for (const hook of h.closeFlush) if (hook.dirty()) await hook.flush()
-  }
 
   it('reads and sends nothing while the offer is open, and after "bring it back" the brain holds none of the demo', async () => {
     plantMovedIn()
@@ -853,12 +849,41 @@ describe('DS-1: a seeded boot and the built-in brain, moved into already or not 
     expect(useMew.getState().blocks.length).toBeGreaterThan(1)
   })
 
+  it('task 87: the join lets the demo history go while the demo week stays, and what MEW says on that week is still marked the sample’s', async () => {
+    plantMovedIn()
+    await seededBoot()
+    await run(60_000)
+    useMew.getState().nudgeAction(offer()[0].id, 'decline')
+    await vi.waitFor(() => expect(mewSaid(/^Starting fresh/)).toHaveLength(1))
+    await run(120_000)
+    expect(h.asked, 'the brain runs: the join is done').toBeGreaterThan(0)
+    expect(memory().some(isSeedRow), 'the join let the demo history go').toBe(false)
+    const s = useMew.getState()
+    expect(untouchedSeed(s.settings.seedPrint, s), 'the demo week is as seeded').toBe(true)
+
+    const from = s.chat.length
+    useMew.getState().proposeScaffold() // "rough out next week": MEW answers on the demo week
+    await run(0)
+    const said = useMew.getState().chat.slice(from)
+    expect(said.length, 'MEW answers').toBeGreaterThan(0)
+    /* the mark keeps a line out of every digest the owner's brain is sent */
+    expect(
+      said.filter((m) => !m.sample),
+      'every line it says there is the sample’s'
+    ).toEqual([])
+    expect(
+      fakeDb.chatAsc().filter((m) => said.some((x) => x.id === m.id) && !m.sample),
+      'and so on disk, where the digest reads'
+    ).toEqual([])
+  })
+
   it('once the owner works on the demo week with the offer open, the brain runs again and the demo stays off it', async () => {
     plantMovedIn()
     await seededBoot()
     await useMew.getState().speak('block 1h for spec review tomorrow at 15')
     await settle((ms) => vi.advanceTimersByTime(ms))
-    await closeWindow() // the offered backup is kept, the hold lifts
+    await run(31_000) // the backup's 30 s timer: the offered backup is kept, the hold lifts
+    await vi.waitFor(() => expect(useMew.getState().settings.backupHold).toBeUndefined())
     expect(h.kept).toEqual([ownerBackup()])
     expect(useMew.getState().settings.backupHold).toBeUndefined()
     await run(120_000)
@@ -871,7 +896,8 @@ describe('DS-1: a seeded boot and the built-in brain, moved into already or not 
     await seededBoot() // no mew/meta: the move brings this device's memory in
     await useMew.getState().speak('block 1h for spec review tomorrow at 15')
     await settle((ms) => vi.advanceTimersByTime(ms))
-    await closeWindow() // the offered backup is kept, the hold lifts
+    await run(31_000) // the backup's 30 s timer: the offered backup is kept, the hold lifts
+    await vi.waitFor(() => expect(useMew.getState().settings.backupHold).toBeUndefined())
     expect(h.kept).toEqual([ownerBackup()])
     await run(120_000)
     expect(h.pages.has(META_SLUG)).toBe(true) // the move ran, the offer still open
@@ -895,7 +921,8 @@ describe('DS-1: a seeded boot and the built-in brain, moved into already or not 
     await seededBoot() // no mew/meta: the move brings this device's memory in
     await useMew.getState().speak('block 1h for spec review tomorrow at 15')
     await settle((ms) => vi.advanceTimersByTime(ms))
-    await closeWindow() // the offered backup is kept, the hold lifts
+    await run(31_000) // the backup's 30 s timer: the offered backup is kept, the hold lifts
+    await vi.waitFor(() => expect(useMew.getState().settings.backupHold).toBeUndefined())
     await run(120_000)
     expect(h.pages.has(META_SLUG)).toBe(true)
     /* the backup written meanwhile holds the demo week and its history */

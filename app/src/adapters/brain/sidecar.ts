@@ -73,19 +73,38 @@ export function effectiveBrainKey(s: { brainEnabled: boolean; brainUrl: string }
   return s.brainEnabled ? `endpoint:${s.brainUrl.replace(/\/+$/, '')}` : 'sidecar'
 }
 
+/* The web policy's explicit origins, mirrored by csp.test.ts; 'self' is the
+   app origin. The desktop policy names its own local and sidecar origins. */
+export const WEB_ORIGINS =
+  'https://api.anthropic.com https://api.openai.com https://www.googleapis.com https://accounts.google.com http://localhost:11434 http://127.0.0.1:11434'.split(
+    ' '
+  )
+
 /** Where MEW's brain actually points: the user's configured endpoint when
     they opted in, else the shell's sidecar when one announced itself, else
-    nowhere (the keyless floor carries the week). */
-export function effectiveBrain(s: {
-  brainEnabled: boolean
-  brainUrl: string
-  brainToken: string
-}): {
+    nowhere (the keyless floor carries the week). On the web, `on` also means
+    the page's own connect-src reaches the address. */
+export function effectiveBrain(
+  s: {
+    brainEnabled: boolean
+    brainUrl: string
+    brainToken: string
+  },
+  desktop = true
+): {
   url: string
   token: string
   on: boolean
 } {
-  if (s.brainEnabled) return { url: s.brainUrl, token: s.brainToken, on: true }
-  if (current) return { url: current.url, token: current.token, on: true }
-  return { url: s.brainUrl, token: s.brainToken, on: false }
+  const b = s.brainEnabled ? { url: s.brainUrl, token: s.brainToken } : current
+  let on = !!b
+  if (b && !desktop) {
+    try {
+      const { origin } = new URL(b.url)
+      on = WEB_ORIGINS.includes(origin) || origin === location.origin
+    } catch {
+      on = false
+    }
+  }
+  return { url: b?.url ?? s.brainUrl, token: b?.token ?? s.brainToken, on }
 }

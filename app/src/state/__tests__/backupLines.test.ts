@@ -40,6 +40,24 @@ const forms: Record<keyof typeof backupLines | keyof typeof heldLines, () => str
   freshCopyNext: () => [backupLines.freshCopyNext(PATH)],
   held: () => [heldLines.held(PATH), heldLines.held(null)],
   saved: () => [heldLines.saved],
+  /* task 109: the reload's line while the close journal is refused too */
+  leave: () => [heldLines.leave(PATH), heldLines.leave(null)],
+  /* task 273: the line's reload with this window's copy refused, as said */
+  refused: () => [heldLines.refused + heldLines.leave(null)],
+  /* task 278: after a download, what the copy holds (the export, the screen) */
+  downloaded: () => [
+    heldLines.downloaded(false),
+    heldLines.downloaded(true),
+    /* task 282: the desktop window's form, with the name MEW asked for */
+    heldLines.downloaded(false, 'mew-backup-2026-12-30.json'),
+    heldLines.downloaded(true, 'mew-backup-2026-12-30.json'),
+  ],
+  heldOffer: () => [
+    backupLines.heldOffer(PATH, 'today 9:00'),
+    backupLines.heldOffer(PATH, 'Wed Dec 30'),
+  ],
+  heldKept: () => [backupLines.heldKept(KEPT)],
+  heldStays: () => [backupLines.heldStays(PATH)],
   openFailed: () => [heldLines.openFailed],
   cleared: () => [backupLines.cleared('Documents/MEW'), backupLines.cleared(null)],
   restoreUnread: () => [backupLines.restoreUnread],
@@ -52,6 +70,18 @@ const forms: Record<keyof typeof backupLines | keyof typeof heldLines, () => str
   putBackCopyOutOfReach: () => [
     backupLines.putBackCopyOutOfReach('Documents/MEW/mew-backup-before-put-back.json'),
   ],
+  /* task 77 (H8): the words another tab shows for a way back it holds no copy of */
+  tabKeptThere: () => [backupLines.tabKeptThere],
+  askKeptThere: () => [backupLines.askKeptThere],
+  restoreTapThere: () => [backupLines.restoreTapThere],
+  restoreKeptThere: () => [backupLines.restoreKeptThere],
+  bringBackThere: () => [backupLines.bringBackThere],
+  putBackThere: () => [backupLines.putBackThere],
+  earlierKept: () => [
+    backupLines.earlierKept('Documents/MEW/mew-backup-before-earlier-restore.json'),
+    backupLines.earlierKept(null),
+  ],
+  earlierReplaced: () => [backupLines.earlierReplaced],
 }
 
 describe('what MEW says about this device and its backups is positive', () => {
@@ -65,6 +95,15 @@ describe('what MEW says about this device and its backups is positive', () => {
     for (const line of render()) {
       expect(line.length).toBeGreaterThan(0)
       expect(line.match(NEGATION) ?? []).toEqual([])
+    }
+  })
+
+  it('task 282: the desktop form names the file MEW asked for and where to look, and never says the copy was downloaded', () => {
+    for (const screen of [false, true]) {
+      const line = heldLines.downloaded(screen, 'mew-backup-2026-12-30.json')
+      expect(line).not.toMatch(/\bdownloaded\b/i)
+      expect(line).toContain('save as mew-backup-2026-12-30.json')
+      expect(line).toMatch(/Look for it in Downloads before you reload MEW\.$/)
     }
   })
 

@@ -3,8 +3,17 @@
    through runTool — one schema, one executor path, identical behavior. */
 
 import type { ToolExecutor } from './types'
+import { gate } from './webGate'
+import { tapOffer as tap, type OfferHost } from './offerTap'
+export { offerDone } from './webGate'
 import { normalizeRrule, type Rrule } from '../../domain/recurrence'
-import { PREF_KINDS, type PlanMode, type PrefKind } from '../../domain/types'
+import {
+  CLEAR_SCOPES,
+  PREF_KINDS,
+  type ClearScope,
+  type PlanMode,
+  type PrefKind,
+} from '../../domain/types'
 import { normalizeSpec, PLANNER_KINDS, specValueText } from '../../domain/planPrefs'
 import { clampInt, optInt, parseListDay } from './ruleArgs'
 
@@ -40,7 +49,8 @@ export interface NeutralTool {
 
 const TAG_SCHEMA = { type: 'string', enum: ['work', 'private', 'health', 'rest'] } as const
 
-/** #343: the recurring-edit scope for edit_block/remove_blocks. Pass it only
+/** #343: the recurring-edit scope for edit_block/remove_blocks (and
+    move_task, task 161). Pass it only
     when the user's ask makes the scope explicit ("just this one", "from now on",
     "all of them"); omit it on a repeating block and the executor asks with
     this/following/series chips rather than guessing. */
@@ -260,6 +270,31 @@ export const MEW_TOOLS: NeutralTool[] = [
     },
   },
   {
+    name: 'uncomplete_task',
+    description:
+      'Open a done block again when the user asks to reopen it or undo its completion. Pass query with fromDayOffset or at as needed to identify exactly one. Its receipt counts the open block, and one undo_last_action call marks it done again.',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: {
+          type: 'string',
+          description: "A few words from the done block's title, with day or start if it repeats",
+        },
+        fromDayOffset: {
+          type: 'integer',
+          description: "The done block's day, days from today; past days use negative values",
+        },
+        at: {
+          type: 'string',
+          description:
+            'Start time of the intended done block ("9:00", "9am") — pins which when several share the title',
+        },
+      },
+      required: ['query'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'move_task',
     description:
       'Reschedule an existing block to another day and/or time when the user asks to move, push, or shift it. Omit the time to land in the first free slot.',
@@ -274,6 +309,7 @@ export const MEW_TOOLS: NeutralTool[] = [
           description:
             "The block's CURRENT start time ('19:45', '7am') — pins which of several same-named blocks to move. Distinct from toStartMin (its new start).",
         },
+        scope: SCOPE_SCHEMA,
         allowOverlap: {
           type: 'boolean',
           description:
@@ -386,7 +422,7 @@ export const MEW_TOOLS: NeutralTool[] = [
   {
     name: 'get_planning_context',
     description:
-      'Read what planning needs in one call: the user\'s ranked priorities, each weekly budget against the live week (done, planned, what reaches the floor and the target, what each day left is asked for), and for each day its calendar load and its fit — held time against the plannable hours, with every flexible piece at its shortest and at its longest ("fits at your minimums with zero slack; at your maximums it runs 2h over"). A pure read: the week and the undo history stay exactly as they are. Call it before planning a day or a week, before proposing a plan, and when the user asks whether a day fits or how a budget stands; then place with the other tools, giving way from the lowest priority first.',
+      'Read what planning needs in one call: the user\'s ranked priorities, each weekly budget against the live week (done, planned, what reaches the floor and the target, what each day left is asked for), and for each day its calendar load and its fit — held time against the plannable hours, with every flexible piece at its shortest and at its longest ("has room at your minimums, with 30 min free; at your maximums it runs 2 hours over"), and any time a block holds past the hours or two blocks share, said first. A pure read: the week and the undo history stay exactly as they are. Call it before planning a day or a week, before proposing a plan, and when the user asks whether a day or the week fits or how a budget stands; then place with the other tools, giving way from the lowest priority first.',
     parameters: {
       type: 'object',
       properties: {
@@ -473,9 +509,9 @@ export const MEW_TOOLS: NeutralTool[] = [
       properties: {
         scope: {
           type: 'string',
-          enum: ['today', 'tomorrow', 'week', 'upcoming'],
+          enum: [...CLEAR_SCOPES],
           description:
-            '"week" = the rest of this week; "upcoming" = everything from today forward (default for "clean up my calendar")',
+            '"today"/"tomorrow" = that day; "week" = the rest of this week; "upcoming" = everything from today forward (default for "clean up my calendar"); "morning" = today before 12:00; "afternoon" = today from 12:00 to 17:00',
         },
       },
       required: ['scope'],
@@ -885,8 +921,33 @@ export function mewTools(planMode: PlanMode = 'auto'): NeutralTool[] {
   return MEW_TOOLS
 }
 
-export async function runTool(name: string, input: unknown, exec: ToolExecutor): Promise<string> {
+/** SEC 3: a call that leaves out a field its tool requires (an empty name
+    counts as left out). Its tap changes nothing, and the owner reads that the
+    change is missing a detail, in place of the words written for the model. */
+export function callLacks(name: string, input: unknown): boolean {
+  const required = (MEW_TOOLS.find((t) => t.name === name)?.parameters.required ?? []) as string[]
   const o = (input ?? {}) as Record<string, unknown>
+  return required.some((k) => o[k] == null || (typeof o[k] === 'string' && !o[k].trim()))
+}
+
+/** SEC 3: the owner's tap on a searched turn's offer (offerTap.ts), with this
+    module's runTool */
+export const tapOffer = (host: OfferHost, msgId: string, choiceId: string) =>
+  tap(host, { runTool, callLacks }, msgId, choiceId)
+
+export async function runTool(name: string, input: unknown, exec: ToolExecutor): Promise<string> {
+  /* SEC 5b (task 163): the model reads what the call says through the executor's door,
+     with the outside text in it quoted */
+  const call = () => callTool(name, input, exec)
+  return exec.forModel ? exec.forModel(call) : call()
+}
+
+function callTool(name: string, input: unknown, exec: ToolExecutor): string | Promise<string> {
+  /* SEC 3 (task 115): after a web result in this turn, a change is offered to the
+     owner (webGate.ts); a read runs as usual */
+  const gated = gate(name, input, exec)
+  if (gated && 'offered' in gated) return gated.offered
+  const o = ((gated ? gated.input : input) ?? {}) as Record<string, unknown>
   switch (name) {
     case 'plan_blocks': {
       const places = (Array.isArray(o.places) ? o.places : [])
@@ -921,6 +982,15 @@ export async function runTool(name: string, input: unknown, exec: ToolExecutor):
     }
     case 'complete_task':
       return exec.complete({ query: String(o.query ?? ''), at: atArg(o.at) })
+    case 'uncomplete_task': {
+      const query = String(o.query ?? '').trim()
+      if (!query) return 'to reopen, pass query'
+      return exec.uncomplete({
+        query,
+        at: atArg(o.at),
+        fromDayOffset: optInt(o.fromDayOffset, -6, 6),
+      })
+    }
     case 'move_task':
       return exec.move({
         query: String(o.query ?? ''),
@@ -932,6 +1002,8 @@ export async function runTool(name: string, input: unknown, exec: ToolExecutor):
         // executor's default stands — the same call as before, without the positional
         // spread that used to be needed to leave one argument out of the middle
         ...(o.allowOverlap === true ? { allowOverlap: true } : {}),
+        /* task 161: a new time for a series reaches the scope the call names */
+        ...(recurScope(o.scope) ? { scope: recurScope(o.scope) } : {}),
       })
     case 'capture_intention':
       return exec.capture(String(o.title ?? ''))
@@ -1011,9 +1083,10 @@ export async function runTool(name: string, input: unknown, exec: ToolExecutor):
       })
     }
     case 'clear_blocks': {
-      const scopes = ['today', 'tomorrow', 'week', 'upcoming'] as const
-      const scope = scopes.includes(o.scope as never) ? (o.scope as 'upcoming') : 'upcoming'
-      return exec.clear(scope)
+      /* task 78 (m7): a scope it cannot read clears nothing; the owner names it */
+      if (!CLEAR_SCOPES.includes(o.scope as never))
+        return 'Say which to clear: today, tomorrow, the rest of this week or everything upcoming.'
+      return exec.clear(o.scope as ClearScope)
     }
     case 'remember': {
       const kind = PREF_KINDS.includes(o.kind as PrefKind) ? (o.kind as PrefKind) : 'fact'

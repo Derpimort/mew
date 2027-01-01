@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build": "tsc -b tsconfig.app.json tsconfig.node.json && vite build",
     "lint": "node scripts/check-test-structure.mjs && node scripts/check-case-collisions.mjs && node scripts/check-shoot-reachable.mjs && eslint .",
     "lint:fix": "eslint . --fix",
     "format": "prettier . --write",
@@ -20,6 +20,7 @@
     "shoot": "node scripts/shoot.mjs",
     "shoot:overlap": "node scripts/shoot-overlap.mjs",
     "shoot:focusview": "node scripts/shoot-focusview.mjs",
+    "shoot:curtain": "node scripts/shoot-curtain.mjs",
     "perf:focus": "node scripts/perf-focus.mjs",
     "perf:week": "node scripts/perf-week.mjs",
     "shoot:onboarding": "node scripts/shoot-onboarding.mjs",
@@ -34,7 +35,9 @@
     "shoot:chatgpt-plan": "node scripts/shoot-chatgpt-plan.mjs",
     "shoot:claude-plan": "node scripts/shoot-claude-plan.mjs",
     "shoot:oauth": "node scripts/shoot-oauth.mjs",
+    "shoot:one-writer": "node scripts/shoot-one-writer.mjs",
     "shoot:review": "node scripts/shoot-review.mjs",
+    "shoot:readable": "node scripts/shoot-readable.mjs",
     "shoot:rescue": "node scripts/shoot-rescue.mjs",
     "shoot:sustenance": "node scripts/shoot-sustenance.mjs",
     "shoot:threads": "node scripts/shoot-threads.mjs",
@@ -56,6 +59,7 @@
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "tailwind-merge": "^3.6.0",
+    "zod": "^4.6.6",
     "zustand": "^5.0.15"
   },
   "devDependencies": {
