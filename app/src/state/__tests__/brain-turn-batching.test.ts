@@ -112,6 +112,7 @@ function batched(
 describe('PERF 19: the store commits one turn of day merges', () => {
   it('an id moving between days in one turn leaves only its final row', async () => {
     useMew.setState({ memory: [event(1), event(2)] })
+    updates = 0
     const pass = batched(
       useMew.getState().memory,
       () => true,
@@ -132,6 +133,7 @@ describe('PERF 19: the store commits one turn of day merges', () => {
   it('33 changed days take one memory update and one foldMemory per turn', async () => {
     const initial = Array.from({ length: 33 }, (_, i) => event(i + 1))
     useMew.setState({ memory: initial })
+    updates = 0
     await mergeDays(batched(initial))
     expect(updates).toBe(2)
     expect(h.folds).toHaveLength(2)
@@ -143,6 +145,7 @@ describe('PERF 19: the store commits one turn of day merges', () => {
   it('a stop mid-pass commits completed merges and writes no later marks', async () => {
     const initial = Array.from({ length: 10 }, (_, i) => event(i + 1))
     useMew.setState({ memory: initial })
+    updates = 0
     let merges = 0
     const marks: string[] = []
     const pass = batched(initial, () => merges < 5)
