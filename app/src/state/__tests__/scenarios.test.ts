@@ -2599,7 +2599,7 @@ describe('delegate (handoff candidates)', () => {
 
 describe('day debrief', () => {
   const TUE_KEY = '2026-06-09'
-  const awake = (d: Date) => {
+  const awake = async (d: Date) => {
     /* idle resets so drift can't outrank the wind-down nudges (one per tick) */
     useMew.setState({ lastActivityMs: d.getTime() })
     await at(d)
@@ -2620,11 +2620,11 @@ describe('day debrief', () => {
     const sam = useMew.getState().blocks.find((b) => /Reply to Sam/.test(b.title))!
     useMew.getState().toggleComplete(sam.id)
 
-    awake(TUE(18, 15)) // wind-down opens: the open standup gets its plan first
+    await awake(TUE(18, 15)) // wind-down opens: the open standup gets its plan first
     expect(nudges('close-loop').length).toBeGreaterThan(0)
     expect(nudges('debrief')).toHaveLength(0)
 
-    awake(TUE(18, 16)) // loop is cooling — the story lands
+    await awake(TUE(18, 16)) // loop is cooling — the story lands
     const db = nudges('debrief')
     expect(db).toHaveLength(1)
     expect(db[0].body).toBe(
@@ -2642,7 +2642,7 @@ describe('day debrief', () => {
     expect(page).toBeDefined()
     expect(useMew.getState().settings.brainDebriefOwed).toEqual([])
 
-    awake(TUE(18, 20)) // once per evening
+    await awake(TUE(18, 20)) // once per evening
     expect(nudges('debrief')).toHaveLength(1)
     await vi.advanceTimersByTimeAsync(60_000) // drain the chat batcher
   })
@@ -2667,8 +2667,8 @@ describe('day debrief', () => {
     useMew
       .getState()
       .toggleComplete(useMew.getState().blocks.find((b) => /Reply to Sam/.test(b.title))!.id)
-    awake(TUE(18, 15))
-    awake(TUE(18, 16))
+    await awake(TUE(18, 15))
+    await awake(TUE(18, 16))
     expect(nudges('debrief')).toHaveLength(1)
     await vi.advanceTimersByTimeAsync(0)
   }
@@ -2734,8 +2734,8 @@ describe('day debrief', () => {
     useMew.getState().updateSettings({ brainEnabled: true })
     brainFake.reset()
     brainFake.healthy = true
-    awake(TUE(18, 15))
-    awake(TUE(18, 16))
+    await awake(TUE(18, 15))
+    await awake(TUE(18, 16))
     await vi.advanceTimersByTimeAsync(0)
     expect(nudges('debrief')).toHaveLength(1)
     expect(owed()).toEqual([])
@@ -2776,8 +2776,8 @@ describe('day debrief', () => {
 
   it('inside quiet hours the story waits in the queue like every other nudge', async () => {
     await fresh(TUE(9, 40))
-    awake(TUE(18, 45)) // quiet hours began 18:30 — close-loop queues
-    awake(TUE(18, 46)) // debrief queues behind it
+    await awake(TUE(18, 45)) // quiet hours began 18:30 — close-loop queues
+    await awake(TUE(18, 46)) // debrief queues behind it
     const queued = useMew.getState().queuedNudges
     expect(queued.some((m) => m.nudgeType === 'debrief')).toBe(true)
     expect(nudges('debrief')).toHaveLength(0) // chat stays quiet
@@ -6035,7 +6035,7 @@ describe('chat condensation at the debrief (#250 phase 2)', () => {
   const settle = async (turns = 60) => {
     for (let i = 0; i < turns; i++) await Promise.resolve()
   }
-  const awake = (d: Date) => {
+  const awake = async (d: Date) => {
     useMew.setState({ lastActivityMs: d.getTime() })
     await at(d)
   }
@@ -6060,7 +6060,7 @@ describe('chat condensation at the debrief (#250 phase 2)', () => {
       { id: `n-${dayOffset}`, role: 'nudge', body: 'time for a breather', ts: ts0 + 2 },
     ])
   /** the day must have a story for the debrief to fire: one completed block */
-  const liveDayStory = () => {
+  const liveDayStory = async () => {
     await at(TUE(11, 30))
     const deck = useMew
       .getState()
@@ -6068,8 +6068,8 @@ describe('chat condensation at the debrief (#250 phase 2)', () => {
     useMew.getState().toggleComplete(deck.id)
   }
   const debriefMoment = async () => {
-    awake(TUE(18, 15)) // close-loop takes the first wind-down slot
-    awake(TUE(18, 16)) // the story lands — and the condensation pass runs
+    await awake(TUE(18, 15)) // close-loop takes the first wind-down slot
+    await awake(TUE(18, 16)) // the story lands — and the condensation pass runs
     await settle()
   }
 
@@ -6079,7 +6079,7 @@ describe('chat condensation at the debrief (#250 phase 2)', () => {
     brainFake.reset()
     const oldIds = storyDay(-15) // beyond the horizon — condenses
     const edgeIds = storyDay(-14) // the first kept day — must NOT condense
-    liveDayStory()
+    await liveDayStory()
     await debriefMoment()
 
     /* the digest landed: one recallable page, story only (nudges out) */
@@ -6106,7 +6106,7 @@ describe('chat condensation at the debrief (#250 phase 2)', () => {
     brainFake.reset()
     brainFake.dropIngests = true // the port swallows failures; the page never lands
     const oldIds = storyDay(-15)
-    liveDayStory()
+    await liveDayStory()
     await debriefMoment()
     for (const id of oldIds) expect(fakeDb.chat.has(id)).toBe(true) // still here, un-condensed
     await vi.advanceTimersByTimeAsync(60_000)
@@ -6118,7 +6118,7 @@ describe('chat condensation at the debrief (#250 phase 2)', () => {
     brainFake.reset()
     brainFake.dropIngests = true
     const oldIds = storyDay(-15)
-    liveDayStory()
+    await liveDayStory()
     await debriefMoment()
     expect(fakeDb.chat.has(oldIds[0])).toBe(true)
 
@@ -6143,7 +6143,7 @@ describe('chat condensation at the debrief (#250 phase 2)', () => {
   it('brain off: the debrief still speaks, but nothing condenses and nothing prunes — ever', async () => {
     await fresh(TUE(9, 40))
     const oldIds = storyDay(-15)
-    liveDayStory()
+    await liveDayStory()
     await debriefMoment()
     expect(nudges('debrief')).toHaveLength(1) // the story still lands in chat
     expect(brainFake.ingests).toHaveLength(0)
@@ -6157,7 +6157,7 @@ describe('chat condensation at the debrief (#250 phase 2)', () => {
     const nudgeIds = plantDay(-20, (ts0) => [
       { id: 'n-only', role: 'nudge', body: 'stretch break?', ts: ts0 },
     ])
-    liveDayStory()
+    await liveDayStory()
     await debriefMoment()
     expect(fakeDb.chat.has(nudgeIds[0])).toBe(false)
     expect(brainFake.ingests.some((p) => p.slug === `week/${addDaysKey(TUE_KEY, -20)}-chat`)).toBe(
@@ -6171,7 +6171,7 @@ describe('chat condensation at the debrief (#250 phase 2)', () => {
     useMew.getState().updateSettings({ brainEnabled: true })
     brainFake.reset()
     const oldIds = storyDay(-15)
-    liveDayStory()
+    await liveDayStory()
     await debriefMoment()
     const backup = JSON.parse(await useMew.getState().exportData()) as { chat: ChatMessage[] }
     const exported = new Set(backup.chat.map((m) => m.id))
