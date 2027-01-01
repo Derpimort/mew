@@ -5,6 +5,12 @@
    install, or a hosted engine. Every implementation must degrade
    gracefully: a dead brain can never block the week. */
 
+export interface BrainTimelineEntry {
+  slug: string
+  date: string
+  summary: string
+}
+
 export interface BrainPage {
   slug: string
   /** page taxonomy: task | person | week | pref | … (brains may auto-type) */
@@ -16,7 +22,7 @@ export interface BrainPage {
   /** slugs this page links to (person/<name>, week/<dayKey>, …) */
   links?: string[]
   /** timeline entries to attach: date is YYYY-MM-DD */
-  timeline?: { slug: string; date: string; summary: string }[]
+  timeline?: BrainTimelineEntry[]
   title?: string
   /** server-stamped metadata, present on pages read from the brain */
   updatedAt?: string
@@ -99,6 +105,9 @@ export interface BrainPort {
   ): Promise<BrainChanges>
   /** A page with its server metadata; null only when the brain says it is absent. */
   getPage(slug: string): Promise<BrainPage | null>
+  /** A day's exact timeline entries; null means no answer (or a stand-in without
+      the read), which is not proof that an entry is absent. */
+  getTimeline?(slug: string): Promise<BrainTimelineEntry[] | null>
   /** Bring back a page the brain soft-deleted, so a put reaches it again (a
       put alone stores into a deleted page and leaves it deleted). Resolves
       when the page is live, or absent and so free for a put; rejects like

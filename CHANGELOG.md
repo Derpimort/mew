@@ -22,6 +22,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ## [Unreleased]
 
+### Fixed
+
+- A fresh profile restoring a backup reuses its local brain's backfill mark when that brain holds
+  a page in the marked window. An empty or unreachable brain receives its history once, and each
+  day-timeline entry stays single across later backfills.
+
 ## [2026.12.1] — 2026-12-31
 
 ### Added

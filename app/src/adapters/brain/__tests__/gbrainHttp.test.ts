@@ -514,6 +514,27 @@ describe('record sync primitives', () => {
   })
 })
 
+describe('timeline reads', () => {
+  it('getTimeline returns the day’s exact entries', async () => {
+    const calls = fakeTools(() =>
+      toolText([{ date: '2026-06-09', summary: '9:40 completed — Deck review (60m, deep)' }])
+    )
+    expect(await port().getTimeline!('week/2026-06-09')).toEqual([
+      {
+        slug: 'week/2026-06-09',
+        date: '2026-06-09',
+        summary: '9:40 completed — Deck review (60m, deep)',
+      },
+    ])
+    expect(calls.map((c) => c.name)).toEqual(['get_timeline'])
+  })
+
+  it('getTimeline answers null when the brain does not answer', async () => {
+    fakeTools(() => new Response('boom', { status: 500 }))
+    expect(await port().getTimeline!('week/2026-06-09')).toBeNull()
+  })
+})
+
 /* task 147: a health check that answers says nothing of a write it did not
    take, so ingest answers whether every write of its page landed */
 describe('ingest answers whether every write landed', () => {

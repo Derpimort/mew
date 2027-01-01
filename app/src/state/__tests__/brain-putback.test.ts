@@ -2838,16 +2838,18 @@ describe("task 113 — this device's machine keys, through every door", () => {
 
     it('a second backfill over days the brain already holds appends no timeline entries', async () => {
       setSidecarBrain({ url: 'http://127.0.0.1:3199', token: 'sidecar-token' })
+      const entries = () => h.timelines.get('week/2026-06-09')?.entries ?? []
       await newProfile({ brainEnabled: false })
       await useMew.getState().importData(backupWith({}))
       await run(5_000)
       expect(sent()).toHaveLength(2)
+      expect(entries()).toHaveLength(2)
 
       /* a reinstall has no mark of its own; the sidecar's pages survive it */
       await newProfile({ brainEnabled: false })
       await useMew.getState().importData(backupWith({}))
       await run(5_000)
-      expect(sent()).toHaveLength(2)
+      expect(entries()).toHaveLength(2)
     })
   })
 
