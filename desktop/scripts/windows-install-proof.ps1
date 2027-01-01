@@ -134,6 +134,33 @@ function Shot([string] $name) {
   } catch { Log "shot $name.png not taken: $($_.Exception.Message)" }
 }
 
+# MEW's window is white until the webview paints its first page, so a shot right as the
+# window comes up shows nothing (an earlier run's four were blank). Wait for paint across
+# the middle of the screen, where the window's page is, then a moment more for the boot
+# screen to give way, and shoot.
+function ShotMew([string] $name, [int] $seconds = 30) {
+  $deadline = (Get-Date).AddSeconds($seconds)
+  $painted = $false
+  while (-not $painted -and (Get-Date) -lt $deadline) {
+    try {
+      $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+      $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+      $g = [System.Drawing.Graphics]::FromImage($bmp)
+      $g.CopyFromScreen($b.Left, $b.Top, 0, 0, $bmp.Size)
+      for ($x = [int]($b.Width * 0.2); $x -lt [int]($b.Width * 0.8) -and -not $painted; $x += 40) {
+        for ($y = [int]($b.Height * 0.2); $y -lt [int]($b.Height * 0.8) -and -not $painted; $y += 40) {
+          $c = $bmp.GetPixel($x, $y)
+          if ($c.R -lt 240 -or $c.G -lt 240 -or $c.B -lt 240) { $painted = $true }
+        }
+      }
+      $g.Dispose(); $bmp.Dispose()
+    } catch { }
+    if (-not $painted) { Start-Sleep -Milliseconds 500 }
+  }
+  if ($painted) { Start-Sleep -Seconds 3 } else { Log "$($name): the page was still white after $seconds s" }
+  Shot $name
+}
+
 function UserEntry {
   $k = "HKCU:\$UninstKey\MEW"
   if (Test-Path $k) { Get-ItemProperty -LiteralPath $k } else { $null }
@@ -295,7 +322,7 @@ Check 'fresh' 'the version is the one built' ((Prop (UserEntry) 'DisplayVersion'
 Check 'fresh' 'no per-machine entry' ((MachineEntries).Count -eq 0)
 Check 'fresh' 'a Start-menu entry' (Test-Path -LiteralPath $StartMenuLink) $StartMenuLink
 $w = WaitWindow $exe
-Shot 'fresh-2-mew'
+ShotMew 'fresh-2-mew'
 Check 'fresh' "MEW's window opened" ($null -ne $w) $(if ($w) { "pid $($w.Id), '$($w.MainWindowTitle)'" })
 Start-Sleep -Seconds 5
 Check 'fresh' 'MEW started exactly once' ((StartsOf $exeName $t0) -eq 1) "starts: $(StartsOf $exeName $t0)"
@@ -357,7 +384,7 @@ Check 'upgrade' "one copy: the same folder, now $Version" (
 $others = @(Get-ChildItem -LiteralPath $env:LOCALAPPDATA -Directory -Filter 'MEW*' | Where-Object { $_.Name -ne 'MEW' })
 Check 'upgrade' 'no second program folder beside it' ($others.Count -eq 0) (($others | ForEach-Object Name) -join ', ')
 $w = WaitWindow $exe
-Shot 'upgrade-3-mew'
+ShotMew 'upgrade-3-mew'
 Check 'upgrade' "MEW's window opened" ($null -ne $w)
 Start-Sleep -Seconds 5
 Check 'upgrade' 'MEW started exactly once' ((StartsOf $exeName $t0) -eq 1) "starts: $(StartsOf $exeName $t0)"
@@ -371,7 +398,7 @@ $p = Start-Process -FilePath $Setup -ArgumentList '/P', '/UPDATE', '/R', '/ARGS'
 Check 'update' 'the passive update finished on its own' (WaitExit $p 300)
 $w = WaitWindow $exe
 Start-Sleep -Seconds 8
-Shot 'update-1-mew'
+ShotMew 'update-1-mew'
 Check 'update' 'MEW restarted exactly once' ((StartsOf $exeName $t0) -eq 1 -and $null -ne $w) "starts: $(StartsOf $exeName $t0)"
 CheckData 'update' $sent
 
@@ -438,7 +465,7 @@ $exe = InstalledExe
 Check 'msi' 'the MSI copy is gone' ((MachineEntries).Count -eq 0 -and (-not $msiDir -or -not (Test-Path -LiteralPath (Join-Path $msiDir $exeName)))) $msiDir
 Check 'msi' 'one per-user copy instead' ($null -ne $exe -and (Prop (UserEntry) 'DisplayVersion') -eq $Version) "$exe"
 $w = if ($exe) { WaitWindow $exe } else { $null }
-Shot 'msi-4-mew'
+ShotMew 'msi-4-mew'
 Check 'msi' "MEW's window opened" ($null -ne $w)
 CheckData 'msi' $sent
 
