@@ -27,24 +27,49 @@ async fn apply_update(
     state: tauri::State<'_, PendingUpdate>,
 ) -> Result<(), String> {
     let staged = state.0.lock().expect("update lock").take();
-    match staged {
-        /* install() hands off to the platform installer and exits the app. On
-           Windows that exit is std::process::exit, with no RunEvent::Exit, so
-           the updater's on_before_exit hook (set in setup) runs shut_down
-           first. This async command runs off the main thread, so the hook's
-           wait for the webview's backup answer can end in that answer. */
-        Some((update, bytes)) => update.install(bytes).map_err(|e| {
-            /* the hook ran (the brain stopped, the tray and the single-instance
-               lock went with the updater's cleanup) and then the installer
-               failed to start: MEW starts again, whole, and its launch check
-               downloads the update and offers it again */
-            if app.state::<ExitState>().installing.load(Ordering::SeqCst) {
-                app.request_restart();
-            }
-            e.to_string()
-        }),
-        None => Err("no update staged".into()),
-    }
+    let Some((update, bytes)) = staged else {
+        return Err("no update staged".into());
+    };
+    /* The install, then what its answer asks (mew_agent::install_in_order,
+       whose rows give each case):
+       - Windows: install() hands off to the installer and exits the app, as
+         std::process::exit with no RunEvent::Exit, so the updater's
+         on_before_exit hook (set in setup) runs shut_down first. This async
+         command runs off the main thread, so the hook's wait for the
+         webview's backup answer can end in that answer. An installer that
+         failed to start after the hook (the brain stopped, the tray and the
+         single-instance lock went with the updater's cleanup) starts MEW
+         again, whole, and its launch check downloads the update and offers
+         it again.
+       - macOS and Linux (task 301): install() answers once the new version is
+         in place (the bundle swapped, dpkg done) and leaves the restart to
+         MEW. MEW claims the exit (a quit meanwhile is held and adds nothing;
+         one already on its way keeps its exit, and the next start runs the
+         new version), runs shut_down as a quit does, then restarts through
+         Tauri's exit, whose cleanup lets go of the single-instance lock
+         before the new process starts. The install, with the owner's
+         password on Linux, waits on a blocking thread, not the async
+         runtime's.
+       An install error restarts nothing there: the page shows its words. */
+    let install = move || {
+        let exit = app.state::<ExitState>();
+        mew_agent::install_in_order(
+            cfg!(windows),
+            || update.install(bytes),
+            || exit.installing.load(Ordering::SeqCst),
+            || !exit.leaving.swap(true, Ordering::SeqCst),
+            || shut_down(&app, true),
+            || app.request_restart(),
+        )
+        .map_err(|e| e.to_string())
+    };
+    #[cfg(windows)]
+    let answer = install();
+    #[cfg(not(windows))]
+    let answer = tauri::async_runtime::spawn_blocking(install)
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()));
+    answer
 }
 
 /* ── the way out (task 188) ─────────────────────────────────────────────
@@ -56,6 +81,8 @@ async fn apply_update(
      its own (the webview's answer travels through the main thread);
    - an update's install on Windows: the updater's on_before_exit hook (an
      installer that then fails to start restarts MEW, see apply_update);
+   - an update's install on macOS and Linux: apply_update itself, once the
+     new version is in place, and then it restarts MEW;
    - RunEvent::Exit, for every other end of the event loop (a Quit from the
      macOS Dock, a Windows shutdown): the children stop there. The webview can
      no longer answer at that point, so the flush is the one step it skips.
@@ -746,9 +773,11 @@ pub fn run() {
            waits while shut_down runs on its own thread, then goes on with the
            same code. A second quit meanwhile is held and adds nothing. */
         tauri::RunEvent::ExitRequested { api, code, .. } => {
-            /* a restart (apply_update's, after an installer that failed to
-               start) goes straight on: the hook already ran shut_down, and
-               RunEvent::Exit stops anything left */
+            /* a restart (apply_update's: after an installer that failed to
+               start on Windows, or after an install on macOS and Linux) goes
+               straight on: the hook or apply_update already ran shut_down,
+               and RunEvent::Exit stops anything left. Its exit cleanup lets
+               go of the single-instance lock, then the new process starts. */
             if code == Some(tauri::RESTART_EXIT_CODE) {
                 return;
             }

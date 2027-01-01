@@ -85,8 +85,21 @@ updater cannot skip that check.
     updater does (`desktop/scripts/verify-updater-signatures.mjs`, step "Verify the updater
     signatures against the committed public key"). A pair that does not match fails that step by
     name, and on a tag `publish` never makes the release live.
-  A Linux install updates from the new `.deb`: the updater installs it with `dpkg -i`, asking
-  for the system password first (pkexec).
+  A Linux install updates from the new `.deb`.
+- **What "restart now" does on each platform.**
+  - Windows: MEW's exit routine runs (the backup that waits, then the brain and Claude Code
+    stop), the installer takes over, and MEW exits. The installer starts the new version when
+    it is done.
+  - macOS: the updater swaps the app bundle in place, asking for an administrator password when
+    its folder is not writable. Then MEW shuts down the way a quit does and starts the new
+    version. The system starts it without bringing it to the front (`open -n -g`).
+  - Linux: the updater installs the new `.deb` with `dpkg -i`, asking for the system password
+    through pkexec. If pkexec is missing or the password is declined there, a second password
+    box follows, drawn by MEW's own process (zenity or kdialog), and that password goes to
+    `sudo -S`: the owner may be asked twice. Then MEW shuts down the way a quit does and starts
+    the new version.
+  An install that fails keeps the old version running. MEW says why in chat ("The update is on
+  hold: …") and offers the update again at its next start.
 - **If that check goes red on a tag.** The build has already put the signed installers and
   `latest.json` into the tag's draft release when the check runs. The red fails the `release`
   job, so `publish` never makes that draft live and no install sees it. To recover:
@@ -107,6 +120,81 @@ updater cannot skip that check.
   both.
 - **2026.12.0 and earlier shipped the placeholder.** Those installs can verify no update at all, so
   2026.12.1 must be installed by hand on them once. From 2026.12.1 on, MEW updates itself.
+
+## Proving an update by hand (macOS and Linux)
+
+No CI run installs an update. The dry-run proves that MEW builds, signs and bundles, and the Linux
+launch smoke installs a fresh `.deb`, not an update. Only a real update on a real desktop shows:
+
+- the install itself (pkexec needs a desktop session with a polkit agent; the macOS bundle swap);
+- MEW starting again, as the new version;
+- the one-MEW lock handed over to the new process (a session bus name on Linux, a socket on
+  macOS);
+- the new window showing the week.
+
+Do this once per platform for a release that changes the updater or the way out. Use a throwaway
+signing pair made for the test, never the release key.
+
+1. From `desktop/`, make the throwaway pair in a folder outside the repository:
+   `pnpm tauri signer generate -w <scratch>/test.key`.
+2. Write `<scratch>/test-a.json`. It puts the test key and a local endpoint in place of the
+   release's for these builds alone; nothing committed changes:
+   ```json
+   {
+     "bundle": { "createUpdaterArtifacts": true },
+     "plugins": {
+       "updater": {
+         "pubkey": "<the one line in test.key.pub>",
+         "endpoints": ["http://127.0.0.1:8765/latest.json"],
+         "dangerousInsecureTransportProtocol": true
+       }
+     }
+   }
+   ```
+   Copy it to `<scratch>/test-b.json` and add `"version": "2026.12.99"` (any version above A's).
+3. Build both with the test pair, after the sidecar (`node scripts/build-sidecar.mjs`). Set
+   `TAURI_SIGNING_PRIVATE_KEY` to `<scratch>/test.key` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`
+   to its password in the shell. Then build A, the version under test, with
+   `pnpm tauri build --config <scratch>/test-a.json`, and keep its installer. Build B the same
+   way with `test-b.json`.
+4. Put B's update and a `latest.json` in a folder, and serve it with
+   `python3 -m http.server 8765`. The update is the `.deb` on Linux, or `MEW.app.tar.gz` on
+   macOS, with its `.sig` beside it:
+   ```json
+   {
+     "version": "2026.12.99",
+     "platforms": {
+       "linux-x86_64-deb": {
+         "signature": "<the .deb.sig's text>",
+         "url": "http://127.0.0.1:8765/<B's .deb>"
+       },
+       "darwin-aarch64": {
+         "signature": "<MEW.app.tar.gz.sig's text>",
+         "url": "http://127.0.0.1:8765/MEW.app.tar.gz"
+       }
+     }
+   }
+   ```
+   On an Intel Mac, use `darwin-x86_64`.
+5. Install A as the owner would:
+   - on Linux, `sudo dpkg -i` A's `.deb`;
+   - on macOS, move A's app into `/Applications` first. An app started from the disk image, or
+     from Downloads without moving it, runs from a translocated path, and its update fails.
+   Start MEW and make one edit. Wait for the line "v2026.12.99 is downloaded and ready", then
+   tap "restart now".
+6. Check each point and record it in the release's notes:
+   - the password prompts: pkexec on Linux, and on a second try with pkexec declined, MEW's own
+     box;
+   - MEW closes and comes back by itself, as B. On macOS, About MEW shows 2026.12.99. On Linux,
+     `dpkg -s <name>` shows B's version (`dpkg-deb -f <B's .deb> Package` gives the name), and
+     the running MEW's `/proc/<pid>/exe` does not end in `(deleted)`;
+   - the edit made before the tap is there;
+   - one MEW runs: one process and one tray icon. A second launch brings the same window
+     forward;
+   - no brain or Claude Code process is left from A;
+   - where the window comes up: in front, or behind the app in front.
+   Then reinstall A and decline every password prompt. MEW keeps running A and says "The update
+   is on hold: …".
 
 ## Versioning: CalVer (since 2026.9.0)
 

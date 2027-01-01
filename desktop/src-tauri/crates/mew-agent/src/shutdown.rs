@@ -24,11 +24,16 @@ pub fn exit_in_order(
 /// answer. Returns the installer's own answer, unchanged.
 ///
 /// - `install` runs the updater's install. On Windows a started installer ends the process
-///   inside it (its hook runs the exit routine first), so an answer there is an error.
+///   inside it (its hook runs the exit routine first), so an answer there is an error. On
+///   macOS and Linux the install answers once the new version is in place, and the restart is
+///   MEW's: it claims the exit, runs the exit routine, then restarts.
 /// - `hook_ran` says whether that hook ran: an installer that failed to start after it starts
 ///   MEW again through `restart`.
 /// - `claim_exit` marks an exit as on its way and says whether it was this call that did it.
+///   A quit already on its way keeps its exit (no restart: the next start runs the new version).
 /// - `shut_down` is the exit routine, `restart` Tauri's own restart.
+///
+/// An install error restarts nothing (unless the hook ran) and claims no exit.
 pub fn install_in_order<E>(
     windows: bool,
     install: impl FnOnce() -> Result<(), E>,
@@ -37,10 +42,20 @@ pub fn install_in_order<E>(
     shut_down: impl FnOnce(),
     restart: impl FnOnce(),
 ) -> Result<(), E> {
-    let _ = (windows, claim_exit, shut_down);
     let installed = install();
-    if installed.is_err() && hook_ran() {
-        restart();
+    match &installed {
+        Ok(()) if !windows => {
+            if claim_exit() {
+                shut_down();
+                restart();
+            }
+        }
+        Ok(()) => {}
+        Err(_) => {
+            if hook_ran() {
+                restart();
+            }
+        }
     }
     installed
 }
