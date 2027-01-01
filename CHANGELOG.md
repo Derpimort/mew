@@ -339,6 +339,29 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- After "Your latest changes are held in this window", "Saved: everything from this window is on
+  this device now" waits until every change on its way has landed, one you made meanwhile
+  included. If this device refuses that one too, nothing says it was saved; on the desktop, the
+  copy MEW kept for you stays offered.
+- Quick-capture's place-now takes each title's tag from its words and your rules, as chat does.
+  A keyless "block X at ..." keeps X as typed, including a leading day-part word or "for" inside
+  the title; quotes around a whole title come off, quotes inside a longer title stay, and the
+  receipt names the stored title.
+- A restore you start while another one is landing (a second file, the start's offer of your
+  backup, a held copy's "bring them back", or "bring it back") waits for the first. Each restore's
+  "put it back" then brings back the week from before it, and the copy kept from before the earlier
+  restore is the one MEW last wrote.
+- With your memory kept on this device and a brain connected, "put it back" after a restore also
+  takes back a rule the restore sent once MEW had restarted, and a rule the brain took while its
+  answer was lost. So a rule only the backup had stops shaping your week on those paths too.
+- If you turn on "keep memory in your brain" between a restore and "put it back", the put-back
+  keeps the rules MEW last read from your brain and lets go of the ones the backup brought. A
+  put-back that MEW finishes at the next start waits until its saved copy opens, so it still takes
+  back the backup's rules.
+- On the desktop, the line after "download a copy" says what MEW did: it handed the system a copy
+  to save as `mew-backup-<day>.json`, holding the window as it is now (or, when this device reads
+  nothing, what the window shows), and to look for it in Downloads before you reload MEW. In the
+  browser, which shows its own download, the line stays as it was.
 - Two calendar blocks once joined by title and time come apart when the calendars show they are two
   different meetings. The followed block keeps its id, your done mark, tag, and protection; the
   other opens beside it with the same tag and protection, and a second pull leaves them there.
