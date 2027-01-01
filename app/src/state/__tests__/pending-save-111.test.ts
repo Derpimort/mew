@@ -74,6 +74,12 @@ const h = vi.hoisted(() => ({
   /* task 277: the next export (a restore's or a put-back's copy of the way
      back, taken after its wait for saves on their way) waits here, once */
   holdExport: null as Promise<void> | null,
+  /* task 302 (review M1): the store's next plain memory write (a save or
+     a removal after the ledger refused) waits here, inside its port call,
+     once. The keeper's send has recorded it then, so every export lays it
+     over the copy, as in the app, where the write starts in its check's
+     turn and nothing awaits before send */
+  holdPlain: null as Promise<void> | null,
   /* task 302: the next write of a copy of the way back (a restore's
      first, a put-back's), after its export and before its import, waits
      here, once */
@@ -94,10 +100,22 @@ vi.mock('../../adapters/storage', () => {
     ...real,
     createDexieStorage: () => {
       const base = real.createDexieStorage()
+      /* task 302 (review M1): a plain write waits here once, sent */
+      const atPort = async () => {
+        const gate = h.holdPlain
+        if (!gate) return
+        h.holdPlain = null
+        h.at.push('port')
+        await gate
+        h.at.splice(h.at.indexOf('port'), 1)
+        h.traced = true
+      }
       return {
         ...base,
-        /* task 277: a plain write a check hold let go, its landing traced */
+        /* task 277: a plain write a check hold let go, its landing traced;
+           task 302: or one the port hold let go */
         putMemory: async (rows: MemoryEvent[]) => {
+          await atPort()
           await base.putMemory(rows)
           if (h.traced) {
             h.traced = false
@@ -105,6 +123,7 @@ vi.mock('../../adapters/storage', () => {
           }
         },
         deleteMemory: async (ids: string[]) => {
+          await atPort()
           await base.deleteMemory(ids)
           if (h.traced) {
             h.traced = false
@@ -542,6 +561,7 @@ beforeEach(() => {
   h.traced = false
   h.holdExport = null
   h.holdWayBack = null
+  h.holdPlain = null
   h.at = []
   h.order = []
   setBrainRecords(true)
@@ -695,7 +715,11 @@ describe('task 111: a save on its way when the copy is replaced lands nothing ov
    order between transactions. Review M1: such a write lands in the copy
    being replaced, after the restore took its copy of the way back, so the
    rows read that copy too (it lacks a save, and still holds a removed row)
-   and the lines: task 302 has the restore's line name the change.
+   and the lines: task 302 has the restore's line name the change. Task 302
+   (review M1): the store's plain save and removal call the keeper's send in
+   their check's turn, so rows (3) and (3b) hold them at the port, past send
+   (holdPlain): every export lays them over the copy, the way back holds
+   the change, and no line is said.
 
    A write whose transaction is open when the import starts is IndexedDB's
    to order: it runs first and the import clears it. The in-memory stand-in
@@ -894,25 +918,25 @@ describe('task 277: a write past its copy check when a replace begins never land
     expect(shown(), 'the next start shows no row from before').not.toContain(row.id)
   })
 
-  it("(3) the store's plain save, the import starting between its check and its write: the restored copy holds no row from before, and the way back lacks it too, as the line says", async () => {
+  it("(3) the store's plain save, on its way when the import starts: the restored copy holds no row from before, and the way back holds it, so no line names it", async () => {
     await boot()
     const refuse = gate()
     h.holdWrite = refuse.at
     const row = tick('b1')
     await reachHold()
     expect(h.waiting, "SPEC: the ledger's write waits, then refuses").toBe(1)
-    const check = gate()
-    h.holdCheck = check.at
+    const put = gate()
+    h.holdPlain = put.at
     refuse.open()
     expect(
-      await reached('check'),
-      'SPEC: the plain save passed its check, and waits before its write'
+      await reached('port'),
+      "SPEC: the plain save passed its check, and its write waits at the port, the keeper's send past"
     ).toBe(true)
 
     const going = useMew.getState().importData(BACKUP)
     await settle((ms) => vi.advanceTimersByTime(ms))
     await run(1_000)
-    check.open()
+    put.open()
     await settle((ms) => vi.advanceTimersByTime(ms))
     await going
     await settle((ms) => vi.advanceTimersByTime(ms))
@@ -924,34 +948,30 @@ describe('task 277: a write past its copy check when a replace begins never land
     expect(wayBack(), "SPEC: the restore kept its way back: this device's rows").toContain('e-mine')
     expect(
       wayBack(),
-      'the change went with the copy replaced: the copy kept for "put it back", taken before it landed, lacks it'
-    ).not.toContain(row.id)
-    expect(
-      lateSaid('put it back'),
-      'task 302: and the line says so, though no wait for saves covers the plain save'
-    ).toBe(true)
+      'review M1: the keeper laid the save on its way over the export, so the copy kept for "put it back" holds it'
+    ).toContain(row.id)
+    expect(changeSaid(), 'task 302: and no line names a change: the copy kept holds it').toBe(false)
     await relaunch()
     expect(shown(), 'the next start shows no row from before').not.toContain(row.id)
     expect(h.order, ORDER).toEqual(['write landed', 'import'])
   })
 
-  it("(3b) the store's plain removal, the import starting between its check and its write: the restored copy keeps the row the backup holds, and the way back still holds it, as the line says", async () => {
+  it("(3b) the store's plain removal, on its way when the import starts: the restored copy keeps the row the backup holds, and the way back lacks it, so no line names it", async () => {
     await boot()
     const { row, backup } = await doneAndKept()
     h.refuseDelete = true
-    h.skipChecks = 1
-    const check = gate()
-    h.holdCheck = check.at
+    const del = gate()
+    h.holdPlain = del.at
     reopen()
     expect(
-      await reached('check'),
-      'SPEC: the ledger refused; the plain removal passed its check, and waits before its write'
+      await reached('port'),
+      "SPEC: the ledger refused; the plain removal passed its check, and its write waits at the port, the keeper's send past"
     ).toBe(true)
 
     const going = useMew.getState().importData(backup)
     await settle((ms) => vi.advanceTimersByTime(ms))
     await run(1_000)
-    check.open()
+    del.open()
     await settle((ms) => vi.advanceTimersByTime(ms))
     await going
     await settle((ms) => vi.advanceTimersByTime(ms))
@@ -965,12 +985,9 @@ describe('task 277: a write past its copy check when a replace begins never land
     expect(wayBack(), "SPEC: the restore kept its way back: this device's rows").toContain('e-mine')
     expect(
       wayBack(),
-      'the removal went with the copy replaced: the copy kept for "put it back", taken before it landed, still holds the row'
-    ).toContain(row.id)
-    expect(
-      lateSaid('put it back'),
-      'task 302: and the line says so, though no wait for saves covers the plain removal'
-    ).toBe(true)
+      'review M1: the keeper laid the removal on its way over the export, so the copy kept for "put it back" lacks the row'
+    ).not.toContain(row.id)
+    expect(changeSaid(), 'task 302: and no line names a change: the copy kept holds it').toBe(false)
     await relaunch()
     expect(shown(), 'and the next start shows it').toContain(row.id)
     expect(h.order, ORDER).toEqual(['write landed', 'import'])
