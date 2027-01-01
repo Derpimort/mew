@@ -26,12 +26,12 @@ export function carrySlot(
   /* past the day's end the search starts tomorrow, as the evening's offer did */
   if (nowMin < eodMin) {
     const today = findFreeSlot(blocks, todayKey, dur, Math.max(nowMin + 15, 9 * 60), eodMin)
-    if (today) return { toDayKey: todayKey, startMin: today.startMin }
+    if (today) return { toDayKey: todayKey, toStartMin: today.startMin }
   }
   for (let i = 1; i <= 3; i++) {
     const key = addDaysKey(todayKey, i)
     const slot = findFreeSlot(blocks, key, dur, 9 * 60)
-    if (slot) return { toDayKey: key, startMin: slot.startMin }
+    if (slot) return { toDayKey: key, toStartMin: slot.startMin }
   }
   return null
 }
