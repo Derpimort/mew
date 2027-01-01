@@ -1,7 +1,7 @@
 name: release-guard
 
 # Release-version guard (CalVer, see .github/RELEASES.md): the config shape, the MSI
-# version mapping and the guard's own cases, on every PR that touches them — and the
+# version mapping and the guard's own cases, on every PR — and the
 # release-notes guard: [Unreleased] must never repeat a section or a bullet (a keep-both
 # CHANGELOG re-sync did exactly that on the v2026.09 RC; it is the release body) — and
 # the cases behind the promotion closing-block and citation-date guards, neither of
@@ -12,17 +12,15 @@ name: release-guard
 # Its own workflow, not a job in ci.yml: ci.yml's path filter is app/**, and a
 # desktop-only change must not pay for typecheck/unit/lint/bundle (~2 runner-minutes
 # each). The job keeps the name `release-guard`, so the check reads the same on PRs.
+#
+# No paths filter (task 300): the internal-references job below reads the lines ANY
+# pull request adds, and such a line can land in any file. The release job's steps are
+# tree checks of a few seconds each, so running them on every PR costs little.
 on:
   pull_request:
     # RC branches are vYYYY.MM-rcN (CalVer, e.g. v2026.09-rc1): 'v*-rc*' matches them;
     # 'v*-rc' stays for the legacy spelling. See .github/RELEASES.md.
     branches: [develop, main, 'v*-rc', 'v*-rc*']
-    paths:
-      - 'desktop/src-tauri/tauri.conf.json'
-      - 'desktop/package.json'
-      - 'desktop/scripts/**'
-      - 'CHANGELOG.md'
-      - '.github/workflows/release-guard.yml'
   workflow_dispatch:
 
 permissions:
@@ -123,3 +121,22 @@ jobs:
             exit 1
           fi
           echo "all ${#files[@]} guard test files are named in this workflow"
+
+  # The internal-references guard (task 300): a pull request adds no line that carries
+  # one of this repo's internal references. desktop/scripts/check-internal-refs.mjs says
+  # what it matches and why its lists are hashes. It reads only the lines the PR adds,
+  # so a line already in the tree never fails someone else's change. On a pull request
+  # the checkout is GitHub's merge commit, whose first parent is the base branch's tip:
+  # HEAD^1..HEAD is exactly what merging would add (fetch-depth 2 brings that parent).
+  # A dispatch has no PR, so it runs the cases alone.
+  internal-refs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 2 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - run: node --test desktop/scripts/__tests__/check-internal-refs.test.mjs
+      - name: no internal reference on a line this pull request adds
+        if: github.event_name == 'pull_request'
+        run: node desktop/scripts/check-internal-refs.mjs --diff HEAD^1 HEAD
