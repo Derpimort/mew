@@ -8,6 +8,9 @@
    4. picking one connects it
    Any request to a host other than localhost/googleapis is aborted and fails
    the proof.
+   And task 296's copy chip: while a sign-in waits, its card offers "copy the
+   sign-in link" (the calendar card, in both themes, and a refused clipboard's
+   field; then the ChatGPT plan card).
    Owns canon: shots/oauth-1-connecting.png · shots/oauth-2-after-redirect.png
    Usage: node scripts/shoot-oauth.mjs [baseUrl]  (default http://localhost:5199) */
 
@@ -86,6 +89,32 @@ const state = u?.searchParams.get('state') ?? ''
 check(state.length >= 32, 'carries a state for the loopback to match (SEC 4)')
 await shot(page, `${out}/oauth-1-connecting.png`)
 
+/* 1b · task 296: while that sign-in waits, the card offers its link to copy,
+   in both themes; a refused clipboard shows the link in a read-only field */
+const chip = page.locator('button.vis-chip', { hasText: 'copy the sign-in link' })
+check((await chip.count()) === 1, 'the calendar card offers "copy the sign-in link"')
+await configure(page, { themeMode: 'white' })
+await shot(page, `${out}/signin-link-calendar-white.png`)
+await configure(page, { themeMode: 'carbon' })
+await page.evaluate(() =>
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: {
+      writeText: async () => {
+        throw new DOMException('refused', 'NotAllowedError')
+      },
+    },
+  })
+)
+await chip.click()
+const field = page.locator('input[aria-label="sign-in link"]')
+check(
+  !!(await until(async () => (await field.count()) === 1, 3000)),
+  'a refused clipboard shows the link in a read-only field'
+)
+check((await field.inputValue()) === opened, 'the field holds the link the browser was sent')
+await shot(page, `${out}/signin-link-calendar-refused.png`)
+
 /* 2 · a hit with another state changes nothing (SEC 4); the loopback re-posts
    the response-bearing URL with the sign-in's own state, and the token flows on */
 const picker = page.locator('text=pick calendars:')
@@ -126,6 +155,22 @@ check(
   )),
   'picking a calendar connects it (Google · Team offsites)'
 )
+
+/* 4 · task 296: the ChatGPT plan card offers its own sign-in's link the same way */
+const plan = page.locator('button', { hasText: 'Continue with ChatGPT' })
+await plan.scrollIntoViewIfNeeded()
+await plan.click()
+const planLink = await until(() => page.evaluate(() => window.__tauri.openedUrls[1]), 5000)
+check(planLink?.startsWith('https://auth.openai.com/') === true, 'the plan sign-in opened')
+check(
+  !!(await until(async () => (await chip.count()) === 1, 3000)),
+  'the plan card offers "copy the sign-in link"'
+)
+await chip.scrollIntoViewIfNeeded()
+await shot(page, `${out}/signin-link-plan.png`)
+await configure(page, { themeMode: 'white' })
+await shot(page, `${out}/signin-link-plan-white.png`)
+await configure(page, { themeMode: 'carbon' })
 
 check(
   strayHosts.size === 0,
