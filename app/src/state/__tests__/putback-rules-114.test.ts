@@ -32,6 +32,7 @@ import type { BrainPage, BrainRecordPage } from '../../adapters/brain/types'
 import {
   META_SLUG,
   RECORD_V,
+  hash64,
   parseRecord,
   prefFromBody,
   prefSlug,
@@ -1629,5 +1630,69 @@ describe("task 305: a way back's copy that does not parse ends its chip with one
       mewSaid(/^Put back: your data is as it was before the restore\./),
       'it puts back at once'
     ).toHaveLength(1)
+  })
+
+  /** the backup's text, as the export writes it */
+  const backupText = () =>
+    JSON.stringify({
+      blocks: [...fakeDb.blocks.values()],
+      captures: [...fakeDb.captures.values()],
+      chat: fakeDb.chatAsc(),
+      memory: [...fakeDb.memory.values()],
+      settings: fakeDb.settings,
+    })
+
+  /* review round 3, M1: the line is keyed on a tag MEW makes as it writes
+     the copy, never on what the copy holds. A print of the file (the
+     cyrb53 mixing MEW has) is in no chat id and in no backup */
+  it('(6) the line and every backup after it hold no print of the cut-off copy', async () => {
+    await restoredAway('http://brain-no-print.example.test:3131')
+    await restore()
+    const last = torn(h.file!)
+    const earlier = torn(h.others.earlier!)
+    h.file = last
+    h.others.earlier = earlier
+    h.down = false
+    await relaunch()
+    expect(
+      ended().map((m) => m.body),
+      'SPEC: both lines'
+    ).toEqual([LAST, EARLIER])
+    for (const print of [hash64(last), hash64(earlier)]) {
+      expect(
+        chat()
+          .filter((m) => m.id.includes(print))
+          .map((m) => m.id),
+        'no chat id holds a print of a copy'
+      ).toEqual([])
+      expect(backupText().includes(print), 'and the backup text holds none').toBe(false)
+    }
+  })
+
+  /* a restore writes its own copy at that path, with a tag of its own: a
+     copy it writes that is cut off gets its line, even with the chat
+     holding an earlier copy's line (the backup it restored carried it) */
+  it("(7) a restore of a backup that holds the last copy's line: its own copy, cut off, gets its own line", async () => {
+    await restoredAway('http://brain-line-in-backup.example.test:3131')
+    h.file = torn(h.file!)
+    h.down = false
+    await relaunch()
+    expect(
+      ended().map((m) => m.body),
+      "SPEC: the first copy's line"
+    ).toEqual([LAST])
+    const text = backupText()
+
+    await useMew.getState().importData(text)
+    await run(5_000)
+    expect(ended(), "SPEC: the restored chat holds the first copy's line").toHaveLength(1)
+    expect(offered(), 'SPEC: the restore offers its own way back').toEqual(['put it back'])
+    h.file = torn(h.file!)
+    await relaunch()
+    expect(
+      ended().map((m) => m.body),
+      "its own copy's line"
+    ).toEqual([LAST, LAST])
+    expect(offered(), 'and its chip ends').toEqual([])
   })
 })
