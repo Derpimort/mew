@@ -1384,7 +1384,7 @@ describe('MEMORY S6b — the round after the browser check', () => {
     }
   )
 
-  it('H: the nudges MEW posts again after a restore are no change of yours: a tap puts back at once', async () => {
+  it("H: MEW's own notes after a restore are no change of yours: a tap puts back at once", async () => {
     await restored()
     /* today's brief, posted again after the restore line (a restore or a
        put-back replaces chat, and hydrate posts a nudge whose card is gone) */
@@ -1397,6 +1397,12 @@ describe('MEMORY S6b — the round after the browser check', () => {
           role: 'nudge',
           nudgeType: 'morning-brief',
           body: 'today: 1 block',
+          ts: Date.now(),
+        },
+        {
+          id: 'm-room',
+          role: 'mew',
+          body: 'Today has room: about 8h free around your blocks.',
           ts: Date.now(),
         },
       ],
