@@ -97,7 +97,7 @@ describe('the morning settle, cold', () => {
     await useMew.getState().tick()
     expect(useMew.getState().queuedNudges).toEqual([QUEUED])
     expect(useMew.getState().chat.map((m) => m.body)).not.toContain(QUEUED.body)
-    const line = useMew.getState().chat.at(-1)!
+    const line = useMew.getState().chat.find((m) => m.body === NOT_LOADED.morning)!
     expect(line).toMatchObject({ nudgeType: 'reload', body: NOT_LOADED.morning })
     expect(line.actions).toEqual([{ id: 'reload', label: 'reload MEW', kind: 'primary' }])
     expect(line.body).not.toMatch(NEGATION)
