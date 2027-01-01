@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest'
 import { buildCtx, type EngineState, type TickInputs } from '../engine'
 import { NUDGES } from '../library'
-import { carrySlot, settleQueued } from '../morning'
+import { carrySlot, settleQueued } from '../morningSettle'
 import type { Block, ChatMessage, MemoryEvent, NudgeId } from '../../types'
 import { addDaysKey } from '../../time'
 import type { MemoryAggregates } from '../../memory'
