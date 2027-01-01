@@ -30,7 +30,7 @@ All `gh`/`git`/`curl` on this box: prefix with `RES_OPTIONS=use-vc` if DNS is fl
 Flagged form (any subset, any order of steps):
 
 ```
-/release --version 2026.9.0 --steps version,tag,sidecar,app,installers,release --push --publish --latest
+/release --version <YYYY.M.PATCH> --steps version,tag,sidecar,app,installers,release --push --publish --latest
 ```
 
 | Flag | Default | Meaning |

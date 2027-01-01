@@ -8,6 +8,10 @@ How MEW ships, and how a release entry becomes a GitHub Release.
   `v*` drives [`.github/workflows/desktop.yml`](workflows/desktop.yml): each platform in the
   matrix (Linux, Windows, macOS) builds its installer and an updater manifest into a shared **draft**
   release, then the `publish` job flips that draft live once every platform's assets are in.
+  A manual run is the **dry-run** — same matrix, nothing published — and it keeps each platform's
+  installers for 7 days as an artifact named `mew-<version>-<os>-<arch>`, so a release candidate
+  can be installed before any tag: `gh workflow run desktop.yml --ref <rc branch>`, then
+  `gh run download <run id> --name mew-<version>-windows-x64` (or `-linux-x64`, `-macos-arm64`).
 - **Web** (`app/dist`) ships from the same tree, dockerized and deployed separately — the
   multi-stage image runs tests and typecheck inside the build, then serves the static bundle on
   unprivileged nginx with a strict CSP. See the `Makefile` (`make image` / `make up` /
@@ -16,6 +20,52 @@ How MEW ships, and how a release entry becomes a GitHub Release.
 
 Both surfaces share one source of release notes: the [`CHANGELOG.md`](../CHANGELOG.md) at the
 repo root, in [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format.
+
+## Launch smoke: the Linux build has to open
+
+A build is not a run. Every other desktop gate stops at compile and bundle, and the shoot proofs
+stub the shell. So a dry-run's Linux leg also installs the `.deb` it just built into a clean Ubuntu
+container (only the package's declared dependencies, plus the test tools), launches it, and fails
+unless MEW's window and webview come up showing the week:
+
+- [`desktop/scripts/launch-smoke.mjs`](../desktop/scripts/launch-smoke.mjs) starts the binary under
+  `WebKitWebDriver` with `TAURI_WEBVIEW_AUTOMATION=true`. That makes Tauri hand the app's own
+  webview to WebDriver, in release builds too. On Linux that is all `tauri-driver` does, so going
+  direct needs no cargo install. The script then reads the real page: the bundled origin
+  (`tauri://localhost`), the Tauri bridge, the title, a non-empty `#root`, MEW's stylesheet applied
+  (the app root resolves the `--bg` token and paints a background), no error fallback anywhere
+  (any `.err-boundary`, a panel as much as the full page), the boot curtain lifted, and the week
+  page's Focus / Week switch with its dial or grid. Last, it reads the display's pixels inside the
+  window until they show more than one flat colour, so a window that never paints fails as blank.
+  Every unmet check is printed by name, then the tail of the app's log. Exit 1 means MEW did not
+  come up (or the `.deb` would not install); exit 3 means the harness could not test (apt, Docker,
+  Xvfb or the driver failed), so re-run rather than blame the app.
+- Some of the selectors it reads are shared with other gates (`[aria-label="MEW loading"]` with
+  the e2e boot helper, `.nx-stage` with the shoot harness, `.seg2` with five e2e specs) and some
+  are its own (`.err-boundary`, `.err-head`, the `--bg` token; `.nxs1` is shared with one proof
+  only). A renamed fallback class would not fail the smoke; it would quietly stop being checked.
+  So its cases read the app source and fail, naming the file, when any selector it relies on is
+  gone. They run in `release-guard`, which fires on every PR that touches `CHANGELOG.md`.
+- [`desktop/scripts/launch-smoke.sh`](../desktop/scripts/launch-smoke.sh) is the container half. It
+  is the one command, locally (Docker required) and in CI:
+
+  ```sh
+  gh run download <dry-run id> --name mew-<version>-linux-x64 --dir /tmp/mew-deb
+  desktop/scripts/launch-smoke.sh --docker /tmp/mew-deb/deb/MEW_<version>_amd64.deb
+  ```
+
+  The screenshot of what the webview painted (`launch-smoke.png`), the DOM it read
+  (`launch-smoke.json`) and the app's own log (`launch-smoke.log`) land in `./launch-smoke`. CI
+  keeps the same three as the artifact `mew-<version>-linux-x64-launch-smoke`. Pass `--image` to
+  match the Ubuntu the `.deb` was built on; CI passes its runner's.
+
+**What it does not prove.** It covers Linux and WebKitGTK only. It says nothing about Windows
+(WebView2) or macOS (WKWebView). Those are different webviews with different ways to fail, so a
+green smoke does not replace opening the Windows and macOS installers by hand. Nor does it test
+anything that needs a desktop session: the container has no session bus, so the tray, native
+notifications and the global shortcut are not exercised, and the `gbrain` sidecar's health is not
+asserted. It runs on a dry-run only and does not gate the tag path; whether it should is the
+owner's call.
 
 ## Versioning: CalVer (since 2026.9.0)
 
@@ -56,11 +106,25 @@ equal to the config, and on a mismatch names both fixes: re-tag from the config,
 config to the tag). Its cases live in `desktop/scripts/__tests__/check-release-version.test.mjs`
 (`pnpm --dir desktop test`).
 
-`desktop/scripts/check-changelog.mjs` guards the release notes in the same workflow: `[Unreleased]`
-must never repeat a section heading or a bullet (every PR adds its own line and squash merges make
-the others re-sync with a keep-both, which once re-introduced seven whole sections). It runs on every
-PR that touches `CHANGELOG.md`; a duplicate fails the PR before promotion turns `[Unreleased]` into the
-release body. Its cases live beside the version guard's (`pnpm --dir desktop test`).
+`desktop/scripts/check-changelog.mjs` guards the release notes in the same workflow. It runs on every
+PR that touches `CHANGELOG.md`, and it checks two families:
+
+- **No repeats inside `[Unreleased]`** — never the same section heading or bullet twice. Every PR adds
+  its own line and squash merges make the others re-sync with a keep-both, which once re-introduced
+  seven whole sections; that body becomes the release body at promotion, so a duplicate is a release
+  defect rather than a nit.
+- **The link-reference block stays in step with the headings** (#186) — every `## [X.Y.Z]` has a
+  matching `[X.Y.Z]:` line, every version reference has a heading above it, `[Unreleased]:` compares
+  `v<newest released version>...HEAD`, and no version label is defined twice. This is step 1's third
+  part, the one that used to be guarded by nothing: skip it and the new version renders as plain text
+  where every other version is a link while every gate passes. Only each version link's *existence* is
+  checked, not its range — the ranges are history and do not all read `v<prev>...v<this>` (`[0.3.0]`
+  ends at a bare sha), so a stricter rule would fail on the committed file.
+
+Both families read the file with **fenced code blocks removed**, the way a renderer does: a link block
+inside a fence must not satisfy the existence check, and an example `## [X.Y.Z]` shown in a fence — as
+this document does — must not be counted as a release. Its cases live beside the version guard's
+(`pnpm --dir desktop test`).
 
 That file is **hand-edited, never formatted.** `pnpm format:check` is `prettier . --check` run from
 `app/`, so the root `CHANGELOG.md` sits outside the format gate on purpose. Running prettier over it
@@ -74,12 +138,54 @@ Releases before 2026.9.0 (`v0.1.1` … `v0.7.0`) were SemVer; their tags and cha
 
 ## Closing keywords: put them where the COMMIT can see them
 
-`Closes #N` in a **pull request body does nothing here.** `gh pr merge --squash` builds the squash
+`Closes #N` in a pull request body does nothing on a PR **into the RC**, and is the whole mechanism
+on the **promotion** PR. The difference is the base branch, and conflating the two is what made this
+section wrong until #192:
+
+| PR base | does the description link issues? |
+|---|---|
+| `v*-rc*` — every feature PR | **No.** GitHub links closing keywords only for the default branch, so the body is inert and the keyword has to reach the commit. Everything below applies. |
+| `main` — the promotion | **Yes, and it is the mechanism.** GitHub links them when the body is *saved*, before any merge and with nothing to remember at the click. |
+
+Measured on the v2026.9.0 promotion (#185): twenty-five issues were listed to close, the squash box
+was **not** cleared — its body is 3,915 lines of un-replaced commit messages carrying exactly four
+closing keywords — and all twenty-five closed anyway, **twenty-one of them on the description
+alone**. So on the promotion the description is the mechanism and the squash box is the redundancy,
+not the other way round.
+
+It only works **un-fenced**. GitHub does not read closing keywords inside a code fence: `totalCount`
+was 0 while the block was fenced and 25 after un-fencing, with promotion #32 (one bare `Closes`, one
+linked issue) as the control. A fenced block and an un-fenced one are byte-identical to every other
+gate we run, which is why `desktop/scripts/check-promotion-closes.mjs` exists (#192).
+
+For a PR into the RC, the rest of this section stands. `gh pr merge --squash` builds the squash
 message from GitHub's default — the PR title plus a bullet per commit carrying that commit's **whole
 message, body and all** — or from exactly the text you pass with `--body`. The PR body never reaches
 it. Three merges on the 2026.9.0 RC proved it the hard way: one kept its keyword only because the
 merger happened to retype it into `--body`, and two lost theirs, so shipped fixes were left looking
 unfinished.
+
+**A keyword aimed at a PULL REQUEST closes nothing.** GitHub links closing keywords to
+**issues only**, so `Closes #172` — where 172 is a PR — is inert. It is the same class as a
+keyword in an RC body: it reads as working and does nothing. This RC carries one, in
+`9bdaafd`'s message; the effect is nil because that PR was already closed, but a number in
+the promotion block that turns out to be a PR leaves the issue you meant still open.
+
+Check a number you are unsure of before the click:
+
+```sh
+gh api repos/Derpimort/mew/issues/<n> --jq 'if .pull_request then "PR" else "issue" end'
+```
+
+Two places this bites, and they differ:
+
+- **in the promotion description** — `check-promotion-closes.mjs --linked` catches it, because
+  GitHub will not link it and the guard fails on the difference. Its message now names this as
+  a cause; before, it offered "re-save the body and re-read", which for a PR number can never
+  work. **Without `--linked` the body-only check passes it**, since the body is well-formed.
+- **in a commit message on the RC** — nothing checks it at all. The set you extract with the
+  `git log … | grep -oiE` recipe below is the set of keywords *written*, not the set that will
+  *close*; resolve each number to an issue before trusting the list.
 
 **And it fires in the other direction too.** GitHub reads no context, so a keyword anywhere in a
 commit message closes that issue — including inside ordinary prose. This RC closes one issue purely
@@ -107,9 +213,11 @@ the missing `Closes #N` lines in the **promotion PR's** own squash body instead;
 
 ## Cutting a release (maintainer)
 
-0. **Paste every closing keyword into the promotion PR's squash body.** Not the PR description —
-   the text that becomes the commit. List **every** issue the RC fixes, not only the ones missing a
-   keyword today: the keywords an RC already has live inside individual commit messages, and a
+0. **Put every closing keyword in the promotion PR's DESCRIPTION, un-fenced.** A plain list, not a
+   code fence — that is what actually closes the issues, and it needs nothing of you at the click.
+   Pasting the same block into the squash body as well is *also fine and not required*: it buys a
+   readable commit message on `main`, not the closes. List **every** issue the RC fixes, not only
+   the ones missing a keyword today: the keywords an RC already has live inside individual commit messages, and a
    **squashed** promotion carries none of those messages to `main` (78 of them on 2026.9.0), so they
    evaporate. The whole list is the only form that is correct under a squash *and* a merge commit,
    and a redundant `Closes` is a no-op.
@@ -157,20 +265,50 @@ the missing `Closes #N` lines in the **promotion PR's** own squash body instead;
    things to add can, and did. The written exclusions are the half that makes the list checkable —
    a number nobody can audit is just a claim, while a named exclusion can be disagreed with.
 
-   **One `Closes` per line.** The check below counts LINES, so laying the block out in columns to
-   save space makes it report 4 and read as a failure — a block formatted so its own check lies
-   about it, in the file documenting that class. (Caught here by running the check against the
-   block rather than trusting the layout.)
+   **One `Closes` per line, and this is the one thing no check can do for you.** Laying the block
+   out in columns to save space — `Closes #139, #161, #176, #182` — closes exactly **one** issue.
+   GitHub links only the first number on such a line, and the guard below parses it the same way,
+   so the tool and the platform agree with each other while four issues silently stay open. Both
+   halves of the check say yes. No check can tell "meant one" from "meant four", which is why the
+   rule lives here in prose rather than in the script: it is addressed to the human, and it is the
+   only part of this step a green ✓ cannot cover for you.
 
-   Then check it took, **on the commit that reached `main`**:
+   **Check it BEFORE the click — that is the advantage of this path.** The link set is readable on
+   the still-open PR, so a fenced or short block is fixable while it costs nothing:
 
    ```sh
-   git log -1 --format=%B <the promotion commit on main> | grep -c "Closes #"
-   # expect the number of lines in the checklist issue's block — read it there, do not remember it
+   gh api repos/Derpimort/mew/pulls/<n> --jq .body > /tmp/body.md
+   gh api graphql -f query='query{repository(owner:"Derpimort",name:"mew"){
+     pullRequest(number:<n>){closingIssuesReferences(first:100){nodes{number}}}}}' \
+     --jq '[.data.repository.pullRequest.closingIssuesReferences.nodes[].number]|join(",")'
+   node desktop/scripts/check-promotion-closes.mjs /tmp/body.md --linked <that list>
    ```
 
-   If the count is short, nothing about the code is affected — the remaining issues just need
-   closing by hand. See *Closing keywords* above for why the PR body is not enough.
+   It fails on the **difference**, not on zero: a keyword hidden in a fence or an HTML comment, an
+   issue GitHub has not linked, and one linked that the body never claimed each name themselves. A
+   promotion whose description closes **nothing** fails too, rather than passing on an empty set.
+   Read the exit code from the command — through a pipe you get the pipe's.
+
+   **Pass `--linked` even when the list comes back empty.** An empty result is not a missing
+   argument, it is GitHub telling you it linked nothing — the exact state this step exists to catch
+   — and the guard now treats it that way and fails. (It did not always: `--linked ""` used to read
+   as "not supplied" and exit 0, so the recipe above handed the guard the one input that switched it
+   off, precisely when it mattered.) With no `--linked` at all the guard checks only what is visible
+   in the body and says `LIVE LINK SET NOT CHECKED` — a ✓ there is half an answer, not a clearance.
+
+   **Do not count lines.** `grep -c "Closes #"` read 3 on the v2026.9.0 promotion commit, `grep -c
+   "^Closes #"` read 2, and the truth was 4: keywords appear at line start, mid-prose (*"… Closes
+   #139 — the second of …"*) and lowercase (*"fixes #161"*). Compare the **set** against the
+   checklist issue's block, never a count:
+
+   ```sh
+   git log -1 --format=%B <the promotion commit on main> \
+     | grep -oiE '\b(clos(e|es|ed)|fix(es|ed)?|resolve[sd]?) #[0-9]+' \
+     | grep -oE '[0-9]+' | sort -un
+   ```
+
+   If something is short, nothing about the code is affected — the remaining issues just need
+   closing by hand.
 1. **Move `[Unreleased]` into a version.** In `CHANGELOG.md`, rename the `[Unreleased]` heading
    to the new version with today's date (`## [2026.9.0] — 2026-09-18`), then open a fresh empty
    `[Unreleased]` above it. Update the link-reference block at the bottom: add the new version's
@@ -187,6 +325,7 @@ the missing `Closes #N` lines in the **promotion PR's** own squash body instead;
    ```
    The tag triggers the `release` matrix (installers + updater manifest into a draft) and the
    live model-contract `smoke` job.
+   **Never tag `v2026.9.0`:** its build has a high Tauri advisory, so 2026.12.0 ships in its place.
 4. **Set the GitHub Release description.** CI names the release `MEW vYYYY.M.PATCH`. Paste that
    version's `CHANGELOG.md` section as the release body so users see the same story everywhere:
    ```sh
@@ -196,6 +335,21 @@ the missing `Closes #N` lines in the **promotion PR's** own squash body instead;
    ```
    The `awk` slices out just that version's block (everything between its `## [version]` heading
    and the next `## [`), which is exactly the GitHub Release body.
+
+   **2026.12.0 carries 2026.9.0 as well.** 2026.9.0 reached `main` on 2026-09-18 (`36f1736`) and
+   was never tagged or published, so its notes have never been a release body. The `v2026.12.0`
+   body is the `[2026.12.0]` section followed by the whole `[2026.9.0]` section, its heading
+   included. The two sit next to each other in the file, so one slice from the `[2026.12.0]`
+   heading down to `[0.7.0]` takes both. Run it only **after the `publish` job has finished**:
+   that job sets the notes from the `[2026.12.0]` section alone (`desktop.yml`, *Set release
+   notes from CHANGELOG.md*) and would overwrite an earlier edit, so the "against the draft,
+   before" option above does not apply to this release:
+   ```sh
+   # only once `publish` has finished: never against the draft
+   awk '/^## \[2026.12.0\]/{f=1;next} /^## \[0.7.0\]/{f=0} f' CHANGELOG.md \
+     | gh release edit v2026.12.0 --repo Derpimort/mew --notes-file -
+   ```
+   Releases after 2026.12.0 go back to their own section alone.
 
 ## Automation hook (future)
 

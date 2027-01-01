@@ -315,6 +315,62 @@ describe('week model', () => {
     it('a time that matches the name but not the clock surfaces the real times', () => {
       const r = findTarget([early, late], 'release', D, { at: 18 * 60 })
       expect(r.status).toBe('ambiguous') // not "none" — the name IS there, just not at 18:00
+      /* #194: the test's own name promises the TIMES, so look at them. This is
+         also the law's other half — two namesakes on the SAME day are a real
+         ambiguity and BOTH must survive, so the soonest-day narrowing pinned
+         below cannot be "fixed" by collapsing everything to one block (#60's
+         masking precedent: pin both directions or the pin is one-sided). */
+      if (r.status === 'ambiguous')
+        expect(r.candidates.map((b) => b.id).sort()).toEqual([early.id, late.id].sort())
+    })
+
+    /* #194: `at` given with nothing matching it is the one soonestDay call site
+       no test held — dropping the narrowing there left all 2965 green. It is not
+       cosmetic: store's ambiguity sentence is built from TIMES alone (the day
+       reaches only the chips), so an unnarrowed pair of namesakes at the same
+       clock asks "19:45 or 19:45? Which one?" — a question whose whole job is to
+       be answerable. Cross-day proximity is a fair disambiguator, same-day is
+       not; that is the law stated above soonestDay in week.ts. */
+    it('a missed time narrows its candidates to the soonest day, never "19:45 or 19:45?"', () => {
+      const todayAt = mk({ title: 'Release', dayKey: D, startMin: 19 * 60 + 45 })
+      const wedAt = mk({ title: 'Release', dayKey: '2026-06-10', startMin: 19 * 60 + 45 })
+      /* a NON-namesake on the soonest day, so `pool` and `blocks` are different
+         sets (#194 follow-up). Without it the one-word slip `soonestDay(blocks)`
+         survives every test, and it is worse than an empty offer: it can hand
+         back a block whose title never matched the query. */
+      const standup = mk({ title: 'Standup', dayKey: D, startMin: 9 * 60 })
+      const r = findTarget([wedAt, todayAt, standup], 'release', D, { at: 18 * 60 })
+      expect(r.status).toBe('ambiguous')
+      if (r.status === 'ambiguous') {
+        expect(r.candidates.map((b) => b.id)).toEqual([todayAt.id])
+        // the part the reader would notice: no clock time offered twice
+        const times = r.candidates.map((b) => b.startMin)
+        expect(new Set(times).size).toBe(times.length)
+      }
+    })
+
+    /* #194 follow-up — THE FIXTURE ABOVE CONTAINS A COINCIDENCE. Both its
+       namesakes sit at 19:45, so "narrowed to the soonest day" and "deduped by
+       clock time" produce the same answer there, and a mutant that narrows ONLY
+       when two candidates share a start minute survives it and the whole suite.
+       This case removes the coincidence by ADDING a pool, never by editing that
+       one: 19:45-and-19:45 is the scenario the original pin is named for, and
+       changing its time to make a mutant die would have retired it silently.
+       THE LESSON, for whoever writes the next one: asserting the offered times
+       are UNIQUE is strictly weaker than asserting the candidates are narrowed
+       to the SOONEST DAY. Pin the day; distinctness of the clock is a symptom
+       that happens to coincide with it. */
+    it("the soonest day wins even when the other day's namesake shares no clock time", () => {
+      const todayAt = mk({ title: 'Release', dayKey: D, startMin: 19 * 60 + 45 })
+      const thuLate = mk({ title: 'Release', dayKey: '2026-06-10', startMin: 23 * 60 })
+      const r = findTarget([thuLate, todayAt], 'release', D, { at: 18 * 60 })
+      expect(r.status).toBe('ambiguous')
+      if (r.status === 'ambiguous') {
+        expect(r.candidates.map((b) => b.id)).toEqual([todayAt.id])
+        // the DAY is the law; 23:00 is on a later day and must not be offered
+        expect(r.candidates.every((b) => b.dayKey === D)).toBe(true)
+        expect(r.candidates.map((b) => b.startMin)).not.toContain(23 * 60)
+      }
     })
 
     it('a single match resolves cleanly', () => {

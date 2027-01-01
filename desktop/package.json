@@ -1,7 +1,7 @@
 {
   "name": "mew-desktop",
   "private": true,
-  "version": "2026.9.0",
+  "version": "2026.12.0",
   "scripts": {
     "tauri": "tauri",
     "dev": "tauri dev",
@@ -12,6 +12,6 @@
     "audit:desktop": "cargo audit --deny warnings --file src-tauri/Cargo.lock"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.11.4"
+    "@tauri-apps/cli": "^2.13.1"
   }
 }

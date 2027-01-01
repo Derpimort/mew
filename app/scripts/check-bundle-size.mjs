@@ -24,16 +24,17 @@ import path from 'node:path'
 const KB = 1024
 
 // Per-category ceilings, uncompressed bytes. `main` is the entry chunk the
-// browser must download before anything renders — kept tightest. Named lazy
-// families (vendor/three/ai) carry the heavy deps that are code-split out, so
-// they get their own (larger) ceilings; every other lazy chunk falls under the
-// strict `lazy` default. See vite.config.ts codeSplitting.groups.
+// browser must download before anything renders — kept tightest. The named
+// families (vendor/ai) carry the heavy deps that are code-split out, so they get
+// their own (larger) ceilings, and `three` keeps one as a backstop though no
+// build emits that chunk today; every other lazy chunk falls under the strict
+// `lazy` default. See vite.config.ts codeSplitting.groups.
 export const BUDGETS = {
   // main = the EAGER APP: the entry chunk plus every chunk it statically imports
   // outside the named families (vendor/three/ai), counted as ONE sum (#80).
   // Rolldown hoists shared eager code out of the entry into sibling chunks
-  // (Button/rules/primitives today), so the entry file alone reads ~117 KB while
-  // the eager app is ~381 KB. The gate used to rate those siblings as lazy
+  // (Button/rules/rolldown-runtime today), so the entry file alone reads ~99 KB
+  // while the eager app is ~399 KB. The gate used to rate those siblings as lazy
   // (300 KB each) and cap only the entry file, so this line never bounded what it
   // claimed. Re-set 340→440 for v2026.09: v0.6's 309 KB eager app grew to 381 KB
   // on the RC (the all-day lane and dial badges, plannable hours, the prefs merge)
@@ -56,12 +57,17 @@ export const BUDGETS = {
   // grew the chunk 550→600 KB, spread across the providers — still lazy, first load
   // unchanged (~772 KB). Per-provider lazy loading is its own follow-up, not a
   // security bump's job.
-  ai: 620 * KB,
+  // 620→640 for v2026.12 (2026-12-28): the zod security fix (4.4.3→4.6.6 for
+  // GHSA-mrhx-c7xc-m3w5; no release below 4.6.6 carries it) grew the chunk
+  // 599.7→621.9 KB. That is zod's own code, bundled here because the AI SDK is its
+  // only importer. Still lazy: main, vendor and first load are unchanged (399 / 403 /
+  // 802 KB). 640 leaves ~18 KB of headroom, about what the last raise left.
+  ai: 640 * KB,
   // any other lazy chunk (dynamic import())
   lazy: 300 * KB,
   // what a first visit actually downloads: the entry chunk + everything it
-  // statically imports (the eager app + vendor). The three / ai chunks are lazy
-  // and excluded. This is the budget that maps to "total build < 1.2 MB".
+  // statically imports (the eager app + vendor). The ai chunk is lazy and
+  // excluded. This is the budget that maps to "total build < 1.2 MB".
   firstLoad: 1200 * KB,
   // grand total of every JS chunk shipped (uncompressed) — a backstop so no
   // lazy chunk grows unbounded even though it's off the first-load path.

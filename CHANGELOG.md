@@ -12,7 +12,81 @@ Versions track the desktop shell (`desktop/src-tauri/tauri.conf.json`); the web 
 same tree (`app/dist`, dockerized) and rides the same notes. How releases are cut lives in
 [`.github/RELEASES.md`](.github/RELEASES.md).
 
+> **Issue numbers in sections below `[2026.9.0]` point at a different repository.** MEW was
+> migrated from `Derpimort/mew-archive` (a private, maintainer-only repo) and these notes
+> kept the predecessor's numbering, so a `#NNN` in any section below `[2026.9.0]` means
+> `mew-archive#NNN` — not this repo's issue of that number. This repo's own counter has since
+> passed most of them, so those citations resolve to unrelated live issues and pull requests here
+> rather than to nothing. `[2026.9.0]` and later are this repo's own numbers and are correct as
+> written. Released sections are left exactly as they were published; see #195.
+
 ## [Unreleased]
+
+## [2026.12.0] — 2027-01-01
+
+**The first published release since 0.7.0.** Everything under 2026.9.0 below ships in it for the
+first time — 2026.9.0 reached main on 2026-09-18 and was never published on its own.
+
+### Under the hood
+- Eight planned app dependency updates land together: Dexie 4.4.6, globals 17.11.0, lint-staged 17.4.1,
+  lucide-react 1.34.0, Vite 8.3.7, the Vite React plugin 6.1.1 and Zustand 5.0.15, with TypeScript ESLint
+  already at 8.73.0 from the security sweep.
+- The app's dependencies are clear of every known security advisory again. Twenty-nine had built up
+  against ten packages, and the scan that stands in front of a release was failing on them. Each
+  package moved to the lowest version that clears it. Two small helpers in the lint tooling that
+  came along are held at slightly older releases, because their newest ones were less than a week
+  old; the two pins lift once those have aged. Only one of the ten is in the app you run: the
+  validation library behind model calls, which loads only when a model call runs. Its fix makes
+  that part about 22 KB larger, so its size ceiling moved from 620 to 640 KB; what a first visit
+  downloads is unchanged. The rest are build, test and lint tooling, plus a network client the app
+  never bundles.
+- The release notes now hold their own links together: every version in this file has to carry its
+  compare link at the bottom, the Unreleased link has to point at the newest release, no version may
+  be listed twice, and a version heading the check cannot read is named rather than quietly skipped.
+  Publishing a version is a three-part hand edit and only two parts were ever checked, so the third
+  could be missed and the new version would read as plain text among links while every gate stayed
+  green.
+- The release procedure now checks the one step that closes the issues. The promotion's description
+  carries the list un-fenced, which is what GitHub actually reads, and a guard reads the link set
+  back from GitHub while the pull request is still open — so a fenced or short block is caught
+  before the merge instead of leaving shipped work looking unfinished. Clearing the pre-filled
+  squash box is still welcome and no longer the thing the release depends on.
+- Two rules MEW already followed are now held by tests rather than by care. Every action the model
+  can take is checked to read every detail it was handed — including where one action builds the
+  work for another, where nothing was slipping through but nothing was holding it shut either. And
+  the rule for choosing between two blocks that share a name is pinned from both sides: when the
+  time you name matches nothing, the question is about the soonest day instead of offering the
+  same clock twice, and two blocks on the same day stay a real question rather than a silent pick.
+- A trial build of the desktop app now keeps its installers. A manual run of the desktop workflow
+  offers the Windows, macOS and Linux installers for download for a week, each named for its
+  platform and version, so a release candidate can be installed and tried before it is tagged. A
+  tagged release builds and publishes exactly as before.
+- The Rust libraries bundled into the desktop app are clear of every known RustSec vulnerability
+  again: eighteen across eight libraries, among them the TLS stack the app checks for updates over.
+  Six of them sat in an archive reader the Windows updater only uses for a zip-wrapped installer
+  format MEW never ships, so that reader is no longer built in at all. The shell's Tauri core also
+  takes its 2.11.6 patch, which closes a high-severity advisory in Tauri's own access checks on
+  calls from the webview (GHSA-w28w-mhc8-qvjv).
+- Three security advisories that came out on 29 December are cleared, so the scan in front of a
+  release passes again. The desktop app's Linux D-Bus libraries, zbus and zvariant, move to their
+  patched releases, together with the two companion crates those releases require. The lint
+  tooling's pattern matcher, minimatch, moves to 11.0.25 with the two small helpers it needs; one of
+  them was held a step back by the age pin from the last advisory sweep, and that pin moves up to the
+  version the fix asks for. These releases are less than a week old, which the security fix
+  justifies; nothing else in either lockfile changed version.
+- A fourth advisory, published on 31 December against the same Linux D-Bus library, is cleared the
+  same way: zbus moves to 5.19.3, together with the companion crate released alongside it. The fix
+  stops a deadlock that could keep a D-Bus service from answering calls. This release is less than a
+  week old, which the security fix justifies; nothing else in the lockfile changed version.
+- The desktop shell and installer builder move to Tauri 2.13.1, bringing the latest tray and window
+  fixes plus corrected per-machine MSI registry handling.
+- A trial build now opens the Linux app it made instead of stopping at the installer. The `.deb` is
+  installed into a clean Ubuntu container with nothing but the libraries it declares, launched, and
+  read from inside its own webview: the run fails unless the window comes up showing MEW's week, and
+  it names what it did not find — an empty page, a page without its styles, a boot screen that never
+  lifts, any panel showing its error fallback, or a window that never paints. The same check runs
+  locally with one command. It covers Linux only; the Windows and macOS installers are still tried
+  by hand.
 
 ## [2026.9.0] — 2026-09-18
 
@@ -722,8 +796,9 @@ intelligence layer that earns its keep every morning.
   release build (#144).
 - "Update later" no longer silently restores a backup; the retime `startMin` is now `const` (#138).
 
-[Unreleased]: https://github.com/Derpimort/mew/compare/v2026.9.0...HEAD
-[2026.9.0]: https://github.com/Derpimort/mew/compare/v0.7.0...v2026.9.0
+[Unreleased]: https://github.com/Derpimort/mew/compare/v2026.12.0...HEAD
+[2026.12.0]: https://github.com/Derpimort/mew/compare/36f1736...v2026.12.0
+[2026.9.0]: https://github.com/Derpimort/mew/compare/v0.7.0...36f1736
 [0.7.0]: https://github.com/Derpimort/mew/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/Derpimort/mew/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/Derpimort/mew/compare/v0.4.0...v0.5.0

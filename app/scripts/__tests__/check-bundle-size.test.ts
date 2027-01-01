@@ -87,7 +87,7 @@ describe('bundle-size budget policy', () => {
     const eager = [
       { file: 'a.js', name: 'index', isEntry: true, bytes: 200 * KB }, // main (eager app) < 440
       { file: 'b.js', name: 'vendor', isEntry: false, bytes: 450 * KB }, // < 460 vendor
-      { file: 'c.js', name: 'ai', isEntry: false, bytes: 540 * KB }, // < 620 ai
+      { file: 'c.js', name: 'ai', isEntry: false, bytes: 540 * KB }, // < 640 ai
     ]
     const allEager = new Set(['a.js', 'b.js', 'c.js'])
     // 200 + 450 + 540 = 1190KB, still under 1200
@@ -134,7 +134,7 @@ describe('bundle-size budget policy', () => {
 
 /* #80: the entry chunk no longer holds the eager app on its own. Rolldown hoists
    shared eager code into sibling chunks the entry statically imports (Button,
-   rules, primitives on the RC), so `main` sums the entry with those siblings. The
+   rules, rolldown-runtime today), so `main` sums the entry with those siblings. The
    fixture mirrors that shape: a small entry file and a big shared sibling. */
 describe('main is the eager app: the entry plus its static non-vendor chunks (#80)', () => {
   const manifest = (button: 'static' | 'dynamic') => ({
