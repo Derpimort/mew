@@ -9,9 +9,13 @@
     control   a double-click on the .msi, which keeps Windows Installer's own wizard, does NOT
               finish on its own: the wait that finds "no input needed" below can fail
     fresh     a double-click on a clean machine: no page, MEW opens once, per-user, no admin
-    uninstall the uninstall page says what stays; uninstalling leaves the data folders
+    uninstall as Windows Settings runs it, with MEW open: the page says what stays, the
+              uninstaller asks about the open MEW in words that fit it (no "setup"), and
+              Cancel ends it with MEW still open; then a silent uninstall leaves the data
+              folders
     upgrade   an earlier per-user MEW (-OldSetup) with data, open, then a double-click: setup
-              asks before closing it (OK is the one click), one copy, the data folders
+              asks before closing it (OK is the one click), in a box that stays above other
+              windows while setup shows none of its own, one copy, the data folders
               untouched, MEW opens once
     update    the updater's own run (/P /UPDATE /R /ARGS) starts MEW exactly once
     open      a double-click on the same version while MEW is open asks, and Cancel ends the
@@ -20,6 +24,9 @@
     open-ok   the same, and OK: MEW closes, setup goes on (one click), MEW opens once
     msi       the per-machine MSI installed, then a double-click: the MSI is removed (its own
               msiexec question is the one click), one per-user copy, data untouched
+    msi-open  the same with the MSI's MEW open: setup asks about it at the start, before
+              msiexec's question and while it still runs; OK, then msiexec's question, and
+              MEW opens once, per-user
 
   Usage (pwsh): windows-install-proof.ps1 -Setup <new -setup.exe> -Msi <new .msi>
                   -OldSetup <earlier -setup.exe> -Version <new version> [-Out <dir>]
@@ -56,23 +63,55 @@ public static class ProofWin {
   [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr h);
   [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr h);
+  [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
+  [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr p, EnumProc f, IntPtr l);
   // a click on the dialog's button with this label, as the button itself reports one
-  // (WM_COMMAND with its own id, BN_CLICKED and its handle); BM_CLICK if that was not taken
-  public static bool Click(IntPtr dlg, string label) {
+  // (WM_COMMAND with its own id, BN_CLICKED and its handle); BM_CLICK if that was not taken.
+  // A greyed button is not clicked, as a person could not.
+  public static bool Click(IntPtr dlg, string label) { return Press(dlg, label, true); }
+  // the same without the BM_CLICK: for a window that stays up after the click (a wizard page)
+  public static bool ClickOnce(IntPtr dlg, string label) { return Press(dlg, label, false); }
+  static bool Press(IntPtr dlg, string label, bool again) {
     IntPtr c = IntPtr.Zero;
     while ((c = FindWindowEx(dlg, c, "Button", null)) != IntPtr.Zero) {
       var t = new StringBuilder(256); GetWindowText(c, t, 256);
       if (t.ToString().Replace("&", "") != label) continue;
+      if (!IsWindowVisible(c)) continue;
+      if (!IsWindowEnabled(c)) return false;
       SetForegroundWindow(dlg);
       int id = GetDlgCtrlID(c);
       PostMessage(dlg, 0x0111, (IntPtr) (id & 0xFFFF), c); // BN_CLICKED is 0 in the high word
       System.Threading.Thread.Sleep(2000);
-      if (IsWindowVisible(dlg)) SendMessage(c, 0x00F5, IntPtr.Zero, IntPtr.Zero); // BM_CLICK
+      if (again && IsWindowVisible(dlg)) SendMessage(c, 0x00F5, IntPtr.Zero, IntPtr.Zero); // BM_CLICK
       return true;
     }
     return false;
   }
-  public class Win { public IntPtr Handle; public uint Pid; public string Title; public string Class; public bool Owned; public string Text; }
+  // the labels of a window's own buttons, greyed ones marked
+  public static string Buttons(IntPtr dlg) {
+    var sb = new StringBuilder(); IntPtr c = IntPtr.Zero;
+    while ((c = FindWindowEx(dlg, c, "Button", null)) != IntPtr.Zero) {
+      if (!IsWindowVisible(c)) continue;
+      var t = new StringBuilder(256); GetWindowText(c, t, 256);
+      if (sb.Length > 0) sb.Append(", ");
+      sb.Append("'" + t.ToString().Replace("&", "") + "'" + (IsWindowEnabled(c) ? "" : " (greyed)"));
+    }
+    return sb.ToString();
+  }
+  // every text a window shows, its pages' included (EnumChildWindows reaches every descendant)
+  public static string AllTexts(IntPtr h) {
+    var sb = new StringBuilder();
+    EnumChildWindows(h, (c, l) => {
+      var k = new StringBuilder(64); GetClassName(c, k, 64);
+      if (k.ToString() != "Static" || !IsWindowVisible(c)) return true;
+      var t = new StringBuilder(1024); GetWindowText(c, t, 1024);
+      if (t.Length > 0) { if (sb.Length > 0) sb.Append(" / "); sb.Append(t.ToString()); }
+      return true;
+    }, IntPtr.Zero);
+    return sb.ToString();
+  }
+  public class Win { public IntPtr Handle; public uint Pid; public string Title; public string Class; public bool Owned; public bool Topmost; public string Text; }
   // the text of a dialog: its Static children, joined
   static string Texts(IntPtr h) {
     var sb = new StringBuilder(); IntPtr c = IntPtr.Zero;
@@ -90,7 +129,9 @@ public static class ProofWin {
       var c = new StringBuilder(256); GetClassName(h, c, 256);
       uint pid; GetWindowThreadProcessId(h, out pid);
       all.Add(new Win { Handle = h, Pid = pid, Title = t.ToString(), Class = c.ToString(),
-                        Owned = GetWindow(h, 4) != IntPtr.Zero, Text = Texts(h) }); // 4: GW_OWNER
+                        Owned = GetWindow(h, 4) != IntPtr.Zero, // 4: GW_OWNER
+                        Topmost = (GetWindowLong(h, -20) & 0x8) != 0, // GWL_EXSTYLE, WS_EX_TOPMOST
+                        Text = Texts(h) });
       return true;
     }, IntPtr.Zero);
     return all;
@@ -350,8 +391,18 @@ CloseMew $exe
 $sent = Sentinels
 
 # -- uninstall ---------------------------------------------------------------------------
+# As Windows Settings runs it (the uninstaller, no arguments), with MEW open. The page says
+# what stays; on Uninstall the template's own check asks about the open MEW, in the words
+# setup uses too (English.nsh), so they must read true here; Cancel there leaves the page
+# aborted, and its Cancel ends the uninstaller with MEW still open. The proof ends nothing
+# on that path. Then MEW is quit and the uninstall runs silently, to see what it leaves.
+$null = Start-Process -FilePath $exe
+$mewWin = WaitWindow $exe
+Start-Sleep -Seconds 8
+$running = @(MewProcesses $exe | ForEach-Object Id)
+$unNames = @('uninstall', 'Au_', 'Un_A')
 $uninstaller = Join-Path (Split-Path $exe) 'uninstall.exe'
-$u = Start-Process -FilePath $uninstaller -PassThru
+$null = Start-Process -FilePath $uninstaller -PassThru
 $page = $null
 $deadline = (Get-Date).AddSeconds(30)
 while (-not $page -and (Get-Date) -lt $deadline) {
@@ -361,10 +412,40 @@ while (-not $page -and (Get-Date) -lt $deadline) {
 Start-Sleep -Seconds 1
 Shot 'uninstall-1-page'
 Check 'uninstall' 'the uninstall page opened (its text names what stays: see the shot)' ($null -ne $page)
-# the page is left unanswered: its process is ended by PID, and the uninstall runs silently
-if ($page) { Stop-Process -Id $page.Pid -Force -ErrorAction SilentlyContinue }
-Stop-Process -Id $u.Id -Force -ErrorAction SilentlyContinue
+$clicks = 0
+if ($page -and [ProofWin]::ClickOnce($page.Handle, 'Uninstall')) { $clicks++ }
+$ask = WaitMewPrompt $unNames 60
+if ($ask) { Shot 'uninstall-2-asks' }
+Check 'uninstall' 'with MEW open, the uninstaller asks before closing it' ($null -ne $mewWin -and (IsMewPrompt $ask)) $(if ($ask) { "'$($ask.Text)'" })
+# the uninstaller reads the same strings as setup: nothing in them may speak of setup
+Check 'uninstall' 'its words fit the uninstaller: no "setup", and Cancel then try again' ($null -ne $ask -and $ask.Text -notmatch 'setup' -and $ask.Text -match 'try again')
+if ((IsMewPrompt $ask) -and [ProofWin]::Click($ask.Handle, 'Cancel')) { $clicks++ }
 Start-Sleep -Seconds 2
+$aborted = if ($page) { [ProofWin]::AllTexts($page.Handle) } else { '' }
+Shot 'uninstall-3-after-cancel'
+Log "the uninstaller after Cancel: '$aborted'; buttons: $(if ($page) { [ProofWin]::Buttons($page.Handle) })"
+Check 'uninstall' 'after Cancel, its page says MEW is open and to try again, with no "setup"' (
+  $aborted -match 'MEW is open' -and $aborted -match 'try again' -and $aborted -notmatch 'setup') "'$aborted'"
+# the aborted page's one live button is Cancel: the template leaves Close greyed there
+if ($page -and [ProofWin]::Click($page.Handle, 'Cancel')) { $clicks++ }
+$deadline = (Get-Date).AddSeconds(30)
+while ((@(Get-Process -Name $unNames -ErrorAction SilentlyContinue).Count -gt 0 -or (SetupWindows).Count -gt 0) -and (Get-Date) -lt $deadline) {
+  Start-Sleep -Milliseconds 500
+}
+$unLeft = @(Get-Process -Name $unNames -ErrorAction SilentlyContinue)
+$left = SetupWindows
+Check 'uninstall' "the page's Cancel ends the uninstaller ($clicks clicks: Uninstall, Cancel, Cancel), nothing left" (
+  $clicks -eq 3 -and $unLeft.Count -eq 0 -and $left.Count -eq 0) "left: $(Titles $left); processes: $(($unLeft | ForEach-Object ProcessName) -join ', ')"
+$still = @(MewProcesses $exe | ForEach-Object Id)
+Check 'uninstall' 'after Cancel, MEW is still running and still installed' (
+  $running.Count -gt 0 -and @($still | Where-Object { $running -contains $_ }).Count -gt 0 -and $null -ne (UserEntry) -and (Test-Path -LiteralPath $exe)) "before: $($running -join ','), after: $($still -join ',')"
+if ($unLeft.Count -gt 0 -or $left.Count -gt 0) {
+  # only after the check above failed: what Cancel left is ended, so the cases after it run
+  Log 'cleanup after the failed check above: ending the uninstaller, by PID'
+  foreach ($q in $unLeft) { Stop-Process -Id $q.Id -Force -ErrorAction SilentlyContinue }
+  Start-Sleep -Seconds 2
+}
+CloseMew $exe
 $q = Start-Process -FilePath $uninstaller -ArgumentList '/S' -PassThru
 $null = WaitExit $q 120
 $deadline = (Get-Date).AddSeconds(120)
@@ -390,9 +471,12 @@ $clicks = 0
 $ask = WaitMewPrompt @([IO.Path]::GetFileNameWithoutExtension($Setup)) 120
 if ($ask) { Shot 'upgrade-2-asks' }
 Check 'upgrade' 'with the earlier MEW open, setup asks before closing it' ($null -ne $oldWin -and (IsMewPrompt $ask)) $(if ($ask) { "'$($ask.Text)'" })
+# setup asks before its own window shows, so the box has no taskbar button: it has to stay
+# above every other window, MEW's included, or a click on MEW hides it
+Check 'upgrade' 'the question stays above other windows (topmost), as setup shows no window of its own yet' ($null -ne $ask -and $ask.Topmost)
 # the words an owner reads: what OK does, what it skips, and how to get the backup first
 Check 'upgrade' 'the prompt says OK closes MEW, that it skips the backup, and how to quit from the tray first' (
-  $null -ne $ask -and $ask.Text -match 'OK closes it' -and $ask.Text -match 'skips the backup' -and $ask.Text -match 'tray icon' -and $ask.Text -notmatch 'kill')
+  $null -ne $ask -and $ask.Text -match 'OK (closes|to close) it' -and $ask.Text -match 'skips the backup' -and $ask.Text -match 'tray icon' -and $ask.Text -notmatch 'kill')
 if ((IsMewPrompt $ask) -and [ProofWin]::Click($ask.Handle, 'OK')) { $clicks++ }
 $done = WaitExit $p 300
 if (-not $done) { Shot 'upgrade-1b-waiting'; Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
@@ -480,29 +564,35 @@ CheckData 'open-ok' $sent
 CloseMew $exe
 
 # -- msi ---------------------------------------------------------------------------------
-$q = Start-Process -FilePath (Join-Path (Split-Path $exe) 'uninstall.exe') -ArgumentList '/S' -PassThru
-$null = WaitExit $q 120
-$deadline = (Get-Date).AddSeconds(120)
-while ((UserEntry) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 1 }
 # Someone who only ever had the MSI. The per-user setup records its folder in
 # HKCU\Software\<manufacturer>\MEW, and its uninstaller keeps that key unless the data box is
 # ticked; the WiX template's INSTALLDIR search reads it and wins even over INSTALLDIR on the
 # command line (an earlier run put the MSI in the per-user folder that way). So the key the
 # cases above left is removed first, and the MSI goes to Program Files, its own default.
-$leftKey = 'HKCU:\Software\derpimort\MEW'
-if (Test-Path -LiteralPath $leftKey) {
-  Log "set-up: removing the folder key the per-user setup left ($leftKey)"
-  Remove-Item -LiteralPath $leftKey -Recurse -Force
+# Returns the MSI's folder.
+function MsiSetUp([string] $case, [string] $userExe) {
+  CloseMew $userExe
+  $q = Start-Process -FilePath (Join-Path (Split-Path $userExe) 'uninstall.exe') -ArgumentList '/S' -PassThru
+  $null = WaitExit $q 120
+  $deadline = (Get-Date).AddSeconds(120)
+  while ((UserEntry) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 1 }
+  $leftKey = 'HKCU:\Software\derpimort\MEW'
+  if (Test-Path -LiteralPath $leftKey) {
+    Log "set-up: removing the folder key the per-user setup left ($leftKey)"
+    Remove-Item -LiteralPath $leftKey -Recurse -Force
+  }
+  $msiTarget = Join-Path $env:ProgramFiles 'MEW'
+  $m = Start-Process -FilePath 'msiexec.exe' -ArgumentList '/i', "`"$Msi`"", "INSTALLDIR=`"$msiTarget`"", '/qn', '/l*v', "`"$(Join-Path $Out "$case-install.log")`"" -PassThru
+  $null = WaitExit $m 300
+  $machine = @(MachineEntries)
+  # where the MSI really went, from the value it writes (HKMU, so HKLM per machine: the WiX
+  # template's InstallDir), so the checks after the switch look there
+  $dir = "$(Prop (Get-ItemProperty -LiteralPath 'HKLM:\Software\derpimort\MEW' -ErrorAction SilentlyContinue) 'InstallDir')".TrimEnd('\')
+  Check $case 'the MSI installed per machine, in Program Files (set-up for this case)' ($machine.Count -eq 1 -and -not (UserEntry) -and $dir -eq $msiTarget -and (Test-Path -LiteralPath (Join-Path $msiTarget $exeName))) "$($machine.Count) entry at '$dir', uninstall: $(Prop ($machine | Select-Object -First 1) 'UninstallString')"
+  if (-not $dir) { $dir = $msiTarget }
+  $dir
 }
-$msiTarget = Join-Path $env:ProgramFiles 'MEW'
-$m = Start-Process -FilePath 'msiexec.exe' -ArgumentList '/i', "`"$Msi`"", "INSTALLDIR=`"$msiTarget`"", '/qn', '/l*v', "`"$(Join-Path $Out 'msi-install.log')`"" -PassThru
-$null = WaitExit $m 300
-$machine = @(MachineEntries)
-# where the MSI really went, from the value it writes (HKMU, so HKLM per machine: the WiX
-# template's InstallDir), so the checks after the switch look there
-$msiDir = "$(Prop (Get-ItemProperty -LiteralPath 'HKLM:\Software\derpimort\MEW' -ErrorAction SilentlyContinue) 'InstallDir')".TrimEnd('\')
-Check 'msi' 'the MSI installed per machine, in Program Files (set-up for this case)' ($machine.Count -eq 1 -and -not (UserEntry) -and $msiDir -eq $msiTarget -and (Test-Path -LiteralPath (Join-Path $msiTarget $exeName))) "$($machine.Count) entry at '$msiDir', uninstall: $(Prop ($machine | Select-Object -First 1) 'UninstallString')"
-if (-not $msiDir) { $msiDir = $msiTarget }
+$msiDir = MsiSetUp 'msi' $exe
 $t0 = Get-Date
 $p = DoubleClick $Setup 'msi-1-progress'
 $clicks = 0
@@ -522,6 +612,62 @@ $w = if ($exe) { WaitWindow $exe } else { $null }
 ShotMew 'msi-4-mew'
 Check 'msi' "MEW's window opened" ($null -ne $w)
 CheckData 'msi' $sent
+
+# -- msi-open ----------------------------------------------------------------------------
+# The same switch with the MSI's MEW open, from Program Files. Setup's question at the start
+# has to see that copy too: it is asked about while it still runs, before msiexec's own
+# question, and OK closes it. The proof answers nothing else.
+$msiDir = MsiSetUp 'msi-open' $exe
+$msiExe = Join-Path $msiDir $exeName
+$null = Start-Process -FilePath $msiExe
+$msiWin = WaitWindow $msiExe
+Start-Sleep -Seconds 8
+$running = @(MewProcesses $msiExe | ForEach-Object Id)
+$sent = Sentinels
+$t0 = Get-Date
+$p = DoubleClick $Setup 'msi-open-1-progress'
+# whichever comes first: setup's question about the open MEW, or msiexec's
+$ask = $null; $msiQ = $null
+$deadline = (Get-Date).AddSeconds(120)
+while (-not $ask -and -not $msiQ -and (Get-Date) -lt $deadline) {
+  $ask = WaitMewPrompt $askers 1
+  if (-not $ask) { $msiQ = WaitDialog @('msiexec') 1 }
+}
+if ($ask) { Shot 'msi-open-2-asks' }
+$still = @(MewProcesses $msiExe | ForEach-Object Id)
+Check 'msi-open' "the MSI's open MEW is asked about at the start, before msiexec's question, while it still runs" (
+  $null -ne $msiWin -and (IsMewPrompt $ask) -and @($still | Where-Object { $running -contains $_ }).Count -gt 0) $(
+  if ($ask) { "'$($ask.Text)'" } elseif ($msiQ) { "msiexec asked first: '$($msiQ.Text)'; the MSI's MEW: before $($running -join ','), then $($still -join ',')" } else { 'no question in 120 s' })
+$clicks = 0
+if ((IsMewPrompt $ask) -and [ProofWin]::Click($ask.Handle, 'OK')) { $clicks++ }
+if (-not $msiQ) { $msiQ = WaitDialog @('msiexec') 120 }
+if ($msiQ) {
+  Shot 'msi-open-3-msiexec-asks'
+  Log "msiexec asks: '$($msiQ.Text)'"
+  if ([ProofWin]::Click($msiQ.Handle, 'Yes')) { $clicks++ } else { Log 'no Yes button found' }
+}
+$done = WaitExit $p 180
+if (-not $done) {
+  Shot 'msi-open-4-waiting'
+  foreach ($w in @([ProofWin]::Visible() | Where-Object { (Get-Process -Id $_.Pid -ErrorAction SilentlyContinue).ProcessName -eq 'msiexec' })) {
+    Log "msiexec shows: '$($w.Title)' '$($w.Text)' buttons: $([ProofWin]::Buttons($w.Handle))"
+  }
+}
+Log "the MSI's MEW after the switch: $(@(MewProcesses $msiExe | ForEach-Object Id) -join ',')"
+Check 'msi-open' "setup finished ($clicks clicks: OK, then msiexec's own question)" ($done -and $clicks -eq 2)
+if (-not $done) {
+  Log 'cleanup after the failed check above: ending the setup, by PID'
+  Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+}
+$exe = InstalledExe
+Check 'msi-open' 'the MSI copy is gone, one per-user copy instead' (
+  (MachineEntries).Count -eq 0 -and -not (Test-Path -LiteralPath $msiExe) -and $null -ne $exe -and (Prop (UserEntry) 'DisplayVersion') -eq $Version) "$exe"
+$w = if ($exe) { WaitWindow $exe } else { $null }
+ShotMew 'msi-open-5-mew'
+Check 'msi-open' "MEW's window opened" ($null -ne $w)
+Start-Sleep -Seconds 5
+Check 'msi-open' 'MEW started exactly once' ((StartsOf $exeName $t0) -eq 1) "starts: $(StartsOf $exeName $t0)"
+CheckData 'msi-open' $sent
 
 # -- summary -----------------------------------------------------------------------------
 WriteSummary
