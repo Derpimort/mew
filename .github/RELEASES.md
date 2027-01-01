@@ -95,9 +95,9 @@ updater cannot skip that check.
     version. The system starts it without bringing it to the front (`open -n -g`).
   - Linux: the updater installs the new `.deb` with `dpkg -i`, asking for the system password
     through pkexec. If pkexec is missing or the password is declined there, a second password
-    box follows, drawn by MEW's own process (zenity or kdialog), and that password goes to
-    `sudo -S`: the owner may be asked twice. Then MEW shuts down the way a quit does and starts
-    the new version.
+    box follows where zenity or kdialog is installed (a separate program MEW opens), and that
+    password goes to `sudo -S`: the owner may be asked twice. Then MEW shuts down the way a quit
+    does and starts the new version.
   An install that fails keeps the old version running. MEW says why in chat ("The update is on
   hold: …") and offers the update again at its next start.
 - **If that check goes red on a tag.** The build has already put the signed installers and
@@ -180,11 +180,13 @@ signing pair made for the test, never the release key.
    - on Linux, `sudo dpkg -i` A's `.deb`;
    - on macOS, move A's app into `/Applications` first. An app started from the disk image, or
      from Downloads without moving it, runs from a translocated path, and its update fails.
-   Start MEW and make one edit. Wait for the line "v2026.12.99 is downloaded and ready", then
-   tap "restart now".
+   Start MEW and make one edit. On Linux, start it from the app menu, not from the terminal
+   that ran `sudo`: the updater's last try is a plain `sudo`, which would ask in that terminal,
+   or go ahead without asking while that terminal's `sudo` is still fresh. Wait for the line
+   "v2026.12.99 is downloaded and ready", then tap "restart now".
 6. Check each point and record it in the release's notes:
-   - the password prompts. On Linux, pkexec asks first; decline it once, and MEW's own box
-     follows (give the password there). On macOS an admin account gets none (see below);
+   - the password prompt. On Linux, pkexec asks: give it the password. On macOS an admin
+     account gets none (see below);
    - MEW closes and comes back by itself, as B. On macOS, About MEW shows 2026.12.99. On Linux,
      `dpkg -s <name>` shows B's version (`dpkg-deb -f <B's .deb> Package` gives the name), and
      the running MEW's `/proc/<pid>/exe` does not end in `(deleted)`;
@@ -192,26 +194,34 @@ signing pair made for the test, never the release key.
    - one MEW runs: one MEW process and one tray icon. A second launch brings the same window
      forward;
    - no brain or Claude Code process is left from A: note their process ids before the tap;
-     they are gone after it, and B starts its own;
+     they are gone after it. B starts its own brain; Claude Code starts again with the first
+     turn that uses it;
    - where the window comes up. On macOS the system starts MEW without bringing it to the
      front: note whether the window sits behind the app in front, and that a click on MEW's
      Dock icon raises it. On Linux, note whether the new window takes focus (the window
      manager decides);
    - on Linux, a quit from the tray before the install answers closes MEW, and it stays
-     closed. That is the designed outcome, not a failure. A quit while pkexec's box is up, or
+     closed. That is the designed outcome, not a failure. A quit while pkexec's box is up
+     (only where the tray stays reachable: GNOME's box holds the pointer and the keys), or
      while `dpkg` runs: pkexec and `dpkg` go on without MEW, and once they finish, the next
-     start runs B. A quit while MEW's own box is up: that box goes with MEW, nothing installs,
-     and the next start offers the update again. A quit after the install answers is held and
-     ends in the restart, but that window is one backup flush with nothing on screen, too
-     short to reach by hand. The rows prove it
+     start runs B. A quit while MEW's own box is up (decline pkexec to reach it): that box
+     stays on screen after MEW closes. Cancel it: a password given there goes nowhere, nothing
+     installs, and the next start offers the update again. A quit after the install answers is
+     held and ends in the restart, but that window is one backup flush with nothing on screen,
+     too short to reach by hand. The rows prove it
      (`an_update_installed_outside_windows_shuts_mew_down_then_restarts_it`).
 
-   Then the refusal: reinstall A, start it, wait for the line again, tap "restart now", and
-   decline every password prompt. MEW keeps running A and says "The update is on hold: …". On
-   Linux, pkexec and MEW's own box both ask. On macOS an admin account gets no prompt: the
-   bundle's folder is writable, so the update installs. To reach a prompt there, run this pass
-   from a standard account, or with the app's folder not writable. That also takes the
-   updater's admin path, which the plain swap never reaches.
+   Then the refusal: reinstall A, start it the same way, wait for the line again, tap "restart
+   now", and decline every password prompt. MEW keeps running A and says "The update is on
+   hold: …". On Linux, pkexec asks, then MEW's own box where zenity or kdialog is installed. On
+   macOS an admin account gets no prompt: the bundle's folder is writable, so the update
+   installs. To reach a prompt there, run this pass from a standard account, or with the app's
+   folder not writable. That also takes the updater's admin path, which the plain swap never
+   reaches.
+
+   Last, on Linux where zenity or kdialog is installed, MEW's own box: reinstall A, start it
+   the same way, tap "restart now", decline pkexec, and give the password to MEW's own box. MEW
+   comes back as B.
 
 ## Versioning: CalVer (since 2026.9.0)
 
