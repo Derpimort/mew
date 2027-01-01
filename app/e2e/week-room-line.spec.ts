@@ -1,8 +1,7 @@
-/* Task 69 (#379): the desktop window goes down to 520 x 360. Task 294 (the owner's ruling on the
-   Week at 900 wide): in the Week, a window under 1236 px folds the chat behind its toggle, so the
-   Week's 730 px block has the window's width; a stage narrower than the block and a scrollbar
-   (747 px, weekRoom.ts) draws no Week, and one line in its place says Focus fits
-   ([data-week-room]), with the tap that opens Focus. The browser rows, on the built app, by the
+/* Task 69 (#379): the desktop window goes down to 520 x 360. Task 294: in the Week, a window
+   under 1236 px folds the chat behind its toggle, so the Week's 730 px block has the window's
+   width; a stage narrower than the block and a scrollbar (747 px, weekRoom.ts) draws no Week,
+   and one line in its place says Focus fits ([data-week-room]), with the tap that opens Focus. The browser rows, on the built app, by the
    window's size, as the proof shows it (shoot-focusview.mjs):
    1. At 1000 x 740 the Week shows whole: the chat folded behind its toggle, the week block inside
       the stage across, and no line.

@@ -1305,11 +1305,11 @@ assert(tourEnd.inside, `the tour card is what the window shows once scrolled: ${
 await configure(page, { hasSeenOnboarding: true })
 await page.waitForSelector('.ob-scrim', { state: 'detached' })
 
-/* Task 294 (the owner's ruling on the Week at 900 wide): in the Week, a window
-   under 1236 px folds the chat behind its toggle, so the 730 px block has the
-   window's width and no line shows; a stage with no room for the block and a
-   scrollbar (747 px, weekRoom.ts) draws no Week, and its line stands in the
-   Week's place, with the tap that opens Focus. */
+/* Task 294: in the Week, a window under 1236 px folds the chat behind its
+   toggle, so the 730 px block has the window's width and no line shows; a
+   stage with no room for the block and a scrollbar (747 px, weekRoom.ts)
+   draws no Week, and its line stands in the Week's place, with the tap that
+   opens Focus. */
 const weekWithRoom = async (width, height, why) => {
   await page.setViewportSize({ width, height })
   await page.waitForTimeout(300)
