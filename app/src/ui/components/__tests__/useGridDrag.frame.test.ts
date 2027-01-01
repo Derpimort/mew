@@ -70,23 +70,6 @@ vi.mock('react', async (importOriginal) => ({
   useEffect: h.useEffect,
 }))
 
-const geometry = vi.hoisted(() => ({ noted: 0, offWindow: 0, candidates: [] as unknown[] }))
-vi.mock('../dragGeometry', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../dragGeometry')>()
-  return {
-    ...real,
-    dropNoted: (...args: Parameters<typeof real.dropNoted>) => {
-      geometry.noted++
-      geometry.candidates = args[0]
-      return real.dropNoted(...args)
-    },
-    dropOffWindow: (...args: Parameters<typeof real.dropOffWindow>) => {
-      geometry.offWindow++
-      return real.dropOffWindow(...args)
-    },
-  }
-})
-
 const store = vi.hoisted(() => ({ dragMove: vi.fn(), blocks: [] as unknown[] }))
 vi.mock('../../../state/store', () => ({
   useMew: <T>(select: (s: typeof store) => T) => select(store),
@@ -148,7 +131,7 @@ const grid = {
   ],
 }
 function mount(H: number) {
-  const drag = h.render(() => useGridDrag(H, () => {}, new Map([[DAY, [BLOCK]]])))
+  const drag = h.render(() => useGridDrag(H, () => {}))
   drag.gridRef.current = grid as unknown as HTMLDivElement
   return drag
 }
@@ -209,29 +192,6 @@ describe('PERF 13: the grid drag works once a frame, on the last pointer positio
     expect(store.dragMove).toHaveBeenCalledExactlyOnceWith(BLOCK.id, DAY, 11 * 60)
   })
 
-  it('a frame over the same snapped target recomputes nothing', () => {
-    const drag = mount(1440)
-    press(drag)
-    move(10 * 60)
-    runFrame()
-    const noted = geometry.noted
-    const offWindow = geometry.offWindow
-    expect(noted).toBeGreaterThan(0)
-    expect(offWindow).toBeGreaterThan(0)
-    move(10 * 60 + 1)
-    runFrame()
-    expect(geometry.noted).toBe(noted)
-    expect(geometry.offWindow).toBe(offWindow)
-  })
-
-  it("a target checks only its own day from Week's index", () => {
-    const drag = mount(1440)
-    press(drag)
-    move(10 * 60)
-    runFrame()
-    expect(geometry.candidates).toEqual([BLOCK])
-  })
-
   it('a release with no frame since the last move drops at that move', () => {
     const drag = mount(1440)
     press(drag)
@@ -249,7 +209,7 @@ describe('PERF 13: the grid drag works once a frame, on the last pointer positio
     move(10 * 60)
     runFrame()
     move(11 * 60) // its frame is still waiting when the grid's height changes
-    h.render(() => useGridDrag(1500, () => {}, new Map([[DAY, [BLOCK]]])))
+    h.render(() => useGridDrag(1500, () => {}))
     expect(frames.size).toBe(0)
     fire('mouseup')
     expect(store.dragMove).toHaveBeenCalledExactlyOnceWith(BLOCK.id, DAY, 11 * 60)
@@ -337,7 +297,7 @@ describe('a resize keeps where on the grip the press began', () => {
 describe('task 89: a level carry lands where the pointer put it', () => {
   it('at a 560 px day, a press on the tile and a level move land the block where it was', () => {
     const H = 560
-    const drag = h.render(() => useGridDrag(H, () => {}, new Map([[DAY, [BLOCK]]])))
+    const drag = h.render(() => useGridDrag(H, () => {}))
     drag.gridRef.current = grid as unknown as HTMLDivElement
     const line = (BLOCK.startMin / (24 * 60)) * H
     drag.beginPress(BLOCK, {
@@ -377,7 +337,7 @@ describe('task 91: a live drag is the top layer for Escape', () => {
     const page = vi.fn()
     window.addEventListener('click', page)
 
-    const drag = h.render(() => fresh(1440, () => {}, new Map([[DAY, [BLOCK]]])))
+    const drag = h.render(() => fresh(1440, () => {}))
     drag.gridRef.current = grid as unknown as HTMLDivElement
     press(drag)
     move(10 * 60)

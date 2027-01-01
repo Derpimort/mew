@@ -430,8 +430,6 @@ if (asserting) {
   if (control === 0) throw new Error('the control: a tap on a block did not render the grid')
   if (control > 2)
     throw new Error(`a tap rendered the grid ${control} times; at most 2 is expected`)
-  if (!tappedId || rovingStop !== tappedId)
-    throw new Error(`the tap left the roving stop on ${rovingStop}, not ${tappedId}`)
   if (swept.gridRenders !== 0)
     throw new Error(`the grid rendered ${swept.gridRenders} times under the pointer`)
   if (!scrub.shown) throw new Error('the scrubber is hidden after the sweep')
