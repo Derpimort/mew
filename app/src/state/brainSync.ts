@@ -160,8 +160,15 @@ export interface BrainSyncDeps {
   /** the local copy every page renders from: the store's memory */
   memory: () => readonly MemoryEvent[]
   /** Apply the production merged read for one day to the store's local copy.
-      PERF 9: the outbox hands in the day's slice of the memory it read. */
-  mergeEvents?: (day: string, events: MemoryEvent[], slice?: DaySlice) => Promise<boolean>
+      PERF 9: the outbox hands in the day's slice of the memory it read. An
+      array result is the pending memory, used to patch the day's index. */
+  mergeEvents?: (
+    day: string,
+    events: MemoryEvent[],
+    slice?: DaySlice
+  ) => Promise<boolean | readonly MemoryEvent[]>
+  /** Commit one turn of pending day merges. */
+  flushDays?: () => Promise<void>
   /** Apply the production merged read for one week's summaries. */
   mergeSummaries?: (week: string, events: MemoryEvent[]) => Promise<boolean>
   /** Persist one backup after a reconcile that changed the local copy. */

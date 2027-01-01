@@ -1319,22 +1319,46 @@ function brainHears(): boolean {
 export const brain: BrainPort = brainChunk.port
 /** brain-on truth for the store's own gates — same ranking the port reads */
 export const brainOn = () => currentBrain(useMew.getState().settings).on
+/** A turn's pending day merges. The outbox reads `current` while the turn is
+    open; flushMergedDays puts it in the store and writes its final rows once. */
+let dayMerges: {
+  current: MemoryEvent[]
+  put: Map<string, MemoryEvent>
+  removed: Set<string>
+} | null = null
+
 /** A merged read of one slice of memory (a day, a week) applied to the
     store and to storage: the rows it now holds are written, the rows it
-    dropped are deleted. False when it is as it was. */
+    dropped are deleted. False when it is as it was. A deferred day returns
+    the pending array it will set, so the outbox can patch that day's index. */
 async function mergeInto(
   inSlice: (event: MemoryEvent) => boolean,
   merged: MemoryEvent[],
-  slice?: DaySlice
-): Promise<boolean> {
-  const current = useMew.getState().memory
+  slice?: DaySlice,
+  defer = false
+): Promise<readonly MemoryEvent[] | false> {
+  const current = dayMerges?.current ?? useMew.getState().memory
   const next = mergedSlice(current, inSlice, merged, slice)
   if (!next) return false
-  useMew.setState({ memory: [...current.filter((event) => !inSlice(event)), ...next.events] })
+  const memory = [...current.filter((event) => !inSlice(event)), ...next.events]
   const kept = new Set(next.events.map((event) => event.id))
   const removed = next.before.filter((event) => !kept.has(event.id)).map((event) => event.id)
   /* task 268: what the merge brought, against the slice just before */
   broughtSinceRestore(next.events, removed, new Map(next.before.map((event) => [event.id, event])))
+  if (defer) {
+    dayMerges ??= { current: memory, put: new Map(), removed: new Set() }
+    dayMerges.current = memory
+    for (const event of next.events) {
+      dayMerges.put.set(event.id, event)
+      dayMerges.removed.delete(event.id)
+    }
+    for (const id of removed) {
+      dayMerges.put.delete(id)
+      dayMerges.removed.add(id)
+    }
+    return memory
+  }
+  useMew.setState({ memory })
   /* both writes go now, as a pass's (task 77, M2) */
   const [put, gone] = asPass(() => [
     storage.putMemory(next.events),
@@ -1342,7 +1366,24 @@ async function mergeInto(
   ])
   await put
   await gone
-  return true
+  return memory
+}
+
+async function flushMergedDays(): Promise<void> {
+  const batch = dayMerges
+  if (!batch) return
+  dayMerges = null
+  useMew.setState({ memory: batch.current })
+  const put = [...batch.put.values()]
+  const removed = [...batch.removed]
+  await asPass(() =>
+    storage.foldMemory
+      ? storage.foldMemory(put, removed)
+      : (async () => {
+          await storage.putMemory(put)
+          if (removed.length) await storage.deleteMemory(removed)
+        })()
+  )
 }
 /* the brain outbox (MEMORY S3): with brainRecords on, every memory write
    lands with its dirty mark in one local transaction and the drain sends the
@@ -1356,11 +1397,12 @@ export const records = createBrainSync({
     const b = currentBrain(s.settings)
     return `${b.url}|${b.token}|${s.brainSidecar}`
   },
-  memory: () => useMew.getState().memory,
+  memory: () => dayMerges?.current ?? useMew.getState().memory,
   /* the day keeps only its own events, the week its own summaries
      (mergedSlice) */
   mergeEvents: (day, merged, slice) =>
-    mergeInto((event) => isDayEvent(event) && event.dayKey === day, merged, slice),
+    mergeInto((event) => isDayEvent(event) && event.dayKey === day, merged, slice, true),
+  flushDays: flushMergedDays,
   mergeSummaries: (week, merged) =>
     mergeInto(
       (event) => event.kind === 'weekly_summary' && isoWeekKey(event.dayKey) === week,

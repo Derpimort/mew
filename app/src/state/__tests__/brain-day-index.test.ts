@@ -119,7 +119,7 @@ function mergeAsItIs(run: Run) {
       run.log.push(`delete ${removed.join(',')}`)
       await storage()
     }
-    return run.memory as unknown as boolean
+    return run.memory
   }
 }
 
@@ -420,7 +420,7 @@ describe('PERF 9: the day loop reads memory, marks and pages by day once per pas
           ...current.filter((event) => !isDayEvent(event) || event.dayKey !== day),
           ...events,
         ]
-        return current as unknown as boolean
+        return current
       },
       flush: async () => {},
       mark: async () => {},
@@ -454,7 +454,7 @@ describe('PERF 9: the day loop reads memory, marks and pages by day once per pas
           ...current.filter((event) => !isDayEvent(event) || event.dayKey !== day),
           ...events,
         ]
-        return current as unknown as boolean
+        return current
       },
       flush: async () => {
         updates++
