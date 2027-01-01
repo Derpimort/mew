@@ -110,6 +110,7 @@ const h = vi.hoisted(() => ({
      brain does not answer (its address stays the same, unlike a brain
      switched off, whose pages wait under another key) */
   putHold: null as { slug: string; until: Promise<void>; reached: boolean } | null,
+  getPageHold: null as Promise<void> | null,
   brainDown: false,
   /* task 272: the next write of the restore's way back waits at the disk
      here, once, with what it carries; the id of each copy of it written,
@@ -421,8 +422,12 @@ vi.mock('../../adapters/brain/gbrainHttp', () => {
         )
         for (const entry of page.timeline ?? []) {
           const day = h.timelines.get(entry.slug) ?? { entries: [], updatedAt: 0 }
-          day.entries.push({ date: entry.date, summary: entry.summary })
-          day.updatedAt = now()
+          /* the pin: ON CONFLICT (page, date, summary, source) DO NOTHING.
+             MEW sends no source, so it is the empty string on every entry */
+          if (!day.entries.some((e) => e.date === entry.date && e.summary === entry.summary)) {
+            day.entries.push({ date: entry.date, summary: entry.summary })
+            day.updatedAt = now()
+          }
           h.timelines.set(entry.slug, day)
         }
         return true
@@ -447,6 +452,11 @@ vi.mock('../../adapters/brain/gbrainHttp', () => {
       async getPage(slug: string): Promise<BrainPage | null> {
         if (!cfg.enabled()) throw new Error('brain is not enabled')
         if (h.brainDown) throw new Error('brain is not answering')
+        if (h.getPageHold) {
+          const hold = h.getPageHold
+          h.getPageHold = null
+          await hold
+        }
         const p = h.pages.get(slug)
         const day = h.timelines.get(slug)
         if ((!p || p.deletedAt !== null) && !day) return null
@@ -683,6 +693,7 @@ beforeEach(() => {
   h.writeGates = []
   h.ingests = []
   h.putHold = null
+  h.getPageHold = null
   h.brainDown = false
   h.restoreGate = null
   h.restoreWaiting = 0
@@ -2865,6 +2876,38 @@ describe("task 113 — this device's machine keys, through every door", () => {
       await run(5_000)
       expect(sent()).toEqual([])
       expect(useMew.getState().settings.brainBackfillAt).toEqual({ sidecar: at(12) })
+    })
+
+    it('a restore before the sidecar is ready asks once it is ready', async () => {
+      setSidecarBrain(null)
+      await newProfile({ brainEnabled: false })
+      await useMew.getState().importData(backupWith({ sidecar: at(12) }))
+      await run(5_000)
+      expect(sent()).toEqual([])
+
+      h.timelines.set('week/2026-06-09', {
+        entries: [{ date: '2026-06-09', summary: 'held before the restore' }],
+        updatedAt: 1,
+      })
+      setSidecarBrain({ url: 'http://127.0.0.1:3199', token: 'sidecar-token' })
+      await run(5_000)
+      expect(sent()).toEqual([])
+      expect(useMew.getState().settings.brainBackfillAt).toEqual({ sidecar: at(12) })
+    })
+
+    it('a held sidecar page answer does not hold the restore’s hydrate tail', async () => {
+      setSidecarBrain({ url: 'http://127.0.0.1:3199', token: 'sidecar-token' })
+      await newProfile({ brainEnabled: false })
+      let release = () => {}
+      h.getPageHold = new Promise<void>((done) => (release = done))
+      let landed = false
+      const importing = useMew.getState().importData(backupWith({ sidecar: at(12) }))
+      void importing.then(() => (landed = true))
+      await run(5_000)
+      const beforeRelease = landed
+      release()
+      await importing
+      expect(beforeRelease).toBe(true)
     })
 
     it('a second backfill over days the brain already holds appends no timeline entries', async () => {
