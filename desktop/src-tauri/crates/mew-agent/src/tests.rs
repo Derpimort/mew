@@ -410,6 +410,93 @@ fn an_exit_with_nobody_to_ask_stops_the_children_at_once() {
     assert!(started.elapsed() < Duration::from_secs(2));
 }
 
+/// Task 301: the steps `install_in_order` takes after the owner's "restart", in order. The
+/// installer answers `installed`, its Windows hook ran or not, and `leaving` is the shell's
+/// own "an exit is on its way" flag, which the claim sets.
+fn install_steps(
+    windows: bool,
+    installed: Result<(), &'static str>,
+    hook_ran: bool,
+    leaving: &std::sync::atomic::AtomicBool,
+) -> (Result<(), &'static str>, Vec<&'static str>) {
+    use std::{cell::RefCell, sync::atomic::Ordering};
+    let steps = RefCell::new(Vec::new());
+    let answer = install_in_order(
+        windows,
+        || {
+            steps.borrow_mut().push("install");
+            installed
+        },
+        || {
+            steps.borrow_mut().push("hook ran?");
+            hook_ran
+        },
+        || {
+            steps.borrow_mut().push("claim the exit");
+            !leaving.swap(true, Ordering::SeqCst)
+        },
+        || steps.borrow_mut().push("shut down"),
+        || steps.borrow_mut().push("restart"),
+    );
+    (answer, steps.into_inner())
+}
+
+/// Task 301: on macOS and Linux the updater installs and answers, and the restart is MEW's to
+/// make. MEW claims the exit (a quit meanwhile adds nothing), runs its exit routine (the
+/// backup that waits, then the children), and only then asks for Tauri's restart, whose exit
+/// lets go of the one-MEW lock before the new process starts.
+#[test]
+fn an_update_installed_outside_windows_shuts_mew_down_then_restarts_it() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let leaving = AtomicBool::new(false);
+    let (answer, steps) = install_steps(false, Ok(()), false, &leaving);
+    assert_eq!(answer, Ok(()));
+    assert_eq!(steps, ["install", "claim the exit", "shut down", "restart"]);
+    assert!(leaving.load(Ordering::SeqCst));
+}
+
+/// A quit already on its way when the install answers keeps that exit: no second routine
+/// under its flush, and no restart. The next start runs the new version.
+#[test]
+fn a_quit_already_on_its_way_keeps_its_exit_after_an_install() {
+    use std::sync::atomic::AtomicBool;
+    let leaving = AtomicBool::new(true);
+    let (answer, steps) = install_steps(false, Ok(()), false, &leaving);
+    assert_eq!(answer, Ok(()));
+    assert_eq!(steps, ["install", "claim the exit"]);
+}
+
+/// An install that fails (a refused password, a package dpkg turns down) restarts nothing
+/// and claims no exit, so a later quit still takes the whole routine. The page gets the
+/// installer's own words, as before.
+#[test]
+fn an_install_error_restarts_nothing_and_keeps_its_words() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    for windows in [false, true] {
+        let leaving = AtomicBool::new(false);
+        let (answer, steps) = install_steps(windows, Err("not authorized"), false, &leaving);
+        assert_eq!(answer, Err("not authorized"), "windows: {windows}");
+        assert_eq!(steps, ["install", "hook ran?"], "windows: {windows}");
+        assert!(!leaving.load(Ordering::SeqCst), "windows: {windows}");
+    }
+}
+
+/// Windows is unchanged: a started installer ends the process inside the install, after the
+/// hook's exit routine, so nothing follows an answer there; an installer that failed to start
+/// after the hook ran starts MEW again, whole.
+#[test]
+fn on_windows_an_install_takes_the_steps_it_took() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let leaving = AtomicBool::new(false);
+    let (answer, steps) = install_steps(true, Ok(()), false, &leaving);
+    assert_eq!(answer, Ok(()));
+    assert_eq!(steps, ["install"]);
+    let (answer, steps) = install_steps(true, Err("the installer did not start"), true, &leaving);
+    assert_eq!(answer, Err("the installer did not start"));
+    assert_eq!(steps, ["install", "hook ran?", "restart"]);
+    assert!(!leaving.load(Ordering::SeqCst));
+}
+
 /// Off Windows there is no job: MEW's own exit routes stop the children there.
 #[cfg(not(windows))]
 #[test]

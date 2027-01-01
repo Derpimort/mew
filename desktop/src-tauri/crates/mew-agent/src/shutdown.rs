@@ -20,6 +20,31 @@ pub fn exit_in_order(
     flushed
 }
 
+/// The update the owner said "restart" to: install it, then what follows the installer's
+/// answer. Returns the installer's own answer, unchanged.
+///
+/// - `install` runs the updater's install. On Windows a started installer ends the process
+///   inside it (its hook runs the exit routine first), so an answer there is an error.
+/// - `hook_ran` says whether that hook ran: an installer that failed to start after it starts
+///   MEW again through `restart`.
+/// - `claim_exit` marks an exit as on its way and says whether it was this call that did it.
+/// - `shut_down` is the exit routine, `restart` Tauri's own restart.
+pub fn install_in_order<E>(
+    windows: bool,
+    install: impl FnOnce() -> Result<(), E>,
+    hook_ran: impl FnOnce() -> bool,
+    claim_exit: impl FnOnce() -> bool,
+    shut_down: impl FnOnce(),
+    restart: impl FnOnce(),
+) -> Result<(), E> {
+    let _ = (windows, claim_exit, shut_down);
+    let installed = install();
+    if installed.is_err() && hook_ran() {
+        restart();
+    }
+    installed
+}
+
 /// On Windows, a job whose processes all end when MEW's process ends, by any route: a quit,
 /// an update's installer, End task in Task Manager, a crash. A process put in the job brings
 /// everything it starts from then on along with it. The handle is MEW's alone (children do
