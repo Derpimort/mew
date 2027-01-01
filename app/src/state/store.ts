@@ -127,7 +127,7 @@ import {
   type NudgeInstance,
 } from '../domain/nudges/library'
 import { coalesceNudges } from '../domain/nudges/queue'
-import { carrySlot, settleQueued, starterSlot } from '../domain/nudges/morning'
+import { carrySlot, starterSlot } from '../domain/nudges/morning'
 import {
   createDexieStorage,
   createSeatStore,
@@ -2622,7 +2622,7 @@ export interface MewState {
   loadEarlierChat(): Promise<number>
   /** Every locally held chat digest, including after a brainless restore. */
   loadChatDigests(): Promise<ChatDigest[]>
-  tick(): void
+  tick(): Promise<void>
   activity(): void
   interruption(): void
   /** One turn for what the owner said. `floor` keeps the turn on the rules
@@ -3186,6 +3186,9 @@ function loadReplyReader(): Promise<void> {
    hydrate starts it, the morning pass waits for it before it burns its key,
    and propose_day awaits it. */
 export let dayPlanner: typeof import('../domain/dayProposal') | null = null
+/* the morning queue's settle, loaded on its first flush (PERF 23): a failed
+   load leaves the queue intact and says a reload brings it */
+const morningSettle = firstUse(() => import('../domain/nudges/morningSettle'), 'settleQueued')
 /** what a failed planner load tells the owner (lazy-load rule 7, the
     manager's ruling on reviewer-gate's line): a reload is the way through,
     and the day it was asked about stays as it is */
@@ -8822,7 +8825,7 @@ export const useMew = create<MewState>((set, get) => {
     )
   }
 
-  function runTickEngine(opts?: { skipLearn?: boolean }) {
+  async function runTickEngine(opts?: { skipLearn?: boolean }) {
     /* task 103: the life pass, first, so the brief and every count below read
        the tags right; it waits while "undo that" could still act */
     if (!(preMutationSnapshot && (snapshotHolds || turnInFlight))) relabelLifeNow()
@@ -11302,7 +11305,7 @@ export const useMew = create<MewState>((set, get) => {
           })
         : null
       if (closed.lines.length) post(closed.lines)
-      runTickEngine({ skipLearn: true })
+      await runTickEngine({ skipLearn: true })
       /* an update announced during boot waits for chat to exist */
       if (stagedUpdateVersion) {
         offerUpdate(stagedUpdateVersion)
@@ -11378,7 +11381,7 @@ export const useMew = create<MewState>((set, get) => {
       return earlierChatPending
     },
 
-    tick() {
+    async tick() {
       if (get().openFailed) return // nothing to tick until the copy opens (M5)
       /* Task 77: a follower keeps its clock and runs no pass (the writer
          elsewhere runs them once for the profile) */
@@ -11478,25 +11481,32 @@ export const useMew = create<MewState>((set, get) => {
       const s = get()
       const nowMin = minOfDay(new Date(nowMs))
       if (s.queuedNudges.length && !inQuietHours(nowMin, s.settings.quietHours)) {
-        const due = settleQueued(s.queuedNudges, nudgeCtxNow())
-        set({ queuedNudges: [] })
-        /* this morning's brief, let go because its time has moved past now:
-           its key goes too, so the engine builds it at that time */
-        const briefLetGo =
-          s.queuedNudges.some((m) => m.nudgeType === 'morning-brief') &&
-          !due.some((m) => m.nudgeType === 'morning-brief') &&
-          s.engine.lastFired['morning-brief']?.key === todayKey
-        if (briefLetGo) {
-          set((st) => {
-            const { ['morning-brief']: _let, ...lastFired } = st.engine.lastFired
-            return {
-              engine: { ...st.engine, lastFired },
-              settings: { ...st.settings, nudgeLastFired: lastFired },
-            }
-          })
-          persistSettings(get().settings)
+        const morning = await morningSettle.load()
+        if (!morning) {
+          /* the queue stays queued, and the next tick tries the load again */
+          if (!s.chat.some((m) => m.body === NOT_LOADED.morning))
+            post([reloadOffer(uid(), NOT_LOADED.morning, nowFn())])
+        } else {
+          const due = morning.settleQueued(s.queuedNudges, nudgeCtxNow())
+          set({ queuedNudges: [] })
+          /* this morning's brief, let go because its time has moved past now:
+             its key goes too, so the engine builds it at that time */
+          const briefLetGo =
+            s.queuedNudges.some((m) => m.nudgeType === 'morning-brief') &&
+            !due.some((m) => m.nudgeType === 'morning-brief') &&
+            s.engine.lastFired['morning-brief']?.key === todayKey
+          if (briefLetGo) {
+            set((st) => {
+              const { ['morning-brief']: _let, ...lastFired } = st.engine.lastFired
+              return {
+                engine: { ...st.engine, lastFired },
+                settings: { ...st.settings, nudgeLastFired: lastFired },
+              }
+            })
+            persistSettings(get().settings)
+          }
+          if (due.length) post(due)
         }
-        if (due.length) post(due)
       }
 
       /* background calendar sync every ~5 minutes when live calendars exist */
@@ -11505,7 +11515,7 @@ export const useMew = create<MewState>((set, get) => {
         void get().syncNow()
       }
 
-      runTickEngine()
+      await runTickEngine()
       pushTray()
     },
 
