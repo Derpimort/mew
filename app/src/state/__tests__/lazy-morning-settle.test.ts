@@ -26,7 +26,7 @@ const AT = new Date(2026, 5, 9, 8, 40)
 const QUEUED: ChatMessage = {
   id: 'queued',
   role: 'nudge',
-  nudgeType: 'fresh-start',
+  nudgeType: 'learn-offer',
   body: 'A note for this morning',
   ts: new Date(2026, 5, 9, 8, 0).getTime(),
 }
