@@ -11482,30 +11482,34 @@ export const useMew = create<MewState>((set, get) => {
       const nowMin = minOfDay(new Date(nowMs))
       if (s.queuedNudges.length && !inQuietHours(nowMin, s.settings.quietHours)) {
         const morning = await morningSettle.load()
-        if (!morning) {
-          /* the queue stays queued, and the next tick tries the load again */
-          if (!s.chat.some((m) => m.body === NOT_LOADED.morning))
-            post([reloadOffer(uid(), NOT_LOADED.morning, nowFn())])
-        } else {
-          const due = morning.settleQueued(s.queuedNudges, nudgeCtxNow())
-          set({ queuedNudges: [] })
-          /* this morning's brief, let go because its time has moved past now:
-             its key goes too, so the engine builds it at that time */
-          const briefLetGo =
-            s.queuedNudges.some((m) => m.nudgeType === 'morning-brief') &&
-            !due.some((m) => m.nudgeType === 'morning-brief') &&
-            s.engine.lastFired['morning-brief']?.key === todayKey
-          if (briefLetGo) {
-            set((st) => {
-              const { ['morning-brief']: _let, ...lastFired } = st.engine.lastFired
-              return {
-                engine: { ...st.engine, lastFired },
-                settings: { ...st.settings, nudgeLastFired: lastFired },
-              }
-            })
-            persistSettings(get().settings)
+        const settled = get()
+        /* ticks that shared the load see the first one's flush already done */
+        if (settled.queuedNudges.length) {
+          if (!morning) {
+            /* the queue stays queued, and the next tick tries the load again */
+            if (!settled.chat.some((m) => m.body === NOT_LOADED.morning))
+              post([reloadOffer(uid(), NOT_LOADED.morning, nowFn())])
+          } else {
+            const due = morning.settleQueued(settled.queuedNudges, nudgeCtxNow())
+            set({ queuedNudges: [] })
+            /* this morning's brief, let go because its time has moved past now:
+               its key goes too, so the engine builds it at that time */
+            const briefLetGo =
+              settled.queuedNudges.some((m) => m.nudgeType === 'morning-brief') &&
+              !due.some((m) => m.nudgeType === 'morning-brief') &&
+              settled.engine.lastFired['morning-brief']?.key === todayKey
+            if (briefLetGo) {
+              set((st) => {
+                const { ['morning-brief']: _let, ...lastFired } = st.engine.lastFired
+                return {
+                  engine: { ...st.engine, lastFired },
+                  settings: { ...st.settings, nudgeLastFired: lastFired },
+                }
+              })
+              persistSettings(get().settings)
+            }
+            if (due.length) post(due)
           }
-          if (due.length) post(due)
         }
       }
 
