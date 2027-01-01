@@ -2,7 +2,9 @@
 # MEW — local-first SPA. One config-free image: the BYO Anthropic key and
 # Google client ID are entered at runtime in Settings and live in the browser,
 # so the same image deploys anywhere. Stages:
-#   deps    — pnpm install (store cached across builds)
+#   desktop — a stand-in for the desktop shell's config, which names the version
+#             Settings shows; docker-compose.yml replaces it with the real file
+#   deps    — pnpm install (store cached across builds), plus that config
 #   build   — tests + typecheck + vite build (skip with --build-arg SKIP_CHECKS=1)
 #   dev     — hot-reload server for `app debug` / compose override
 #   runtime — static files on unprivileged nginx (default target)
@@ -13,16 +15,25 @@ ENV PATH="$PNPM_HOME:$PATH"
 RUN corepack enable
 WORKDIR /app
 
+# The version Settings names (task 297) comes from the desktop shell's config,
+# which this app/-only context lacks. docker-compose.yml passes
+# desktop/src-tauri as the named build context "desktop", which takes this
+# stage's place. A plain `docker build app/` keeps this stand-in, which names no
+# version: pass --build-arg MEW_VERSION=<version> (the build stops without one).
+FROM base AS desktop
+RUN echo '{}' > /tauri.conf.json
+
 FROM base AS deps
 COPY package.json pnpm-lock.yaml ./
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store pnpm install --frozen-lockfile
+# where vite.config.ts reads it (../desktop/src-tauri from /app), for the build
+# and the dev server alike; after the install, so a new version keeps its cache
+COPY --from=desktop /tauri.conf.json /desktop/src-tauri/tauri.conf.json
 
 FROM deps AS build
 COPY . .
 ARG SKIP_CHECKS=0
-# the version Settings names (task 297): vite.config.ts reads it from the desktop
-# config, which this app/-only context lacks, so it comes in here; left empty,
-# Settings leaves the line out
+# the version for a build whose desktop config names none (the stand-in above)
 ARG MEW_VERSION=
 RUN if [ "$SKIP_CHECKS" != "1" ]; then pnpm test && pnpm typecheck; fi
 RUN pnpm build

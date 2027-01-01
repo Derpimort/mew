@@ -18,8 +18,10 @@ How MEW ships, and how a release entry becomes a GitHub Release.
   multi-stage image runs tests and typecheck inside the build, then serves the static bundle on
   unprivileged nginx with a strict CSP. See the `Makefile` (`make image` / `make up` /
   `make refresh`) and `docker-compose.yml`. The web build names the version `tauri.conf.json`
-  held when it was built, on the same last line of Settings; the image builds from `app/` alone,
-  so it names one only when built with `--build-arg MEW_VERSION=<version>`. It rides the same
+  held when it was built, on the same last line of Settings. The image builds from `app/`, and
+  `docker-compose.yml` hands it that file as a named build context (Compose 2.17 or later); a
+  plain `docker build app/` needs `--build-arg MEW_VERSION=<version>`, and a build with no
+  version stops rather than ship Settings without the line. It rides the same
   [`CHANGELOG.md`](../CHANGELOG.md) story as the matching desktop tag.
 
 Both surfaces share one source of release notes: the [`CHANGELOG.md`](../CHANGELOG.md) at the

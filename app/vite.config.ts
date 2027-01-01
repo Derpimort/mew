@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import path from 'node:path'
 /* vitest/config is a superset of vite's defineConfig — it adds the `test` field
    while leaving the build untouched (vite ignores `test`). We use it so the unit
@@ -8,6 +8,7 @@ import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { chunkModulesPlugin } from './scripts/lib/appGroup.mjs'
+import { buildVersion, versionRequired } from './scripts/lib/mewVersion.mjs'
 
 /* Match an installed package by name, wherever it sits in the tree. pnpm nests
    real packages under `…/node_modules/.pnpm/<pkg>@<ver>/node_modules/<pkg>/…`,
@@ -92,17 +93,18 @@ if (!shippedCsp)
 /* Task 297: the version Settings names (src/ui/pages/appVersion.ts), stamped
    from the desktop shell's own config so the web build and the installer say
    the same, and the release guard already holds that file's shape. The Docker
-   image builds from app/ alone (docker-compose.yml's context), where the file
-   is absent: MEW_VERSION from the build's environment stands in there, and with
-   neither the line is left out. */
-const tauriConf = path.resolve(__dirname, '../desktop/src-tauri/tauri.conf.json')
-const mewVersion: string = existsSync(tauriConf)
-  ? String(JSON.parse(readFileSync(tauriConf, 'utf8')).version ?? '')
-  : (process.env.MEW_VERSION ?? '')
+   image gets the file from docker-compose.yml (scripts/lib/mewVersion.mjs);
+   a production build with no version stops rather than leave the line out. */
+const mewVersion = buildVersion(path.resolve(__dirname, '../desktop/src-tauri/tauri.conf.json'))
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react(), tailwindcss(), ...(chunkModules ? [chunkModulesPlugin()] : [])],
+  plugins: [
+    react(),
+    tailwindcss(),
+    versionRequired(mewVersion),
+    ...(chunkModules ? [chunkModulesPlugin()] : []),
+  ],
   define: { __MEW_VERSION__: JSON.stringify(mewVersion) },
   resolve: {
     alias: {

@@ -3,8 +3,9 @@
    reads desktop/src-tauri/tauri.conf.json), so the web build and the installer
    say the same. Inside the desktop app the shell's answer (the app namespace's
    getVersion, which reads that config's version) is the one the line settles
-   on. Empty when the build was made without that file (the Docker image builds
-   from app/ alone, where MEW_VERSION stands in), and then the line is left out. */
+   on. The Docker image gets that file from docker-compose.yml, and a
+   production build with no version stops (scripts/lib/mewVersion.mjs); empty
+   only in a dev server or a test run without it, and then the line is left out. */
 
 declare const __MEW_VERSION__: string | undefined
 

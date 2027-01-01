@@ -8,6 +8,10 @@ services:
   mew:
     build:
       context: ./app
+      # the desktop shell's config, for the version Settings names; it takes the
+      # place of the Dockerfile's stand-in `desktop` stage (Compose 2.17 or later)
+      additional_contexts:
+        desktop: ./desktop/src-tauri
       target: runtime
     ports:
       - "${MEW_PORT:-3000}:8080"
