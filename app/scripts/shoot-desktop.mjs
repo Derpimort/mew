@@ -183,12 +183,12 @@ check(
   'after a message of yours, "put it back" stays live'
 )
 
-/* 3b · the tap says what it would set aside, your message counted, and
-   waits for one more tap, which takes focus */
+/* 3b · the tap says what it would set aside, only your own message counted,
+   and waits for one more tap, which takes focus */
 await wayBack('put it back').first().click()
 const asked = await until(
   async () =>
-    /Putting it back sets aside what changed here since the restore: \d+ chat messages\. I keep a copy of that first in Documents\/MEW\/mew-backup-before-put-back\.json/.test(
+    /Putting it back sets aside what changed here since the restore: 1 chat message\. I keep a copy of that first in Documents\/MEW\/mew-backup-before-put-back\.json/.test(
       (await page.textContent('.session-scroll')) ?? ''
     ),
   8000
@@ -220,7 +220,7 @@ await bothThemes('desktop-3b-put-back')
 await wayBack('bring it back').click()
 const brought = await until(
   async () =>
-    /Brought back what the put-back set aside: \d+ chat messages\./.test(
+    /Brought back what the put-back set aside: 1 chat message\./.test(
       (await page.textContent('.session-scroll')) ?? ''
     ),
   8000
