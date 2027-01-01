@@ -194,9 +194,11 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
     { repeats: 50 },
     async () => {
       let failures = 1
+      let landed: Promise<unknown> | undefined
       vi.doMock('../../domain/dayProposal', async (importOriginal) => {
         if (failures-- > 0) throw new Error('chunk load failed')
-        return importOriginal()
+        landed = importOriginal()
+        return landed
       })
       try {
         const { useMew } = await coldStore(TUE(8, 31), false)
@@ -207,6 +209,8 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
         )
 
         useMew.getState().tick()
+        await vi.waitFor(() => expect(landed).toBeDefined())
+        await landed
         await vi.dynamicImportSettled()
         const offers = () => useMew.getState().chat.filter((m) => m.nudgeType === 'close-loop')
         const store = await import('../store')
