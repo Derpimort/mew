@@ -36,7 +36,7 @@ export async function replayBackfill(opts: {
   claim: (ts: number) => Promise<boolean>
   send: (page: BrainPage) => Promise<unknown>
 }): Promise<void> {
-  const { port, events, knownProjects, live, claim, send } = opts
+  const { events, knownProjects, live, claim, send } = opts
   for (const ev of events) {
     if (!live()) return
     const b: Block = {
