@@ -290,6 +290,15 @@ of releases that already shipped. Their text is what every audit of these notes 
 byte-identical once a version is cut. Match the surrounding style by hand (a `###` heading followed
 straight by its bullets) and check the edit with `node desktop/scripts/check-changelog.mjs CHANGELOG.md`.
 
+The shell's lockfile, `desktop/src-tauri/Cargo.lock`, is checked in the same workflow, on every PR
+that touches it or one of the shell's `Cargo.toml` files. `cargo metadata --locked` resolves the
+whole workspace against the lock, for every platform, and downloads each package to read its
+manifest, without compiling. It fails when a requirement in any of those `Cargo.toml` files is not
+met by the lock (cargo would have to rewrite it), and when a package's checksum is not the one the
+lock records. So the lock a PR shows is the one the installers are built from: no build rewrites
+it. It does not say the lock is the newest it could be, nor that every version in it is still
+published: a locked version that was since yanked still resolves.
+
 Releases before 2026.9.0 (`v0.1.1` … `v0.7.0`) were SemVer; their tags and changelog sections stand.
 
 ## Closing keywords: put them where the COMMIT can see them

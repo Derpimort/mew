@@ -5,7 +5,8 @@ name: release-guard
 # release-notes guard: [Unreleased] must never repeat a section or a bullet (a keep-both
 # CHANGELOG re-sync did exactly that on the v2026.09 RC; it is the release body) — and
 # the cases behind the promotion closing-block and citation-date guards, neither of
-# which can run as a gate here for reasons stated at each step rather than assumed.
+# which can run as a gate here for reasons stated at each step rather than assumed — and
+# the shell's lockfile, held to what cargo would keep (cargo metadata --locked).
 # desktop.yml's `check` job only fires on PRs into main, so without this a PR into
 # the RC could break tauri.conf.json or the guard unnoticed until promotion. ~20s.
 #
@@ -23,6 +24,10 @@ on:
       - 'desktop/scripts/**'
       - 'CHANGELOG.md'
       - '.github/workflows/release-guard.yml'
+      # the shell's lockfile and every manifest whose requirements it must meet
+      - 'desktop/src-tauri/Cargo.lock'
+      - 'desktop/src-tauri/Cargo.toml'
+      - 'desktop/src-tauri/crates/*/Cargo.toml'
   workflow_dispatch:
 
 permissions:
@@ -36,6 +41,20 @@ jobs:
       - uses: actions/setup-node@v7
         with: { node-version: 22 }
       - run: node desktop/scripts/check-release-version.mjs --shape
+
+      # THE SHELL'S LOCKFILE IS WHAT CARGO KEEPS (task 293). No workflow builds the shell
+      # with --locked, so a Cargo.lock that cargo would change is changed inside the build,
+      # and the installers are made from versions no one reviewed. `cargo metadata
+      # --locked` resolves the whole workspace against the lock without compiling, for
+      # every platform, not only this runner's. It fails when a requirement in any of the
+      # shell's Cargo.toml files is not met by the lock (cargo would have to rewrite it),
+      # and, since it downloads each package to read its manifest, when a package's
+      # checksum is not the one the lock records. What it does not say: that the lock is
+      # the newest it could be, or that every version in it is still published (a locked
+      # version that was since yanked still resolves).
+      - uses: dtolnay/rust-toolchain@stable
+      - name: the shell's lockfile is what cargo keeps (cargo metadata --locked)
+        run: cargo metadata --locked --format-version 1 --manifest-path desktop/src-tauri/Cargo.toml > /dev/null
       - run: node --test desktop/scripts/__tests__/check-release-version.test.mjs
       - run: node desktop/scripts/check-changelog.mjs CHANGELOG.md
       - run: node --test desktop/scripts/__tests__/check-changelog.test.mjs
