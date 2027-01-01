@@ -1423,8 +1423,10 @@ export const takesSeat = (choiceId: string) =>
    whose chip confirms. A start says each once, and a tap counts none of
    them as a change since the restore */
 const PUT_BACK_LINE = 'putback-'
-const putBackLineId = (which: 'said' | 'wait' | 'again' | 'unread' | 'bring', id: string) =>
-  `${PUT_BACK_LINE}${which}-${id}`
+const putBackLineId = (
+  which: 'said' | 'wait' | 'again' | 'unread' | 'bring' | 'ended',
+  id: string
+) => `${PUT_BACK_LINE}${which}-${id}`
 /** Task 137: an import's line, when an owner's change was still on its way
     through the brain outbox once the import stopped waiting for it: the
     copy kept first (brought back by the `chip`) lacks it, and so does the
@@ -5405,7 +5407,7 @@ export const useMew = create<MewState>((set, get) => {
       reads the same at every start, so its restore stays. Each chip on
       screen whose copy reads nowhere ends (snapshotFor's two reads, each
       kept, say which file held it), and one line per such file says so and
-      that the file stays where it is, untouched. A chip whose copy still
+      that the file stays where it is, untouched, once for that file. A chip whose copy still
       reads, in the other file, stays offered. With the restore's file gone
       from the chips, the replay no longer waits for it (sendsFromDisk). A
       copy that does not open is not this: its chip stays, and it is read
@@ -5414,10 +5416,17 @@ export const useMew = create<MewState>((set, get) => {
       False when no chip reads such a copy. */
   async function letGoUnparsed(): Promise<boolean> {
     if (!isTauri() || !seated()) return false
+    const chat = get().chat
     const ending: { msg: string; id: string }[] = []
     const named = new Set<Snapshot>()
-    for (const m of get().chat) {
-      if (!m.choices || !choicesActive(get().chat, m)) continue
+    /* review m1: a file's line said after the chip's own restore line was
+       said for that file as it stands (a restore since would have replaced
+       the chat, and posted its line after it): its chips have ended, so a
+       chip that reads cut off in both files is the other file's */
+    const saidAfter = (at: number, which: Snapshot) =>
+      chat.slice(at + 1).some((m) => m.id.startsWith(`${putBackLineId('ended', which)}-`))
+    for (const [at, m] of chat.entries()) {
+      if (!m.choices || !choicesActive(chat, m)) continue
       for (const c of m.choices) {
         const prefix = [PUT_BACK, SET_ASIDE].find((p) => c.id.startsWith(p))
         if (!prefix) continue
@@ -5430,8 +5439,8 @@ export const useMew = create<MewState>((set, get) => {
         })().catch(() => null)
         if (!reads || (reads.first !== 'unread' && reads.then !== 'unread')) continue
         ending.push({ msg: m.id, id })
-        if (reads.first === 'unread') named.add('restore')
-        if (reads.then === 'unread') named.add('earlier')
+        if (reads.first === 'unread' && !saidAfter(at, 'restore')) named.add('restore')
+        if (reads.then === 'unread' && !saidAfter(at, 'earlier')) named.add('earlier')
       }
     }
     if (!ending.length) return false
@@ -5440,15 +5449,18 @@ export const useMew = create<MewState>((set, get) => {
     for (const e of ending) dropPutBackChip(e.msg, e.id)
     for (const which of ['restore', 'earlier'] as const)
       if (named.has(which))
-        sayBackup(
-          mewMsg(
+        /* one of MEW's lines about the put-back, so it counts as no change
+           since the restore (chatAfter) */
+        sayBackup({
+          ...mewMsg(
             care.backupLines.snapshotUnparsed(
               restoreSnapshotPath(which),
               which === 'earlier',
               which === 'restore' && brainOn() && !brainRecordsOn()
             )
-          )
-        )
+          ),
+          id: `${putBackLineId('ended', which)}-${uid()}`,
+        })
     return true
   }
 
