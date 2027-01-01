@@ -7,8 +7,9 @@
    MEW runs. Each round first asks a closed copy to open again (an open that
    failed is kept until it is asked again). A later write to the same row
    takes over from the held one, so a retry never puts an older version back. When the retries keep failing, MEW
-   says so once (hooks.trouble); when everything held has landed, it says so
-   (hooks.recovered). An export, and so every backup, carries what is on
+   says so once (hooks.trouble); once nothing is on its way, every row held
+   and every write sent having landed, it says so (hooks.recovered, task
+   281). An export, and so every backup, carries what is on
    its way, held or sent and not landed yet (task 276: a copy taken
    mid-round, or while a write outlasts the exit's wait), so a copy taken
    meanwhile is the week on screen. A restore or a wipe replaces the copy:
@@ -46,7 +47,9 @@ const call = (port: object, method: string, arg: unknown): Promise<void> =>
 export interface WriteHooks {
   /** the retries keep failing: said once, until the writes land again */
   trouble(err: unknown): void
-  /** everything held has landed */
+  /** after `trouble`: nothing is on its way, held or sent (task 281: an
+      edit of a held row is sent outside the round, and may still be out
+      when the round lands the rest) */
   recovered(): void
   /** a write of the owner's data went to the store (the backup queue).
       `settings`: the row a settings write puts */
@@ -130,6 +133,13 @@ export function keepWrites<S extends StoragePort>(
   let lastErr: unknown = null
 
   const heldCount = () => TABLES.reduce((n, t) => n + held[t].size, 0)
+  /** Task 281: after the trouble line, once nothing is held or sent, the
+      writes have landed: said once */
+  function recoveredIfDone() {
+    if (!said || heldCount() || TABLES.some((t) => sent[t].size)) return
+    said = false
+    hooks.recovered()
+  }
 
   /** Send one write now. Its promise settles as the store's does, so a caller
       that waits sees the failure as before; the keeper holds it either way. */
@@ -163,6 +173,7 @@ export function keepWrites<S extends StoragePort>(
     return p.then(
       () => {
         for (const [id] of intents) if (sent[table].get(id)?.seq === n) sent[table].delete(id)
+        if (!retrying) recoveredIfDone() // a round's own writes: the round's end asks
       },
       (err: unknown) => {
         for (const [id, row] of intents) {
@@ -230,10 +241,9 @@ export function keepWrites<S extends StoragePort>(
     else failedRounds++
     if (heldCount() === 0) {
       failedRounds = 0
-      if (said) {
-        said = false
-        hooks.recovered()
-      }
+      /* a write sent outside the round may still be out: its landing asks
+         again, and its failure holds it and schedules the next round */
+      recoveredIfDone()
       return
     }
     if (failedRounds >= RETRY_MS.length && !said) {

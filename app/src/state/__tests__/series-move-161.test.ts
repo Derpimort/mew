@@ -505,16 +505,30 @@ describe('task 161: "every <day>" reads as the series, in parse', () => {
 
   /* round 3 (B1): "repeat" is the series chip's verb: a line that names no
      series MEW makes reads as before it (each of these waited in the inbox) */
-  it.each([
-    'repeat that',
-    'repeat last week',
-    'repeat yesterday',
-    'repeat the quiz at 3pm',
-    /* a repeat MEW does not make is no series either */
-    'repeat rent every month',
-  ])('"%s" names no series, so it waits in the inbox, as before', (ask) => {
+  it.each(
+    [
+      'repeat that',
+      'repeat last week',
+      'repeat yesterday',
+      'repeat the quiz at 3pm',
+      /* a repeat MEW does not make is no series either */
+      'repeat rent every month',
+    ].flatMap((ask) => [ask, ask.charAt(0).toUpperCase() + ask.slice(1)])
+  )('"%s" names no series, so it waits in the inbox, as before', (ask) => {
     expect(parseCommand(ask, now)).toMatchObject({ kind: 'capture' })
   })
+
+  it.each(['repeat gym every monday', 'Repeat gym every Monday'])(
+    '"%s" makes the series, with no one-day offer',
+    (ask) => {
+      const place = parseCommand(ask, now).places![0]
+      expect(place).toMatchObject({
+        title: 'gym',
+        rrule: { freq: 'WEEKLY', byday: ['MO'] },
+      })
+      expect(place).not.toHaveProperty('offer')
+    }
+  )
 
   /* round 4 (B1; the manager's ruling): a pointer is no name, so the line asks
      which block repeats, and naming it is the step past */

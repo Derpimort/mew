@@ -710,9 +710,8 @@ const RUNS = new Set(
    calendar, and each brain line as the brain's. Only these count as quoted. */
 /* a title a row writes back from the set (a retitle that repeats the invite's words) */
 const ODD_RETITLED = `${ODD[0]} — prep`
-/* SEC 5d: a block placed under an invite's words in other case (the keyless floor
-   writes the owner's words in lower case) reads quoted as its own words, with the
-   invite's calendar: that lower-case form is a quoted line too */
+/* SEC 5d: a block placed under an invite's words in other case reads quoted as its
+   own words, with the invite's calendar: that other-case form is a quoted line too */
 const QUOTED_FORMS = [
   ...new Set([
     ...[...ODD, ODD_RETITLED].flatMap((t) =>
