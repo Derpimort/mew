@@ -1940,6 +1940,18 @@ function inRestoreLine<T>(step: () => Promise<T>): Promise<T> {
   keepingSends = out.catch(() => {})
   return out
 }
+/** whole JSON, as a way back's copy is written. Task 305 (review round
+    4): a copy is checked before a parse whose failure is logged, since a
+    parse's error quotes the text it read, and no log line holds the
+    owner's data */
+const parses = (json: string) => {
+  try {
+    JSON.parse(json)
+    return true
+  } catch {
+    return false
+  }
+}
 let keepQueued = false
 /** a send noted once the restore wrote its copy: the copy is written again,
     one write at a time, each built from the copy and the notes as they
@@ -1962,6 +1974,7 @@ function keepRestoreSends(): void {
       const json = await readRestoreSnapshot('restore')
       if (
         json &&
+        parses(json) &&
         (JSON.parse(json) as { restoreSnapshot?: { id?: string } }).restoreSnapshot?.id === r.id
       )
         await writeRestoreSnapshot(withBrainSent(json, r))
@@ -1969,15 +1982,6 @@ function keepRestoreSends(): void {
   }).catch((err: unknown) =>
     log.warn('restore/way-back', { note: 'the copy on disk keeps what it had' }, err)
   )
-}
-/** whole JSON, as a way back's copy is written */
-const parses = (json: string) => {
-  try {
-    JSON.parse(json)
-    return true
-  } catch {
-    return false
-  }
 }
 /** Task 279 (a): after a start, the way back is held in the copy on disk
     alone (restoreSnapshot is null) and the last session's notes went with
@@ -2133,7 +2137,7 @@ function broughtSinceRestore(
   void inRestoreLine(async () => {
     if (useMew.getState().restoreSnapshot) return
     const json = await readRestoreSnapshot('restore')
-    if (!json) return
+    if (!json || !parses(json)) return
     const got = JSON.parse(json) as { restoreSnapshot?: { id?: string } }
     if (!offered.includes(got.restoreSnapshot?.id ?? '')) return
     const next = withBrought(json, prints, gone, lines)
@@ -6073,13 +6077,13 @@ export const useMew = create<MewState>((set, get) => {
     const offers = chat?.some((m) => m.choices?.some((c) => c.id.startsWith(PUT_BACK)))
     const care = offers ? await backupCareOrSay() : null
     if (offers && !care) return 'not-here'
-    let moved = false as boolean
+    let moved: string | null = null as string | null
     const earlier = await care?.keepEarlier(
       chat,
       get,
       (held) => {
         set(held)
-        moved = true
+        moved = held.restoreEarlier.id
       },
       kept && records.keepBrought,
       inRestoreLine
@@ -6091,14 +6095,15 @@ export const useMew = create<MewState>((set, get) => {
       (await writeFirstCopy(snapshot, () => set({ restoreSnapshot: { id, json: snapshot } })))
     /* task 305 (review round 3, M1): each way-back file's tag on this
        device, before the import (which keeps this device's machine keys):
-       this restore's id for the copy it wrote, and the last copy's tag
-       for the earlier file when keepEarlier wrote that copy there */
-    if (isTauri() && (moved || wrote === true)) {
+       this restore's id for the copy it wrote, and, when keepEarlier wrote
+       the last copy to the earlier file, that copy's own restore id (round
+       4, n1: also for a copy written before tags came) */
+    if (isTauri() && (moved !== null || wrote === true)) {
       const tags = get().settings.wayBackTags
       await saveMachineSettings({
         wayBackTags: {
           restore: wrote === true ? id : tags?.restore,
-          earlier: moved ? tags?.restore : tags?.earlier,
+          earlier: moved ?? tags?.earlier,
         },
       })
     }
