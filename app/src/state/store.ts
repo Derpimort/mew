@@ -3965,13 +3965,8 @@ function clearingFor(
   prefs: PrefPayload[],
   hours: PlannableHours
 ): { ghosts: GhostBlock[]; note: PlacementNote | null } {
-  const moved = week.move(blocks, id, to.dayKey, to.startMin)
-  const landed = moved.find((b) => b.id === id)
-  if (!landed || landed.tag !== 'work' || week.isBackground(landed))
-    return { ghosts: [], note: null }
   if (!dayPlanner) return { ghosts: [], note: null }
-  const d = driftReply(moved, landed, todayKey, nowMin, prefs, false, hours)
-  return dayPlanner.clearingOf(blocks, d, id, to, todayKey)
+  return dayPlanner.clearingFor(blocks, id, to, todayKey, nowMin, prefs, hours, driftReply)
 }
 
 function weekContext(
@@ -7261,72 +7256,58 @@ export const useMew = create<MewState>((set, get) => {
         else queueMicrotask(() => post([msg]))
         continue
       }
-      const choices: ChatChoice[] = []
-
-      /* shift the work: its next clean slot at or after where it asked to be */
-      const slot = week.nextSlotAfter(s.blocks, placed, placed.startMin, hours)
-      const toDay = slot ? dayWord(slot.dayKey, todayKey) : null
-      if (slot && toDay) {
-        const reply = `move the ${base(placed)} at ${fmtTime(placed.startMin)} to ${toDay} at ${fmtTime(slot.startMin)}`
-        /* PERF 8: the grammar rides the keyless floor's chunk; with it out,
-           the shift chip waits, since its reply cannot be checked */
-        const ask = keyless.ready()?.parseCommand(reply, now)
-        const hit =
-          ask?.kind === 'move' && ask.at
-            ? week.findTarget(s.blocks, ask.query ?? '', todayKey, {
-                at: parseTimeValue(ask.at),
-              })
-            : null
-        const landsOn =
-          ask?.toDayKey != null && /^\d+$/.test(ask.toDayKey)
-            ? addDaysKey(todayKey, Number(ask.toDayKey))
-            : null
-        if (
-          hit?.status === 'ok' &&
-          hit.block.id === placed.id &&
-          landsOn === slot.dayKey &&
-          ask?.toStartMin === slot.startMin
+      msgs.push(
+        ...dayPlanner.driftChoices(
+          s.blocks,
+          [rec],
+          todayKey,
+          hours,
+          choicesMsg,
+          (placed, slot, day) => {
+            const toDay = dayWord(slot.dayKey, day)
+            if (!toDay) return null
+            const reply = `move the ${base(placed)} at ${fmtTime(placed.startMin)} to ${toDay} at ${fmtTime(slot.startMin)}`
+            /* PERF 8: the grammar rides the keyless floor's chunk; with it out,
+               the shift chip waits, since its reply cannot be checked */
+            const ask = keyless.ready()?.parseCommand(reply, now)
+            const hit =
+              ask?.kind === 'move' && ask.at
+                ? week.findTarget(s.blocks, ask.query ?? '', todayKey, {
+                    at: parseTimeValue(ask.at),
+                  })
+                : null
+            const landsOn =
+              ask?.toDayKey != null && /^\d+$/.test(ask.toDayKey)
+                ? addDaysKey(todayKey, Number(ask.toDayKey))
+                : null
+            return hit?.status === 'ok' &&
+              hit.block.id === placed.id &&
+              landsOn === slot.dayKey &&
+              ask?.toStartMin === slot.startMin
+              ? {
+                  id: 'shift',
+                  label: `move ${base(placed)} to ${toDay === 'today' ? '' : `${toDay} `}${fmtTime(slot.startMin)}`,
+                  reply,
+                }
+              : null
+          },
+          (b, day) => {
+            /* only a one-off its own reply singles out, named by its DAY (#62) */
+            const word = dayWord(b.dayKey, day)
+            const onDay =
+              word == null
+                ? ''
+                : word === 'today' || word === 'tomorrow'
+                  ? ` ${word}`
+                  : ` on ${word}`
+            const reply = `remove the ${base(b)}${onDay} at ${fmtTime(b.startMin)}`
+            return dropReplySinglesOut(s.blocks, reply, now, todayKey, b.id)
+              ? { id: `drop-${b.id}`, label: `drop ${base(b)}`, reply }
+              : null
+          },
+          keptLine
         )
-          choices.push({
-            id: 'shift',
-            label: `move ${base(placed)} to ${toDay === 'today' ? '' : `${toDay} `}${fmtTime(slot.startMin)}`,
-            reply,
-          })
-      }
-
-      /* drop the flexible block: only a one-off (a series asks this/following/
-         series first) that its own reply singles out. The reply names its DAY
-         (#62's day pin: "today", "tomorrow", "on thursday"), so a same-titled
-         block at the same time on another day no longer hides the chip. Past the
-         day words (a week or more out) it stays day-less, and the exactness guard
-         below withholds it whenever that could reach another day. */
-      for (const b of flex.slice(0, 3)) {
-        if (b.recurringBlockId) continue
-        const word = dayWord(b.dayKey, todayKey)
-        const onDay =
-          word == null ? '' : word === 'today' || word === 'tomorrow' ? ` ${word}` : ` on ${word}`
-        const reply = `remove the ${base(b)}${onDay} at ${fmtTime(b.startMin)}`
-        if (dropReplySinglesOut(s.blocks, reply, now, todayKey, b.id))
-          choices.push({ id: `drop-${b.id}`, label: `drop ${base(b)}`, reply })
-      }
-
-      if (!choices.length) continue // no exact way to act — the plain note stands
-      choices.push({ id: 'keep', label: 'keep both', reply: 'ok, keep both as they are' })
-      /* PLANNER 5: a block ranked above the new work keeps its time for that
-         reason, so it is named apart from the ones with no clean slot */
-      const ranked = flex.filter((b) => rec.keptIds?.includes(b.id))
-      const loose = flex.filter((b) => !rec.keptIds?.includes(b.id))
-      const parts: string[] = []
-      if (loose.length) {
-        const overlapStart = Math.max(placed.startMin, Math.min(...loose.map((b) => b.startMin)))
-        const overlapEnd = Math.min(placed.endMin, Math.max(...loose.map((b) => b.endMin)))
-        const names = [...loose.map(base), base(placed)] // "a, b and c", however many are stuck
-        parts.push(
-          `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]} share ${fmtTime(overlapStart)}\u2013${fmtTime(overlapEnd)} for now, since the nearby slots are all held.`
-        )
-      }
-      if (ranked.length) parts.push(`${keptLine(ranked, base(placed))}.`)
-      msgs.push(choicesMsg(`${parts.join(' ')} How should it go?`, choices))
+      )
     }
     if (!msgs.length) return false
     postOffer('overlap', msgs, pendingDriftMsgs)
@@ -7742,25 +7723,11 @@ export const useMew = create<MewState>((set, get) => {
   ): { body: string; tail: string; chip: ChatChoice } | null {
     /* its words and ghosts are the planner chunk's (domain/mover.ts); a drift
        happened, so the mover, and with it the chunk, is in */
-    const offer = dayPlanner?.driftBackOffer(
-      was.values(),
-      get().blocks,
-      placedIds,
-      todayKey,
-      (id) => driftedFor.get(id)
+    return (
+      dayPlanner?.driftBackWay(was.values(), get().blocks, placedIds, todayKey, (id) =>
+        driftedFor.get(id)
+      ) ?? null
     )
-    if (!offer) return null
-    return {
-      body: offer.body,
-      tail: offer.tail,
-      chip: {
-        id: DRIFT_BACK,
-        label: offer.label,
-        reply: offer.reply,
-        preview: previewOf(todayKey, offer.ghosts),
-        appliesPreview: true,
-      },
-    }
   }
 
   /** task 101 (round 3): a piece that gave its time comes back, so what

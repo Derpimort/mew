@@ -20,6 +20,7 @@ import {
   isFixedTime,
   move,
   nextDayStartMin,
+  nextSlotAfter,
   onDay,
 } from './week'
 import { DEFAULT_WEIGHTS, scoreSlots, type SlotQuery } from './scheduler'
@@ -630,6 +631,125 @@ export function driftBackOffer(
     reply: one ? `put the ${name} back` : 'put them back',
     ghosts: moved.map(([old, now]) => ({ ...ghostOf('move', now, old), restores: old })),
   }
+}
+
+/** The clearing preview's part of the store's driftReply. */
+export type DriftReply = (
+  blocks: Block[],
+  placed: Block,
+  todayKey: string,
+  nowMin: number,
+  prefs: PrefPayload[],
+  holdProtected: boolean,
+  hours: PlannableHours
+) => { blocks: Block[]; driftedIds: string[] }
+
+/** What moving `id` to `to` clears, through the same reply as the act. */
+export function clearingFor(
+  blocks: Block[],
+  id: string,
+  to: GhostSpan,
+  todayKey: string,
+  nowMin: number,
+  prefs: PrefPayload[],
+  hours: PlannableHours,
+  reply: DriftReply
+): { ghosts: GhostBlock[]; note: PlacementNote | null } {
+  const moved = move(blocks, id, to.dayKey, to.startMin)
+  const landed = moved.find((b) => b.id === id)
+  if (!landed || landed.tag !== 'work' || isBackground(landed)) return { ghosts: [], note: null }
+  const d = reply(moved, landed, todayKey, nowMin, prefs, false, hours)
+  return clearingOf(blocks, d, id, to, todayKey)
+}
+
+/** The drift's way back as words and its one chip. */
+export function driftBackWay(
+  was: Iterable<Block>,
+  blocks: readonly Block[],
+  placedIds: readonly string[],
+  todayKey: string,
+  movedFor: (id: string) => string | undefined
+): { body: string; tail: string; chip: ChatChoice } | null {
+  const offer = driftBackOffer(was, blocks, placedIds, todayKey, movedFor)
+  if (!offer) return null
+  return {
+    body: offer.body,
+    tail: offer.tail,
+    chip: {
+      id: 'drift-back',
+      label: offer.label,
+      reply: offer.reply,
+      preview: previewOf(todayKey, offer.ghosts),
+      appliesPreview: true,
+    },
+  }
+}
+
+export interface DriftAsk {
+  placedId: string
+  stuckIds: string[]
+  keptIds?: string[]
+}
+
+/** The choices for new work whose own flexible blocks have nowhere clean to
+    go. The store checks each reply's exact target and posts the messages. */
+export function driftChoices(
+  blocks: Block[],
+  stuck: readonly DriftAsk[],
+  todayKey: string,
+  hours: PlannableHours,
+  make: (body: string, choices: ChatChoice[]) => ChatMessage,
+  shift: (
+    placed: Block,
+    slot: { dayKey: string; startMin: number },
+    todayKey: string
+  ) => ChatChoice | null,
+  drop: (block: Block, todayKey: string) => ChatChoice | null,
+  keptLine: (kept: Block[], placedBase: string) => string
+): ChatMessage[] {
+  const msgs: ChatMessage[] = []
+  for (const rec of stuck) {
+    const placed = blocks.find((b) => b.id === rec.placedId)
+    if (!placed) continue
+    const flex = [...rec.stuckIds, ...(rec.keptIds ?? [])]
+      .map((id) => blocks.find((b) => b.id === id))
+      .filter(
+        (b): b is Block =>
+          b != null &&
+          b.status === 'open' &&
+          b.dayKey === placed.dayKey &&
+          b.startMin < placed.endMin &&
+          b.endMin > placed.startMin
+      )
+    if (!flex.length) continue
+    const choices: ChatChoice[] = []
+    const slot = nextSlotAfter(blocks, placed, placed.startMin, hours)
+    if (slot) {
+      const choice = shift(placed, slot, todayKey)
+      if (choice) choices.push(choice)
+    }
+    for (const b of flex.slice(0, 3)) {
+      if (b.recurringBlockId) continue
+      const choice = drop(b, todayKey)
+      if (choice) choices.push(choice)
+    }
+    if (!choices.length) continue
+    choices.push({ id: 'keep', label: 'keep both', reply: 'ok, keep both as they are' })
+    const ranked = flex.filter((b) => rec.keptIds?.includes(b.id))
+    const loose = flex.filter((b) => !rec.keptIds?.includes(b.id))
+    const parts: string[] = []
+    if (loose.length) {
+      const overlapStart = Math.max(placed.startMin, Math.min(...loose.map((b) => b.startMin)))
+      const overlapEnd = Math.min(placed.endMin, Math.max(...loose.map((b) => b.endMin)))
+      const names = [...loose.map(baseOf), baseOf(placed)]
+      parts.push(
+        `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]} share ${fmtTime(overlapStart)}–${fmtTime(overlapEnd)} for now, since the nearby slots are all held.`
+      )
+    }
+    if (ranked.length) parts.push(`${keptLine(ranked, baseOf(placed))}.`)
+    msgs.push(make(`${parts.join(' ')} How should it go?`, choices))
+  }
+  return msgs
 }
 
 /** Rule 5's one ask after a drag that took `b` away from its own rule
