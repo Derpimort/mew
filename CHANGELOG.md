@@ -22,6 +22,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ## [Unreleased]
 
+### Fixed
+
+- Working rows leave trailing courtesy words out of block names, and putting data back counts only
+  your own chat messages, not MEW's notes.
+
 ## [2026.12.1] — 2027-01-01
 
 ### Added

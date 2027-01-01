@@ -1599,24 +1599,22 @@ function printRows(rows: readonly { id: string }[]): Record<string, string> {
   return out
 }
 
-/** The chat messages since the restore line, yours and MEW's: each line
-    that was not there then, by id (task 97, N2), so a line the backup
-    brought counts as none, whatever its clock says. A nudge is left out: a
-    restore and a put-back replace chat, so hydrate posts today's nudges
-    again where their card is gone, with nothing anyone did. So is the line
-    a tap on "put it back" (or, task 97, "bring it back") asks with, and so
-    are MEW's own lines about the put-back (task 118), and the seat's line a
-    take-over says (sayHere): a tab that takes the seat changes nothing of
-    the owner's. A copy kept before task 97 counts by time: task 247 stamps
-    each line after the one before it, so a line said in the restore line's
-    millisecond is after it too, and counts like any other. */
+/** The owner's chat messages since the restore line: each line that was not
+    there then, by id (task 97, N2), so a line the backup brought counts as
+    none, whatever its clock says. Only the owner's own messages count. MEW's
+    answers, tool cards and nudges posted again after a restore are no change
+    of the owner's. Nor is the line a tap on "put it back" (or, task 97,
+    "bring it back") asks with, MEW's own lines about the put-back (task 118),
+    or the seat's line a take-over says (sayHere). A copy kept before task 97
+    counts by time: task 247 stamps each line after the one before it, so a
+    line said in the restore line's millisecond is after it too. */
 function chatAfter(chat: readonly ChatMessage[], since: SinceRestore): number {
   const there = since.chat && new Set(since.chat)
   return chat.filter(
     (m) =>
       (there ? !there.has(m.id) : m.ts > since.at) &&
       m.id !== since.msg &&
-      m.role !== 'nudge' &&
+      m.role === 'user' &&
       m.body !== SEAT_HERE_LINE &&
       !m.id.startsWith(PUT_BACK_LINE) &&
       !m.choices?.some((c) => c.id.startsWith(SET_ASIDE))
