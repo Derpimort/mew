@@ -41,20 +41,6 @@ jobs:
       - uses: actions/setup-node@v7
         with: { node-version: 22 }
       - run: node desktop/scripts/check-release-version.mjs --shape
-
-      # THE SHELL'S LOCKFILE IS WHAT CARGO KEEPS (task 293). No workflow builds the shell
-      # with --locked, so a Cargo.lock that cargo would change is changed inside the build,
-      # and the installers are made from versions no one reviewed. `cargo metadata
-      # --locked` resolves the whole workspace against the lock without compiling, for
-      # every platform, not only this runner's. It fails when a requirement in any of the
-      # shell's Cargo.toml files is not met by the lock (cargo would have to rewrite it),
-      # and when a checksum in the lock is not the one crates.io records for that version
-      # (cargo compares the two as it reads the index). What it does not say: that the lock is
-      # the newest it could be, or that every version in it is still published (a locked
-      # version that was since yanked still resolves).
-      - uses: dtolnay/rust-toolchain@stable
-      - name: the shell's lockfile is what cargo keeps (cargo metadata --locked)
-        run: cargo metadata --locked --format-version 1 --manifest-path desktop/src-tauri/Cargo.toml > /dev/null
       - run: node --test desktop/scripts/__tests__/check-release-version.test.mjs
       - run: node desktop/scripts/check-changelog.mjs CHANGELOG.md
       - run: node --test desktop/scripts/__tests__/check-changelog.test.mjs
@@ -145,3 +131,24 @@ jobs:
             exit 1
           fi
           echo "all ${#files[@]} guard test files are named in this workflow"
+
+      # THE SHELL'S LOCKFILE IS WHAT CARGO KEEPS (task 293). `cargo metadata --locked`
+      # resolves the whole workspace against desktop/src-tauri/Cargo.lock without compiling,
+      # for every platform, not only this runner's. It fails when a requirement in any of the
+      # shell's Cargo.toml files is not met by the lock (cargo would have to rewrite it), and
+      # when a checksum in the lock is not the one crates.io records for that version (cargo
+      # compares the two as it reads the index).
+      #
+      # Two gates already hold the lock this way, with a compile: mew-bridge.yml's
+      # `cargo test --locked` on PRs that touch desktop/src-tauri/**, and desktop.yml's
+      # `cargo check --locked` on PRs into main. This step gives the same answer in seconds,
+      # as a named step of the check PRs into the RC read. On a PR that touches only the
+      # changelog or the guard scripts it re-checks the tip's lock, and needs crates.io.
+      #
+      # It is the job's LAST step, so a lock fault, or a crates.io outage, never hides the
+      # answer of a guard above it. What it does not say: that the lock is the newest it could
+      # be, or that every version in it is still published (a locked version that was since
+      # yanked still resolves). The release job's own `tauri build` still runs without --locked.
+      - uses: dtolnay/rust-toolchain@stable
+      - name: the shell's lockfile is what cargo keeps (cargo metadata --locked)
+        run: cargo metadata --locked --format-version 1 --manifest-path desktop/src-tauri/Cargo.toml > /dev/null

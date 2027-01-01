@@ -290,14 +290,17 @@ of releases that already shipped. Their text is what every audit of these notes 
 byte-identical once a version is cut. Match the surrounding style by hand (a `###` heading followed
 straight by its bullets) and check the edit with `node desktop/scripts/check-changelog.mjs CHANGELOG.md`.
 
-The shell's lockfile, `desktop/src-tauri/Cargo.lock`, is checked in the same workflow, on every PR
-that touches it or one of the shell's `Cargo.toml` files. `cargo metadata --locked` resolves the
-whole workspace against the lock, for every platform, without compiling. It fails when a
-requirement in any of those `Cargo.toml` files is not met by the lock (cargo would have to rewrite
-it), and when a checksum in the lock is not the one crates.io records for that version. So the
-lock a PR shows is the one the installers are built from: no build rewrites
-it. It does not say the lock is the newest it could be, nor that every version in it is still
-published: a locked version that was since yanked still resolves.
+The shell's lockfile, `desktop/src-tauri/Cargo.lock`, is checked in the same workflow, as its last
+step, on every PR that touches it or one of the shell's `Cargo.toml` files. `cargo metadata --locked`
+resolves the whole workspace against the lock, for every platform, without compiling. It fails when
+a requirement in any of those `Cargo.toml` files is not met by the lock (cargo would have to rewrite
+it), and when a checksum in the lock is not the one crates.io records for that version. Two gates
+already hold the lock that way, with a compile: `mew-bridge.yml`'s `cargo test --locked` on PRs that
+touch `desktop/src-tauri/**`, and `desktop.yml`'s `cargo check --locked` on PRs into `main`. This
+step gives the same answer in seconds, as a named step of the check PRs into the RC read. It does
+not say the lock is the newest it could be, nor that every version in it is still published: a
+locked version that was since yanked still resolves. The release job's own `tauri build` still runs
+without `--locked`.
 
 Releases before 2026.9.0 (`v0.1.1` … `v0.7.0`) were SemVer; their tags and changelog sections stand.
 
