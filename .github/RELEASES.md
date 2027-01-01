@@ -75,9 +75,9 @@ updater cannot skip that check.
 
 - **Where the key lives.** The public half is committed in `plugins.updater.pubkey` (minisign key
   id `B1600916CDAB4720`). The private half and its password are the repository secrets
-  `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. The owner made the pair on
-  their own machine and holds the only other copy; no one else reads, asks for or handles it, and
-  no log, artifact, pull request or note carries it.
+  `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. The maintainer holds the
+  private half and its password; no one else reads, asks for or handles them, and no log,
+  artifact, pull request or note carries them.
 - **What each build does with it.** With the secret set, `desktop.yml`'s build job:
   - signs the updater artifacts (Windows: the `.msi` and the NSIS `-setup.exe`; macOS: the
     `.app.tar.gz`; Linux: the `.deb`) and, on a tag, uploads `latest.json` with an entry for each;
@@ -103,8 +103,8 @@ updater cannot skip that check.
 - **Losing or rotating the key costs one manual reinstall on every install.** Each install trusts
   only the public key it shipped with. Lose the private key or its password, or replace the pair,
   and no later update verifies on an existing install: each one must install a build carrying the
-  new public key by hand, once; updates flow again after that. Keep the private key and its
-  password backed up where the owner can reach them.
+  new public key by hand, once; updates flow again after that. The maintainer keeps a backup of
+  both.
 - **2026.12.0 and earlier shipped the placeholder.** Those installs can verify no update at all, so
   2026.12.1 must be installed by hand on them once. From 2026.12.1 on, MEW updates itself.
 
