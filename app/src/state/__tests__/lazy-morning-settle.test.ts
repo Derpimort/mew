@@ -78,6 +78,20 @@ describe('the morning settle, cold', () => {
     expect(useMew.getState().chat.map((m) => m.body)).toContain(QUEUED.body)
   })
 
+  it('ticks sharing the first load post the queued note once', async () => {
+    await Promise.all([useMew.getState().tick(), useMew.getState().tick()])
+    expect(chunk.loads).toBe(1)
+    expect(useMew.getState().queuedNudges).toEqual([])
+    expect(useMew.getState().chat.filter((m) => m.body === QUEUED.body)).toHaveLength(1)
+  })
+
+  it('ticks sharing a failed load post the reload line once', async () => {
+    chunk.fail = true
+    await Promise.all([useMew.getState().tick(), useMew.getState().tick()])
+    expect(useMew.getState().queuedNudges).toEqual([QUEUED])
+    expect(useMew.getState().chat.filter((m) => m.body === NOT_LOADED.morning)).toHaveLength(1)
+  })
+
   it('a failed load leaves the queue intact with the reload line; the next tick retries', async () => {
     chunk.fail = true
     await useMew.getState().tick()
