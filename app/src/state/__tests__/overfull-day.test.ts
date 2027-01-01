@@ -728,10 +728,10 @@ describe('task 173 — a piece that yields keeps what is left of it, through the
       latestStartMin: at(16),
       skippable: true,
     })
-  const friday = (over: Partial<Block> = {}): Block[] => [
+  const friday = (over: Partial<Block> = {}, syncFrom = at(9)): Block[] => [
     ...WEEK.filter((b) => b.dayKey !== FRI),
     ...dayOf(FRI, [
-      ['team sync', at(9), at(14), cal],
+      ['team sync', syncFrom, at(14), cal],
       ['reading', at(14), at(16), { tag: 'private', ...over }],
       ['client call', at(16), at(16, 45), cal],
       ['Gaming', at(16, 45), at(17, 30), { tag: 'private' }],
@@ -884,5 +884,87 @@ describe('task 173 — a piece that yields keeps what is left of it, through the
         .map(spanOf)
     ).toEqual([[NEXT_FRI, at(14), at(16)]])
     expect(inbox()).toEqual([])
+  })
+
+  /* round 2 (M1): two asks of one reply take from the same piece. The team
+     sync from 08:00 leaves Friday's work hours no room but reading's, so
+     each ask takes from it in turn (budget review first, then report) */
+  const wayBacks = () => chat().filter((m) => m.choices?.some((c) => c.id === 'yield-back'))
+  const tapBack = async () => {
+    const [msg] = wayBacks()
+    await useMew.getState().pickChoice(msg.id, msg.choices!.find((c) => c.lasting)!.id)
+    await settle((ms) => vi.advanceTimersByTime(ms))
+  }
+
+  it('two asks cut the same piece: one lasting way back gives it back whole in one tap, and each other option grows it from where the reply left it', async () => {
+    await boot(friday({}, at(8)), [...RULES, readingRule(30)])
+    const before = blocks()
+    const was = one('reading', fridayReadings(before))
+    await say('plan friday: budget review 1h, report 30m')
+    expect(spanOf(one('budget review', added(before))), '(premise) the first ask').toEqual([
+      FRI,
+      at(14),
+      at(15),
+    ])
+    expect(spanOf(one('report', added(before))), '(premise) the second ask').toEqual([
+      FRI,
+      at(15),
+      at(15, 30),
+    ])
+    expect(
+      fridayReadings(blocks()).map((b) => [b.id, ...spanOf(b)!]),
+      '(premise) the same block keeps 15:30–16:00'
+    ).toEqual([[was.id, FRI, at(15, 30), at(16)]])
+    expect(
+      wayBacks().map((m) => m.body),
+      'CLAIM: one way back, to the whole span, saying what it then shares'
+    ).toEqual([
+      'Putting reading back returns it to Friday 14:00–16:00; it then shares 14:00–15:30 with budget review and report.',
+    ])
+    /* each ask's other option gives back its own part, from where the reply
+       left the piece, so none is stale when it is offered */
+    const grows = chat()
+      .flatMap((m) => m.choices?.filter((c) => c.id === 'alt') ?? [])
+      .flatMap((c) => c.preview?.ghosts ?? [])
+      .filter((g) => g.kind === 'resize' && g.title === 'reading')
+    expect(grows.length, '(premise) an ask offers its other option').toBeGreaterThan(0)
+    for (const g of grows)
+      expect(
+        (g as { from?: unknown }).from,
+        'CLAIM: each other option grows reading from where the reply left it'
+      ).toEqual({ dayKey: FRI, startMin: at(15, 30), endMin: at(16) })
+    await tapBack()
+    expect(fridayReadings(blocks()), 'CLAIM: one tap: the same block whole again').toEqual([was])
+    expect(spanOf(stored().find((b) => b.id === was.id))).toEqual([FRI, at(14), at(16)])
+    expect(inbox()).toEqual([])
+  })
+
+  it('a later ask rests the piece an earlier one trimmed: the inbox holds it at its whole length, and one tap puts it back whole', async () => {
+    await boot(friday({}, at(8)), [...RULES, readingRule()])
+    const before = blocks()
+    const was = one('reading', fridayReadings(before))
+    await say('plan friday: budget review 1h, report 1h')
+    expect(spanOf(one('budget review', added(before))), '(premise) the first ask').toEqual([
+      FRI,
+      at(14),
+      at(15),
+    ])
+    expect(
+      spanOf(one('report', added(before))),
+      '(premise) the second ask takes what reading kept'
+    ).toEqual([FRI, at(15), at(16)])
+    expect(fridayReadings(blocks()), '(premise) reading rests').toEqual([])
+    expect(
+      inbox().map((c) => [c.title, c.durationMin]),
+      'CLAIM: the inbox holds reading at its whole two hours'
+    ).toEqual([['reading', 120]])
+    expect(wayBacks().length, 'CLAIM: one way back').toBe(1)
+    expect(wayBacks()[0].body).toMatch(
+      /^Putting reading back returns it to Friday 14:00–16:00 and takes it out of your inbox/
+    )
+    await tapBack()
+    expect(fridayReadings(blocks()), 'CLAIM: one tap: the same block whole again').toEqual([was])
+    expect(spanOf(stored().find((b) => b.id === was.id))).toEqual([FRI, at(14), at(16)])
+    expect(inbox(), 'and out of the inbox').toEqual([])
   })
 })
