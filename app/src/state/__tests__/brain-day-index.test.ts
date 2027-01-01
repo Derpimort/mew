@@ -119,7 +119,7 @@ function mergeAsItIs(run: Run) {
       run.log.push(`delete ${removed.join(',')}`)
       await storage()
     }
-    return true
+    return run.memory as unknown as boolean
   }
 }
 
@@ -387,6 +387,104 @@ describe('PERF 9: the day loop reads memory, marks and pages by day once per pas
     }
     expect(await quiet(daysAsTheyWere)).toBe(false)
     expect(await quiet(mergeDays)).toBe(true)
+  }, 60_000)
+
+  it('a merged array patches its day in the index instead of rebuilding the whole memory', async () => {
+    const days = ['2026-12-27', '2026-12-28', '2026-12-29']
+    let reads = 0
+    const initial = new Proxy(
+      days.map((dayKey, i) => ({
+        id: `ev-${i}`,
+        ts: i,
+        kind: 'completed' as const,
+        dayKey,
+        by: ME,
+      })),
+      {
+        get(target, property, receiver) {
+          if (property === Symbol.iterator) reads++
+          return Reflect.get(target, property, receiver)
+        },
+      }
+    )
+    let current: readonly MemoryEvent[] = initial
+    const changed = await mergeDays({
+      memory: () => current,
+      remote: [],
+      readable: [],
+      marks: [],
+      device: ME,
+      queued: new Set(),
+      merge: async (day, events) => {
+        current = [
+          ...current.filter((event) => !isDayEvent(event) || event.dayKey !== day),
+          ...events,
+        ]
+        return current as unknown as boolean
+      },
+      flush: async () => {},
+      mark: async () => {},
+      live: () => true,
+    } as DayPass & { flush?: () => Promise<void> })
+    expect(changed).toBe(true)
+    expect(reads, 'one index for the pass, then day patches').toBe(1)
+  })
+
+  it('a turn of 32 changed days commits one store update and one write before its marks', async () => {
+    const days = Array.from({ length: 32 }, (_, i) => keyOf(new Date(2026, 10, i + 1)))
+    let current: MemoryEvent[] = days.map((dayKey, i) => ({
+      id: `turn-${i}`,
+      ts: i,
+      kind: 'completed',
+      dayKey,
+      by: ME,
+    }))
+    let updates = 0
+    let writes = 0
+    const log: string[] = []
+    await mergeDays({
+      memory: () => current,
+      remote: [],
+      readable: [],
+      marks: [],
+      device: ME,
+      queued: new Set(),
+      merge: async (day, events) => {
+        current = [
+          ...current.filter((event) => !isDayEvent(event) || event.dayKey !== day),
+          ...events,
+        ]
+        return current as unknown as boolean
+      },
+      flush: async () => {
+        updates++
+        writes++
+        log.push('commit')
+      },
+      mark: async (slug) => {
+        log.push(`mark ${slug}`)
+      },
+      live: () => true,
+    } as DayPass & { flush?: () => Promise<void> })
+    expect(updates).toBe(1)
+    expect(writes).toBe(1)
+    expect(log[0], 'the turn commits before its marks').toBe('commit')
+    expect(log.filter((line) => line.startsWith('mark '))).toHaveLength(32)
+  })
+
+  it('bench: before and after patching the day index on a 20,000-event year', async () => {
+    const y = year('raw')
+    const before = performance.now()
+    await pass(daysAsTheyWere, mergeAsItWas, y)
+    const beforeMs = performance.now() - before
+    const after = performance.now()
+    await pass(mergeDays, mergeAsItIs, y)
+    const afterMs = performance.now() - after
+    console.table([
+      { pass: 'before: rebuild per changed day', milliseconds: Math.round(beforeMs) },
+      { pass: 'after: patch the changed day', milliseconds: Math.round(afterMs) },
+    ])
+    expect(y.memory.length).toBeGreaterThan(20_000)
   }, 60_000)
 
   it('a slice is read only while the store holds the memory it was made from', () => {
