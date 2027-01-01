@@ -72,7 +72,9 @@ pnpm tauri signer generate -w ~/.tauri/mew.key   # prompts for a password
 
 1. Paste the contents of `~/.tauri/mew.key.pub` into `plugins.updater.pubkey`
    in `src-tauri/tauri.conf.json` (replacing the committed key) — the
-   public half is meant to be committed.
+   public half is meant to be committed. Paste it as the one line it is, with
+   no space or line break added: the updater reads it strictly, and so does
+   the release job's check.
 2. Add two repo **Actions secrets** (the names the workflow passes through):
    - `TAURI_SIGNING_PRIVATE_KEY` — contents of `~/.tauri/mew.key`
    - `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` — the password you chose

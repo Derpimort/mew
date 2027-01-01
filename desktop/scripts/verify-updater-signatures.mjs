@@ -10,12 +10,15 @@
 //
 // What it checks, the same way the updater does (tauri-plugin-updater's verify_signature,
 // with the minisign-verify crate):
-//   - the key and each .sig file are base64 text in minisign's format;
+//   - the key and each .sig file are strict standard base64 (no trim, no whitespace, no
+//     URL-safe characters, canonical padding: base64 STANDARD in the updater) holding UTF-8
+//     minisign text, whose key and signature lines are strict base64 too (minisign-verify);
 //   - the signature's key id is the committed key's id;
 //   - the Ed25519 signature holds over the artifact's bytes (over their BLAKE2b-512 hash for
 //     a pre-hashed 'ED' signature, as `tauri signer` makes them);
-//   - the trusted comment's global signature holds;
-//   - the version signed into the trusted comment (`version:` field) is the config's version.
+//   - the trusted comment's global signature holds.
+// And one check of MEW's own, which the updater does not make: the version signed into the
+// trusted comment (its `version:` field, which `tauri build` writes) is the config's version.
 // Reads public material only: the committed public key, the .sig files, the artifacts.
 //
 //   node desktop/scripts/verify-updater-signatures.mjs [--require]
@@ -46,21 +49,31 @@ function fail(lines) {
 /** minisign's display form of a key id: the 8 bytes as one little-endian number, in hex */
 const keyIdHex = (id) => Buffer.from(id).reverse().toString('hex').toUpperCase()
 
-/** base64 text → its lines (tauri stores minisign's text files base64-encoded) */
+/* Strict standard base64, as the updater reads it: Node's own reader skips whitespace and
+   takes URL-safe characters, so a key pasted with a stray space or line break would pass
+   here and fail in every installed MEW. Only the standard alphabet, up to two '=' at the
+   end, a length that divides by 4, and canonical padding bits (it re-encodes to itself). */
+const STRICT_B64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/
+
+function bytes(b64, what) {
+  const s = typeof b64 === 'string' ? b64 : ''
+  if (!s || !STRICT_B64.test(s) || Buffer.from(s, 'base64').toString('base64') !== s)
+    fail(
+      `${what} is not strict standard base64 (a space, a line break, a URL-safe character or ` +
+        `stray padding): the updater reads it strictly and would refuse it`
+    )
+  return Buffer.from(s, 'base64')
+}
+
+/** strict base64 → UTF-8 minisign text → its lines (Rust's lines(): \n or \r\n) */
 function textLines(b64, what) {
   let text
   try {
-    text = Buffer.from(String(b64).trim(), 'base64').toString('utf8')
+    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes(b64, what))
   } catch {
-    fail(`${what} is not base64`)
+    fail(`${what} does not decode to UTF-8 text`)
   }
   return text.split(/\r?\n/)
-}
-
-function bytes(b64, what) {
-  const buf = Buffer.from(String(b64 ?? '').trim(), 'base64')
-  if (!buf.length) fail(`${what} is empty or not base64`)
-  return buf
 }
 
 function readPublicKey(config) {

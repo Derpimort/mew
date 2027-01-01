@@ -87,6 +87,16 @@ updater cannot skip that check.
     name, and on a tag `publish` never makes the release live.
   The Linux leg builds a `.deb`, which is no updater artifact: a Linux install takes a new
   version from its `.deb`.
+- **If that check goes red on a tag.** The build has already put the signed installers and
+  `latest.json` into the tag's draft release when the check runs. The red fails the `release`
+  job, so `publish` never makes that draft live and no install sees it. To recover:
+  1. delete that draft release;
+  2. fix the pair: set the secrets to the private half of the committed key, or, if the
+     committed public key is the wrong half, merge the right one through a pull request;
+  3. tag again. If the committed key changed, delete the tag (`git push origin
+     :refs/tags/vYYYY.M.PATCH`, and `git tag -d` locally) and tag the fixed commit. If only the
+     secrets changed, re-run **all** jobs of the tag's run: a re-run of the failed jobs alone
+     would leave the Linux `.deb` out of the new draft.
 - **The half-set-up state fails early.** A signing secret with the placeholder (or an empty)
   public key fails the promotion and tag guards (`check-release-version.mjs --promotion` and
   `--tag`, which see `HAS_SIGNING_KEY`).

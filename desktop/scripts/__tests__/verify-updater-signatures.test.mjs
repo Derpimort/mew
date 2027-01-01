@@ -8,13 +8,14 @@ import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const SCRIPT = join(HERE, '..', 'verify-updater-signatures.mjs')
+const CONF = join(HERE, '..', '..', 'src-tauri', 'tauri.conf.json')
 const dir = mkdtempSync(join(tmpdir(), 'mew-updater-sig-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
 let n = 0
@@ -103,11 +104,16 @@ test('one character of the committed key changed: red, by name', () => {
   const text = Buffer.from(pair.pubkey, 'base64').toString()
   const at = text.lastIndexOf('\n', text.length - 2) + 20
   const changed = text.slice(0, at) + (text[at] === 'A' ? 'B' : 'A') + text.slice(at + 1)
+  /* character 20 of the key line is inside the 32 key bytes, the key id intact: only the
+     Ed25519 check can catch it */
+  const r = run(windowsBundle(pair, b64(changed)), '--require')
   fails(
-    run(windowsBundle(pair, b64(changed)), '--require'),
-    /does not verify against plugins\.updater\.pubkey|not a minisign Ed25519 public key|not a pair/,
+    r,
+    /msi\.sig: the signature does not verify against plugins\.updater\.pubkey/,
+    /setup\.exe\.sig: the signature does not verify against plugins\.updater\.pubkey/,
     /every installed MEW would refuse these updates/
   )
+  assert.doesNotMatch(r.out, /key id .* but the committed public key|not strict standard base64/)
 })
 
 test('a signing secret from another pair: red, naming both key ids', () => {
@@ -173,4 +179,33 @@ test('the placeholder key: red, saying what goes there', () => {
     run(build('REPLACE_WITH_TAURI_SIGNER_PUBLIC_KEY', {}), '--require'),
     /plugins\.updater\.pubkey is not a public key: put the public half of the signing key there/
   )
+})
+
+test('the committed key is read strictly, as the updater reads it: a stray newline or space is red', () => {
+  /* the real public key from tauri.conf.json (public material), with no signature to check */
+  const real = JSON.parse(readFileSync(CONF, 'utf8')).plugins.updater.pubkey
+  passes(run(build(real, {})), /committed public key: key id [0-9A-F]{16}/)
+  const strict = /plugins\.updater\.pubkey is not strict standard base64.*would refuse it/
+  fails(run(build(`${real}\n`, {})), strict)
+  fails(run(build(`${real.slice(0, 76)} ${real.slice(76)}`, {})), strict)
+})
+
+test('inside the key and the .sig, lines are read strictly too', () => {
+  const pair = keyPair()
+  const exe = Buffer.from('an installer')
+  const sig = signature(pair, exe, comment())
+  /* the key's own key line with a trailing space (minisign-verify takes no trim) */
+  const text = Buffer.from(pair.pubkey, 'base64').toString()
+  const spaced = b64(text.replace(/\n$/, ' \n'))
+  fails(
+    run(build(spaced, { 'nsis/MEW-setup.exe': exe, 'nsis/MEW-setup.exe.sig': sig })),
+    /plugins\.updater\.pubkey \(its key line\) is not strict standard base64/
+  )
+  /* a .sig file with a trailing newline (the updater reads its content as is) */
+  fails(
+    run(build(pair.pubkey, { 'nsis/MEW-setup.exe': exe, 'nsis/MEW-setup.exe.sig': `${sig}\n` })),
+    /MEW-setup\.exe\.sig is not strict standard base64/
+  )
+  /* the same files, as written: green */
+  passes(run(build(pair.pubkey, { 'nsis/MEW-setup.exe': exe, 'nsis/MEW-setup.exe.sig': sig })), /✓ 1 updater/)
 })
