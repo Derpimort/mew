@@ -14,7 +14,7 @@ import {
   notifyMock,
   storageMock,
 } from './storeHarness'
-import { takeRealDateBoots } from './testClock'
+import { TEST_NOW, takeRealDateBoots } from './testClock'
 
 vi.mock('../../adapters/storage', () => storageMock())
 vi.mock('../../adapters/desktop', () => desktopMock())
@@ -53,5 +53,38 @@ describe('task 134: the guard names a store booted on the real date', () => {
     expect(takeRealDateBoots(), 'the guard notes this boot, by its test').toEqual([
       expect.getState().currentTestName,
     ])
+  })
+
+  /* review m1 (#503): "pinned" is read from Date itself, not from whether
+     any timer is fake */
+  it('a boot on a fake clock that leaves Date real, with no date set, is noted', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    expect(vi.isFakeTimers(), 'SPEC: a fake clock is installed').toBe(true)
+    expect(Date.now(), 'SPEC: and Date reads the real now, not the suite clock').not.toBe(
+      TEST_NOW.getTime()
+    )
+    await freshStore(useMew, { at: new Date(), settings, pristine })
+    expect(takeRealDateBoots(), 'the guard notes this boot, by its test').toEqual([
+      expect.getState().currentTestName,
+    ])
+  })
+
+  it("a boot on a fake clock that leaves Date real, with the clock's time set, is noted", async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    vi.setSystemTime(new Date(2026, 5, 10, 9, 40))
+    expect(vi.getMockedSystemTime(), 'SPEC: the clock has a time set').not.toBeNull()
+    expect(Date.now(), 'SPEC: and Date still reads the real now').not.toBe(
+      vi.getMockedSystemTime()!.getTime()
+    )
+    await freshStore(useMew, { at: new Date(), settings, pristine })
+    expect(takeRealDateBoots(), 'the guard notes this boot, by its test').toEqual([
+      expect.getState().currentTestName,
+    ])
+  })
+
+  it("a boot on the suite clock's form (Date alone faked, its time moving) is not noted", async () => {
+    vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: true })
+    await freshStore(useMew, { at: new Date(), settings, pristine })
+    expect(takeRealDateBoots()).toEqual([])
   })
 })
