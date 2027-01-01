@@ -50,6 +50,8 @@ const h = vi.hoisted(() => ({
   stamp: 0,
   /* every call that changed the brain, and the snapshot and imports, in order */
   calls: [] as string[],
+  /* gbrain's day-page timelines, which add_timeline_entry appends */
+  timelines: new Map<string, { entries: { date: string; summary: string }[]; updatedAt: number }>(),
   tauri: true,
   /* the snapshot file on the desktop, and the one a put-back keeps */
   file: null as string | null,
@@ -387,10 +389,17 @@ vi.mock('../../adapters/brain/gbrainHttp', () => {
     createGbrainHttp: (cfg: { enabled: () => boolean }) => ({
       ...brainMock().createGbrainHttp(),
       async ingest(page: BrainPage) {
-        if (cfg.enabled())
-          h.ingests.push(
-            `${page.slug} ${JSON.stringify((page as { timeline?: unknown }).timeline ?? null)}`
-          )
+        if (!cfg.enabled()) return false
+        h.ingests.push(
+          `${page.slug} ${JSON.stringify((page as { timeline?: unknown }).timeline ?? null)}`
+        )
+        for (const entry of page.timeline ?? []) {
+          const day = h.timelines.get(entry.slug) ?? { entries: [], updatedAt: 0 }
+          day.entries.push({ date: entry.date, summary: entry.summary })
+          day.updatedAt = now()
+          h.timelines.set(entry.slug, day)
+        }
+        return true
       },
       async putRecord(page: BrainRecordPage) {
         if (!cfg.enabled()) throw new Error('brain is not enabled')
@@ -413,8 +422,18 @@ vi.mock('../../adapters/brain/gbrainHttp', () => {
         if (!cfg.enabled()) throw new Error('brain is not enabled')
         if (h.brainDown) throw new Error('brain is not answering')
         const p = h.pages.get(slug)
-        if (!p || p.deletedAt !== null) return null
-        return { slug, body: p.body, updatedAt: iso(p.updatedAt) }
+        const day = h.timelines.get(slug)
+        if ((!p || p.deletedAt !== null) && !day) return null
+        return {
+          slug,
+          body: p?.body ?? '',
+          updatedAt: iso(day?.updatedAt ?? p!.updatedAt),
+        }
+      },
+      async getTimeline(slug: string) {
+        if (!cfg.enabled()) throw new Error('brain is not enabled')
+        if (h.brainDown) throw new Error('brain is not answering')
+        return h.timelines.get(slug)?.entries ?? []
       },
       async listChanged(after?: string, opts?: { includeDeleted?: boolean }) {
         if (!cfg.enabled()) throw new Error('brain is not enabled')
@@ -607,6 +626,7 @@ beforeEach(() => {
   h.base.clear()
   for (const k of [...h.kv.keys()]) if (k !== 'deviceId') h.kv.delete(k)
   h.pages.clear()
+  h.timelines.clear()
   h.calls.length = 0
   h.stamp = 0
   h.tauri = true
@@ -2801,6 +2821,33 @@ describe("task 113 — this device's machine keys, through every door", () => {
       expect(sent()).toHaveLength(2)
       /* the offers claim this sidecar's own mark */
       expect(useMew.getState().settings.brainBackfillAt).toEqual({ sidecar: at(12) })
+    })
+
+    it('a fresh profile whose sidecar holds a page in the backup mark’s window keeps the mark and sends no timeline entries', async () => {
+      setSidecarBrain({ url: 'http://127.0.0.1:3199', token: 'sidecar-token' })
+      h.timelines.set('week/2026-06-09', {
+        entries: [{ date: '2026-06-09', summary: 'the history this sidecar already holds' }],
+        updatedAt: 1,
+      })
+      await newProfile({ brainEnabled: false })
+      await useMew.getState().importData(backupWith({ sidecar: at(12) }))
+      await run(5_000)
+      expect(sent()).toEqual([])
+      expect(useMew.getState().settings.brainBackfillAt).toEqual({ sidecar: at(12) })
+    })
+
+    it('a second backfill over days the brain already holds appends no timeline entries', async () => {
+      setSidecarBrain({ url: 'http://127.0.0.1:3199', token: 'sidecar-token' })
+      await newProfile({ brainEnabled: false })
+      await useMew.getState().importData(backupWith({}))
+      await run(5_000)
+      expect(sent()).toHaveLength(2)
+
+      /* a reinstall has no mark of its own; the sidecar's pages survive it */
+      await newProfile({ brainEnabled: false })
+      await useMew.getState().importData(backupWith({}))
+      await run(5_000)
+      expect(sent()).toHaveLength(2)
     })
   })
 
