@@ -200,6 +200,14 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
         const t = dropTarget(cur, clientX, gr.top, clientY, H, colRectsRef.current)
         next = { ...cur, toDayKey: t.dayKey, toStartMin: t.startMin }
       }
+      /* a frame inside the same snapped target has no new drop to draw or
+         evaluate: keep the last ghost and skip the rulebook reads */
+      if (
+        dragRef.current?.toDayKey === next.toDayKey &&
+        dragRef.current.toStartMin === next.toStartMin &&
+        dragRef.current.durationMin === next.durationMin
+      )
+        return
       dragRef.current = next
       setDrag(next)
       /* honest glow: the drop lands, and these are the blocks its reply will

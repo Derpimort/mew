@@ -70,6 +70,22 @@ vi.mock('react', async (importOriginal) => ({
   useEffect: h.useEffect,
 }))
 
+const geometry = vi.hoisted(() => ({ noted: 0, offWindow: 0 }))
+vi.mock('../dragGeometry', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../dragGeometry')>()
+  return {
+    ...real,
+    dropNoted: (...args: Parameters<typeof real.dropNoted>) => {
+      geometry.noted++
+      return real.dropNoted(...args)
+    },
+    dropOffWindow: (...args: Parameters<typeof real.dropOffWindow>) => {
+      geometry.offWindow++
+      return real.dropOffWindow(...args)
+    },
+  }
+})
+
 const store = vi.hoisted(() => ({ dragMove: vi.fn(), blocks: [] as unknown[] }))
 vi.mock('../../../state/store', () => ({
   useMew: <T>(select: (s: typeof store) => T) => select(store),
@@ -190,6 +206,19 @@ describe('PERF 13: the grid drag works once a frame, on the last pointer positio
     runFrame()
     fire('mouseup')
     expect(store.dragMove).toHaveBeenCalledExactlyOnceWith(BLOCK.id, DAY, 11 * 60)
+  })
+
+  it('a frame over the same snapped target recomputes nothing', () => {
+    const drag = mount(1440)
+    press(drag)
+    move(10 * 60)
+    runFrame()
+    const noted = geometry.noted
+    const offWindow = geometry.offWindow
+    move(10 * 60 + 1)
+    runFrame()
+    expect(geometry.noted).toBe(noted)
+    expect(geometry.offWindow).toBe(offWindow)
   })
 
   it('a release with no frame since the last move drops at that move', () => {
