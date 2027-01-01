@@ -38,7 +38,7 @@ import { energyProfile } from '../../domain/energy'
 import { Button, Segc, Tgl } from '../primitives'
 import { SwitchLabelContext } from '../primitives/switchLabel'
 import { PETS, petById } from '../primitives/pets'
-import { backupPath, isTauri, openBackupFolder } from '../../adapters/desktop'
+import { backupPath, isTauri, openBackupFolder, shellVersion } from '../../adapters/desktop'
 import { backupDownloadName, downloadJson } from '../../adapters/download'
 import { usePetPalette } from '../components/petPalette'
 import { NoticedCard } from '../components/NoticedCard'
@@ -57,6 +57,7 @@ import { writesSettled } from '../../state/pendingWrites'
 import { memoryConsole } from '../../domain/console'
 import { MEAL_LENGTHS, taughtMeal, taughtMealNext, taughtMealText } from '../../domain/mealRule'
 import { ApiKeySetupFlow } from '../components/ApiKeySetupFlow'
+import { BUILD_VERSION, settleVersion } from './appVersion'
 import { OfferedKeySetup, OfferedServeKey } from '../components/KeyOfferFields'
 import { BRAIN_KEY_WAITS, settleKeyOffer } from '../components/keyOffer'
 import { keySetupView } from '../components/apiKeySetup'
@@ -258,7 +259,33 @@ export function SettingsPage() {
           <MemoryConsoleFromStore />
           <PrivacyModelCard />
         </div>
+        <VersionLine />
       </div>
+    </div>
+  )
+}
+
+/* Task 297: MEW's version, the page's last line, across both columns. The
+   grid's own gap sets it apart; the build's version shows at once, and the
+   desktop shell's answer replaces it when it comes. */
+function VersionLine() {
+  const [version, setVersion] = useState(BUILD_VERSION)
+  useEffect(() => {
+    let live = true
+    void settleVersion(BUILD_VERSION, shellVersion).then((v) => {
+      if (live) setVersion(v)
+    })
+    return () => {
+      live = false
+    }
+  }, [])
+  if (!version) return null
+  return (
+    <div
+      className="mono set-version"
+      style={{ gridColumn: '1 / -1', fontSize: 11, color: 'var(--muted)', padding: '2px 2px 0' }}
+    >
+      {`MEW ${version}`}
     </div>
   )
 }

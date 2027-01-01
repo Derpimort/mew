@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as desktop from '../../../adapters/desktop'
 import * as desktopShell from '../../../adapters/desktopShell'
 import * as page from '../SettingsPage'
+import { settleVersion } from '../appVersion'
 
 /* as settingsSwitchNames.test.tsx: the server render takes the client
    snapshot, and the store's hook reads the live state */
@@ -45,9 +46,9 @@ const CONFIG_VERSION: string = JSON.parse(
 
 /* written before the fix, so each call is read by name inside its row and
    the rows compile on the code they are red on (a mocked module throws on a
-   name it does not have) */
+   name it does not have; settleVersion moved to its own module with the fix,
+   as a page module exports components only) */
 type Ask = () => Promise<string | null>
-type Settle = (build: string, read: () => Promise<string | null>) => Promise<string>
 const named = <T,>(mod: object, key: string): T | undefined =>
   key in mod ? (mod as Record<string, T | undefined>)[key] : undefined
 
@@ -76,9 +77,7 @@ describe("task 297: Settings names MEW's version", () => {
   })
 
   it("the line settles on the shell's own answer; with none, or a refused call, the build's stands", async () => {
-    const settleVersion = named<Settle>(page, 'settleVersion')
-    expect(typeof settleVersion).toBe('function')
-    const settle = settleVersion!
+    const settle = settleVersion
     expect(await settle('2026.12.1', async () => '2027.1.0')).toBe('2027.1.0')
     expect(await settle('2026.12.1', async () => null)).toBe('2026.12.1')
     expect(await settle('2026.12.1', () => Promise.reject(new Error('refused')))).toBe('2026.12.1')

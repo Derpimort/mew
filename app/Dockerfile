@@ -20,6 +20,10 @@ RUN --mount=type=cache,id=pnpm,target=/pnpm/store pnpm install --frozen-lockfile
 FROM deps AS build
 COPY . .
 ARG SKIP_CHECKS=0
+# the version Settings names (task 297): vite.config.ts reads it from the desktop
+# config, which this app/-only context lacks, so it comes in here; left empty,
+# Settings leaves the line out
+ARG MEW_VERSION=
 RUN if [ "$SKIP_CHECKS" != "1" ]; then pnpm test && pnpm typecheck; fi
 RUN pnpm build
 

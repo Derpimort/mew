@@ -12,11 +12,15 @@ How MEW ships, and how a release entry becomes a GitHub Release.
   installers for 7 days as an artifact named `mew-<version>-<os>-<arch>`, so a release candidate
   can be installed before any tag: `gh workflow run desktop.yml --ref <rc branch>`, then
   `gh run download <run id> --name mew-<version>-windows-x64` (or `-linux-x64`, `-macos-arm64`).
+  Installed, a build says its version on the last line of Settings (`MEW <version>`, as the shell
+  itself reports it): read it there before ticking a candidate or a release as the one under test.
 - **Web** (`app/dist`) ships from the same tree, dockerized and deployed separately — the
   multi-stage image runs tests and typecheck inside the build, then serves the static bundle on
   unprivileged nginx with a strict CSP. See the `Makefile` (`make image` / `make up` /
-  `make refresh`) and `docker-compose.yml`. The web build carries no version of its own; it
-  rides the same [`CHANGELOG.md`](../CHANGELOG.md) story as the matching desktop tag.
+  `make refresh`) and `docker-compose.yml`. The web build names the version `tauri.conf.json`
+  held when it was built, on the same last line of Settings; the image builds from `app/` alone,
+  so it names one only when built with `--build-arg MEW_VERSION=<version>`. It rides the same
+  [`CHANGELOG.md`](../CHANGELOG.md) story as the matching desktop tag.
 
 Both surfaces share one source of release notes: the [`CHANGELOG.md`](../CHANGELOG.md) at the
 repo root, in [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format.

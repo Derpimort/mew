@@ -22,6 +22,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ## [Unreleased]
 
+### Added
+
+- Settings names MEW's version on its last line ("MEW 2026.12.1"), so you can tell at a glance
+  which build you are running and say so in a bug report. The desktop app reads it from itself;
+  the web app carries the version it was built as.
+
 ## [2026.12.1] — 2027-01-01
 
 ### Added

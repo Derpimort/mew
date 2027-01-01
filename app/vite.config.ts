@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 /* vitest/config is a superset of vite's defineConfig — it adds the `test` field
    while leaving the build untouched (vite ignores `test`). We use it so the unit
@@ -89,9 +89,21 @@ const shippedCsp = readFileSync(
 if (!shippedCsp)
   throw new Error('no Content-Security-Policy add_header in docker/security-headers.conf')
 
+/* Task 297: the version Settings names (src/ui/pages/appVersion.ts), stamped
+   from the desktop shell's own config so the web build and the installer say
+   the same, and the release guard already holds that file's shape. The Docker
+   image builds from app/ alone (docker-compose.yml's context), where the file
+   is absent: MEW_VERSION from the build's environment stands in there, and with
+   neither the line is left out. */
+const tauriConf = path.resolve(__dirname, '../desktop/src-tauri/tauri.conf.json')
+const mewVersion: string = existsSync(tauriConf)
+  ? String(JSON.parse(readFileSync(tauriConf, 'utf8')).version ?? '')
+  : (process.env.MEW_VERSION ?? '')
+
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), tailwindcss(), ...(chunkModules ? [chunkModulesPlugin()] : [])],
+  define: { __MEW_VERSION__: JSON.stringify(mewVersion) },
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),

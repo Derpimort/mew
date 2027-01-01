@@ -51,6 +51,8 @@ interface TauriApi {
     }
   }
   core: { invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> }
+  /* the app namespace (core:app:default grants its read-only calls) */
+  app?: { getVersion(): Promise<string> }
   event: { listen<T>(name: string, cb: (e: { payload: T }) => void): Promise<() => void> }
 }
 
@@ -645,6 +647,15 @@ export async function brainStatus(): Promise<string | null> {
   } catch {
     return null
   }
+}
+
+/** Task 297: the running app's version, as the shell says it (the app
+    namespace's getVersion, which reads tauri.conf.json's version). Null in a
+    browser, or from a shell without that namespace. */
+export async function shellVersion(): Promise<string | null> {
+  const t = api()
+  if (!t?.app) return null
+  return (await t.app.getVersion()) || null
 }
 
 /* ── self-update (the shell stages, the human decides) ────────────────── */
