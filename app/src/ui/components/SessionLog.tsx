@@ -352,6 +352,23 @@ const LogList = memo(function LogList({ onJump }: { onJump: () => void }) {
     return () => io.disconnect()
   }, [hasEarlier, loadEarlier])
 
+  /* task 294 (round 2): a folded chat lays nothing out, so a jump into it
+     waits; the chat opens on the jump (MainPage), and the view's first size
+     once it shows runs the jump again */
+  const [shown, setShown] = useState(0)
+  useEffect(() => {
+    const view = logRef.current?.closest<HTMLElement>('.session-scroll')
+    if (!view || typeof ResizeObserver !== 'function') return
+    let was = view.getClientRects().length > 0
+    const observer = new ResizeObserver(() => {
+      const is = view.getClientRects().length > 0
+      if (is && !was) setShown((n) => n + 1)
+      was = is
+    })
+    observer.observe(view)
+    return () => observer.disconnect()
+  }, [])
+
   /* an explicit jump (a nudge clicked elsewhere) always wins — and if the
      target sits above the window, widen the window first; this effect re-runs
      once the rows exist, then scrolls. */
@@ -368,11 +385,13 @@ const LogList = memo(function LogList({ onJump }: { onJump: () => void }) {
        holds there first, so rows landing below it in the same tick keep it */
     const row = logRef.current?.querySelector<HTMLElement>(`[data-msg="${scrollToMsgId}"]`)
     const view = logRef.current?.closest<HTMLElement>('.session-scroll')
+    /* the chat is folded (its view lays nothing out): the jump waits for it */
+    if (row && view && !view.getClientRects().length) return
     if (row) onJump()
     if (row && view) view.scrollTo({ top: jumpTop(row, view), behavior: 'smooth' })
     else row?.scrollIntoView({ behavior: 'smooth', block: 'center' })
     clearScroll()
-  }, [scrollToMsgId, chat, start, boundary, clearScroll, onJump])
+  }, [scrollToMsgId, chat, start, boundary, clearScroll, onJump, shown])
 
   return (
     <SessionWindow

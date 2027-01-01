@@ -94,13 +94,13 @@
 }
 /* A window's words read whole at every width MEW lays the Week out at. The
    words ("between 12:00 and 18:00", 23 mono characters) need a column of
-   172 px; the Week's 730 px block gives today 173.5 px, and a narrower
-   window shrinks the block. A column too narrow for them shows the window's
-   two times with a dash instead, which wrap after the dash before they would
-   ever be cut, and the narrowest columns (an 800 px window with the chat
-   open) tighten the band's padding and the times' size. The title may still
-   end in an ellipsis there, as a tile's does. Without container queries the
-   words show, as before. */
+   172 px; the Week's 730 px block gives today 173.5 px, and the Week draws
+   only on a stage that holds the whole block (task 294, weekRoom.ts). A
+   column too narrow for them still shows the window's two times with a dash
+   instead, which wrap after the dash before they would ever be cut, and the
+   narrowest columns tighten the band's padding and the times' size. The
+   title may still end in an ellipsis there, as a tile's does. Without
+   container queries the words show, as before. */
 .wk-preview-ghosts {
   container: wk-ghosts / inline-size;
 }

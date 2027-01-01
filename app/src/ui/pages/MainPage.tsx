@@ -15,7 +15,7 @@ import { reloadMew } from '../../state/reloadMew'
 import { writesSettled } from '../../state/pendingWrites'
 import { useFirstUse } from '../useFirstUse'
 import { startWeekAtIdle, useWeekStage } from './weekStage'
-import { useStageWidth, WEEK_ROOM_LINE, weekHasRoom } from './weekRoom'
+import { useStageWidth, WEEK_FOLD_LINE, WEEK_ROOM_LINE, weekHasRoom } from './weekRoom'
 import { chatToggleLabel, latestTs, ownerLastSpoke, unseenMewTurns } from './chatFold'
 
 /* First-run onboarding is lazy (#340): the tour + guided steps (and their
@@ -72,8 +72,9 @@ export function MainPage() {
   }
   const toggleRef = useRef<HTMLButtonElement>(null)
   /* task 92: the first Tab stop goes to the chat input, the page's most used
-     control and otherwise its last stop. Under 860 px the chat folds away, so
-     the link opens it first and focuses the input once it shows. */
+     control and otherwise its last stop. Where the chat is folded (under
+     860 px, or in the Week under 1236 px), the link opens it first and
+     focuses the input once it shows. */
   const toChat = (event: React.MouseEvent) => {
     event.preventDefault()
     const focusInput = () => document.getElementById(CHAT_INPUT_ID)?.focus()
@@ -91,13 +92,33 @@ export function MainPage() {
   const stageRef = useRef<HTMLElement>(null)
   const stageW = useStageWidth(stageRef, `${!!week.Week} ${chatOpen}`)
   const weekCramped = !!week.Week && stageW !== null && !weekHasRoom(stageW)
+  /* task 294: the page's width is the folded stage's (one column, no gap), so
+     with the chat opened over a Week it says whether closing the chat gives
+     the Week its room back: the line then says that, and its tap closes the
+     chat; "a wider window" is said only where even the fold has no room */
+  const pageRef = useRef<HTMLDivElement>(null)
+  const pageW = useStageWidth(pageRef)
+  const foldGives = weekCramped && chatOpen && pageW !== null && weekHasRoom(pageW)
   /* task 294: what MEW says while the chat column is on screen (its toggle
      hidden: beside Focus, or beside a Week with room) is seen, so a fold (the
-     Week's, or under 860 px) counts from the moment the chat left the screen */
+     Week's, or under 860 px) counts from the moment the chat left the screen.
+     A chat the owner opened in a fold closes when the fold ends (the toggle
+     off screen), so the next fold starts folded and the Week whole */
   const chatLen = useMew((s) => s.chat.length)
   useEffect(() => {
-    if (!toggleRef.current?.offsetParent) setSeenAt(latestTs(useMew.getState().chat))
+    if (toggleRef.current?.offsetParent) return
+    setSeenAt(latestTs(useMew.getState().chat))
+    setChatOpen(false)
   }, [chatLen, stageW, view])
+  /* a jump to a chat message (the Week's "nudge in chat", a nudge's notice, the
+     palette's chat hit) opens a folded chat, as the skip link does; the log
+     keeps the jump until the row lays out (SessionLog.tsx) */
+  const jump = useMew((s) => s.scrollToMsgId)
+  useEffect(() => {
+    if (!jump || chatOpen || !toggleRef.current?.offsetParent) return
+    setSeenAt(latestTs(useMew.getState().chat))
+    setChatOpen(true)
+  }, [jump, chatOpen])
   /* Escape in the opened (folded) chat closes it and hands focus back to the
      toggle; an Escape the composer used (stopping a turn) is its own */
   const onChatKeyDown = (event: React.KeyboardEvent) => {
@@ -109,7 +130,10 @@ export function MainPage() {
   }
 
   return (
-    <div className={`main-page${chatOpen ? ' chat-open' : ''}${week.Week ? ' week-view' : ''}`}>
+    <div
+      ref={pageRef}
+      className={`main-page${chatOpen ? ' chat-open' : ''}${week.Week ? ' week-view' : ''}`}
+    >
       <a className="skip-link" href={`#${CHAT_INPUT_ID}`} onClick={toChat}>
         to chat
       </a>
@@ -168,7 +192,8 @@ export function MainPage() {
             >
               settings
             </button>
-            {/* under 860 px only: the folded chat column */}
+            {/* where the chat folds (under 860 px, or in the Week under
+                1236 px): the folded chat column's toggle */}
             <button
               type="button"
               ref={toggleRef}
@@ -185,10 +210,18 @@ export function MainPage() {
         {/* the stage (Focus dial / Week grid) is the heaviest render — canvas,
             geometry, motion. Contain a crash here so the session stays usable. */}
         {/* the Focus view names itself (its dial's heading); the Week has no visible title */}
-        {week.Week && <h2 className="sr-only">Your week</h2>}
-        {/* task 294: a stage with no room for the Week shows its line alone */}
+        {week.Week && !weekCramped && <h2 className="sr-only">Your week</h2>}
+        {/* task 294: a stage with no room for the Week shows its line alone.
+            The Week stays mounted under it, hidden, so the block the owner
+            chose is still chosen when the room comes back (components.css) */}
         <ErrorBoundary label="the stage">
-          {week.Week ? !weekCramped && <week.Week /> : <FocusView />}
+          {week.Week ? (
+            <div className="week-slot" hidden={weekCramped}>
+              <week.Week />
+            </div>
+          ) : (
+            <FocusView />
+          )}
         </ErrorBoundary>
         {/* a Week that could not load says so here, where the owner asked
             for it; the live region stays mounted so the line is read. A stage
@@ -203,7 +236,23 @@ export function MainPage() {
               </Button>
             </div>
           )}
-          {weekCramped && (
+          {weekCramped && foldGives && (
+            <div data-week-room className="stage-reload-line">
+              <span>{WEEK_FOLD_LINE}</span>
+              {/* the fold's toggle, in the line: focus goes to the toggle */}
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  toggleChat()
+                  toggleRef.current?.focus()
+                }}
+              >
+                close chat
+              </Button>
+            </div>
+          )}
+          {weekCramped && !foldGives && (
             <div data-week-room className="stage-reload-line">
               <span>{WEEK_ROOM_LINE}</span>
               {/* looking is not writing: a following tab switches it too */}
