@@ -2461,7 +2461,8 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
   /* targeted removal: "drop the prod release" · "remove both doc reviews" ·
      "remove the sleep block 22:30-5" (a start time pins which of several) */
   const dropM = lower.match(/^(?:drop|remove|delete|cancel|scrap|skip)\s+(.+)$/)
-  if (dropM && !/\bfree\b/.test(dropM[1])) {
+  /* task 298: "remove the mew from X" takes X's completion off, below */
+  if (dropM && !/\bfree\b|^(?:the\s+)?mews?\s+(?:from|off)\s/.test(dropM[1])) {
     /* "drop it" / "delete that one" / "remove the one after lunch" — a referent
        removal carries no time/all pins; hand the sentinel straight through */
     const refQ = referentQuery(dropM[1])
@@ -2503,10 +2504,12 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
   /* task 88: a completion taken back ("not done with the deck", "the deck is
      not done", "reopen the deck", "undo done on the deck", "mark the deck as
      not done"): the named done block opens again, with a receipt and "undo
-     that". A name+time handle pins which, as for done (#334) */
+     that". A name+time handle pins which, as for done (#334). Task 298:
+     "uncheck the deck", "untick the deck", and taking its mew off ("remove
+     the mew from the deck", "take the mew off the deck") too */
   const undoneM =
     lower.match(
-      /^(?:not\s+done\s+with|undo\s+(?:the\s+)?done\s+(?:on|for|with)|re-?open|un-?complete|unmark)\s+(.+)$/
+      /^(?:not\s+done\s+with|undo\s+(?:the\s+)?done\s+(?:on|for|with)|re-?open|un-?complete|unmark|un-?check|un-?tick|(?:remove|take)\s+(?:the\s+)?mews?\s+(?:from|off))\s+(.+)$/
     ) ??
     lower.match(/^(.+?)\s+(?:is|was)(?:\s+not|n't)\s+done(?:\s+yet)?$/) ??
     lower.match(/^mark\s+(.+?)\s+(?:as\s+)?(?:not\s+done|undone|open)$/)
