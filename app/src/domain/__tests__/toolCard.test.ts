@@ -12,6 +12,7 @@ import { toolCardLabel } from '../toolCard'
 const TODAY = '2026-06-09'
 const QUERY_TOOLS = [
   'complete',
+  'uncomplete',
   'move',
   'edit',
   'remove',
