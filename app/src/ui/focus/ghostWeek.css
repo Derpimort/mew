@@ -35,6 +35,26 @@
   border-color: var(--ice);
   background: linear-gradient(var(--ice-soft), var(--ice-soft)), var(--panel);
 }
+/* Task 294: a ghost too short for two lines (thin, under 24 px) keeps its
+   title's whole line, as the placed block's thin tile does: no padding above
+   and below, the tile's least height and its sizes (10.5 px; 10 px under
+   15 px, tiny), and its dashes drawn just outside its box (a 1 px outline
+   takes no room), so the words have the box's whole height. A 45-minute
+   ghost's 1.5 px border and 2 px padding left its 13 px line 6.5 px. */
+.wk-preview-ghost.thin {
+  padding-block: 0;
+  gap: 0;
+  border-width: 0;
+  outline: 1px dashed var(--teal);
+  min-height: min(12px, calc(100% / 48 - 1px));
+  font-size: 10.5px;
+}
+.wk-preview-ghost.work.thin {
+  outline-color: var(--ice);
+}
+.wk-preview-ghost.tiny {
+  font-size: 10px;
+}
 /* a time MEW picks at the tap: its window, a hatched band the day's blocks
    show through, its words on a solid chip at the top */
 .wk-preview-ghost.range {

@@ -22,6 +22,15 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ## [Unreleased]
 
+### Changed
+
+- The Week shows whole on a window under 1236 px wide: there the chat folds behind the "chat"
+  toggle in the top row, as it does under 860 px, and the toggle counts what MEW says meanwhile.
+  What you typed or were offered waits in it, and Focus keeps the chat beside it. Where even that
+  leaves too little room (a window under 747 px, or under 1199 px with the chat opened), the Week
+  gives way to one line saying Focus fits, with a tap that opens it. A short block's title reads
+  whole under the now line, and a 45-minute preview shows its title whole, as the placed block does.
+
 ## [2026.12.1] — 2027-01-01
 
 ### Added

@@ -90,6 +90,13 @@ export function MainPage() {
   const stageRef = useRef<HTMLElement>(null)
   const stageW = useStageWidth(stageRef)
   const weekCramped = !!week.Week && stageW !== null && !weekHasRoom(stageW)
+  /* task 294: what MEW says while the chat column is on screen (its toggle
+     hidden: beside Focus, or beside a Week with room) is seen, so a fold (the
+     Week's, or under 860 px) counts from the moment the chat left the screen */
+  const chatLen = useMew((s) => s.chat.length)
+  useEffect(() => {
+    if (!toggleRef.current?.offsetParent) setSeenAt(latestTs(useMew.getState().chat))
+  }, [chatLen, stageW, view])
   /* Escape in the opened (folded) chat closes it and hands focus back to the
      toggle; an Escape the composer used (stopping a turn) is its own */
   const onChatKeyDown = (event: React.KeyboardEvent) => {
@@ -101,7 +108,7 @@ export function MainPage() {
   }
 
   return (
-    <div className={`main-page${chatOpen ? ' chat-open' : ''}`}>
+    <div className={`main-page${chatOpen ? ' chat-open' : ''}${week.Week ? ' week-view' : ''}`}>
       <a className="skip-link" href={`#${CHAT_INPUT_ID}`} onClick={toChat}>
         to chat
       </a>
@@ -125,31 +132,11 @@ export function MainPage() {
             MEW
           </span>
         </div>
-        {/* the Focus/Week switch and the two page links share one row where it
-            fits, so the overlay is one control tall and ends above the week's
-            day headers (as a second row, the links sat over 'Sun sep 20' at
-            1280x800). The row keeps clear of the week's centred ‹ this week ›
-            control: half the stage, less that control's half-width (118px) and
-            the overlay's 24px inset, with a small gap. A narrower window wraps
-            the links under the switch, as before. Left to right, top to bottom
+        {/* the Focus/Week switch and the page links share one row where it
+            fits (.stage-nav, components.css): one control tall, clear of the
+            week's centred ‹ this week › control. Left to right, top to bottom
             is also the Tab order: switch, inbox, settings. */}
-        <nav
-          className="stage-nav"
-          aria-label="views and pages"
-          style={{
-            position: 'absolute',
-            top: 20,
-            right: 24,
-            zIndex: 10,
-            display: 'flex',
-            flexWrap: 'wrap',
-            justifyContent: 'flex-end',
-            alignItems: 'center',
-            columnGap: 14,
-            rowGap: 7,
-            maxWidth: 'calc(50% - 150px)',
-          }}
-        >
+        <nav className="stage-nav" aria-label="views and pages">
           {/* looking is not writing: a following tab switches it too (task 77) */}
           <span data-reads style={{ display: 'contents' }}>
             <Segc
@@ -198,11 +185,14 @@ export function MainPage() {
             geometry, motion. Contain a crash here so the session stays usable. */}
         {/* the Focus view names itself (its dial's heading); the Week has no visible title */}
         {week.Week && <h2 className="sr-only">Your week</h2>}
-        <ErrorBoundary label="the stage">{week.Week ? <week.Week /> : <FocusView />}</ErrorBoundary>
+        {/* task 294: a stage with no room for the Week shows its line alone */}
+        <ErrorBoundary label="the stage">
+          {week.Week ? !weekCramped && <week.Week /> : <FocusView />}
+        </ErrorBoundary>
         {/* a Week that could not load says so here, where the owner asked
-            for it; the live region stays mounted so the line is read. In the
-            Week, the room line rides after the week block, at the stage's
-            visible foot, so it covers no row (components.css, task 69) */}
+            for it; the live region stays mounted so the line is read. A stage
+            too narrow for the Week shows the room line in its place, with the
+            tap that opens Focus (components.css, tasks 69 and 294) */}
         <div role="status" className="stage-reload">
           {week.missing && (
             <div data-week-reload className="stage-reload-line">

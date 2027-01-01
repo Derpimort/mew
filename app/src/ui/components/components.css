@@ -49,11 +49,45 @@
   flex-shrink: 0;
   isolation: isolate;
 }
+/* the Focus/Week switch and the page links (MainPage's nav) share one row
+   where it fits, so the nav is one control tall (34 px) and ends above the
+   week's day headers (as a second row, the links sat over 'Sun sep 20' at
+   1280x800). The row keeps clear of the week's centred ‹ this week › control:
+   half the stage, less that control's half-width (118 px) and the nav's 24 px
+   inset, with a small gap. A narrower stage wraps the links under the switch. */
+.stage-nav {
+  position: absolute;
+  top: 20px;
+  right: 24px;
+  z-index: 10;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  column-gap: 14px;
+  row-gap: 7px;
+  max-width: calc(50% - 150px);
+}
+/* Task 294: in the Week the nav rides in the stage's flow, in the same place
+   (20 px down, 24 px in), and takes no room while it is one row: its bottom
+   margin gives back its 34 px less the 4 px it rises into the stage's top
+   padding, so the week block starts where it always has. A second row (a
+   folded chat's toggle with its count, on a stage under 1236 px) takes room
+   of its own: the week block starts below it, and no link sits over a day
+   header or the week's arrows. */
+.left-stage.week-stage > .stage-nav {
+  position: relative;
+  top: auto;
+  right: auto;
+  flex-shrink: 0;
+  align-self: flex-end;
+  margin: -4px 24px -30px 0;
+}
 /* PERF 15: the Week that could not load says so in the stage, at its foot,
    over the Focus that stays on screen and usable (its day list scrolls past
    the line); clear of the switch row and the Focus mode switch at the top,
-   which wrap on a narrow window. Task 69: a Week on a stage narrower than it
-   was laid out for says Focus fits, in the same place (weekRoom.ts) */
+   which wrap on a narrow window. Task 69: a stage too narrow for the Week says
+   Focus fits (weekRoom.ts; in the Week's place, below) */
 .stage-reload {
   position: absolute;
   bottom: 20px;
@@ -64,30 +98,21 @@
   justify-content: center;
   pointer-events: none;
 }
-/* Task 69: in the Week the stage is the scroller, so the room line rides in
-   its flow after the week block and sticks to the stage's visible foot. It
-   takes room of its own: scrolled to the end, every row of the week is above
-   it. Its room below matches its 20 px offset: Chromium measures that offset
-   inside the stage's 24 px padding, so without it the line holds 20 px over
-   the week's last row at the end. The stage's scroll padding keeps what is
-   scrolled into view (a focused tap, a clicked block's details) clear of the
-   line at its tallest: two rows (about 78 px), its 20 px offset, that 24 px
-   padding, and 14 px of air between what comes into view and the line, so
-   136 px in all. */
+/* Task 294: in the Week the stage's line is the room line, and it shows only
+   where the stage has no room for the Week (weekRoom.ts), which then draws
+   none: the line stands in the middle of the stage, in the Week's place, with
+   its Focus view tap. Empty, the live region takes no room in the flow. */
 .left-stage.week-stage > .stage-reload {
-  position: sticky;
+  position: relative;
   left: auto;
   right: auto;
+  bottom: auto;
   align-self: stretch;
   flex-shrink: 0;
-  margin-inline: 28px 24px;
+  margin-inline: 24px;
 }
 .left-stage.week-stage > .stage-reload:not(:empty) {
-  margin-top: 16px;
-  margin-bottom: 20px;
-}
-.left-stage.week-stage.week-cramped {
-  scroll-padding-bottom: 136px;
+  margin-block: auto;
 }
 .stage-reload-line {
   pointer-events: auto;
@@ -1121,6 +1146,10 @@
   /* the hours are how the grid is read: 4.5:1 or more in both themes */
   color: var(--muted);
 }
+/* Task 294: the now line passes over the blocks and under their words (z-index
+   3, below), so it never crosses a title's letters (a 30-minute block's title
+   fills its tile); the preview ghosts, later in the column at 3, and the
+   resize grips at 6 stay over it */
 .nxb-now {
   position: absolute;
   left: 2px;
@@ -1128,7 +1157,7 @@
   height: 1.6px;
   background: var(--ice);
   box-shadow: 0 0 10px var(--glowc);
-  z-index: 6;
+  z-index: 2;
   border-radius: 2px;
 }
 .nxb-now::before {
@@ -1188,6 +1217,13 @@
 .nxb-blk .m {
   width: 100%;
   flex-shrink: 0;
+}
+/* task 294: a block's words sit over the now line (z-index 2), under the preview
+   ghosts (3, later in the column) and the resize grips (6), as they always were */
+.nxs1 .nxb-blk .t,
+.nxs1 .nxb-blk .m {
+  position: relative;
+  z-index: 3;
 }
 .nxb-blk .t.small {
   font-size: 10px;
