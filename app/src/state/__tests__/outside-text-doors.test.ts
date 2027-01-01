@@ -60,8 +60,8 @@ vi.mock('../../adapters/brain/gbrainHttp', () => ({
 /* the queue's flush is one row's way into the store's own save (post): it posts the
    lines as they were made. What the flush checks against the morning (#336) is not
    what these rows test */
-vi.mock('../../domain/nudges/morning', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../../domain/nudges/morning')>()
+vi.mock('../../domain/nudges/morningSettle', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../domain/nudges/morningSettle')>()
   return { ...real, settleQueued: (queued: ChatMessage[]) => queued }
 })
 /* the brain's outbox keeps its ledger in memory, beside the storage stand-in */
