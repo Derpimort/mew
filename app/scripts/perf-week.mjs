@@ -21,7 +21,7 @@ import { clockUrl, SHOOT_DATE } from './lib/shootClock.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5199'
 const asserting = process.env.PERF_WEEK_ASSERT !== '0'
-const RATE = 4
+const RATE = Number(process.env.PERF_WEEK_RATE ?? 4)
 
 /* ── the synthetic year, seeded so every run loads the same ─────────── */
 function rng(seed) {
@@ -397,6 +397,8 @@ console.log(JSON.stringify(result, null, 2))
 await browser.close()
 if (asserting) {
   if (control === 0) throw new Error('the control: a tap on a block did not render the grid')
+  if (control > 2)
+    throw new Error(`a tap rendered the grid ${control} times; at most 2 is expected`)
   if (swept.gridRenders !== 0)
     throw new Error(`the grid rendered ${swept.gridRenders} times under the pointer`)
   if (!scrub.shown) throw new Error('the scrubber is hidden after the sweep')
