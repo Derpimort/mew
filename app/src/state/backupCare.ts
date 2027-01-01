@@ -31,10 +31,13 @@ import {
 } from '../adapters/desktop'
 import { logger } from '../adapters/logger'
 import { dayKey, fmtDow, fmtShortDate, fmtTime } from '../domain/time'
-import type { ChatChoice, ChatMessage, Settings } from '../domain/types'
+import type { ChatChoice, ChatMessage, PrefPayload, Settings } from '../domain/types'
+import type { StoragePort } from '../adapters/storage'
+import { brainRecordsOn, type BrainSync } from './brainSync'
+import { prefKey } from '../domain/prefMerge'
 import { backupLines } from './backupLines'
 import { heldLines } from './heldLines'
-import type { ImportOutcome } from './store'
+import type { BrainSent, ImportOutcome, RestoreSnapshot } from './store'
 
 export { backupLines }
 
@@ -218,6 +221,93 @@ export async function landTables(
             d.resolve(m.id, 'answered by the data brought back')
     }
   }
+}
+
+type PutBackCopy =
+  | { id: string; changed: boolean; at: false | 'tab' | 'memory' | string }
+  | 'unread'
+  | 'waiting'
+  | null
+
+/** Finish a put-back whose import landed. */
+export async function endPutBack(
+  id: string,
+  kept: boolean,
+  snap: Pick<RestoreSnapshot, 'brainSent' | 'had'> | null,
+  late: boolean,
+  d: {
+    seated: () => boolean
+    settings: () => Settings
+    chat: () => ChatMessage[]
+    latest: string
+    records: BrainSync
+    stopReplays: () => Promise<boolean>
+    takeBack: (sent: readonly BrainSent[], had?: readonly PrefPayload[] | null) => void
+    mine: { sent: BrainSent[]; had?: readonly PrefPayload[] | null } | null
+    clearMine: () => void
+    refresh: () => void
+    tick: () => void
+    lineId: (kind: string, id: string) => string
+    copy: (id: string) => Promise<PutBackCopy>
+    line: (kept: boolean, aside?: false | 'tab' | 'memory' | string) => string
+    lateLine: (chip: string) => string
+    mew: (body: string) => ChatMessage
+    choices: (body: string, choices: ChatChoice[]) => ChatMessage
+    bringBack: (id: string) => ChatChoice
+    post: (msg: ChatMessage) => void
+    keepSince: (asideId: string, at: number, msg: string) => void
+    said: (id: string) => Promise<unknown>
+    offerOn: (file: string) => boolean
+    say: (make: (lines: BackupLineWords) => ChatMessage, settled?: string) => Promise<unknown>
+    nudge: RestoreNudge
+    backup: () => Promise<string | null>
+  }
+): Promise<void> {
+  if (!d.seated()) return
+  const p = brainRecordsOn() ? await d.records.putBackState() : null
+  if (p?.id === id) {
+    if (p.stage === 'planned') await d.records.putBackImported()
+    await d.records.finishPutBack()
+  }
+  if (!d.seated()) return
+  if (!kept) {
+    const stopped = await d.stopReplays()
+    if (!d.seated()) return
+    const sent = snap?.brainSent ?? []
+    const here = d.mine?.sent ?? []
+    const all = [...sent, ...here.filter((x) => !sent.some((y) => prefKey(y) === prefKey(x)))]
+    d.takeBack(all, snap?.had ?? d.mine?.had)
+    if (!all.length && stopped && !brainRecordsOn()) d.refresh()
+  }
+  d.clearMine()
+  d.tick()
+  const said = d.lineId('said', id)
+  if (!d.chat().some((m) => m.id === said)) {
+    const copy = await d.copy(id)
+    if (copy === 'waiting' || !d.seated()) return
+    const line =
+      copy === 'unread'
+        ? d.mew(
+            `${d.line(kept)} ${backupLines.putBackCopyOutOfReach(restoreSnapshotPath('put-back'))}`
+          )
+        : copy.changed
+          ? d.choices(`${d.line(kept, copy.at)}${late ? d.lateLine('bring it back') : ''}`, [
+              d.bringBack(copy.id),
+            ])
+          : d.mew(d.line(kept))
+    d.post({ ...line, id: said })
+    if (copy !== 'unread' && copy.changed) d.keepSince(copy.id, line.ts, said)
+  }
+  await d.said(id)
+  const offer = d.settings().backupOffer
+  if (offer && offer !== d.latest && !d.offerOn(offer))
+    await d.say((l) => d.nudge(l.keptAndOffered(backupPath(offer))), 'kept as a dated copy')
+  if (d.settings().backupHold === 'keep')
+    void d
+      .backup()
+      .catch((err: unknown) =>
+        log.warn('backup/write', { note: 'will retry on the next change' }, err)
+      )
 }
 
 const log = logger.withContext('store')

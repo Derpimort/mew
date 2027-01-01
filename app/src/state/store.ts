@@ -1496,7 +1496,7 @@ interface SinceRestore {
   chat?: string[]
 }
 
-interface RestoreSnapshot {
+export interface RestoreSnapshot {
   json: string
   memory: MemoryEvent[]
   times: LedgerTimes | null
@@ -6070,70 +6070,40 @@ export const useMew = create<MewState>((set, get) => {
     snap: Pick<RestoreSnapshot, 'brainSent' | 'had'> | null = null,
     late = false
   ) {
-    if (!seated()) return
-    const p = brainRecordsOn() ? await records.putBackState() : null
-    if (p?.id === id) {
-      if (p.stage === 'planned') await records.putBackImported()
-      await records.finishPutBack()
-    }
-    if (!seated()) return
-    if (!kept) {
-      /* task 114 (review M1): a replay still sending stops (one started
-         since the tap, or the put-back's own), and what this tab noted
-         joins the copy's notes, whichever came first */
-      const stopped = await stopReplays()
-      if (!seated()) return
-      const sent = snap?.brainSent ?? []
-      const mine = restoreSends?.id === id ? restoreSends : null
-      const here = mine?.sent ?? []
-      const all = [...sent, ...here.filter((x) => !sent.some((y) => prefKey(y) === prefKey(x)))]
-      takeBackRestoreSends(all, snap?.had ?? mine?.had)
-      /* a replay stopped with nothing to take back sends the rest now */
-      if (!all.length && stopped && !brainRecordsOn()) refreshBrainPrefs()
-    }
-    if (restoreSends?.id === id) restoreSends = null
-    get().tick()
-    const said = putBackLineId('said', id)
-    if (!get().chat.some((m) => m.id === said)) {
-      /* what the put-back set aside is offered back, as its tap offers it.
-         A copy that did not read while MEW's desktop side is out (PERF 6)
-         keeps the line owed: the import's mark stays, and the next start
-         says it */
-      const copy = await putBackCopy(id).catch(unreadWhileShellOut)
-      if (copy === UNREAD) return
-      /* #291 J2: a copy on disk that does not parse is out of reach, never
-         none: the line says where it stays, in words from the backup chunk */
-      const lines = copy === 'unread' ? (await withBackupCare())?.backupLines : null
-      /* the put-back's line is the writer's to say (task 77) */
-      if (!seated()) return
-      const line =
-        copy === 'unread'
-          ? mewMsg(
-              `${putBackLine(kept)}${lines ? ` ${lines.putBackCopyOutOfReach(restoreSnapshotPath('put-back'))}` : ''}`
-            )
-          : copy?.changed
-            ? choicesMsg(`${putBackLine(kept, copy.at)}${late ? lateLine('bring it back') : ''}`, [
-                bringBackChoice(copy.id),
-              ])
-            : mewMsg(putBackLine(kept))
-      post([{ ...line, id: said }])
-      if (copy === 'unread' && !lines) get().noteNotLoaded(NOT_LOADED.backupLines)
-      if (copy && copy !== 'unread' && copy.changed) keepPutBackSince(copy.id, line.ts, said)
-    }
-    await storage.putBackSaid?.(id)
-    /* task 113, R1: after the put-back's line, an offer on a kept copy whose
-       card is not in the chat is said once, with its card; a copy owed, as
-       it was before the restore, is kept now, and offered (settleKeep) */
-    const offer = get().settings.backupOffer
-    if (offer && offer !== LATEST_FILE && !offerOn(offer))
-      await sayBackupLine(
-        (l) => restoreNudge(l.keptAndOffered(backupPath(offer))),
-        'kept as a dated copy'
-      )
-    if (get().settings.backupHold === 'keep')
-      void backupToDisk().catch((err: unknown) =>
-        log.warn('backup/write', { note: 'will retry on the next change' }, err)
-      )
+    const care = await backupCareOrSay()
+    if (!care) throw new Error(NOT_LOADED.backupLines)
+    return care.endPutBack(id, kept, snap, late, {
+      seated,
+      settings: () => get().settings,
+      chat: () => get().chat,
+      latest: LATEST_FILE,
+      records,
+      stopReplays,
+      takeBack: takeBackRestoreSends,
+      mine: restoreSends?.id === id ? restoreSends : null,
+      clearMine: () => {
+        if (restoreSends?.id === id) restoreSends = null
+      },
+      refresh: refreshBrainPrefs,
+      tick: () => get().tick(),
+      lineId: putBackLineId,
+      copy: async (id) => {
+        const copy = await putBackCopy(id).catch(unreadWhileShellOut)
+        return copy === UNREAD ? 'waiting' : copy
+      },
+      line: putBackLine,
+      lateLine,
+      mew: mewMsg,
+      choices: choicesMsg,
+      bringBack: bringBackChoice,
+      post: (msg) => post([msg]),
+      keepSince: keepPutBackSince,
+      said: async (id) => storage.putBackSaid?.(id),
+      offerOn,
+      say: sayBackupLine,
+      nudge: restoreNudge,
+      backup: backupToDisk,
+    })
   }
 
   /** Task 97 (N6): what changes from the put-back's line on is what "bring
