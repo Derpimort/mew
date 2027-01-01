@@ -80,6 +80,7 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
   }
   const pressSeedRef = useRef<DragState | null>(null)
   const colRectsRef = useRef<ColRect[]>([])
+  const gridRectRef = useRef<DOMRect | null>(null)
   const suppressClickRef = useRef(false)
 
   /* the listener effect mounts once; everything it reads that can change between
@@ -101,6 +102,7 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
   const captureColumns = () => {
     const grid = gridRef.current
     if (!grid) return
+    gridRectRef.current = grid.getBoundingClientRect()
     colRectsRef.current = [...grid.querySelectorAll<HTMLElement>('[data-daykey]')].map((col) => {
       const r = col.getBoundingClientRect()
       return { dayKey: col.dataset.daykey!, left: r.left, right: r.right }
@@ -155,6 +157,9 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
   }
 
   useEffect(() => {
+    /* one geometry read per gesture (and on scroll), not one per frame */
+    captureColumns()
+    window.addEventListener('scroll', captureColumns, true)
     /* PERF 13: the drag's work (its drop, the blocks it lands beside, the
        ghost) runs once per animation frame, on the frame's last pointer
        position; a release, or Escape, settles the frame still waiting */
@@ -189,7 +194,7 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
       if (!press?.armed || !seed) return
       const grid = gridRef.current
       if (!grid) return
-      const gr = grid.getBoundingClientRect()
+      const gr = gridRectRef.current ?? grid.getBoundingClientRect()
       const cur = dragRef.current ?? seed
       let next: DragState
       if (cur.mode === 'resize') {
@@ -317,6 +322,7 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
       /* a new grid height re-runs this effect mid-drag: the move still
          waiting for its frame lands now, so the next listeners drop at it */
       settle()
+      window.removeEventListener('scroll', captureColumns, true)
       window.removeEventListener('mousemove', onMove)
       window.removeEventListener('mouseup', onUp)
       window.removeEventListener('keydown', onKey)
