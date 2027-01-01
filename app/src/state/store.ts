@@ -5125,9 +5125,9 @@ export const useMew = create<MewState>((set, get) => {
      replay the recent events it never saw through the same sense
      (blockEventPage). The ledger is a per-brain watermark
      (settings.brainBackfillAt): an event ts ≤ the mark has had its ONE offer
-     — live dispatch or replay. A replay also reads each day's exact timeline
-     once and skips an entry already there, so a fresh profile's re-offer adds
-     nothing; an unanswered read falls back to the offer. Each event is claimed
+     — live dispatch or replay. The pinned gbrain drops a repeated timeline
+     entry on (page, date, summary, source), so a fresh profile's re-offer
+     adds nothing. Each event is claimed
      BEFORE it is sent, one at a time: a quit mid-replay costs at most the event
      in flight, and the next connect resumes at the mark instead of forfeiting
      the tail — while a sent-but-unclaimed event (the duplicate window) can
@@ -5140,9 +5140,10 @@ export const useMew = create<MewState>((set, get) => {
      supersedes the old loop, which aborts at its next event — between them,
      every event is offered exactly once */
   const backfillPass = new Map<string, number>()
-  /* a restore's backup sidecar mark, held only until its landing can ask the
-     sidecar whether it already holds that window */
+  /* a restore's backup sidecar mark, held until the ready sidecar says whether
+     it already holds that window */
   let restoredSidecarMark: number | undefined
+  let restoredSidecarProbe: Promise<void> | null = null
 
   /** Advance one brain's offer mark — monotonic, persisted. The key is the
       caller's truth: live dispatch claims for the brain it dispatches to,
@@ -5812,11 +5813,13 @@ export const useMew = create<MewState>((set, get) => {
       restoredSidecarMark = opts.restore
         ? (JSON.parse(json) as { settings?: Settings | null }).settings?.brainBackfillAt?.sidecar
         : undefined
+      let landed = false
       try {
         await landImport(owed)
+        landed = true
         return { report }
       } finally {
-        restoredSidecarMark = undefined
+        if (!landed) restoredSidecarMark = undefined
       }
     })
   }
@@ -6485,9 +6488,43 @@ export const useMew = create<MewState>((set, get) => {
       a page can't be honest about a block it can't describe. */
   function maybeBackfillBrain() {
     const s = get()
-    /* a restore's sidecar proof comes first; hydrate calls this again once it
-       has answered, with the mark taken only on proof */
-    if (restoredSidecarMark !== undefined) return
+    /* A restore's one sidecar ask waits for the gate, then answers beside the
+       boot's other work. A restore before the sidecar is ready keeps its mark
+       for this same call when the gate opens. Empty or no answer means none. */
+    if (restoredSidecarMark !== undefined) {
+      if (!currentBrain(s.settings).on || !brainHears()) return
+      restoredSidecarProbe ??= (async () => {
+        const mark = restoredSidecarMark!
+        const stack = await brainChunk.load()
+        const port = brainChunk.loaded()
+        if (
+          stack &&
+          port &&
+          restoredSidecarMark === mark &&
+          brainHears() &&
+          effectiveBrainKey(get().settings) === 'sidecar' &&
+          get().settings.brainBackfillAt?.sidecar === undefined &&
+          (await stack.sidecarHoldsBackfill(
+            port,
+            get().memory,
+            mark,
+            nowFn() - BACKFILL_WINDOW_MS
+          )) &&
+          restoredSidecarMark === mark &&
+          effectiveBrainKey(get().settings) === 'sidecar' &&
+          get().settings.brainBackfillAt?.sidecar === undefined
+        )
+          await claimBrainOffer('sidecar', mark)
+        restoredSidecarMark = undefined
+        restoredSidecarProbe = null
+        maybeBackfillBrain()
+      })().catch(() => {
+        restoredSidecarMark = undefined
+        restoredSidecarProbe = null
+        maybeBackfillBrain()
+      })
+      return
+    }
     /* task 108: a shut gate claims nothing; its opening runs this again */
     if (!brainHears() || !currentBrain(s.settings).on) return
     void sendDebriefs()
@@ -11371,31 +11408,6 @@ export const useMew = create<MewState>((set, get) => {
         stagedUpdateVersion = null
       }
       const brainStack = brainChunk.load()
-      if (restoredSidecarMark !== undefined) {
-        const mark = restoredSidecarMark
-        try {
-          const stack = await brainStack
-          const port = brainChunk.loaded()
-          if (
-            stack &&
-            port &&
-            brainHears() &&
-            effectiveBrainKey(get().settings) === 'sidecar' &&
-            get().settings.brainBackfillAt?.sidecar === undefined &&
-            (await stack.sidecarHoldsBackfill(
-              port,
-              get().memory,
-              mark,
-              nowFn() - BACKFILL_WINDOW_MS
-            )) &&
-            effectiveBrainKey(get().settings) === 'sidecar' &&
-            get().settings.brainBackfillAt?.sidecar === undefined
-          )
-            await claimBrainOffer('sidecar', mark)
-        } finally {
-          restoredSidecarMark = undefined
-        }
-      }
       refreshBrainPrefs(true)
       /* a brain already on at boot (persisted Settings opt-in, or a sidecar
          adopted before memory loaded) gets its offer now that memory exists */

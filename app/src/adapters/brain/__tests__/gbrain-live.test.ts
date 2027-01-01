@@ -30,7 +30,7 @@ describe.skipIf(!LIVE)('gbrain serve, live round-trip', () => {
     estimateSource: 'user',
   }
 
-  async function timeline(slug: string): Promise<unknown[]> {
+  async function timeline(slug: string): Promise<{ summary?: unknown }[]> {
     const url = (process.env.MEW_BRAIN_URL ?? 'http://localhost:3131').replace(/\/$/, '')
     const token = process.env.MEW_BRAIN_TOKEN ?? ''
     const init = await fetch(`${url}/mcp`, {
@@ -130,7 +130,7 @@ describe.skipIf(!LIVE)('gbrain serve, live round-trip', () => {
     await port.ingest(page)
     const rows = await timeline(page.timeline![0].slug)
     console.log('timeline dedupe rows:', JSON.stringify(rows))
-    expect(rows).toHaveLength(1)
+    expect(rows.filter((row) => String(row.summary).includes('Duplicate check'))).toHaveLength(1)
   }, 30_000)
 
   /* task 108 (4548): MEW reads a rule's page before it writes it, so a page

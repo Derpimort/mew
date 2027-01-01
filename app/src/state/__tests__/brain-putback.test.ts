@@ -466,11 +466,6 @@ vi.mock('../../adapters/brain/gbrainHttp', () => {
           updatedAt: iso(day?.updatedAt ?? p!.updatedAt),
         }
       },
-      async getTimeline(slug: string) {
-        if (!cfg.enabled()) throw new Error('brain is not enabled')
-        if (h.brainDown) throw new Error('brain is not answering')
-        return h.timelines.get(slug)?.entries ?? []
-      },
       async listChanged(after?: string, opts?: { includeDeleted?: boolean }) {
         if (!cfg.enabled()) throw new Error('brain is not enabled')
         if (h.brainDown) throw new Error('brain is not answering')

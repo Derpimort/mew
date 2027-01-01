@@ -37,8 +37,6 @@ export async function replayBackfill(opts: {
   send: (page: BrainPage) => Promise<unknown>
 }): Promise<void> {
   const { port, events, knownProjects, live, claim, send } = opts
-  const timelines = new Map<string, Set<string> | null>()
-  const keyOf = (entry: { date: string; summary: string }) => `${entry.date}\0${entry.summary}`
   for (const ev of events) {
     if (!live()) return
     const b: Block = {
@@ -62,15 +60,7 @@ export async function replayBackfill(opts: {
       knownProjects,
       dayKey(new Date(ev.ts))
     )
-    const entry = page.timeline![0]
-    let seen = timelines.get(entry.slug)
-    if (seen === undefined) {
-      const entries = port.getTimeline ? await port.getTimeline(entry.slug).catch(() => null) : null
-      seen = entries === null ? null : new Set(entries.map(keyOf))
-      timelines.set(entry.slug, seen)
-    }
-    const duplicate = seen?.has(keyOf(entry)) ?? false
     if (!live() || !(await claim(ev.ts))) return
-    await send(duplicate ? { ...page, timeline: [] } : page)
+    await send(page)
   }
 }

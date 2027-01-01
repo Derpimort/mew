@@ -436,25 +436,6 @@ export function createGbrainHttp(cfg: GbrainConfig): BrainPort {
       }
     },
 
-    async getTimeline(slug: string) {
-      if (!cfg.enabled()) return null
-      try {
-        const raw = JSON.parse(
-          textOf(await call('get_timeline', { slug }, SYNC_TIMEOUT_MS)) || '[]'
-        )
-        if (!Array.isArray(raw)) throw new Error('get_timeline returned a non-array')
-        return raw.map((entry) => {
-          const e = entry as { date?: unknown; summary?: unknown }
-          if (typeof e.date !== 'string' || typeof e.summary !== 'string')
-            throw new Error('get_timeline returned an invalid entry')
-          return { slug, date: e.date, summary: e.summary }
-        })
-      } catch (err) {
-        warnOnce(err)
-        return null
-      }
-    },
-
     async recall(question: string, opts?: RecallOpts): Promise<string[] | null> {
       if (!cfg.enabled()) return []
       const limit = opts?.limit ?? 5
