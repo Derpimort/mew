@@ -232,6 +232,51 @@ export function yieldBackOffer(
   }
 }
 
+/** What one ask of a reply took: the pieces that rested, and the trimmed. */
+export interface Given {
+  rested: readonly Block[]
+  trims: readonly Trim[]
+}
+
+/** The reply's takings folded per piece (task 173, round 2). A later ask may
+    cut again, or rest, a piece an earlier ask trimmed, so each piece is read
+    at the end of the reply: at the latest keep, or rested.
+    - `offers[i]`, ask i's other option: it gives back what that ask took,
+      from where the reply left the piece (so it is never stale when offered):
+      grown to its span before ask i, or put back as it stood then.
+    - `back[i]`, the reply's lasting way back: each piece once, at the first
+      ask that took from it, whole as the owner had it. A piece a later ask
+      rested goes to the inbox at that whole length. */
+export function foldGiven(gave: readonly Given[]): {
+  offers: { rested: Block[]; trims: Trim[] }[]
+  back: { rested: Block[]; trims: Trim[] }[]
+} {
+  const first = new Map<string, { at: number; block: Block }>()
+  const last = new Map<string, Trim['keep'] | null>() // null: rested
+  gave.forEach((g, at) => {
+    for (const x of [...g.rested.map((b) => ({ block: b, keep: null })), ...g.trims]) {
+      if (!first.has(x.block.id)) first.set(x.block.id, { at, block: x.block })
+      last.set(x.block.id, x.keep)
+    }
+  })
+  const shape = (pieces: readonly Block[]) => {
+    const rested: Block[] = []
+    const trims: Trim[] = []
+    for (const b of pieces) {
+      const keep = last.get(b.id)
+      if (keep) trims.push({ block: b, keep })
+      else rested.push(b)
+    }
+    return { rested, trims }
+  }
+  return {
+    offers: gave.map((g) => shape([...g.rested, ...g.trims.map((t) => t.block)])),
+    back: gave.map((_, at) =>
+      shape([...first.values()].filter((f) => f.at === at).map((f) => f.block))
+    ),
+  }
+}
+
 /** The ghost that gives a trimmed piece its whole span back (task 173): a
     resize of the block the reply left (`left`, from `blocks`), fresh while it
     still stands at what it kept; the pick goes back field by field

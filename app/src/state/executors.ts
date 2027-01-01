@@ -841,7 +841,7 @@ export function createExecutors(ctx: ExecCtx) {
     const altLines: { at: number; placedId: string }[] = []
     /* task 101 (round 3): the pieces each placement's time came from, whole
        (rested) or in part (trimmed, task 173) */
-    const restedFor: { rested: Block[]; trims: Trim[] }[] = []
+    const restedFor: { placedId: string; rested: Block[]; trims: Trim[] }[] = []
     const twins: [string, string][] = []
     /* slice 1b (owner answers Q1-Q3): a named time re-planned over held time
        stands, with the way back on screen */
@@ -1550,7 +1550,7 @@ export function createExecutors(ctx: ExecCtx) {
         keepNotes = []
       }
       const gave = rested.length + trimmed.length > 0
-      if (gave) restedFor.push({ rested, trims: trimmed })
+      if (gave) restedFor.push({ placedId: placed.id, rested, trims: trimmed })
       if (alternative)
         alternatives.push({
           placedId: placed.id,
@@ -1612,6 +1612,17 @@ export function createExecutors(ctx: ExecCtx) {
       paced.notes
     /* task 101: an offer is real: still ahead, clear of the anchors, and of
        what this reply placed or offered (the planner chunk checks each) */
+    /* task 173 (round 2): a later ask may cut again, or rest, a piece an
+       earlier ask trimmed: each ask's other option gives back its own part
+       from where the reply left the piece, and the lasting way back gives
+       each piece back once, whole (askOrder.ts foldGiven) */
+    const given = dayPlanner?.foldGiven(restedFor) ?? { offers: restedFor, back: restedFor }
+    for (const a of alternatives) {
+      const o = given.offers[restedFor.findIndex((r) => r.placedId === a.placedId)]
+      if (!o) continue
+      a.yields = o.rested.length ? o.rested : undefined
+      a.trims = o.trims.length ? o.trims : undefined
+    }
     dayPlanner?.realOffers(alternatives, blocks, targetedIds, planCtx())
     for (const l of altLines) {
       const alt = alternatives.find((a) => a.placedId === l.placedId)?.alternative
@@ -1624,7 +1635,7 @@ export function createExecutors(ctx: ExecCtx) {
     /* task 101 (round 3): a piece that gave its time is never deleted: a
        one-off waits in the inbox (a series day is skipped), and the reply
        carries its own lasting way back */
-    const waits = restedFor.flatMap((r) => r.rested).filter((b) => !b.recurringBlockId)
+    const waits = given.back.flatMap((r) => r.rested).filter((b) => !b.recurringBlockId)
     if (waits.length) {
       const caps = waits.map((b): Capture => ({
         id: `${RESTED}${b.id}`,
@@ -1642,7 +1653,7 @@ export function createExecutors(ctx: ExecCtx) {
       if (a.alternative)
         offerAlternative(a.placedId, a.alternative, todayKey, a.notes, a.yields, a.trims)
     /* round 4 (d): after the line that says the piece gave its time */
-    for (const { rested, trims } of restedFor) {
+    for (const { rested, trims } of given.back) {
       const back = dayPlanner?.yieldBackOffer(rested, blocks, todayKey, trims)
       if (!back) continue
       const msg = choicesMsg(back.body, [
