@@ -104,14 +104,16 @@ const OUTBOX_WAIT_MS = 3_000
 export const outboxWritesInFlight = (): boolean => outboxWrites.size > 0
 
 /** Task 137: resolves once the outbox's writes on their way have settled,
-    with any begun meanwhile, or once OUTBOX_WAIT_MS has passed. An idle
-    outbox adds no wait. False says the bound ran out first. */
-export async function outboxWritesSettled(): Promise<boolean> {
+    with any begun meanwhile, or once `ms` (OUTBOX_WAIT_MS by default) has
+    passed. An idle outbox adds no wait. False says the bound ran out first. */
+export async function outboxWritesSettled(ms = OUTBOX_WAIT_MS): Promise<boolean> {
+  if (!outboxWrites.size || ms <= 0) return !outboxWrites.size
   let timer: ReturnType<typeof setTimeout> | undefined
-  const bound = new Promise<void>((resolve) => (timer = setTimeout(resolve, OUTBOX_WAIT_MS)))
+  const bound = new Promise<boolean>((resolve) => (timer = setTimeout(resolve, ms, false)))
   try {
     while (outboxWrites.size)
-      if (!(await Promise.race([Promise.allSettled(outboxWrites.keys()), bound]))) return false
+      if (!(await Promise.race([Promise.allSettled(outboxWrites.keys()).then(() => true), bound])))
+        return false
     return true
   } finally {
     clearTimeout(timer)

@@ -4161,16 +4161,27 @@ export const useMew = create<MewState>((set, get) => {
      backup began asked for this one (backupDirty); one sent before rode
      that backup. This device's copy has the write only once it lands.
      Task 271: the brain outbox writes past that tracker. Its save, remove
-     and fold land first too, under the same 3 s bound; a change still on
-     its way then gets one diagnostic before the way out goes on */
-  const flushOnTheWayOut = async (writesWithin?: number) => {
+     and fold land first too, for 3 s at most; the shell's exit takes that
+     from the write share left, so its backup still has the second half */
+  const CLOSE_OUTBOX_LATE =
+    'A change you made just before closing was still being saved after 3 seconds, so it may be lost.'
+  const flushOnTheWayOut = async (writesWithin?: number, closing = false) => {
+    const until = writesWithin == null ? 0 : Date.now() + writesWithin
     if (writesWithin == null) await writesLanded()
     else if (!(await writesLandedWithin(writesWithin)))
       log.warn('backup/exit-time', { note: 'a write still on its way rides this backup' })
-    if (!(await outboxWritesSettled()) && outboxChangeOnItsWay())
+    if (
+      !(await outboxWritesSettled(
+        writesWithin == null ? undefined : Math.max(0, until - Date.now())
+      )) &&
+      outboxChangeOnItsWay()
+    ) {
       log.warn('backup/exit-time', {
-        note: 'a memory change may be lost: it was still being saved after 3 seconds',
+        note: 'a memory change may be lost: it was still being saved when the way out went on',
       })
+      /* the window's close keeps MEW alive in the tray: its line is in chat */
+      if (closing) post([mewMsg(CLOSE_OUTBOX_LATE)])
+    }
     await (get().settings.backupHold ? backupsLanded() : flushBackup())
     /* task 273 (review m2): rows that landed by now, during the backup's
        write included, end the copy */
@@ -4197,7 +4208,10 @@ export const useMew = create<MewState>((set, get) => {
       if (writesWithin == null) await writesLanded()
       else await writesLandedWithin(writesWithin)
       if (storage.keeper.held() || (heldName && onItsWay())) await keepHeldWindow()
-      return flushOnTheWayOut(writesWithin == null ? undefined : Math.max(0, until - Date.now()))
+      return flushOnTheWayOut(
+        writesWithin == null ? undefined : Math.max(0, until - Date.now()),
+        writesWithin == null
+      )
     }
   )
   beforeLeave(flushOnTheWayOut)
