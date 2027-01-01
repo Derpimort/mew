@@ -726,7 +726,11 @@ describe('task 303: a retry after reopen writes only into the copy it was made f
     const h = hooks()
     let reopenGate: Promise<void> | null = null
     let open = () => {}
-    port.reopen = () => reopenGate ?? Promise.resolve()
+    let reopens = 0
+    port.reopen = () => {
+      reopens++
+      return reopenGate ?? Promise.resolve()
+    }
     const put = port.putBlocks
     let landRetry = () => {}
     port.putBlocks = async (rows) => {
@@ -752,6 +756,7 @@ describe('task 303: a retry after reopen writes only into the copy it was made f
         reopenGate = new Promise<void>((done) => (open = done))
       },
       open: () => open(),
+      reopens: () => reopens,
       landRetry: () => landRetry(),
       landRestore: () => landRestore(),
     }
@@ -769,8 +774,10 @@ describe('task 303: a retry after reopen writes only into the copy it was made f
   }
 
   it('a restore begun during reopen never gets the held row, and the owner already has the line', async () => {
-    const { db, h, s, open, landRetry, landRestore } = await afterTrouble()
+    const { db, h, s, open, reopens, landRetry, landRestore } = await afterTrouble()
     const round = wait(RETRY_EVERY_MS)
+    await wait(0)
+    expect(reopens(), 'SPEC: the retry waits at reopen').toBe(4)
     const restoring = s.importJson('{}', { restore: true })
     open()
     await wait(0)
@@ -785,8 +792,10 @@ describe('task 303: a retry after reopen writes only into the copy it was made f
   })
 
   it('CONTROL: with no replace, the same retry lands and says the held write recovered', async () => {
-    const { db, h, s, open, landRetry } = await afterTrouble()
+    const { db, h, s, open, reopens, landRetry } = await afterTrouble()
     const round = wait(RETRY_EVERY_MS)
+    await wait(0)
+    expect(reopens(), 'SPEC: the retry waits at reopen').toBe(4)
     open()
     await wait(0)
     landRetry()
