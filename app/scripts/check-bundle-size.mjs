@@ -22,20 +22,29 @@
    or when a link there reaches past them. The printed line counts those
    links.
 
+   It prints which tree it measures (PERF 28): a CI run on a pull request
+   builds the head merged into its base as the base is then, so two runs of
+   one head differ when the base moved between them, and the line names both.
+
    In CI (CI=true), or with --app-group, it also runs the app group's
    standing check (PERF 17, scripts/lib/appGroup.mjs): the app built with
    vite.config.ts's `app` group and without it must load the same src modules
-   first. That is two more builds, so a local run asks for it.
+   first. That is two more builds, so a local run asks for it. From the
+   grouped build, whose first-load files must be dist's, file for file, it
+   prints main's src modules and their hash, and fails when main holds a
+   module on MAIN_DENY (scripts/lib/mainModules.mjs).
 
    The pure pieces (BUDGETS, categorize, evaluate, eagerFiles, formatReport) are
    exported so scripts/__tests__/check-bundle-size.test.ts can exercise the
    policy without a real build. */
 
+import { execFileSync } from 'node:child_process'
 import { readFileSync, statSync, existsSync, appendFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { appGroupMoves, buildTwice, formatMoves, readBuild } from './lib/appGroup.mjs'
+import { deniedIn, firstLoadDiff, mainModules, moduleHash, ridesIn } from './lib/mainModules.mjs'
 
 const KB = 1024
 
@@ -349,14 +358,72 @@ function checkAppGroup() {
   try {
     const dirs = buildTwice(appDir, out)
     const grouped = readBuild(dirs.grouped, eagerFiles)
+    /* the grouped build's first-load files (readBuild's `eager` is their modules) */
+    const groupedFiles = eagerFiles(
+      JSON.parse(readFileSync(path.join(dirs.grouped, '.vite', 'manifest.json'), 'utf8'))
+    )
     const plain = readBuild(dirs.plain, eagerFiles)
     const moves = appGroupMoves(grouped, plain)
     const summary = moves.length
       ? `app group: it moved ${moves.length} module(s) between the first load and a lazy chunk`
       : `app group: the first load carries the same ${grouped.eager.size} src modules with the group and without it`
-    return { ok: !moves.length, summary, lines: formatMoves(moves) }
+    return { ok: !moves.length, summary, lines: formatMoves(moves), grouped, groupedFiles }
   } finally {
     rmSync(out, { recursive: true, force: true })
+  }
+}
+
+/** The tree this run measures: on a pull request CI checks out the head
+    merged into its base, so the line names both (PERF 28). */
+function builtFrom(appDir) {
+  const git = (...args) =>
+    execFileSync('git', args, {
+      cwd: appDir,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+  try {
+    const self = git('rev-parse', 'HEAD').trim()
+    /* the commit's own parent lines: CI's checkout is shallow, and git log
+       shows a shallow commit with no parents */
+    const parents = [...git('cat-file', '-p', self).matchAll(/^parent ([0-9a-f]+)$/gm)].map(
+      (m) => m[1]
+    )
+    const short = (sha) => sha.slice(0, 8)
+    return parents.length === 2
+      ? `built: ${short(self)}, the head ${short(parents[1])} merged into the base ${short(parents[0])}; compare sizes only between runs on one base`
+      : `built: ${short(self)}`
+  } catch {
+    return 'built: (no git here)'
+  }
+}
+
+/** PERF 28: main's src modules, from the app group's check build (built as
+    dist is), with their hash and where each module on MAIN_DENY rides. Fails
+    when main holds one, or when that build's first load is not dist's. */
+function mainModuleReport(grouped, groupedFiles, distFiles) {
+  const differs = firstLoadDiff(distFiles, groupedFiles)
+  if (differs.length)
+    return {
+      ok: false,
+      lines: [
+        "main's src modules: the check build's first load is not dist's, so its modules are not main's",
+        ...differs.map((d) => `  ${d}`),
+      ],
+      modules: [],
+      denied: [],
+    }
+  const modules = mainModules(grouped.chunks, groupedFiles)
+  const denied = deniedIn(modules)
+  const rides = Object.entries(ridesIn(grouped.chunks)).map(
+    ([m, files]) =>
+      `  ${m} rides in ${files.map((f) => `${f}${groupedFiles.has(f) ? ' (MAIN)' : ''}`).join(', ') || '(no chunk)'}`
+  )
+  return {
+    ok: !denied.length,
+    lines: [`main's src modules: ${modules.length} (${moduleHash(modules)})`, ...rides],
+    modules,
+    denied,
   }
 }
 
@@ -380,6 +447,12 @@ if (invokedDirectly) {
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, report + '\n')
   }
 
+  const appDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+  const built = builtFrom(appDir)
+  console.log(`\n${built}`)
+  if (process.env.GITHUB_STEP_SUMMARY)
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\n${built}\n`)
+
   /* the scripts index.html asks for before MEW runs */
   const htmlFile = path.join(distDir, 'index.html')
   const preloads = existsSync(htmlFile)
@@ -393,6 +466,7 @@ if (invokedDirectly) {
   }
 
   let group = null
+  let mains = null
   if (args.includes('--app-group') || process.env.CI === 'true') {
     try {
       group = checkAppGroup()
@@ -405,13 +479,33 @@ if (invokedDirectly) {
     if (process.env.GITHUB_STEP_SUMMARY) {
       appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\n${group.summary}\n`)
     }
+    mains = mainModuleReport(group.grouped, group.groupedFiles, eagerFiles(manifest))
+    console.log('')
+    for (const line of mains.lines) console.log(line)
+    if (mains.modules.length) {
+      /* the list itself, folded in the job's log */
+      const ci = process.env.CI === 'true'
+      if (ci) console.log(`::group::main's ${mains.modules.length} src modules`)
+      for (const m of mains.modules) console.log(`  ${m}`)
+      if (ci) console.log('::endgroup::')
+    }
+    if (process.env.GITHUB_STEP_SUMMARY) {
+      appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\n${mains.lines[0]}\n`)
+    }
   } else {
-    console.log('\napp group: checked in CI; --app-group checks it here (two builds)')
+    console.log(
+      "\napp group and main's src modules: read in CI; --app-group reads them here (two builds)"
+    )
   }
 
-  if (!result.ok || (group && !group.ok) || (preloads && !preloads.ok)) {
+  if (!result.ok || (group && !group.ok) || (preloads && !preloads.ok) || (mains && !mains.ok)) {
     console.error('\ncheck-bundle-size: FAIL')
     for (const line of result.failures) console.error(`  - ${line}`)
+    if (mains && !mains.ok && !mains.denied.length) console.error(`  - ${mains.lines[0]}`)
+    for (const m of mains?.denied ?? [])
+      console.error(
+        `  - main holds ${m}, which is on MAIN_DENY (scripts/lib/mainModules.mjs): a static import on the entry's chain reaches it; import() it where a lazy screen uses it`
+      )
     if (preloads && !preloads.ok) {
       console.error(`  - ${preloads.line} (ENTRY_PRELOADS_MAX):`)
       for (const line of preloads.problems) console.error(`    ${line}`)

@@ -57,6 +57,12 @@ const LAZY: { module: string; loader: string }[] = [
      MainPage; Settings) import. The build's `app` group takes every module on
      the entry's static chain, so this guard is what keeps it in their chunk. */
   { module: 'adapters/model/validate.ts', loader: 'ui/pages/MainPage.tsx' },
+  /* PERF 28 (task 216): the model contract and the search refusals, which only
+     lazy chunks import (the AI adapter, web research, the plan route, the key
+     probe, Settings). They are on scripts/lib/mainModules.mjs's MAIN_DENY too,
+     which the bundle job reads in the build. */
+  { module: 'adapters/model/contract.ts', loader: 'ui/pages/MainPage.tsx' },
+  { module: 'adapters/model/searchRefusals.ts', loader: 'ui/pages/MainPage.tsx' },
   /* PERF 8 (task 119): the keyless floor, loaded at the start: the grammar,
      the rules floor and its line reads (task 144), and the chip resolver */
   { module: 'adapters/model/keylessFloor.ts', loader: 'adapters/model/keylessChunk.ts' },
