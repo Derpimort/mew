@@ -25,7 +25,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 ### Changed
 
 - A Week tap updates only the block you picked and its context. A drag reuses its geometry until the
-  snapped landing changes, so a year of blocks stays responsive at 4x CPU.
+  snapped landing changes and leaves the week's columns untouched while its ghost moves, so a year
+  of blocks stays responsive at 4x CPU.
 
 ## [2026.12.1] — 2027-01-01
 
