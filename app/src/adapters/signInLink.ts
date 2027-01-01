@@ -75,6 +75,16 @@ export function publishSignInLink(url: string, until: number): () => void {
   }
 }
 
+/* Task 296 review M1, rows first: inert stand-ins for the door a chat card
+   holds while its tap's sign-in waits (the fix makes them real). */
+const NO_DOORS: readonly string[] = Object.freeze([])
+
+export function holdSignInDoor(_door: string): () => void {
+  return () => {}
+}
+
+export const signInDoors = (): readonly string[] => NO_DOORS
+
 /** Every link on offer, oldest first (a stable snapshot between changes). */
 export const signInLinks = (): readonly SignInLink[] => links
 
