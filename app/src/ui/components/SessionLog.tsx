@@ -69,7 +69,8 @@ const ScenarioCards = lazy(() =>
   import('./ScenarioPicker').then((m) => ({ default: m.ScenarioCards }))
 )
 
-export function SessionLog() {
+/** `open`: the page opened a folded chat (MainPage), so a jump that waited runs */
+export function SessionLog({ open }: { open?: boolean }) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   /* sticky-bottom state: are we pinned to the latest line, or has the user
@@ -182,7 +183,7 @@ export function SessionLog() {
           onKeyDown={releaseHold}
         >
           <DayHeader />
-          <LogList onJump={holdView} />
+          <LogList onJump={holdView} open={open} />
         </div>
         <TurnAnnouncer />
         {/* a button that says what it does (task 92): the log itself reads each
@@ -235,7 +236,7 @@ function TurnAnnouncer() {
    sentinel scrolls into view, and widens the window when a jump (scrollToMsgId)
    targets a row above it. Subscribes to chat through the memoizing window
    selector, so per-chunk stream updates never reach it (sessionWindow.ts). */
-const LogList = memo(function LogList({ onJump }: { onJump: () => void }) {
+const LogList = memo(function LogList({ onJump, open }: { onJump: () => void; open?: boolean }) {
   const chat = useMew(useMemo(() => makeWindowSourceSelector(), []))
   const thinking = useMew((s) => s.thinking)
   const scrollToMsgId = useMew((s) => s.scrollToMsgId)
@@ -352,23 +353,6 @@ const LogList = memo(function LogList({ onJump }: { onJump: () => void }) {
     return () => io.disconnect()
   }, [hasEarlier, loadEarlier])
 
-  /* task 294 (round 2): a folded chat lays nothing out, so a jump into it
-     waits; the chat opens on the jump (MainPage), and the view's first size
-     once it shows runs the jump again */
-  const [shown, setShown] = useState(0)
-  useEffect(() => {
-    const view = logRef.current?.closest<HTMLElement>('.session-scroll')
-    if (!view || typeof ResizeObserver !== 'function') return
-    let was = view.getClientRects().length > 0
-    const observer = new ResizeObserver(() => {
-      const is = view.getClientRects().length > 0
-      if (is && !was) setShown((n) => n + 1)
-      was = is
-    })
-    observer.observe(view)
-    return () => observer.disconnect()
-  }, [])
-
   /* an explicit jump (a nudge clicked elsewhere) always wins — and if the
      target sits above the window, widen the window first; this effect re-runs
      once the rows exist, then scrolls. */
@@ -385,13 +369,14 @@ const LogList = memo(function LogList({ onJump }: { onJump: () => void }) {
        holds there first, so rows landing below it in the same tick keep it */
     const row = logRef.current?.querySelector<HTMLElement>(`[data-msg="${scrollToMsgId}"]`)
     const view = logRef.current?.closest<HTMLElement>('.session-scroll')
-    /* the chat is folded (its view lays nothing out): the jump waits for it */
+    /* task 294 (round 2): the chat is folded (its view lays nothing out), so
+       the jump waits; the page opens the chat on it, and \`open\` runs it again */
     if (row && view && !view.getClientRects().length) return
     if (row) onJump()
     if (row && view) view.scrollTo({ top: jumpTop(row, view), behavior: 'smooth' })
     else row?.scrollIntoView({ behavior: 'smooth', block: 'center' })
     clearScroll()
-  }, [scrollToMsgId, chat, start, boundary, clearScroll, onJump, shown])
+  }, [scrollToMsgId, chat, start, boundary, clearScroll, onJump, open])
 
   return (
     <SessionWindow

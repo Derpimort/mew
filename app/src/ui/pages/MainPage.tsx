@@ -103,22 +103,18 @@ export function MainPage() {
      hidden: beside Focus, or beside a Week with room) is seen, so a fold (the
      Week's, or under 860 px) counts from the moment the chat left the screen.
      A chat the owner opened in a fold closes when the fold ends (the toggle
-     off screen), so the next fold starts folded and the Week whole */
+     off screen), so the next fold starts folded and the Week whole. Round 2:
+     a jump to a chat message (the Week's "nudge in chat", a nudge's notice,
+     the palette's chat hit) opens a folded chat, as the skip link does; the
+     log keeps the jump until the chat shows (SessionLog.tsx) */
   const chatLen = useMew((s) => s.chat.length)
-  useEffect(() => {
-    if (toggleRef.current?.offsetParent) return
-    setSeenAt(latestTs(useMew.getState().chat))
-    setChatOpen(false)
-  }, [chatLen, stageW, view])
-  /* a jump to a chat message (the Week's "nudge in chat", a nudge's notice, the
-     palette's chat hit) opens a folded chat, as the skip link does; the log
-     keeps the jump until the row lays out (SessionLog.tsx) */
   const jump = useMew((s) => s.scrollToMsgId)
   useEffect(() => {
-    if (!jump || chatOpen || !toggleRef.current?.offsetParent) return
+    const folded = !!toggleRef.current?.offsetParent
+    if (folded && (chatOpen || !jump)) return
     setSeenAt(latestTs(useMew.getState().chat))
-    setChatOpen(true)
-  }, [jump, chatOpen])
+    setChatOpen(folded)
+  }, [chatLen, stageW, view, jump, chatOpen])
   /* Escape in the opened (folded) chat closes it and hands focus back to the
      toggle; an Escape the composer used (stopping a turn) is its own */
   const onChatKeyDown = (event: React.KeyboardEvent) => {
@@ -236,29 +232,23 @@ export function MainPage() {
               </Button>
             </div>
           )}
-          {weekCramped && foldGives && (
+          {weekCramped && (
             <div data-week-room className="stage-reload-line">
-              <span>{WEEK_FOLD_LINE}</span>
-              {/* the fold's toggle, in the line: focus goes to the toggle */}
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  toggleChat()
-                  toggleRef.current?.focus()
-                }}
-              >
-                close chat
-              </Button>
-            </div>
-          )}
-          {weekCramped && !foldGives && (
-            <div data-week-room className="stage-reload-line">
-              <span>{WEEK_ROOM_LINE}</span>
-              {/* looking is not writing: a following tab switches it too */}
+              <span>{foldGives ? WEEK_FOLD_LINE : WEEK_ROOM_LINE}</span>
+              {/* looking is not writing: a following tab takes it too. Where
+                  closing the chat gives the Week back, the tap closes it (the
+                  fold's toggle, in the line) and focus goes to the toggle */}
               <span data-reads style={{ display: 'contents' }}>
-                <Button variant="ghost" size="sm" onClick={() => setView('focus')}>
-                  Focus view
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    if (!foldGives) return setView('focus')
+                    toggleChat()
+                    toggleRef.current?.focus()
+                  }}
+                >
+                  {foldGives ? 'close chat' : 'Focus view'}
                 </Button>
               </span>
             </div>
@@ -278,7 +268,7 @@ export function MainPage() {
         {/* the chat is the other independent panel — its own boundary so a bad
             message render never takes the stage down with it */}
         <ErrorBoundary label="the session">
-          <SessionLog />
+          <SessionLog open={chatOpen} />
         </ErrorBoundary>
       </section>
       {/* power-user surface (#169/#170/#171): one Cmd/Ctrl-K overlay hosting
