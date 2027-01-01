@@ -21,7 +21,9 @@ import {
   fenceLost,
   fencePerTest,
   notifyMock,
+  suiteClockPerTest,
 } from './storeHarness'
+import { TEST_NOW } from './testClock'
 import { memStorage } from './memStorage'
 
 /* the restore's way back, kept on this device's disk across starts. Only
@@ -43,7 +45,7 @@ vi.mock('../../adapters/notify', () => notifyMock())
 vi.mock('../../adapters/brain/gbrainHttp', () => brainMock())
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
-const TODAY = dayKey(new Date())
+const TODAY = dayKey(TEST_NOW)
 const block = (id: string, title: string, startMin: number): Block => ({
   id,
   title,
@@ -190,6 +192,8 @@ async function weekStands({ useMew }: Started, want: string) {
 }
 
 fencePerTest()
+/* task 134: real timers and the real database, Date from the suite clock */
+suiteClockPerTest()
 beforeEach(async () => {
   hook.beforeLoad = null
   disk.snapshots.clear()

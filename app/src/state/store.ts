@@ -52,7 +52,8 @@ import {
   weekKeys,
 } from '../domain/time'
 import * as week from '../domain/week'
-import { lifeNames, livedEvents, relabelLife } from '../domain/lifeTag'
+import { lifeNames, livedEvents, placeTag, relabelLife } from '../domain/lifeTag'
+import { inferTag } from '../domain/parseWords'
 import {
   searchIndex,
   searchIndexed,
@@ -1919,6 +1920,16 @@ function withBrainSent(json: string, r: { sent: BrainSent[]; had?: unknown }): s
   })
 }
 let keepingSends: Promise<unknown> = Promise.resolve()
+/** Task 272: the one line every write of the way back's copies goes in
+    (the restore's two, the notes', the earlier copy's read and write), one
+    step at a time; an idle line adds no wait. Task 279: the notes' read
+    after a start (sendsFromDisk) and their write into the copy on disk
+    (keepRestoreSends) go in it too */
+function inRestoreLine<T>(step: () => Promise<T>): Promise<T> {
+  const out = keepingSends.then(step)
+  keepingSends = out.catch(() => {})
+  return out
+}
 let keepQueued = false
 /** a send noted once the restore wrote its copy: the copy is written again,
     one write at a time, each built from the copy and the notes as they
@@ -1926,30 +1937,28 @@ let keepQueued = false
 function keepRestoreSends(): void {
   if (keepQueued) return
   keepQueued = true
-  keepingSends = keepingSends
-    .then(async () => {
-      keepQueued = false
-      const r = restoreSends
-      const held = useMew.getState().restoreSnapshot
-      if (!r?.kept) return
-      if (held?.id === r.id) {
-        const json = withBrainSent(held.json, r)
-        useMew.setState({ restoreSnapshot: { id: r.id, json } })
-        await writeRestoreSnapshot(json)
-      } else if (r.onDisk) {
-        /* task 279 (a): after a start, into the copy on disk while it is
-           still that restore's (a later restore's copy has its own id) */
-        const json = await readRestoreSnapshot('restore')
-        if (
-          json &&
-          (JSON.parse(json) as { restoreSnapshot?: { id?: string } }).restoreSnapshot?.id === r.id
-        )
-          await writeRestoreSnapshot(withBrainSent(json, r))
-      }
-    })
-    .catch((err: unknown) =>
-      log.warn('restore/way-back', { note: 'the copy on disk keeps what it had' }, err)
-    )
+  void inRestoreLine(async () => {
+    keepQueued = false
+    const r = restoreSends
+    const held = useMew.getState().restoreSnapshot
+    if (!r?.kept) return
+    if (held?.id === r.id) {
+      const json = withBrainSent(held.json, r)
+      useMew.setState({ restoreSnapshot: { id: r.id, json } })
+      await writeRestoreSnapshot(json)
+    } else if (r.onDisk) {
+      /* task 279 (a): after a start, into the copy on disk while it is
+         still that restore's (a later restore's copy has its own id) */
+      const json = await readRestoreSnapshot('restore')
+      if (
+        json &&
+        (JSON.parse(json) as { restoreSnapshot?: { id?: string } }).restoreSnapshot?.id === r.id
+      )
+        await writeRestoreSnapshot(withBrainSent(json, r))
+    }
+  }).catch((err: unknown) =>
+    log.warn('restore/way-back', { note: 'the copy on disk keeps what it had' }, err)
+  )
 }
 /** Task 279 (a): after a start, the way back is held in the copy on disk
     alone (restoreSnapshot is null) and the last session's notes went with
@@ -1963,7 +1972,7 @@ function keepRestoreSends(): void {
 function sendsFromDisk(): Promise<void> | undefined {
   const offered = offeredOnDisk()
   if (!offered.length || useMew.getState().restoreSnapshot) return
-  const read = keepingSends.then(async () => {
+  return inRestoreLine(async () => {
     if (restoreSends?.onDisk) return
     const at = (
       JSON.parse((await readRestoreSnapshot('restore')) || '{}') as {
@@ -1985,8 +1994,6 @@ function sendsFromDisk(): Promise<void> | undefined {
         had: prefsOf(at.had),
       }
   })
-  keepingSends = read.catch(() => {})
-  return read
 }
 /** A restore's first copy of its way back, written in the same line as the
     notes' writes (review of #470, m3): a write already in the line lands
@@ -1996,13 +2003,11 @@ function sendsFromDisk(): Promise<void> | undefined {
     through one temp name, so two writes of it never overlap. An idle line
     adds no wait. */
 function writeFirstCopy(json: string, hold: () => void): Promise<boolean | null> {
-  const wrote = keepingSends.then(async () => {
+  return inRestoreLine(async () => {
     const ok = await writeRestoreSnapshot(json)
     if (ok !== false) hold()
     return ok
   })
-  keepingSends = wrote.catch(() => {})
-  return wrote
 }
 let heldQueued = false
 /** Task 268: the held restore's copy, written again as it stands, in the
@@ -2011,15 +2016,13 @@ let heldQueued = false
 function writeHeldRestore(id: string): void {
   if (heldQueued) return
   heldQueued = true
-  keepingSends = keepingSends
-    .then(async () => {
-      heldQueued = false
-      const held = useMew.getState().restoreSnapshot
-      if (held?.id === id) await writeRestoreSnapshot(held.json)
-    })
-    .catch((err: unknown) =>
-      log.warn('restore/way-back', { note: 'the copy on disk keeps what it had' }, err)
-    )
+  void inRestoreLine(async () => {
+    heldQueued = false
+    const held = useMew.getState().restoreSnapshot
+    if (held?.id === id) await writeRestoreSnapshot(held.json)
+  }).catch((err: unknown) =>
+    log.warn('restore/way-back', { note: 'the copy on disk keeps what it had' }, err)
+  )
 }
 /** Task 268: the restore copy `json` with what the brain's pass brought
     joined to what its restore took as it finished: `prints` (rows, printed
@@ -2103,19 +2106,17 @@ function broughtSinceRestore(
   }
   const offered = offeredOnDisk()
   if (!offered.length) return
-  keepingSends = keepingSends
-    .then(async () => {
-      if (useMew.getState().restoreSnapshot) return
-      const json = await readRestoreSnapshot('restore')
-      if (!json) return
-      const got = JSON.parse(json) as { restoreSnapshot?: { id?: string } }
-      if (!offered.includes(got.restoreSnapshot?.id ?? '')) return
-      const next = withBrought(json, prints, gone, lines)
-      if (next) await writeRestoreSnapshot(next)
-    })
-    .catch((err: unknown) =>
-      log.warn('restore/way-back', { note: 'the copy on disk keeps what it had' }, err)
-    )
+  void inRestoreLine(async () => {
+    if (useMew.getState().restoreSnapshot) return
+    const json = await readRestoreSnapshot('restore')
+    if (!json) return
+    const got = JSON.parse(json) as { restoreSnapshot?: { id?: string } }
+    if (!offered.includes(got.restoreSnapshot?.id ?? '')) return
+    const next = withBrought(json, prints, gone, lines)
+    if (next) await writeRestoreSnapshot(next)
+  }).catch((err: unknown) =>
+    log.warn('restore/way-back', { note: 'the copy on disk keeps what it had' }, err)
+  )
 }
 
 /* Task 114 (review M1): the replays running now, and how many stops a
@@ -5899,6 +5900,8 @@ export const useMew = create<MewState>((set, get) => {
     }
   }
 
+  /* task 272: the restore landing now, which the next one waits for */
+  let restoring: Promise<unknown> = Promise.resolve()
   /** Restore `json` with a way back: a snapshot of the local data first,
       then the import, the brain's part, and one line with "put it back".
       `say` gives that line's words, handed the brain's part of it; what this
@@ -5906,8 +5909,12 @@ export const useMew = create<MewState>((set, get) => {
       it did not land, since this tab no longer writes (task 77, H8): no
       line, no chip, no ledger call, and the page says so (cutBySeat). */
   function restoreFrom(json: string, say: (brain: string | null) => string): Promise<RestoreTo> {
-    /* "use MEW here" in another tab waits for it (H6) */
-    return ownerOp(restoreNow(json, say))
+    /* "use MEW here" in another tab waits for it (H6). Task 272: one at a
+       time, so a restore started while one lands keeps that one's way back
+       (task 197) once it is offered */
+    const next = restoring.then(() => restoreNow(json, say))
+    restoring = next.catch(() => {})
+    return ownerOp(next)
   }
   async function restoreNow(
     json: string,
@@ -5971,7 +5978,13 @@ export const useMew = create<MewState>((set, get) => {
     const offers = chat?.some((m) => m.choices?.some((c) => c.id.startsWith(PUT_BACK)))
     const care = offers ? await backupCareOrSay() : null
     if (offers && !care) return 'not-here'
-    const earlier = await care?.keepEarlier(chat, get, set, kept && records.keepBrought)
+    const earlier = await care?.keepEarlier(
+      chat,
+      get,
+      set,
+      kept && records.keepBrought,
+      inRestoreLine
+    )
     /* review of #470 (m3): in the line the notes' writes go in, and held
        here the moment it is on disk */
     const wrote =
@@ -6074,13 +6087,16 @@ export const useMew = create<MewState>((set, get) => {
       ...before,
       restoreSnapshot: { id, times, since, ...(brainSent.length ? { brainSent } : {}), ...decided },
     })
-    set({ restoreSnapshot: { id, json: done } })
+    /* task 272: held and written only while this restore holds the way
+       back, so it never lands over another's */
+    const holds = () => get().restoreSnapshot?.id === id
+    if (holds()) set({ restoreSnapshot: { id, json: done } })
     /* a failed second write keeps the first copy on disk. Review of #470
        (m3): in the line too, after any write queued there, so the copy's
        writes go one at a time and a later one reads this copy */
-    const last = keepingSends.then(() => writeRestoreSnapshot(done))
-    keepingSends = last.catch(() => {})
-    await last
+    await inRestoreLine(async () => {
+      if (holds()) await writeRestoreSnapshot(done)
+    })
     /* task 114: a send noted from here on writes the copy again */
     if (restoreSends?.id === id) {
       restoreSends.kept = true
@@ -14925,7 +14941,11 @@ export const useMew = create<MewState>((set, get) => {
         if (slot) {
           const placed = week.place(s.blocks, {
             title: clean,
-            tag: 'work',
+            tag: placeTag(
+              clean,
+              inferTag(clean),
+              activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
+            ),
             dayKey: todayKey,
             startMin: slot.startMin,
             durationMin: 30,
