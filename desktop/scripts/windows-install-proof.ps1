@@ -403,15 +403,25 @@ $q = Start-Process -FilePath (Join-Path (Split-Path $exe) 'uninstall.exe') -Argu
 $null = WaitExit $q 120
 $deadline = (Get-Date).AddSeconds(120)
 while ((UserEntry) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 1 }
-# Program Files named outright: left to itself, the MSI takes the folder the per-user setup
-# recorded in HKCU\Software\<manufacturer>\MEW (the WiX template's first INSTALLDIR search),
-# which the cases above left behind; someone who only ever had the MSI has it in Program Files
+# Someone who only ever had the MSI. The per-user setup records its folder in
+# HKCU\Software\<manufacturer>\MEW, and its uninstaller keeps that key unless the data box is
+# ticked; the WiX template's INSTALLDIR search reads it and wins even over INSTALLDIR on the
+# command line (an earlier run put the MSI in the per-user folder that way). So the key the
+# cases above left is removed first, and the MSI goes to Program Files, its own default.
+$leftKey = 'HKCU:\Software\derpimort\MEW'
+if (Test-Path -LiteralPath $leftKey) {
+  Log "set-up: removing the folder key the per-user setup left ($leftKey)"
+  Remove-Item -LiteralPath $leftKey -Recurse -Force
+}
 $msiTarget = Join-Path $env:ProgramFiles 'MEW'
 $m = Start-Process -FilePath 'msiexec.exe' -ArgumentList '/i', "`"$Msi`"", "INSTALLDIR=`"$msiTarget`"", '/qn', '/l*v', "`"$(Join-Path $Out 'msi-install.log')`"" -PassThru
 $null = WaitExit $m 300
 $machine = @(MachineEntries)
-Check 'msi' 'the MSI installed per machine, in Program Files (set-up for this case)' ($machine.Count -eq 1 -and -not (UserEntry) -and (Test-Path -LiteralPath (Join-Path $msiTarget $exeName))) "$($machine.Count) entry, uninstall: $(Prop ($machine | Select-Object -First 1) 'UninstallString')"
-$msiDir = $msiTarget
+# where the MSI really went, from the value it writes (HKMU, so HKLM per machine: the WiX
+# template's InstallDir), so the checks after the switch look there
+$msiDir = "$(Prop (Get-ItemProperty -LiteralPath 'HKLM:\Software\derpimort\MEW' -ErrorAction SilentlyContinue) 'InstallDir')".TrimEnd('\')
+Check 'msi' 'the MSI installed per machine, in Program Files (set-up for this case)' ($machine.Count -eq 1 -and -not (UserEntry) -and $msiDir -eq $msiTarget -and (Test-Path -LiteralPath (Join-Path $msiTarget $exeName))) "$($machine.Count) entry at '$msiDir', uninstall: $(Prop ($machine | Select-Object -First 1) 'UninstallString')"
+if (-not $msiDir) { $msiDir = $msiTarget }
 $t0 = Get-Date
 $p = DoubleClick $Setup 'msi-1-progress'
 $clicks = 0
