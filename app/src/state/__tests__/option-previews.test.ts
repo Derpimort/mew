@@ -487,5 +487,8 @@ describe('PLANNER slice 0 — store.ts (and its executors, executors.ts) gives a
     expect(seen.filter((s) => s.startsWith('fitAnswered')).length).toBe(1)
     expect(seen.length).toBeGreaterThanOrEqual(4)
     expect(stray).toEqual([])
-  })
+    /* a source walk: under v8 coverage (the desktop workflow's coverage job) this row
+       took 709 ms in run 53035824599 and 1,680 ms in run 53039154253. The run varies
+       about 2.2x between runners, so 30 s is about 17.9x the slower one */
+  }, 30_000)
 })

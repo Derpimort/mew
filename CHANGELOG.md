@@ -29,7 +29,7 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   the title; quotes around a whole title come off, quotes inside a longer title stay, and the
   receipt names the stored title.
 
-## [2026.12.1] — 2026-12-31
+## [2026.12.1] — 2027-01-01
 
 ### Added
 
@@ -1128,13 +1128,6 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   switch off and on, the same backup restored again, and the move's receipts. It shows counts,
   kinds, dates and verdicts only, only reads the backup, and removes the brain and the profile at
   the end, also when a check fails.
-- Three security advisories that came out on 29 December are cleared, so the scan in front of a
-  release passes again. The desktop app's Linux D-Bus libraries, zbus and zvariant, move to their
-  patched releases, together with the two companion crates those releases require. The lint
-  tooling's pattern matcher, minimatch, moves to 11.0.25 with the two small helpers it needs; one of
-  them was held a step back by the age pin from the last advisory update, and that pin moves up to the
-  version the fix asks for. These releases are less than a week old, which the security fix
-  justifies; nothing else in either lockfile changed version.
 - Pull requests get their UI proofs back sooner. The proofs now run in three groups side by side,
   all against one shared build, and the check that gates a merge keeps its name. The Lighthouse
   job now keeps its reports, and its command-line tool is pinned to an exact release, with
@@ -1154,7 +1147,7 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   right after Ctrl+K, while the palette is still on its way, runs the row the text selects, in
   the order it was typed.
 
-## [2026.12.0] — 2026-12-31
+## [2026.12.0] — 2027-01-01
 
 **The first published release since 0.7.0.** Everything under 2026.9.0 below ships in it for the
 first time — 2026.9.0 reached main on 2026-09-18 and was never published on its own.
@@ -1199,6 +1192,13 @@ first time — 2026.9.0 reached main on 2026-09-18 and was never published on it
   format MEW never ships, so that reader is no longer built in at all. The shell's Tauri core also
   takes its 2.11.6 patch, which closes a high-severity advisory in Tauri's own access checks on
   calls from the webview (GHSA-w28w-mhc8-qvjv).
+- Three security advisories that came out on 29 December are cleared, so the scan in front of a
+  release passes again. The desktop app's Linux D-Bus libraries, zbus and zvariant, move to their
+  patched releases, together with the two companion crates those releases require. The lint
+  tooling's pattern matcher, minimatch, moves to 11.0.25 with the two small helpers it needs; one of
+  them was held a step back by the age pin from the last advisory sweep, and that pin moves up to the
+  version the fix asks for. These releases are less than a week old, which the security fix
+  justifies; nothing else in either lockfile changed version.
 - The desktop shell and installer builder move to Tauri 2.13.1, bringing the latest tray and window
   fixes plus corrected per-machine MSI registry handling.
 - A trial build now opens the Linux app it made instead of stopping at the installer. The `.deb` is
