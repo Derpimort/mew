@@ -1,8 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { isDayEvent } from '../../domain/memory'
-import type { MemoryEvent } from '../../domain/types'
-import { mergeDays, type DayPass } from '../brainOutbox'
-import { flushMergedDays, mergeInto, useMew } from '../store'
 import {
   aiAdapterMock,
   brainMock,
@@ -11,6 +7,10 @@ import {
   notifyMock,
   storageMock,
 } from './storeHarness'
+import { isDayEvent } from '../../domain/memory'
+import type { MemoryEvent } from '../../domain/types'
+import { mergeDays, type DayPass } from '../brainOutbox'
+import { flushMergedDays, mergeInto, useMew } from '../store'
 
 const h = vi.hoisted(() => ({
   folds: [] as { put: MemoryEvent[]; removed: string[] }[],
