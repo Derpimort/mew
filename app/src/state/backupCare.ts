@@ -23,6 +23,7 @@ import {
   hasBackup,
   isTauri,
   keepBackup,
+  latestBackupDate,
   readBackup,
   readRestoreSnapshot,
   restoreSnapshotPath,
@@ -33,9 +34,60 @@ import { logger } from '../adapters/logger'
 import { dayKey, fmtDow, fmtShortDate, fmtTime } from '../domain/time'
 import type { ChatChoice, ChatMessage, Settings } from '../domain/types'
 import { backupLines } from './backupLines'
+import { heldLines } from './heldLines'
 import type { ImportOutcome } from './store'
 
 export { backupLines }
+
+/** The line a device that keeps refusing writes posts. */
+export function storageNudge(
+  written: string | null,
+  id: string,
+  ts: number,
+  mark: (id: string) => void
+): ChatMessage {
+  mark(id)
+  return {
+    id,
+    role: 'nudge',
+    body: heldLines.held(written),
+    ts,
+    nudgeType: 'storage',
+    nudgeLabel: 'saving',
+    actions: written
+      ? [{ id: 'folder', label: 'open the folder', kind: 'secondary' }]
+      : [{ id: 'download', label: 'download a copy', kind: 'primary' }],
+  }
+}
+
+type BackupLineWords = typeof backupLines
+type RestoreNudge = (body: string, retry?: boolean) => ChatMessage
+
+/** The start's backup offer, with the store's settings and posting doors. */
+export async function offerBackupAtStart(d: {
+  ready: () => Promise<boolean>
+  save: (patch: Partial<Pick<Settings, 'backupHold' | 'backupOffer'>>) => Promise<unknown>
+  held: (json: string) => void
+  latest: () => Promise<string | null>
+  say: (make: (lines: BackupLineWords) => ChatMessage) => Promise<unknown>
+  nudge: RestoreNudge
+}): Promise<void> {
+  if (!(await d.ready())) {
+    await d.save({ backupHold: 'keep' })
+    return
+  }
+  const json = await readBackup()
+  if (json === null) {
+    if (await hasBackup()) {
+      await d.save({ backupHold: 'keep' })
+      await d.say((l) => d.nudge(l.outOfReachAtStart(backupPath()), true))
+    } else await d.save({ backupHold: undefined, backupOffer: undefined })
+    return
+  }
+  d.held(json)
+  const when = (await d.latest()) ?? 'earlier'
+  await d.say((l) => d.nudge(l.offer(when)))
+}
 
 const log = logger.withContext('store')
 

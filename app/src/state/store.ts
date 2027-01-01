@@ -976,25 +976,6 @@ function restoreNudge(body: string, retry = false): ChatMessage {
   }
 }
 
-/** DATA-SAFETY M5: the one line MEW posts when this device keeps refusing
-    its writes: what is safe (the backup just written, named), and the one
-    tap that keeps a copy. */
-function storageNudge(written: string | null): ChatMessage {
-  const id = uid()
-  heldLineIds.add(id)
-  return {
-    id,
-    role: 'nudge',
-    body: heldLines.held(written),
-    ts: nowFn(),
-    nudgeType: 'storage',
-    nudgeLabel: 'saving',
-    actions: written
-      ? [{ id: 'folder', label: 'open the folder', kind: 'secondary' }]
-      : [{ id: 'download', label: 'download a copy', kind: 'primary' }],
-  }
-}
-
 /** Task 109 (review M1): the start's offer of a copy a reload's line kept
     on the desktop (`file`, in Documents/MEW), with its two answers. */
 function heldNudge(body: string, file: string): ChatMessage {
@@ -1131,21 +1112,16 @@ function settleKeepAtStart(): Promise<void> {
     is held as it is and the next start reads it (PERF 6); a file that is
     there and does not open is held and tried again at each start. */
 async function offerBackupAtStart(): Promise<void> {
-  if (!(await desktopShellReady())) {
-    await saveMachineSettings({ backupHold: 'keep' })
-    return
-  }
-  const json = await readBackup()
-  if (json === null) {
-    if (await hasBackup()) {
-      await saveMachineSettings({ backupHold: 'keep' })
-      await sayBackupLine((l) => restoreNudge(l.outOfReachAtStart(backupPath()), true))
-    } else await saveMachineSettings({ backupHold: undefined, backupOffer: undefined })
-    return
-  }
-  heldBackup = json
-  const when = (await latestBackupDate()) ?? 'earlier'
-  await sayBackupLine((l) => restoreNudge(l.offer(when)))
+  const care = await backupCareOrSay()
+  if (!care) return
+  return care.offerBackupAtStart({
+    ready: desktopShellReady,
+    save: saveMachineSettings,
+    held: (json) => (heldBackup = json),
+    latest: latestBackupDate,
+    say: sayBackupLine,
+    nudge: restoreNudge,
+  })
 }
 
 /* Task 113: an import is landing, from its write to DS-1's lines, and a
@@ -4275,7 +4251,13 @@ export const useMew = create<MewState>((set, get) => {
          the backup from this device's copy, and offers the held copy back */
       if (isTauri()) await backupToDisk().catch(() => null)
       const written = isTauri() ? await keepHeldWindow() : null
-      post([storageNudge(written && backupPath(written))])
+      const care = await backupCareOrSay()
+      if (care)
+        post([
+          care.storageNudge(written && backupPath(written), uid(), nowFn(), (id) =>
+            heldLineIds.add(id)
+          ),
+        ])
     })()
   }
   /* task 273: nothing is held: the lines about held rows are settled, and
