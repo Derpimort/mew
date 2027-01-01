@@ -29,7 +29,7 @@ const st = () => useMew.getState()
 function tickAt(d: Date) {
   vi.setSystemTime(d)
   useMew.setState({ lastActivityMs: d.getTime() })
-  st().tick()
+  await st().tick()
 }
 
 const block = (over: Partial<Block> & Pick<Block, 'id' | 'title' | 'dayKey'>): Block => ({

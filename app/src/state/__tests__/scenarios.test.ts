@@ -569,7 +569,7 @@ const TUE = (h: number, m = 0) => new Date(2026, 5, 9, h, m)
 
 function at(d: Date) {
   vi.setSystemTime(d)
-  useMew.getState().tick()
+  await useMew.getState().tick()
 }
 
 async function fresh(start: Date) {
@@ -3708,7 +3708,7 @@ describe('DATA-SAFETY: storage trouble is seen and survived (M5, M6, m2, m5)', (
     expect(useMew.getState().openFailed).toBe(true) // App shows the line, not the curtain
     expect(useMew.getState().hydrated).toBe(false)
     /* the clock, a capture, a close: nothing lands over the copy */
-    useMew.getState().tick()
+    await useMew.getState().tick()
     useMew.getState().updateSettings({ mewName: 'Default' })
     await vi.advanceTimersByTimeAsync(60_000)
     expect(onDisk()).toBe(was)
@@ -3743,7 +3743,7 @@ describe('DATA-SAFETY: storage trouble is seen and survived (M5, M6, m2, m5)', (
     const onDisk = () => JSON.stringify([[...fakeDb.blocks.keys()].sort(), fakeDb.settings])
     const was = onDisk()
     expect([...fakeDb.blocks.keys()].sort()).toEqual(backupIds)
-    useMew.getState().tick()
+    await useMew.getState().tick()
     useMew.getState().updateSettings({ mewName: 'Default' })
     await vi.advanceTimersByTimeAsync(60_000)
     expect(onDisk()).toBe(was)
@@ -3942,7 +3942,7 @@ describe("DS-1: a seeded boot keeps the owner's backup", () => {
     desktopFake.backup = backup
     await fresh(TUE(9, 40))
     await drain()
-    useMew.getState().tick()
+    await useMew.getState().tick()
     await drain()
   }
 
@@ -3987,7 +3987,7 @@ describe("DS-1: a seeded boot keeps the owner's backup", () => {
 
     /* the next launch: the offer is still open, so the disk stays held */
     await useMew.getState().hydrate()
-    useMew.getState().tick()
+    await useMew.getState().tick()
     await vi.advanceTimersByTimeAsync(31_000)
     await closeWindow()
     expect(desktopFake.written).toHaveLength(0)

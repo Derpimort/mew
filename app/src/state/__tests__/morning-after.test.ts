@@ -44,7 +44,7 @@ const at = (day: string, h: number, m = 0) => {
 function tickAt(d: Date) {
   vi.setSystemTime(d)
   useMew.setState({ lastActivityMs: d.getTime() })
-  st().tick()
+  await st().tick()
 }
 /** a run of ticks a minute apart: the engine fires one nudge a tick */
 function minutes(day: string, h: number, from: number, to: number) {
