@@ -209,6 +209,7 @@ export function keepWrites<S extends StoragePort>(
 
   async function retry() {
     if (closed || replacing) return
+    const copy = copies
     retrying = true
     const writes: Promise<void>[] = []
     /* a copy that closed (cleared, evicted, an open that failed) is asked to
@@ -220,6 +221,14 @@ export function keepWrites<S extends StoragePort>(
     } catch (err) {
       open = false
       lastErr = err
+    }
+    /* task 303: reopen awaited: look again. A replace that began or landed
+       meanwhile owns the held rows now; its end schedules after a failure.
+       A start's new held rows get a round of their own. */
+    if (replacing || copies !== copy) {
+      retrying = false
+      if (heldCount() && !timer) schedule()
+      return
     }
     for (const table of open ? TABLES : []) {
       const intents = [...held[table].entries()]
