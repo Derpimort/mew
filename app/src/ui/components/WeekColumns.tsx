@@ -857,8 +857,7 @@ const WeekDays = memo(
             const { lane, lanes } = slots.get(b.id) ?? { lane: 0, lanes: 1 }
             const tileTop = nxwY(b.startMin / 60, H) + 1.5
             const previousEnd = day.reduce(
-              (end, o) =>
-                o.id !== b.id && o.endMin <= b.startMin ? Math.max(end, o.endMin) : end,
+              (end, o) => (o.id !== b.id && o.endMin <= b.startMin ? Math.max(end, o.endMin) : end),
               -Infinity
             )
             const nextStart = day.reduce(
@@ -875,10 +874,7 @@ const WeekDays = memo(
                 ? GRIP_OUT_PX
                 : Math.max(0, (nxwY(nextStart / 60, H) - nxwY(b.endMin / 60, H) + 4) / 2)
             const outTop = Math.max(0, Math.min(GRIP_OUT_PX, tileTop, topShare))
-            const outBottom = Math.max(
-              0,
-              Math.min(GRIP_OUT_PX, H - tileTop - blkH, bottomShare)
-            )
+            const outBottom = Math.max(0, Math.min(GRIP_OUT_PX, H - tileTop - blkH, bottomShare))
             const gripBox = {
               left: `calc(${(lane / lanes) * 100}% + 4px)`,
               width: `calc(${100 / lanes}% - ${lanes > 1 ? 6 : 8}px)`,
