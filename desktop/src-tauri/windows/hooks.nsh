@@ -10,11 +10,13 @@
 ;     itself when done. The updater's runs (/P /UPDATE, and /R to restart) and silent
 ;     runs (/S) are left exactly as the template runs them.
 ;  2. MEW opens when it is done, once, as the user who ran setup.
-;  3. An open MEW is never closed without asking. Passive, the template closes a running
-;     MEW by force; so around its running-app check the passive flag is off, and that
-;     check asks OK or Cancel, as the wizard did. An update is the exception: MEW closed
-;     itself before the updater ran the installer.
-;  4. The uninstall page says what stays.
+;  3. An open MEW is never closed without asking, and it is asked about once, at the
+;     start, before anything is removed or copied. Cancel quits setup with nothing left
+;     on screen; OK closes MEW and setup goes on. An update is the exception: MEW closed
+;     itself before the updater ran the installer. Passive, the template's own checks
+;     inside the install close a running MEW by force, so around them the passive flag is
+;     off, and a MEW opened again after the start is asked about there too.
+;  4. The uninstall page says what stays, and the prompt's words are plain (English.nsh).
 
 ; (1) The Modern UI's hook for code that runs as the window comes up, before the first
 ; page. It must be defined before the pages and the language macros, as here.
@@ -35,6 +37,10 @@
   Var MewArg
 
   Function MewOneClick
+    ; (3)
+    ${If} $UpdateMode <> 1
+      Call MewAskFirst
+    ${EndIf}
     ${If} $PassiveMode <> 1
       StrCpy $PassiveMode 1
       ; (2) a run that asked for the restart itself (/R) is started by the template
@@ -45,9 +51,63 @@
       ${EndIf}
     ${EndIf}
   FunctionEnd
+
+  ; (3) The one question, as the window comes up: before the template's reinstall step runs
+  ; the installed uninstaller (the same version) or the install copies anything. It is the
+  ; template's own check (process.nsh, CheckIfAppIsRunning, at 2.13.1) with its ending
+  ; changed: that check, inside the install, ends a Cancel with Abort, which leaves an
+  ; "aborted" window waiting, while here Cancel quits setup with nothing changed. OK closes
+  ; MEW the same way (the restart manager, forced), so the checks after this one find it
+  ; closed. A failure to close it says why and quits, as the template's words do.
+  Function MewAskFirst
+    Push $0
+    Push $1
+    Push $2
+    Push $3
+    !insertmacro RestartManager_StartSession $RestartManagerSession
+    ${If} $RestartManagerSession != ""
+      ; writes its result to $0
+      !insertmacro RestartManager_RegisterFile $RestartManagerSession "$INSTDIR\${MAINBINARYNAME}.exe"
+      ${If} $0 = 0
+        System::Call 'RSTRTMGR::RmGetList(p $RestartManagerSession, *i .r1, *i .r2, p 0, *i .r3) i .r0'
+        ${If} $0 = ${ERROR_MORE_DATA}
+          IntOp $0 $3 & ${RmRebootReasonPermissionDenied}
+          ${If} $0 <> 0
+            !insertmacro MewTellAndQuit noPermissionToCloseApp
+          ${EndIf}
+          nsis_tauri_utils::StrReplace "$(appRunningOkKill)" "{{product_name}}" "${PRODUCTNAME}"
+          Pop $MewArg
+          MessageBox MB_OKCANCEL $MewArg IDOK mew_close
+          !insertmacro RestartManager_EndSession $RestartManagerSession
+          Quit
+          mew_close:
+          System::Call 'RSTRTMGR::RmShutdown(p $RestartManagerSession, i ${RmForceShutdown}, p 0) i .r0'
+          ${If} $0 <> 0
+            !insertmacro MewTellAndQuit failedToKillApp
+          ${EndIf}
+        ${EndIf}
+      ${EndIf}
+      !insertmacro RestartManager_EndSession $RestartManagerSession
+    ${EndIf}
+    Pop $3
+    Pop $2
+    Pop $1
+    Pop $0
+  FunctionEnd
 !macroend
 
-; (3) Right before the template's running-app check in the install section.
+; (3) Shows one of the template's strings about an open MEW (English.nsh has MEW's words for
+; them), then quits setup: used only as the window comes up, before anything has changed.
+!macro MewTellAndQuit langString
+  nsis_tauri_utils::StrReplace "$(${langString})" "{{product_name}}" "${PRODUCTNAME}"
+  Pop $MewArg
+  MessageBox MB_ICONSTOP $MewArg
+  !insertmacro RestartManager_EndSession $RestartManagerSession
+  Quit
+!macroend
+
+; (3) Right before the template's running-app check in the install section: it asks only
+; when MEW was opened again after the question at the start.
 !macro NSIS_HOOK_PREINSTALL
   StrCpy $MewPassive $PassiveMode
   ${If} $UpdateMode <> 1
@@ -70,9 +130,8 @@
   ${EndIf}
 !macroend
 
-; (3) The same in the uninstaller, whose own check runs right after this hook. The
-; template's reinstall step runs the installed uninstaller with /P, so this is the one that
-; asks when a same-version setup finds MEW open.
+; (3) The same in the uninstaller, whose own check runs right after this hook: the
+; template's reinstall step runs the installed uninstaller with /P for the same version.
 !macro NSIS_HOOK_PREUNINSTALL
   StrCpy $MewPassive $PassiveMode
   ${If} $UpdateMode <> 1

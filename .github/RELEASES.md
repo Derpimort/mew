@@ -75,7 +75,8 @@ owner's call.
 
 The Windows setup skips every wizard page: `desktop/src-tauri/windows/hooks.nsh` (Tauri's
 `bundle.windows.nsis.installerHooks`) turns a double-click into the NSIS template's own passive
-run, opens MEW when it is done, and asks before closing a MEW that is open. The install is
+run, opens MEW when it is done, and asks once, at the start, before closing a MEW that is open
+(`desktop/src-tauri/windows/English.nsh` holds the prompt's words). The install is
 per-user (`installMode: currentUser`): the program goes to `%LOCALAPPDATA%\MEW`, and the data lives
 apart from it, where it always has: the week and settings in the webview profile under
 `%LOCALAPPDATA%\com.derpimort.mew\EBWebView`, the shell's own files under
@@ -88,9 +89,15 @@ A dry-run's Windows leg proves it on its clean runner
 MEW once, for this user, with no admin rights asked; the uninstall page and the data it leaves; an
 upgrade over the newest published release's per-user install, with that MEW open (setup asks, OK
 goes on; one copy, the data folders untouched); the updater's own passive run (`/P /UPDATE /R`)
-starting MEW exactly once; a double-click with MEW open (Cancel keeps it open); and a switch from the
-MSI, whose own removal question is the one click. The screenshots, the log and a summary table
+starting MEW exactly once; a double-click on the same version with MEW open, where Cancel ends setup
+with no window left and MEW still open, and OK is the one click before MEW opens again once; and a
+switch from the MSI, whose own removal question is the one click. The screenshots, the log and a summary table
 land in the artifact `mew-<version>-windows-x64-install-proof`, and the table in the job summary.
+
+**What OK costs.** Setup closes an open MEW the way a Windows shutdown does, as the earlier
+installer did: the saved week and settings stay, but the backup that was waiting is not written,
+and a change MEW had not yet saved can be lost. Quitting MEW from its tray icon before running
+setup takes that backup first; the prompt says so.
 
 **What it does not prove.** The runner is elevated with UAC off, so the admin prompt an MSI user
 meets when the setup removes the MSI is not on screen. The setup is unsigned, so on a normal

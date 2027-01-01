@@ -230,6 +230,20 @@ function WaitDialog([string[]] $processNames, [int] $seconds, [switch] $Owned) {
 # the prompt about an open MEW, told apart from any other box by its own text
 function IsMewPrompt($dlg) { $null -ne $dlg -and $dlg.Text -match 'MEW is (open|running)' }
 # every setup or uninstall window on screen, whatever process holds it
+# the prompt itself, waited for by its text rather than by which window owns it: since the
+# question moved to the start, it can come up before setup's own window shows
+function WaitMewPrompt([string[]] $processNames, [int] $seconds) {
+  $deadline = (Get-Date).AddSeconds($seconds)
+  while ((Get-Date) -lt $deadline) {
+    foreach ($w in [ProofWin]::Visible()) {
+      if ($w.Class -ne '#32770' -or -not (IsMewPrompt $w)) { continue }
+      $p = Get-Process -Id $w.Pid -ErrorAction SilentlyContinue
+      if ($p -and $processNames -contains $p.ProcessName) { return $w }
+    }
+    Start-Sleep -Milliseconds 500
+  }
+  $null
+}
 function SetupWindows {
   @([ProofWin]::Visible() | Where-Object { $_.Title -like 'MEW Setup*' -or $_.Title -like 'MEW Uninstall*' })
 }
@@ -373,9 +387,12 @@ $sent = Sentinels
 $t0 = Get-Date
 $p = DoubleClick $Setup 'upgrade-1-progress'
 $clicks = 0
-$ask = WaitDialog @([IO.Path]::GetFileNameWithoutExtension($Setup)) 120 -Owned
+$ask = WaitMewPrompt @([IO.Path]::GetFileNameWithoutExtension($Setup)) 120
 if ($ask) { Shot 'upgrade-2-asks' }
 Check 'upgrade' 'with the earlier MEW open, setup asks before closing it' ($null -ne $oldWin -and (IsMewPrompt $ask)) $(if ($ask) { "'$($ask.Text)'" })
+# the words an owner reads: what OK does, what it skips, and how to get the backup first
+Check 'upgrade' 'the prompt says OK closes MEW, that it skips the backup, and how to quit from the tray first' (
+  $null -ne $ask -and $ask.Text -match 'OK closes it' -and $ask.Text -match 'skips the backup' -and $ask.Text -match 'tray icon' -and $ask.Text -notmatch 'kill')
 if ((IsMewPrompt $ask) -and [ProofWin]::Click($ask.Handle, 'OK')) { $clicks++ }
 $done = WaitExit $p 300
 if (-not $done) { Shot 'upgrade-1b-waiting'; Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
@@ -413,7 +430,7 @@ $running = @(MewProcesses $exe | ForEach-Object Id)
 $setupName = [IO.Path]::GetFileNameWithoutExtension($Setup)
 $askers = @($setupName, 'uninstall', 'Au_', 'Un_A')
 $p = Start-Process -FilePath $Setup -PassThru
-$ask = WaitDialog $askers 120 -Owned
+$ask = WaitMewPrompt $askers 120
 Shot 'open-1-asks'
 Check 'open' 'an open MEW is asked about, not closed' (IsMewPrompt $ask) $(if ($ask) { "'$($ask.Text)'" })
 $clicks = 0
@@ -439,7 +456,7 @@ CheckData 'open' $sent
 if (-not (MewProcesses $exe)) { $null = Start-Process -FilePath $exe; $null = WaitWindow $exe; Start-Sleep -Seconds 8 }
 $t0 = Get-Date
 $p = Start-Process -FilePath $Setup -PassThru
-$ask = WaitDialog $askers 120 -Owned
+$ask = WaitMewPrompt $askers 120
 if ($ask) { Shot 'open-3-asks' }
 Check 'open-ok' 'an open MEW is asked about' (IsMewPrompt $ask) $(if ($ask) { "'$($ask.Text)'" })
 $clicks = 0
