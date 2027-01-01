@@ -1,9 +1,9 @@
 /* Task 134: a store test never boots on the real date. realDateGuard.setup.ts
    (a setup file of every test file) notes a store boot (hydrate) made while
-   the clock is the real one, and fails the test that made it; a fake clock
-   (vi.useFakeTimers, which starts at the suite clock) or a set date
-   (vi.setSystemTime) is a pinned one. These rows take the record themselves,
-   so the boot they make on the real date fails nothing here. */
+   Date is the real one, and fails the test that made it; a fake clock that
+   covers Date (vi.useFakeTimers, which starts at the suite clock) or a set
+   date (vi.setSystemTime) is a pinned one. These rows take the record
+   themselves, so the boot they make on the real date fails nothing here. */
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {

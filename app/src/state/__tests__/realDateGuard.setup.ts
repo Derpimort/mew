@@ -2,12 +2,14 @@
    test file (vitest.config.ts test.setupFiles).
 
    Each store a test file makes (a reset's fresh copy too) is the real one
-   with its hydrate watched: a boot made while the clock is the real one (no
-   fake timers, no date set) is noted for the test running, and the test
-   fails when it ends, naming how to pin it. A fake clock starts at the
-   suite clock (testClock.ts); a suite on real timers pins with
-   vi.setSystemTime, or with vi.useFakeTimers({ toFake: ['Date'],
-   shouldAdvanceTime: true }) where its dates must move.
+   with its hydrate watched: a boot made while Date is the real one (no fake
+   clock that covers Date, no date set) is noted for the test running, and
+   the test fails when it ends, naming how to pin it. A fake clock that
+   leaves Date out (toFake: ['setTimeout']) reads the real date, and is
+   noted too (review m1). A fake clock starts at the suite clock
+   (testClock.ts); a suite on real timers pins with vi.setSystemTime, or
+   with vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: true })
+   where its dates must move.
 
    Before this, four store suites hydrated on the real date and hour, and one
    reset of the fake clock (task 128) took eight tests there: they failed in
@@ -16,6 +18,11 @@
    as it mocks it. */
 
 import { afterEach, expect, vi } from 'vitest'
+
+/** The real Date, taken before the test file's own code runs: a fake clock
+    that covers Date, or a date set on real timers, puts another in its
+    place. Hoisted with the mock below, which reads it. */
+const RealDate = vi.hoisted(() => globalThis.Date)
 
 /** Suites that boot on the real date on purpose, each with why (hoisted
     with the mock below, which reads it). */
@@ -43,7 +50,7 @@ vi.mock('zustand', async (importOriginal) => {
         state.hydrate = function (this: unknown, ...args: unknown[]) {
           const { currentTestName, testPath = '' } = expect.getState()
           const onPurpose = Object.keys(REAL_DATE).some((file) => testPath.endsWith(file))
-          if (!onPurpose && !vi.isFakeTimers() && vi.getMockedSystemTime() === null)
+          if (!onPurpose && globalThis.Date === RealDate)
             noteRealDateBoot(currentTestName ?? 'a hook outside any test')
           return hydrate.apply(this, args)
         }
@@ -60,7 +67,8 @@ afterEach(async () => {
   if (boots.length)
     throw new Error(
       `the store booted on the real date (${boots.join('; ')}): pin this suite's clock ` +
-        'before hydrate, with vi.useFakeTimers() (it starts at the suite clock, testClock.ts) ' +
+        'before hydrate, with vi.useFakeTimers() (it starts at the suite clock, testClock.ts; ' +
+        "a toFake list must hold 'Date') " +
         "or vi.setSystemTime(…); on real timers whose dates must move, vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: true })"
     )
 })
