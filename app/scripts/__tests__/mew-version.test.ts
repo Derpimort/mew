@@ -66,24 +66,21 @@ describe('task 297: every build names the version', () => {
   })
 
   it('vite.config.ts stamps the config version and holds the build to it', async () => {
-    const { buildVersion } = await lib()
-    expect(typeof buildVersion).toBe('function')
     const config = (await import('../../vite.config')).default as unknown as {
       define?: Record<string, string>
       plugins?: unknown[]
     }
-    expect(config.define?.__MEW_VERSION__).toBe(JSON.stringify(buildVersion!(DESKTOP_CONF)))
     const names = (config.plugins ?? []).flat(3).map((p) => (p as { name?: string } | null)?.name)
     expect(names).toContain('mew-version-required')
+    /* the stamp itself, the same read as every build's */
+    const { buildVersion } = await lib()
+    expect(typeof buildVersion).toBe('function')
+    expect(config.define?.__MEW_VERSION__).toBe(JSON.stringify(buildVersion!(DESKTOP_CONF)))
   })
 
   it.skipIf(!inRepo)(
     'the web image gets the desktop config where vite.config.ts reads it, in the stage the build and dev servers share',
     async () => {
-      const { buildVersion } = await lib()
-      expect(typeof buildVersion).toBe('function')
-      /* in the repo the config always names one */
-      expect(buildVersion!(DESKTOP_CONF, {})).toMatch(/^\d{4}\.\d+\.\d+/)
       const compose = readFileSync(path.join(REPO, 'docker-compose.yml'), 'utf8')
       /* the named build context, in the file the Makefile and the app helper both drive */
       expect(compose).toMatch(/additional_contexts:\s*\n\s+desktop: \.\/desktop\/src-tauri\s*\n/)
@@ -108,6 +105,10 @@ describe('task 297: every build names the version', () => {
         '*',
         '!tauri.conf.json',
       ])
+      /* and in the repo the config always names one */
+      const { buildVersion } = await lib()
+      expect(typeof buildVersion).toBe('function')
+      expect(buildVersion!(DESKTOP_CONF, {})).toMatch(/^\d{4}\.\d+\.\d+/)
     }
   )
 })
