@@ -40,7 +40,7 @@ beforeEach(async () => {
   vi.resetModules()
   chunk.loads = 0
   chunk.fail = false
-  vi.doMock('../domain/nudges/morningSettle', async (importOriginal) => {
+  vi.doMock('../../domain/nudges/morningSettle', async (importOriginal) => {
     chunk.loads++
     if (chunk.fail) throw new TypeError('Failed to fetch dynamically imported module')
     return importOriginal()
@@ -64,7 +64,7 @@ beforeEach(async () => {
 })
 
 afterEach(() => {
-  vi.doUnmock('../domain/nudges/morningSettle')
+  vi.doUnmock('../../domain/nudges/morningSettle')
   vi.useRealTimers()
 })
 
