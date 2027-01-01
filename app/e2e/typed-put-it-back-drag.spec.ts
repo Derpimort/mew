@@ -31,7 +31,7 @@
    (morning-after.spec.ts); it is read back after the start. Every host but this machine is
    refused; 0 page errors, 0 console errors and 0 non-local requests asserted. Chat rows are found
    by their stored ids (data-msg), tiles by their names in today's column (weekKeys.ts
-   blockAriaLabel). Written while local runs were paused: CI's e2e job is its first run. */
+   blockAriaLabel). */
 
 import { readFile } from 'node:fs/promises'
 import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test'

@@ -58,9 +58,9 @@ import { withoutFences } from './check-changelog.mjs'
 const KEYWORD = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)\b/gi
 
 /* withoutFences lives in check-changelog.mjs and is IMPORTED rather than copied.
-   The two were byte-identical for one merge cycle on purpose — the manager ruled
-   that coupling two PRs under review to save a duplicated pure function was the
-   worse trade, since it serialises them and invalidates two independent reviews.
+   The two were byte-identical for one merge cycle on purpose: coupling two PRs
+   under review to save a duplicated pure function was the worse trade, since
+   it serialises them and invalidates two independent reviews.
    Both have landed, so the copy goes. Re-exported because this module's callers
    and its own cases already import it from here, and because the sharing should be
    visible in the public surface rather than hidden in an import line. */

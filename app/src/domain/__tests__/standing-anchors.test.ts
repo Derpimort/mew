@@ -1,5 +1,5 @@
 /* Task 100: a standing time the owner taught is on every day it applies.
-   The scenario walk (board 4128) taught fitness as three keyless records ("is
+   The scenario walk taught fitness as three keyless records ("is
    always at 5:45", "takes 60 min", "stays put") and ranked it first, and no
    day proposal placed it. The proposal reads the three records as one anchor
    (asPlannerPrefs); a model-written anchor spec reads the same. Fixtures use
@@ -205,7 +205,7 @@ describe("task 100 (3): a meal time said once is the meal's time", () => {
     )
   })
 
-  /* round 2 of #298 (item 9, reviewer-gate on 05d8435): past a full window the
+  /* round 2 of #298 (item 9, the review of 05d8435): past a full window the
      room is looked for over the owner's own day on BOTH sides of the taught
      time, and each holder is named by its own span */
   it('with the window full on both sides, dinner takes the later room when it is nearer', () => {
@@ -258,7 +258,7 @@ describe("task 100 (3): a meal time said once is the meal's time", () => {
   })
 })
 
-/* The round of #298 (round-298.md; ui-tester-view's checks 7 and 8): the time
+/* The round of #298 (browser checks 7 and 8): the time
    to spare is the shape's, and an anchor whose time is held says so with the
    nearest room. */
 describe("round of #298: the spare time is the shape's; a held anchor has its nearest room", () => {
@@ -357,12 +357,12 @@ describe("task 100: the reference scenario's fixed anchors on all seven days", (
   })
 })
 
-/* Ruling 4386 (manager 4304, reviewer-gate's yellow on 05c69f6): a taught
+/* The review of 05c69f6: a taught
    time with a length stands on its days only when the owner gave the thing
    weight (a priority, "stays put", or a budget), and on the days that weight
    gives it: a budget's days and count, else Monday to Friday for a work
    thing and every day for a life thing. Each part is pinned on both sides. */
-describe("ruling 4386: a standing time needs the owner's weight, on its days", () => {
+describe("a standing time needs the owner's weight, on its days", () => {
   const WEEK = [0, 1, 2, 3, 4, 5, 6].map((d) => addDaysKey(MON, d))
   const SAT = addDaysKey(MON, 5)
   const REVIEW = [
@@ -493,8 +493,8 @@ describe("ruling 4386: a standing time needs the owner's weight, on its days", (
     expect(why([ANCHOR, FIRST])).toBeUndefined()
   })
 
-  /* Round 2 of #298, item 10 (the manager's ruling on reviewer-gate's yellow;
-     4441 and round-299 R1): one source says whether a thing is work. The
+  /* Round 2 of #298, item 10, and the round of #299 (R1): one source says
+     whether a thing is work. The
      owner's word first (a rule's own area, such as a priority's tag), else the
      root tag (inferTag): work unless the name is rest, health or private. So
      an unknown name is held on work days, and a life name every day. */

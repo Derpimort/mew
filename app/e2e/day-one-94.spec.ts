@@ -1,7 +1,6 @@
 /* Task 94 B2: every chip the keyless help reply offers runs and lands. The
    store's rows are day-one-94.test.ts's. This drives all five through the built
-   app on a fresh profile, with every host but this one refused. Written while
-   local runs were paused: CI's e2e job is its first run. */
+   app on a fresh profile, with every host but this one refused. */
 
 import { test, expect, type BrowserContext, type Page } from '@playwright/test'
 import { boot } from './helpers'

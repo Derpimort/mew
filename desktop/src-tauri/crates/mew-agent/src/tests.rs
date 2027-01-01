@@ -661,7 +661,7 @@ const PLAN_AND_BOTH: [&str; 3] = [
     "MEW_TEST_PLAN_SIGN_IN",
 ];
 
-/// The manager's ruling on review round 2 (R1): nothing is set aside without the owner's tap.
+/// Review round 2 (R1): nothing is set aside without the owner's tap.
 /// By default the child keeps MEW's environment exactly as it is, in every case, and the probe
 /// reports what each answer says: the sign-in as it is, what is set, and the sign-in Claude
 /// Code reports with the two set aside, which the card offers only when it is a plan.
