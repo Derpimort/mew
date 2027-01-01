@@ -1379,7 +1379,7 @@ export const records = createBrainSync({
   adopt: (batch) => useMew.getState().adoptBrainRecords(batch),
   /* task 111: a memory write read before the copy was replaced lands
      nothing; task 277: one past its check lands before a replace begins */
-  writeInCopy: (copy, write) => storage.keeper.writeIn(copy, write),
+  writeInCopy: (copy, write, change) => storage.keeper.writeIn(copy, write, change),
   /* MEMORY S6: the way back, kept before the move sends anything. DS-1: the
      brain waits while a seeded boot's offer is open (ready above), so the
      move never starts there; this answer is the same rule at the copy */
@@ -1428,9 +1428,17 @@ const putBackLineId = (which: 'said' | 'wait' | 'again' | 'unread' | 'bring', id
 /** Task 137: an import's line, when an owner's change was still on its way
     through the brain outbox once the import stopped waiting for it: the
     copy kept first (brought back by the `chip`) lacks it, and so does the
-    import's data, as the late save is let go then (task 111) */
+    import's data, as the late save is let go then (task 111). Task 302:
+    also when one went on its way after that copy was read, and before the
+    import began (changeLeftOut); so the line names no wait */
 const lateLine = (chip: string) =>
-  ` A change you made just before this was still being saved after 3 seconds, so the copy kept for "${chip}" lacks it, and so does your data here.`
+  ` A change you made just before this was still being saved, so the copy kept for "${chip}" lacks it, and so does your data here.`
+/** Task 302: asked as an import begins, with the keeper's mark from when
+    its copy of the way back was read: an owner's change on its way through
+    the brain outbox now (it lands in the copy the import replaces, or is
+    let go at its copy check), or a write past its copy check since the mark
+    (writeKeeper.mark). Neither copy holds it */
+const changeLeftOut = (mark: () => boolean) => outboxChangeOnItsWay() || mark()
 /** task 132: the tap that moves a series off what it shares time with */
 export const SERIES_CLASH = 'series-clash-'
 /* task 161 (round 5): the chip under a series the owner typed that keeps its
@@ -5433,6 +5441,8 @@ export const useMew = create<MewState>((set, get) => {
           planned = kept
           if (cutBySeat()) return set({ putBackSnapshot: wasAside })
           atImport = true
+          /* task 302: read in the turn the keeper's replace begins */
+          const late = copy.late || changeLeftOut(copy.mark)
           const cut = await whileLanding(async () => {
             try {
               holdForImport()
@@ -5465,7 +5475,7 @@ export const useMew = create<MewState>((set, get) => {
             await landImport('put-back', kept ? () => records.putBackImported() : undefined)
             /* #330: its line is said while it lands, so a copy it keeps is
                offered after that line (5512) */
-            await endPutBack(id, kept, snap.brainSent, copy.late)
+            await endPutBack(id, kept, snap.brainSent, late)
             return false
           })
           if (cut) {
@@ -5548,6 +5558,7 @@ export const useMew = create<MewState>((set, get) => {
         ...(JSON.parse(await storage.exportJson()) as Record<string, unknown>),
         restoreSnapshot: { id: asideId, times: null, what: asideWhat(aside), of: id, changed },
       })
+      const mark = storage.keeper.mark()
       /* on the desktop the copy is a file every window reads: only the tab
          that writes keeps it (task 77) */
       if (await cutBySeatAsked()) {
@@ -5557,7 +5568,7 @@ export const useMew = create<MewState>((set, get) => {
       set({ putBackSnapshot: { id: asideId, json: asideJson } })
       const wrote = await writeRestoreSnapshot(asideJson, 'put-back')
       const at = wrote === null ? 'tab' : wrote ? restoreSnapshotPath('put-back') : 'memory'
-      return { id: asideId, changed, at, mine, late }
+      return { id: asideId, changed, at, mine, late, mark }
     } catch (err) {
       holdLetGo(mine)
       throw err
@@ -5885,6 +5896,7 @@ export const useMew = create<MewState>((set, get) => {
        lacks; a save that went on while the times were read is in it */
     const late = outboxChangeOnItsWay()
     const before = JSON.parse(await storage.exportJson()) as Record<string, unknown>
+    const mark = storage.keeper.mark()
     const snapshot = JSON.stringify({ ...before, restoreSnapshot: { id, times } })
     /* on the desktop the copy is a file every window reads: only the tab
        that writes keeps it */
@@ -5931,6 +5943,8 @@ export const useMew = create<MewState>((set, get) => {
     /* the import forgets what landed on the brain in its own transaction,
        and leaves the rest of the restore to the outbox (M1) */
     step.atImport = true
+    /* task 302: read in the turn the keeper's replace begins */
+    const lacks = late || changeLeftOut(mark)
     const landed = await importTables(json, { restore: true }).catch(async (err: unknown) => {
       if (kept) await records.resume().catch(() => {})
       throw err
@@ -5980,7 +5994,7 @@ export const useMew = create<MewState>((set, get) => {
           : `Your brain's pages for these records follow as soon as it answers, and what it holds beyond them comes back here too.`
     /* task 197: where the copy from before the earlier restore is, and its chip */
     const line = choicesMsg(
-      `${say(brain)}${late ? lateLine('put it back') : ''}${restoreAsideLine(aside)}${keptAsideLine(landed.report)}${earlier ? earlier.words : ''}`,
+      `${say(brain)}${lacks ? lateLine('put it back') : ''}${restoreAsideLine(aside)}${keptAsideLine(landed.report)}${earlier ? earlier.words : ''}`,
       [
         { id: `${PUT_BACK}${id}`, label: 'put it back', reply: 'put it back', lasting: true },
         ...(earlier ? earlier.choices : []),

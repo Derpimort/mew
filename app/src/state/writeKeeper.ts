@@ -24,7 +24,10 @@
    no, and the write is dropped with the copy it belonged to. Task 277: a
    yes starts the write in the same turn, so its transaction opens before
    any later replace's, and a replace that begins while it runs lets it land
-   first (up to ADMITTED_WAIT_MS from its start). */
+   first (up to ADMITTED_WAIT_MS from its start). Task 302: such a write
+   lands in the copy the replace clears, after the copy of the way back was
+   read, so it is in neither; a mark taken at that read says, as the replace
+   begins, whether one was let in (mark), and the import's line names it. */
 
 import { RETRY_EVERY_MS, RETRY_MS, stripSecrets, type StoragePort } from '../adapters/storage-port'
 import type { Settings } from '../domain/types'
@@ -97,8 +100,16 @@ export interface WriteKeeper {
       as `copy`; false, and nothing written, when it is not. While a replace
       runs the answer waits for it: one that fails leaves the copy as it
       was. Task 277: the write starts in the turn of the answer, and a
-      replace that begins while it runs lets it land first. */
-  writeIn(copy: number, write: () => Promise<void>): Promise<boolean>
+      replace that begins while it runs lets it land first. Task 302:
+      `change` false for a write that only tidies (the outbox's fold),
+      which a mark does not count. */
+  writeIn(copy: number, write: () => Promise<void>, change?: boolean): Promise<boolean>
+  /** Task 302: a mark taken once a copy of the way back is read, asked as
+      the replace begins: whether a write past its copy check lands in the
+      copy being replaced and not in that one (on its way at the mark and
+      not laid over the export, or let in since). The replace then clears
+      it, so it is in neither copy. */
+  mark(): () => boolean
 }
 
 type Row = { id: string; ts?: number }
@@ -139,6 +150,10 @@ export function keepWrites<S extends StoragePort>(
   /* task 277: writes past their copy check, until each settles, with when
      each started */
   const admitted = new Map<Promise<void>, number>()
+  /* task 302: of those, the ones no export lays over its copy (a write
+     that goes past send: the brain ledger's), and how many were let in */
+  const unlaid = new Set<Promise<void>>()
+  let letIn = 0
   let lastErr: unknown = null
 
   const heldCount = () => TABLES.reduce((n, t) => n + held[t].size, 0)
@@ -307,18 +322,37 @@ export function keepWrites<S extends StoragePort>(
 
   /** Task 111: once no replace runs, `write` if the copy is still `copy`.
       Task 277: started in the turn the answer is read. */
-  async function writeIn(copy: number, write: () => Promise<void>): Promise<boolean> {
+  async function writeIn(
+    copy: number,
+    write: () => Promise<void>,
+    change = true
+  ): Promise<boolean> {
     while (underway) await underway
     if (copies !== copy) return false
+    const sends = seq
     const going = write()
     const settled = going.then(
       () => {},
       () => {}
     )
     admitted.set(settled, Date.now())
-    void settled.then(() => admitted.delete(settled))
+    /* task 302: an owner's change, counted; a write through send is in
+       every export until it lands */
+    if (change) letIn++
+    if (change && seq === sends) unlaid.add(settled)
+    void settled.then(() => {
+      admitted.delete(settled)
+      unlaid.delete(settled)
+    })
     await going
     return true
+  }
+
+  /** Task 302: see WriteKeeper.mark */
+  function mark(): () => boolean {
+    const out = unlaid.size > 0
+    const at = letIn
+    return () => out || letIn !== at
   }
 
   /** Task 277: a replace's wait for the writes past their copy check: until
@@ -393,6 +427,7 @@ export function keepWrites<S extends StoragePort>(
       pending,
       replaced: () => copies,
       writeIn,
+      mark,
     },
   }
   /* every row table's puts and deletes go through send */

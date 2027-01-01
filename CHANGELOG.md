@@ -28,6 +28,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   change just as it begins: no row from before slips in, and none it holds goes missing. That change
   goes with the copy being replaced, and the copy kept to go back to was taken a moment before the
   change landed, so it lacks the change too (after a removal, it still holds the row).
+- After a restore, a put-back or "bring it back", MEW now also tells you about a change you made as
+  it began that is in neither copy: one saved just after the copy to go back to was taken, or one
+  still on its way as the import started. The line no longer says "after 3 seconds", since such a
+  change can land sooner.
 
 ## [2026.12.1] — 2027-01-01
 
