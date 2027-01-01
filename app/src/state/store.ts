@@ -327,7 +327,7 @@ import {
 import { reloadMew, reloadOffer } from './reloadMew'
 import { claimSeat, seatEnv, type SeatEvents, type WriterSeat } from './writer'
 import { isSeedRow, onNoPage } from '../domain/seedRow'
-import { printWeek, untouchedSeed } from './seedPrint'
+import { hash64, printWeek, untouchedSeed } from './seedPrint'
 import { keepWrites, type WriteHooks, type WriteKeeper } from './writeKeeper'
 import {
   CLOSE_ASIDE,
@@ -5407,7 +5407,7 @@ export const useMew = create<MewState>((set, get) => {
       reads the same at every start, so its restore stays. Each chip on
       screen whose copy reads nowhere ends (snapshotFor's two reads, each
       kept, say which file held it), and one line per such file says so and
-      that the file stays where it is, untouched, once for that file. A chip whose copy still
+      that the file stays where it is, untouched, once for that copy. A chip whose copy still
       reads, in the other file, stays offered. With the restore's file gone
       from the chips, the replay no longer waits for it (sendsFromDisk). A
       copy that does not open is not this: its chip stays, and it is read
@@ -5419,13 +5419,7 @@ export const useMew = create<MewState>((set, get) => {
     const chat = get().chat
     const ending: { msg: string; id: string }[] = []
     const named = new Set<Snapshot>()
-    /* review m1: a file's line said after the chip's own restore line was
-       said for that file as it stands (a restore since would have replaced
-       the chat, and posted its line after it): its chips have ended, so a
-       chip that reads cut off in both files is the other file's */
-    const saidAfter = (at: number, which: Snapshot) =>
-      chat.slice(at + 1).some((m) => m.id.startsWith(`${putBackLineId('ended', which)}-`))
-    for (const [at, m] of chat.entries()) {
+    for (const m of chat) {
       if (!m.choices || !choicesActive(chat, m)) continue
       for (const c of m.choices) {
         const prefix = [PUT_BACK, SET_ASIDE].find((p) => c.id.startsWith(p))
@@ -5439,28 +5433,42 @@ export const useMew = create<MewState>((set, get) => {
         })().catch(() => null)
         if (!reads || (reads.first !== 'unread' && reads.then !== 'unread')) continue
         ending.push({ msg: m.id, id })
-        if (reads.first === 'unread' && !saidAfter(at, 'restore')) named.add('restore')
-        if (reads.then === 'unread' && !saidAfter(at, 'earlier')) named.add('earlier')
+        if (reads.first === 'unread') named.add('restore')
+        if (reads.then === 'unread') named.add('earlier')
       }
     }
     if (!ending.length) return false
+    /* review m1, m1b: a cut-off file cannot say which restore it holds, so
+       a chip that reads cut off in both files names both, whichever message
+       holds it (a restore's line, the ask, "ready again"). Each line
+       carries a print of its file as it reads, and a file whose line with
+       that print is in the chat was said for that copy: the chips that
+       read it ended then. A restore writes its own copy there, with a
+       print of its own */
+    const prints = new Map<Snapshot, string>()
+    for (const which of named) {
+      const json = await readRestoreSnapshot(which).catch(() => null)
+      prints.set(which, putBackLineId('ended', `${which}-${hash64(json ?? '')}`))
+    }
     const care = await backupCareOrSay()
     if (!care || !seated()) return true
     for (const e of ending) dropPutBackChip(e.msg, e.id)
-    for (const which of ['restore', 'earlier'] as const)
-      if (named.has(which))
-        /* one of MEW's lines about the put-back, so it counts as no change
-           since the restore (chatAfter) */
-        sayBackup({
-          ...mewMsg(
-            care.backupLines.snapshotUnparsed(
-              restoreSnapshotPath(which),
-              which === 'earlier',
-              which === 'restore' && brainOn() && !brainRecordsOn()
-            )
-          ),
-          id: `${putBackLineId('ended', which)}-${uid()}`,
-        })
+    for (const which of ['restore', 'earlier'] as const) {
+      const print = prints.get(which)
+      if (!print || get().chat.some((m) => m.id.startsWith(`${print}-`))) continue
+      /* one of MEW's lines about the put-back, so it counts as no change
+         since the restore (chatAfter) */
+      sayBackup({
+        ...mewMsg(
+          care.backupLines.snapshotUnparsed(
+            restoreSnapshotPath(which),
+            which === 'earlier',
+            which === 'restore' && brainOn() && !brainRecordsOn()
+          )
+        ),
+        id: `${print}-${uid()}`,
+      })
+    }
     return true
   }
 
