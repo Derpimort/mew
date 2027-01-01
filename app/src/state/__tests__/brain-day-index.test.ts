@@ -123,6 +123,12 @@ function mergeAsItIs(run: Run) {
   }
 }
 
+function mergeBeforeIndex(run: Run) {
+  const merge = mergeAsItIs(run)
+  return async (day: string, merged: MemoryEvent[], slice?: DaySlice) =>
+    (await merge(day, merged, slice)) !== false
+}
+
 /* ── one synthetic year ── */
 
 function seeded(seed: number) {
@@ -477,7 +483,7 @@ describe('PERF 9: the day loop reads memory, marks and pages by day once per pas
   it('bench: before and after patching the day index on a 20,000-event year', async () => {
     const y = year('raw')
     const before = performance.now()
-    await pass(mergeDays, mergeAsItWas, y)
+    await pass(mergeDays, mergeBeforeIndex, y)
     const beforeMs = performance.now() - before
     const after = performance.now()
     await pass(mergeDays, mergeAsItIs, y, undefined, true)

@@ -167,5 +167,19 @@ describe('PERF 19: the store commits one turn of day merges', () => {
     expect(
       useMew.getState().memory.filter((event) => event.title?.startsWith('Merged '))
     ).toHaveLength(5)
+
+    const controlLog: string[] = []
+    const control = batched(initial)
+    const flush = control.flush!
+    control.flush = async () => {
+      await flush()
+      controlLog.push('commit')
+    }
+    control.mark = async (slug) => {
+      controlLog.push(`mark ${slug}`)
+    }
+    await mergeDays(control)
+    expect(controlLog[0]).toBe('commit')
+    expect(controlLog.filter((line) => line.startsWith('mark '))).toHaveLength(10)
   })
 })

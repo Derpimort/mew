@@ -1330,7 +1330,8 @@ let dayMerges: {
 /** A merged read of one slice of memory (a day, a week) applied to the
     store and to storage: the rows it now holds are written, the rows it
     dropped are deleted. False when it is as it was. A deferred day returns
-    the pending array it will set, so the outbox can patch that day's index. */
+    the pending array it will set, so the outbox can patch that day's index.
+    Exported for the turn-batching rows, not as a second write door. */
 export async function mergeInto(
   inSlice: (event: MemoryEvent) => boolean,
   merged: MemoryEvent[],
