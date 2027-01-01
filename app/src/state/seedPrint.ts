@@ -5,9 +5,8 @@
 import type { Block, Capture, ChatMessage } from '../domain/types'
 
 /** 64-bit non-cryptographic hash (cyrb53's mixing, both lanes kept), as 16
-    hex chars. It tells a change apart; it guards nothing. Also the print of
-    a cut-off way-back copy (store.ts letGoUnparsed, task 305). */
-export function hash64(s: string): string {
+    hex chars. It tells a change apart; it guards nothing. */
+function hash64(s: string): string {
   let h1 = 0xdeadbeef
   let h2 = 0x41c6ce57
   for (let i = 0; i < s.length; i++) {

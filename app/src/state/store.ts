@@ -327,7 +327,7 @@ import {
 import { reloadMew, reloadOffer } from './reloadMew'
 import { claimSeat, seatEnv, type SeatEvents, type WriterSeat } from './writer'
 import { isSeedRow, onNoPage } from '../domain/seedRow'
-import { hash64, printWeek, untouchedSeed } from './seedPrint'
+import { printWeek, untouchedSeed } from './seedPrint'
 import { keepWrites, type WriteHooks, type WriteKeeper } from './writeKeeper'
 import {
   CLOSE_ASIDE,
@@ -1038,13 +1038,19 @@ function leaveNudge(written: string | null, body = heldLines.leave(written)): Ch
 }
 
 /** Machine state in settings (seedPrint, backupHold, backupOffer,
-    backupKept, backupDated, backupDatedDay): set in the store and on disk before the caller goes on, so
+    backupKept, backupDated, backupDatedDay, wayBackTags): set in the store and on disk before the caller goes on, so
     the export that follows carries it. */
 async function saveMachineSettings(
   patch: Partial<
     Pick<
       Settings,
-      'seedPrint' | 'backupHold' | 'backupOffer' | 'backupKept' | 'backupDated' | 'backupDatedDay'
+      | 'seedPrint'
+      | 'backupHold'
+      | 'backupOffer'
+      | 'backupKept'
+      | 'backupDated'
+      | 'backupDatedDay'
+      | 'wayBackTags'
     >
   >
 ) {
@@ -1056,6 +1062,7 @@ async function saveMachineSettings(
     'backupKept',
     'backupDated',
     'backupDatedDay',
+    'wayBackTags',
   ] as const)
     if (key in patch && patch[key] === undefined) delete settings[key]
   useMew.setState({ settings })
@@ -5438,24 +5445,21 @@ export const useMew = create<MewState>((set, get) => {
       }
     }
     if (!ending.length) return false
-    /* review m1, m1b: a cut-off file cannot say which restore it holds, so
-       a chip that reads cut off in both files names both, whichever message
-       holds it (a restore's line, the ask, "ready again"). Each line
-       carries a print of its file as it reads, and a file whose line with
-       that print is in the chat was said for that copy: the chips that
-       read it ended then. A restore writes its own copy there, with a
-       print of its own */
-    const prints = new Map<Snapshot, string>()
-    for (const which of named) {
-      const json = await readRestoreSnapshot(which).catch(() => null)
-      prints.set(which, putBackLineId('ended', `${which}-${hash64(json ?? '')}`))
-    }
     const care = await backupCareOrSay()
     if (!care || !seated()) return true
     for (const e of ending) dropPutBackChip(e.msg, e.id)
+    /* review m1, m1b, round 3 M1: a cut-off file cannot say which restore
+       it holds, so a chip that reads cut off in both files names both,
+       whichever message holds it (a restore's line, the ask, "ready
+       again"). Each line carries its file's tag on this device
+       (wayBackTags: the id of the restore whose copy it is, a random id
+       MEW made; a copy written before tags came has none), and a copy
+       whose line is in the chat was said: the chips that read it ended
+       then. Nothing of the file's contents goes into the line */
+    const tags = get().settings.wayBackTags
     for (const which of ['restore', 'earlier'] as const) {
-      const print = prints.get(which)
-      if (!print || get().chat.some((m) => m.id.startsWith(`${print}-`))) continue
+      const tagged = putBackLineId('ended', `${which}-${tags?.[which] ?? 'untagged'}`)
+      if (!named.has(which) || get().chat.some((m) => m.id.startsWith(`${tagged}-`))) continue
       /* one of MEW's lines about the put-back, so it counts as no change
          since the restore (chatAfter) */
       sayBackup({
@@ -5466,7 +5470,7 @@ export const useMew = create<MewState>((set, get) => {
             which === 'restore' && brainOn() && !brainRecordsOn()
           )
         ),
-        id: `${print}-${uid()}`,
+        id: `${tagged}-${uid()}`,
       })
     }
     return true
@@ -6069,10 +6073,14 @@ export const useMew = create<MewState>((set, get) => {
     const offers = chat?.some((m) => m.choices?.some((c) => c.id.startsWith(PUT_BACK)))
     const care = offers ? await backupCareOrSay() : null
     if (offers && !care) return 'not-here'
+    let moved = false as boolean
     const earlier = await care?.keepEarlier(
       chat,
       get,
-      set,
+      (held) => {
+        set(held)
+        moved = true
+      },
       kept && records.keepBrought,
       inRestoreLine
     )
@@ -6081,6 +6089,19 @@ export const useMew = create<MewState>((set, get) => {
     const wrote =
       earlier !== false &&
       (await writeFirstCopy(snapshot, () => set({ restoreSnapshot: { id, json: snapshot } })))
+    /* task 305 (review round 3, M1): each way-back file's tag on this
+       device, before the import (which keeps this device's machine keys):
+       this restore's id for the copy it wrote, and the last copy's tag
+       for the earlier file when keepEarlier wrote that copy there */
+    if (isTauri() && (moved || wrote === true)) {
+      const tags = get().settings.wayBackTags
+      await saveMachineSettings({
+        wayBackTags: {
+          restore: wrote === true ? id : tags?.restore,
+          earlier: moved ? tags?.restore : tags?.earlier,
+        },
+      })
+    }
     if (wrote === false) return desktopShellLoaded() ? 'copy-waits' : 'needs-reload'
     /* task 114: with the switch off, what this restore's replay sends the
        brain is noted for its put-back (an earlier restore's notes stay with
