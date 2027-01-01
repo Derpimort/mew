@@ -121,7 +121,7 @@ describe('typedChipLabel (#139)', () => {
   })
 
   it('an ambiguous EXACT match refuses instead of falling through to a looser one', () => {
-    /* coderpa's green on #159, with their own proof: two chips reading "8:30"
+    /* a peer's green on #159, with their own proof: two chips reading "8:30"
        exactly, and a third whose looser reading also collides. Falling through
        would answer with the THIRD chip — the owner types words two chips carry
        exactly and MEW picks a different one. Contrived on purpose; the one-match

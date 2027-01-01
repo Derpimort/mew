@@ -188,7 +188,7 @@ describe('(1) two things in one line: both are acted on, or the part left is nam
     expect(fresh()).toEqual([['focus', TODAY, 540, 660]])
     const offer = chat().findLast((m) => m.body === 'The rest of that line, one tap away:')!
     expect(offer.choices!.map((c) => [c.label, c.reply])).toEqual([['focus 1-3', 'add focus 1-3']])
-    /* the chip sits under the receipt it belongs to (manager 5342) */
+    /* the chip sits under the receipt it belongs to */
     const receipt = chat().findIndex((m) => m.body.startsWith('Done — today 9:00–11:00'))
     expect(receipt).toBeGreaterThan(-1)
     expect(chat().indexOf(offer)).toBeGreaterThan(receipt)
@@ -223,7 +223,7 @@ describe('(1) two things in one line: both are acted on, or the part left is nam
   })
 })
 
-/* manager 5335, from a browser run: "bring it back" typed with no chip on
+/* From a browser run: "bring it back" typed with no chip on
    screen moved a block ("Moved — paperwork now lives today at 15:30") */
 describe('(5) "bring it back" names a way back, and the blocks stay where they are', () => {
   it('right after a change: nothing moves, and "undo that" is one tap away', async () => {
