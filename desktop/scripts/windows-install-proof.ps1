@@ -51,6 +51,25 @@ public static class ProofWin {
   [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr p, IntPtr after, string cls, string title);
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr h);
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+  // a click on the dialog's button with this label, as the button itself reports one
+  // (WM_COMMAND with its own id, BN_CLICKED and its handle); BM_CLICK if that was not taken
+  public static bool Click(IntPtr dlg, string label) {
+    IntPtr c = IntPtr.Zero;
+    while ((c = FindWindowEx(dlg, c, "Button", null)) != IntPtr.Zero) {
+      var t = new StringBuilder(256); GetWindowText(c, t, 256);
+      if (t.ToString().Replace("&", "") != label) continue;
+      SetForegroundWindow(dlg);
+      int id = GetDlgCtrlID(c);
+      PostMessage(dlg, 0x0111, (IntPtr) (id & 0xFFFF), c); // BN_CLICKED is 0 in the high word
+      System.Threading.Thread.Sleep(2000);
+      if (IsWindowVisible(dlg)) SendMessage(c, 0x00F5, IntPtr.Zero, IntPtr.Zero); // BM_CLICK
+      return true;
+    }
+    return false;
+  }
   public class Win { public IntPtr Handle; public uint Pid; public string Title; public string Class; public bool Owned; public string Text; }
   // the text of a dialog: its Static children, joined
   static string Texts(IntPtr h) {
@@ -384,11 +403,15 @@ $q = Start-Process -FilePath (Join-Path (Split-Path $exe) 'uninstall.exe') -Argu
 $null = WaitExit $q 120
 $deadline = (Get-Date).AddSeconds(120)
 while ((UserEntry) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 1 }
-$m = Start-Process -FilePath 'msiexec.exe' -ArgumentList '/i', "`"$Msi`"", '/qn', '/l*v', "`"$(Join-Path $Out 'msi-install.log')`"" -PassThru
+# Program Files named outright: left to itself, the MSI takes the folder the per-user setup
+# recorded in HKCU\Software\<manufacturer>\MEW (the WiX template's first INSTALLDIR search),
+# which the cases above left behind; someone who only ever had the MSI has it in Program Files
+$msiTarget = Join-Path $env:ProgramFiles 'MEW'
+$m = Start-Process -FilePath 'msiexec.exe' -ArgumentList '/i', "`"$Msi`"", "INSTALLDIR=`"$msiTarget`"", '/qn', '/l*v', "`"$(Join-Path $Out 'msi-install.log')`"" -PassThru
 $null = WaitExit $m 300
 $machine = @(MachineEntries)
-Check 'msi' 'the MSI installed per machine (set-up for this case)' ($machine.Count -eq 1 -and -not (UserEntry)) "$($machine.Count) entry, uninstall: $(Prop ($machine | Select-Object -First 1) 'UninstallString')"
-$msiDir = (Prop ($machine | Select-Object -First 1) 'InstallLocation').Trim('"')
+Check 'msi' 'the MSI installed per machine, in Program Files (set-up for this case)' ($machine.Count -eq 1 -and -not (UserEntry) -and (Test-Path -LiteralPath (Join-Path $msiTarget $exeName))) "$($machine.Count) entry, uninstall: $(Prop ($machine | Select-Object -First 1) 'UninstallString')"
+$msiDir = $msiTarget
 $t0 = Get-Date
 $p = DoubleClick $Setup 'msi-1-progress'
 $clicks = 0
@@ -396,8 +419,7 @@ $q = WaitDialog @('msiexec') 120
 if ($q) {
   Shot 'msi-2-msiexec-asks'
   Log "msiexec asks: '$($q.Text)'"
-  Press $q $IDYES
-  $clicks++
+  if ([ProofWin]::Click($q.Handle, 'Yes')) { $clicks++ } else { Log 'no Yes button found' }
 }
 $done = WaitExit $p 300
 if (-not $done) { Shot 'msi-3-waiting'; Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
