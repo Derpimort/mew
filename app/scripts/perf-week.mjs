@@ -338,6 +338,9 @@ await page.mouse.move(grid.x + grid.width / 2, grid.y - 40)
 await page.evaluate(() => (window.__mewWeekPerf.watch = false))
 const handle = page.locator('.wk-grid .nxb-col:not(.past) .nxb-blk:not(.done):not(.thin)').first()
 const hb = await handle.boundingBox()
+await cdp.send('Profiler.enable')
+await cdp.send('Profiler.setSamplingInterval', { interval: 100 })
+await cdp.send('Profiler.start')
 await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2)
 await page.mouse.down()
 await reset()
@@ -362,6 +365,16 @@ const dragged = await read()
 const ghost = await page.locator('.wk-grid .wk-ghost').count()
 await page.keyboard.press('Escape')
 await page.mouse.up()
+const cpuProfile = (await cdp.send('Profiler.stop')).profile
+const topSelf = cpuProfile.nodes
+  .filter((node) => node.hitCount > 0)
+  .sort((a, b) => b.hitCount - a.hitCount)
+  .slice(0, 12)
+  .map((node) => ({
+    function: node.callFrame.functionName || '(anonymous)',
+    url: `${node.callFrame.url}:${node.callFrame.lineNumber + 1}:${node.callFrame.columnNumber + 1}`,
+    samples: node.hitCount,
+  }))
 
 const result = {
   base,
@@ -391,6 +404,7 @@ const result = {
     longTasksOver50Ms: dragged.longTasks.filter((ms) => ms >= 50).length,
     longestTaskMs: +Math.max(0, ...dragged.longTasks).toFixed(1),
     frameMs: stats(dragged.frames),
+    topSelf,
   },
 }
 console.log(JSON.stringify(result, null, 2))
