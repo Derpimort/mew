@@ -122,8 +122,9 @@ Notes:
 - The token lives in memory for ~1h. When it expires mid-session, the next
   sync opens a quick browser tab that closes itself ("you can close this tab —
   MEW has it"). Sign-in prompts appear only on the first connect.
-- If the sign-in tab is abandoned, MEW gives up after 120s and shows the
-  error in Settings → Calendars.
+- If the sign-in tab is abandoned, MEW gives up after ten minutes (600 s,
+  as the ChatGPT plan sign-in does) and shows the error in Settings →
+  Calendars.
 
 ## Brain endpoints and the CSP
 

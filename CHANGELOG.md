@@ -26,7 +26,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 - Google Calendar and ChatGPT plan sign-ins finish in any browser on this computer: beside the tap
   that opens your browser, "copy the sign-in link" copies the exact link, for whichever browser or
-  profile holds your account. The line beside it says until when the link works.
+  profile holds your account. The line beside it says until when the link works. A Google sign-in
+  now waits ten minutes for you, as a ChatGPT one does.
 
 ## [2026.12.1] — 2027-01-01
 

@@ -117,18 +117,25 @@ export class GoogleAccount implements CalendarAccount {
     /* SEC 4: Google returns this value with the token, and only the loopback hit
        that carries it settles the sign-in */
     const state = crypto.randomUUID()
-    const redirect = await oauthLoopback(state, (port) => {
-      const q = new URLSearchParams({
-        client_id: this.clientId,
-        redirect_uri: `http://localhost:${port}`,
-        response_type: 'token',
-        scope: SCOPES,
-        include_granted_scopes: 'true',
-        prompt: 'consent',
-        state,
-      })
-      return `${AUTH_ENDPOINT}?${q.toString()}`
-    })
+    /* ten minutes, as the ChatGPT sign-in waits (task 296): time to copy the
+       link into another browser and pass a second factor there. A longer
+       wait opens nothing new: only a hit with this state settles it. */
+    const redirect = await oauthLoopback(
+      state,
+      (port) => {
+        const q = new URLSearchParams({
+          client_id: this.clientId,
+          redirect_uri: `http://localhost:${port}`,
+          response_type: 'token',
+          scope: SCOPES,
+          include_granted_scopes: 'true',
+          prompt: 'consent',
+          state,
+        })
+        return `${AUTH_ENDPOINT}?${q.toString()}`
+      },
+      600_000
+    )
     const u = new URL(redirect)
     const fields = new URLSearchParams(u.search ? u.search.slice(1) : u.hash.slice(1))
     const err = fields.get('error')
