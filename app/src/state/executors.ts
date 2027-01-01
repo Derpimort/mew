@@ -164,7 +164,7 @@ import {
   placementTiers,
   placementsFor,
 } from '../domain/placement'
-import type { AskOrder, TakenSpan } from '../domain/askOrder'
+import type { AskOrder, TakenSpan, Trim } from '../domain/askOrder'
 import { linkKeys, wholeEvents } from '../domain/calendarLinks'
 import { type PlanItem, planAcross } from '../domain/planAcross'
 import { NOT_LOADED } from './firstUse'
@@ -300,7 +300,8 @@ export interface ExecCtx {
     alt: Placement,
     todayKey: string,
     keepNotes: PlacementNote[],
-    rested?: Block[]
+    rested?: Block[],
+    trims?: Trim[]
   ) => boolean
   offerDayLoadGuard: (days: Set<string>, todayKey: string) => Set<string>
   offerDriftBack: (
@@ -829,15 +830,18 @@ export function createExecutors(ctx: ExecCtx) {
       alternative: Placement | null
       notes: PlacementNote[]
       /* task 101: the pieces that rested for it (the tap gives them back),
-         and the ask to place again when its offer is taken by the reply */
+         and the ask to place again when its offer is taken by the reply;
+         task 173: the pieces trimmed for it, which the tap gives back whole */
       yields?: Block[]
+      trims?: Trim[]
       redo?: SlotQuery
     }[] = []
     /* task 101: each new placement's line, whose "other option" clause is
        said once every offer of the reply is known to be real */
     const altLines: { at: number; placedId: string }[] = []
-    /* task 101 (round 3): the pieces each placement's time came from */
-    const restedFor: Block[][] = []
+    /* task 101 (round 3): the pieces each placement's time came from, whole
+       (rested) or in part (trimmed, task 173) */
+    const restedFor: { rested: Block[]; trims: Trim[] }[] = []
     const twins: [string, string][] = []
     /* slice 1b (owner answers Q1-Q3): a named time re-planned over held time
        stands, with the way back on screen */
@@ -1320,6 +1324,14 @@ export function createExecutors(ctx: ExecCtx) {
          one-off for the inbox, a series day skipped (below, at the commit) */
       const rested = pick ? (ordered?.yields ?? []) : []
       if (rested.length) blocks = blocks.filter((b) => !rested.some((y) => y.id === b.id))
+      /* task 173: a piece that gives only part of its time keeps the rest where
+         it is, as one block, on that day alone */
+      const trimmed = pick ? (ordered?.trims ?? []) : []
+      if (trimmed.length)
+        blocks = blocks.map((b) => {
+          const t = trimmed.find((x) => x.block.id === b.id)
+          return t ? { ...b, startMin: t.keep.startMin, endMin: t.keep.endMin } : b
+        })
       let placed = pick
         ? week.place(blocks, {
             title: p.title,
@@ -1537,13 +1549,15 @@ export function createExecutors(ctx: ExecCtx) {
         alternative = turns.alternative
         keepNotes = []
       }
-      if (rested.length) restedFor.push(rested)
+      const gave = rested.length + trimmed.length > 0
+      if (gave) restedFor.push({ rested, trims: trimmed })
       if (alternative)
         alternatives.push({
           placedId: placed.id,
           alternative,
-          notes: rested.length ? landNotes : keepNotes,
+          notes: gave ? landNotes : keepNotes,
           ...(rested.length ? { yields: rested } : {}),
+          ...(trimmed.length ? { trims: trimmed } : {}),
           ...(q && auto ? { redo: q } : {}),
         })
       if (twin) twins.push([placed.id, twin.id])
@@ -1610,7 +1624,7 @@ export function createExecutors(ctx: ExecCtx) {
     /* task 101 (round 3): a piece that gave its time is never deleted: a
        one-off waits in the inbox (a series day is skipped), and the reply
        carries its own lasting way back */
-    const waits = restedFor.flat().filter((b) => !b.recurringBlockId)
+    const waits = restedFor.flatMap((r) => r.rested).filter((b) => !b.recurringBlockId)
     if (waits.length) {
       const caps = waits.map((b): Capture => ({
         id: `${RESTED}${b.id}`,
@@ -1625,10 +1639,11 @@ export function createExecutors(ctx: ExecCtx) {
     }
     for (const id of madeSeries) offerSeriesClash(id, todayKey)
     for (const a of alternatives)
-      if (a.alternative) offerAlternative(a.placedId, a.alternative, todayKey, a.notes, a.yields)
+      if (a.alternative)
+        offerAlternative(a.placedId, a.alternative, todayKey, a.notes, a.yields, a.trims)
     /* round 4 (d): after the line that says the piece gave its time */
-    for (const rested of restedFor) {
-      const back = dayPlanner?.yieldBackOffer(rested, blocks, todayKey)
+    for (const { rested, trims } of restedFor) {
+      const back = dayPlanner?.yieldBackOffer(rested, blocks, todayKey, trims)
       if (!back) continue
       const msg = choicesMsg(back.body, [
         {

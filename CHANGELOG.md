@@ -22,6 +22,15 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ## [Unreleased]
 
+### Changed
+
+- When a full day asks a lower-priority or skippable piece to make room, the piece now gives only
+  the time you asked for and keeps the rest where it is, as long as what it keeps is at least its
+  shortest length (its own minimum, or half an hour). Until now it gave all its time: a one-off
+  waited in your inbox, a series skipped that day. The reply says how much it gave and what it
+  keeps; one tap gives it back whole, and "undo that" takes it all back. A piece that would keep
+  less still gives all its time, as before.
+
 ## [2026.12.1] — 2027-01-01
 
 ### Added

@@ -296,6 +296,7 @@ import {
   placementsFor,
   type Placement,
 } from '../domain/placement'
+import type { Trim } from '../domain/askOrder'
 import { keptOrderText, orderGivesWay } from '../domain/plannerTerms'
 import { linkKeys, wholeEvents } from '../domain/calendarLinks'
 import type { ReplyPreviewCtx } from '../domain/replyPreview'
@@ -7401,7 +7402,9 @@ export const useMew = create<MewState>((set, get) => {
     todayKey: string,
     keepNotes: PlacementNote[],
     /** task 101: the pieces that rested for it; the tap gives them back */
-    rested: Block[] = []
+    rested: Block[] = [],
+    /** task 173: the pieces trimmed for it; the tap gives them back whole */
+    trims: Trim[] = []
   ): boolean {
     const placed = get().blocks.find((b) => b.id === placedId)
     /* the reply names the day in words the rules floor reads (the rescue rule) */
@@ -7458,6 +7461,8 @@ export const useMew = create<MewState>((set, get) => {
                 endMin: b.endMin,
                 restores: b,
               })),
+              /* a trim comes only from the planner chunk, so it is here */
+              ...trims.flatMap((t) => dayPlanner?.regrowGhost(t, s.blocks) ?? []),
             ],
             altNotes
           ),
@@ -8234,13 +8239,15 @@ export const useMew = create<MewState>((set, get) => {
     /* task 101: an ask's other option that gives back the pieces that rested
        for it: the ask moves, then those pieces come back exactly as they were */
     const giveBack = p.ghosts.filter((g) => g.kind === 'add' && g.restores).map((g) => g.restores!)
+    /* task 173: the pieces trimmed for it grow back to their whole span */
+    const regrow = p.ghosts.filter((g) => g.kind === 'resize' && g.restores && g.blockId)
     const asks = p.ghosts.filter((g) => g.kind === 'move' && g.blockId && !g.restores && !g.clears)
     /* what the ask's landing clears goes with its mover (task 105), as below */
     const clears = p.ghosts.filter((g) => g.kind === 'move' && g.clears).length
     if (
-      giveBack.length &&
+      giveBack.length + regrow.length > 0 &&
       asks.length &&
-      asks.length + giveBack.length + clears === p.ghosts.length
+      asks.length + giveBack.length + regrow.length + clears === p.ghosts.length
     ) {
       snapshotForUndo()
       try {
@@ -8262,14 +8269,20 @@ export const useMew = create<MewState>((set, get) => {
           /* task 107 (review Y1): each comes back as it stood, its reason with it */
           setBlocks([...get().blocks.filter((b) => !lifts.has(b.id)), ...back], back)
           outOfInbox(back)
-          const spans = plain.map(
+          /* task 173: each trimmed piece grows back field by field, so an edit
+             the owner made since stays (mover.ts wayBack) */
+          const grown = regrow.length
+            ? dayPlanner!.wayBack(get().blocks, regrow)
+            : { back: new Map<string, Block>(), since: '' }
+          if (grown.back.size) setBlocks(get().blocks.map((b) => grown.back.get(b.id) ?? b))
+          const spans = [...plain, ...grown.back.values()].map(
             (b) =>
               `${b.title.split('—')[0].trim()} ${dayLabel(b.dayKey, dayKey(new Date(get().nowMs)))} ${fmtTime(b.startMin)}–${fmtTime(b.endMin)}`
           )
           return [
             moved,
             spans.length
-              ? `${Cap(andList(spans))} ${spans.length > 1 ? 'are' : 'is'} back as ${spans.length > 1 ? 'they were' : 'it was'}.`
+              ? `${Cap(andList(spans))} ${spans.length > 1 ? 'are' : 'is'} back ${grown.since ? 'where' : 'as'} ${spans.length > 1 ? 'they were' : 'it was'}.${grown.since}`
               : '',
             ...fates.flatMap((f) => (f.line ? [f.line] : [])),
           ]
