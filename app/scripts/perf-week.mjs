@@ -417,5 +417,7 @@ if (asserting) {
     throw new Error(`the grid rendered ${swept.gridRenders} times under the pointer`)
   if (!scrub.shown) throw new Error('the scrubber is hidden after the sweep')
   if (!ghost) throw new Error('the drag drew no ghost')
+  if (dragged.longTasks.some((ms) => ms >= 50))
+    throw new Error(`the drag had a ${Math.max(...dragged.longTasks).toFixed(1)} ms task`)
 }
 if (errors.length) throw new Error(errors.join('\n'))
