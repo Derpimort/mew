@@ -42,6 +42,7 @@ import { forgottenPrefPage, prefPage } from '../../adapters/brain/senses'
 import type { BaseRow, DirtyRow } from '../../adapters/brain/syncStore'
 import { choicesActive } from '../../domain/choices'
 import type { MemoryEvent, PrefPayload, Settings } from '../../domain/types'
+import { setLoggerSink } from '../../adapters/logger'
 import {
   aiAdapterMock,
   clearTimersKeepClock,
@@ -1694,5 +1695,61 @@ describe("task 305: a way back's copy that does not parse ends its chip with one
       "its own copy's line"
     ).toEqual([LAST, LAST])
     expect(offered(), 'and its chip ends').toEqual([])
+  })
+
+  /* review round 4, n1: a last copy written before tags came, kept as the
+     earlier copy by a later restore, takes its own restore's id as its tag */
+  it("(8) a last copy with no tag, kept as the earlier copy: its tag is its own restore's id", async () => {
+    await restoredAway('http://brain-untagged-earlier.example.test:3131')
+    const first = fileId()
+    /* as a copy written before tags came */
+    const { wayBackTags: _tags, ...untagged } = useMew.getState().settings
+    useMew.setState({ settings: untagged })
+    fakeDb.settings = untagged
+    await restore()
+    expect(idIn(h.others.earlier), 'SPEC: the first copy is kept as the earlier one').toBe(first)
+    expect(useMew.getState().settings.wayBackTags, "each file takes its restore's id").toEqual({
+      restore: fileId(),
+      earlier: first,
+    })
+  })
+
+  /* review round 4 (outside the first diff): the replay's notes meet a copy
+     that reads as other than JSON. A parse's error quotes the text it read,
+     so the copy is checked before it is parsed there, and no log line holds
+     any of it */
+  it("(9) the replay's notes meet a copy that is no JSON since the start: the file stays, and no log line holds its text", async () => {
+    const logged: string[] = []
+    const keep = (...args: unknown[]) => void logged.push(JSON.stringify(args))
+    setLoggerSink({ error: keep, warn: keep, info: keep, debug: keep })
+    try {
+      h.tauri = true
+      brainHolds(pref('swim', 'starts 06:00'))
+      /* the brain holds the backup's yoga already, so the start's replay sends none */
+      brainHolds(pref('yoga', 'starts 20:00'))
+      await boot('http://brain-notes-meet-text.example.test:3131')
+      h.down = true
+      await restore()
+      h.down = false
+      await relaunch()
+      expect(fileNotes(), "SPEC: the start's replay notes what it sent in the copy").toEqual([
+        'gym',
+        'piano',
+      ])
+      const other = 'MARKER-PRIVATE, a file of another kind'
+      h.file = other
+      /* another MEW sets yoga back, so the next replay sends the backup's */
+      brainHolds(pref('yoga', 'starts 19:00'))
+      refreshBrainPrefs()
+      await run(5_000)
+      expect(olderPage('yoga'), "SPEC: the replay sent the backup's yoga").toBe('starts 20:00')
+      expect(h.file, 'the file stays exactly as it is').toBe(other)
+      expect(
+        logged.filter((l) => l.includes('MARKER')),
+        'no log line holds any of its text'
+      ).toEqual([])
+    } finally {
+      setLoggerSink(null)
+    }
   })
 })
