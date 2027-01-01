@@ -187,6 +187,9 @@ describe('task 298 (1): "undo" right after a done tick opens the block again', (
     const { id, count } = await placeAndTick()
     const said = await keyed('undo', (exec) => runTool('undo_last_action', {}, exec))
     expect(said, 'the undo acts').not.toMatch(/changed since|stays as it stands/)
+    expect(said, "the model's undo says what it took back").toMatch(
+      /Draft review is open again, still at 12:20/
+    )
     openedAgain(id, count)
   })
 
@@ -197,6 +200,9 @@ describe('task 298 (1): "undo" right after a done tick opens the block again', (
     expect(microBreak()?.resolved, 'SPEC: the offer is answered').toBeTruthy()
     const said = await keyed('undo', (exec) => runTool('undo_last_action', {}, exec))
     expect(said, 'the undo acts').not.toMatch(/changed since|stays as it stands/)
+    expect(said, "the model's undo says what it took back").toMatch(
+      /Draft review is open again, still at 12:20/
+    )
     openedAgain(id, count)
   })
 
@@ -242,6 +248,29 @@ describe('task 298 (2): a finished block opens again when asked in plain words',
       'untick draft review → uncomplete draft review',
       'remove the mew from draft review → uncomplete draft review',
       'take the mew off draft review → uncomplete draft review',
+    ])
+  })
+
+  it('every verb the remove line leaves for "the mew from / off / off of" is one the reopen line reads (keyless)', () => {
+    const words = ['remove', 'delete', 'drop', 'take'].flatMap((verb) =>
+      ['from', 'off', 'off of'].map((prep) => `${verb} the mew ${prep} draft review`)
+    )
+    const read = words.map((w) => {
+      const got = parseCommand(w, NOON) as { kind: string; query?: string }
+      return `${w} → ${got.kind} ${got.query ?? ''}`.trim()
+    })
+    expect(read).toEqual(words.map((w) => `${w} → uncomplete draft review`))
+    const others = ['cancel', 'scrap', 'skip'].map((verb) => {
+      const w = `${verb} the mew from draft review`
+      return `${w} → ${(parseCommand(w, NOON) as { kind: string }).kind}`
+    })
+    expect(
+      others,
+      'GUARD: the remove verbs the reopen line leaves stay with the remove line, as on the tip: none falls to the inbox'
+    ).toEqual([
+      'cancel the mew from draft review → remove',
+      'scrap the mew from draft review → remove',
+      'skip the mew from draft review → remove',
     ])
   })
 
