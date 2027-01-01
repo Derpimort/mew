@@ -191,9 +191,11 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
 
   it('a closed-start carry-over posts when the failed planner load succeeds on retry, once', async () => {
     let failures = 1
+    let landed: Promise<unknown> | undefined
     vi.doMock('../../domain/dayProposal', async (importOriginal) => {
       if (failures-- > 0) throw new Error('chunk load failed')
-      return importOriginal()
+      landed = importOriginal()
+      return landed
     })
     try {
       const { useMew } = await coldStore(TUE(8, 31), false)
@@ -202,11 +204,15 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
       expect(useMew.getState().queuedNudges.filter((m) => m.nudgeType === 'close-loop')).toEqual([])
 
       useMew.getState().tick()
+      await vi.waitFor(() => expect(landed).toBeDefined())
+      await landed
       await vi.dynamicImportSettled()
       const offers = () => useMew.getState().chat.filter((m) => m.nudgeType === 'close-loop')
-      expect(offers().map((m) => m.payload)).toEqual([
-        { blockId: 'letters', toDayKey: TODAY, toStartMin: 9 * 60 },
-      ])
+      const store = await import('../store')
+      expect(
+        offers().map((m) => m.payload),
+        `the planner binding is ${store.dayPlanner ? 'set' : 'null'}`
+      ).toEqual([{ blockId: 'letters', toDayKey: TODAY, toStartMin: 9 * 60 }])
 
       await useMew.getState().hydrate()
       expect(offers()).toHaveLength(1)
