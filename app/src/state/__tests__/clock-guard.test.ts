@@ -9,7 +9,9 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { dayKey } from '../../domain/time'
 import { clearTimersKeepClock } from './storeHarness'
+import { TEST_NOW } from './testClock'
 
 const SRC = path.resolve(__dirname, '../..')
 
@@ -68,5 +70,24 @@ describe('task 128 — a relaunch in a store test keeps the test clock', () => {
     expect(sites.length).toBeGreaterThan(0)
     const outside = sites.filter((s) => !/^(afterEach|afterAll)\(/.test(s.opener))
     expect(outside, 'use clearTimersKeepClock() from storeHarness for a mid-test clear').toEqual([])
+  })
+})
+
+describe('task 134 — a fake clock starts at the suite clock, in every zone and at every hour', () => {
+  it("vi.useFakeTimers() with no time of its own starts at TEST_NOW, the config's fakeTimers.now", () => {
+    vi.useFakeTimers()
+    expect(new Date().toISOString(), 'vitest.config.ts test.fakeTimers.now').toBe(
+      TEST_NOW.toISOString()
+    )
+  })
+
+  it("a raw reset (vi.clearAllTimers) moves a test's day to the suite clock's, so it fails loudly at any hour", () => {
+    vi.useFakeTimers()
+    const at = new Date(2026, 5, 10, 9, 40)
+    vi.setSystemTime(at)
+    expect(dayKey(new Date()), 'SPEC: the test set its own day').toBe(dayKey(at))
+    vi.clearAllTimers()
+    expect(dayKey(new Date()), "the reset lands on the suite clock's day").toBe(dayKey(TEST_NOW))
+    expect(dayKey(TEST_NOW), "a day other than the test's").not.toBe(dayKey(at))
   })
 })

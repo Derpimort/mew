@@ -20,6 +20,7 @@ import {
   fencePerTest,
   fenceStorage,
   notifyMock,
+  suiteClockPerTest,
 } from './storeHarness'
 
 vi.mock('../../adapters/desktop', () => desktopMock())
@@ -71,6 +72,7 @@ async function start() {
 }
 
 fencePerTest()
+suiteClockPerTest()
 beforeEach(async () => {
   await new Promise<void>((done) => {
     const req = indexedDB.deleteDatabase('mew')
