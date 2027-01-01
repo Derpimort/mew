@@ -1,5 +1,5 @@
 /* Task 73: the keyless floor understands what owners type first (the browser
-   check of #268, board note 3420, S1-S3 and check 5a; rulings 3509 and 3687).
+   check of #268, S1-S3 and check 5a).
    Real store, keyless floor. Fixtures use the neutral scenario. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -115,7 +115,7 @@ describe('task 73 (1): a bare "forget that" asks, and captures nothing', () => {
     )
     expect(captures()).toEqual([])
     /* the line's own example, typed exactly as it reads, is a rule, and its
-       own "forget lunch" lets it go (ruling 5116) */
+       own "forget lunch" lets it go */
     const example = mewSaid()
       .at(-1)!
       .body.match(/\("(.+?)"\)/)![1]
@@ -221,7 +221,7 @@ describe('task 73 (4): two titles the owner has used, joined by "and", are two b
   })
 })
 
-describe('task 73 (5): "next <weekday>" said on that weekday is a week on (ruling 3509)', () => {
+describe('task 73 (5): "next <weekday>" said on that weekday is a week on', () => {
   const FRI = (h: number) => new Date(2027, 0, 1, h) // Friday, 1 January 2027
 
   it('said on Friday 1 January at 10:00, "next friday" is Friday 8 January, today one tap away', async () => {
@@ -252,7 +252,7 @@ describe('task 73 (5): "next <weekday>" said on that weekday is a week on (rulin
   })
 })
 
-describe('task 73 (6): "add" always makes a new block (ruling 3687)', () => {
+describe('task 73 (6): "add" always makes a new block', () => {
   it('"add paperwork 1h tomorrow" beside a paperwork block makes a second one, says so, and moving the existing one is one tap', async () => {
     await boot(TUE(9), [], [block({ id: 'pw' })])
     await say('add paperwork 1h tomorrow')
@@ -277,7 +277,7 @@ describe('task 73 (6): "add" always makes a new block (ruling 3687)', () => {
   })
 })
 
-describe('walk D (board 3932): the onboarding box places the list the owner typed', () => {
+describe('walk D: the onboarding box places the list the owner typed', () => {
   it('the five-item list from the box lands on today, keyless, and one undo takes it back', async () => {
     await boot(TUE(9))
     await say(
@@ -306,7 +306,7 @@ describe('walk D (board 3932): the onboarding box places the list the owner type
   })
 })
 
-describe('ruling 3988: a bare hour is a guess, and the other half of the day is one tap', () => {
+describe('a bare hour is a guess, and the other half of the day is one tap', () => {
   it('"block gym at 7 tomorrow" holds 19:00, says how it read "at 7", and 7:00 is one tap away', async () => {
     await boot(TUE(9))
     await say('block gym at 7 tomorrow')
@@ -364,7 +364,7 @@ describe('ruling 3988: a bare hour is a guess, and the other half of the day is 
 describe('round of #287 (round-287.md, items 2, 3 and 5)', () => {
   const receipt = () => mewSaid().find((m) => m.body.startsWith('Done — '))!.body
 
-  /* fitness is health at the root (ruling 4309, round-299 R1): one tag whether
+  /* fitness is health at the root (the round of #299, R1): one tag whether
      or not a rule names it; the other two are life */
   it.each([
     ['block fitness 2pm to 3:30pm friday', 'fitness', 'health'],
@@ -424,7 +424,7 @@ describe('round of #287 (round-287.md, items 2, 3 and 5)', () => {
   })
 })
 
-describe('ruling 5116: three rows from the browser check, typed exactly', () => {
+describe('three rows from the browser check, typed exactly', () => {
   it('"add gym at your usual time" is titled gym, taught or not', async () => {
     await boot(TUE(9))
     await say('remember that gym is always at 18:00')
@@ -457,7 +457,7 @@ describe('ruling 5116: three rows from the browser check, typed exactly', () => 
     ])
   })
 
-  /* reviewer-gate on 5cffc46 (ruling 5222): the chip lands on the line's day */
+  /* the review of 5cffc46: the chip lands on the line's day */
   it.each([
     ['block focus tomorrow 9-11, 1-3', 'focus tomorrow 1-3', TOMORROW, TOMORROW],
     ['block focus friday 9-11, 1-3', 'focus friday 1-3', '2026-06-12', '2026-06-12'],

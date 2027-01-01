@@ -249,7 +249,7 @@ describe('resizeTo — one edge follows the cursor, the other stays anchored', (
   })
 })
 
-/* PLANNER slice 1b (owner answers Q1-Q3, manager's ruling on #249): every
+/* PLANNER slice 1b (owner answers Q1-Q3, #249): every
    drop lands, so a drop beside fixed, calendar or protected time shows the calm
    'lands with a note' cue where it will land, and nothing paints it red. */
 describe('dropNoted — what a drop lands beside, with a note', () => {

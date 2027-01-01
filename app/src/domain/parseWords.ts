@@ -14,7 +14,7 @@ import { normTitle } from './insights'
    stays private (#298) */
 const PRIVATE_WORDS =
   /\b(walk|lunch|dinner|family|(?:partner|personal|me)[\s-]time|time\s+with\s+(?:my\s+)?partner|kids?|friends?|groceries|errand|date|movie|read(ing)?|paperwork|housework|chores?|floats?)\b/i
-/* fitness is health, whether or not a rule names it (ruling 4309): a tag that
+/* fitness is health, whether or not a rule names it: a tag that
    flipped when a rule was taught would recolour the owner's blocks */
 const HEALTH_WORDS = /\b(doctor|dentist|therapy|checkup|meditat|health|gym|yoga)\b/i
 /* a run or a swim is health when the title is the activity itself ("run",
@@ -62,7 +62,7 @@ export function ownTag(match: string, prefs: readonly PrefPayload[] = []): Tag |
     .find(Boolean)
 }
 
-/** Whether a thing is work, from one source (ruling 4441; round 2 of #298,
+/** Whether a thing is work, from one source (round 2 of #298,
     item 10): the owner's word first, a rule of theirs that names the thing's
     area (a priority's tag), else the root tag above. The standing days and
     the life tags (lifeTag.ts) both read it. */

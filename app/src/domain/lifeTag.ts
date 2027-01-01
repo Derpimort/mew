@@ -2,7 +2,7 @@
    A block's tag is its root tag (inferTag, from the title alone) unless
    something of the owner's says otherwise: the rule's own tag (a priority's
    area) or the owner's hand (tagBy 'owner'). Teaching a rule never changes a
-   tag by itself (round-299 R1, replacing ruling 4340 A): a name the root
+   tag by itself (the round of #299, R1): a name the root
    reads as work ("team review", "deck prep") stays work, and a name whose
    tag is the root's speaks only where the title's own root agrees, so a
    "run" rule leaves "Run payroll" as the root reads it. One source decides
@@ -62,7 +62,7 @@ export function lifeTagIn(title: string, names: readonly LifeName[]): Tag | null
 
 /** The most specific name in `names` that holds `title`. A name whose tag
     is the root's holds it only where the title's own root reads the same
-    (reviewer-gate on c836970: a "run" rule took "Run payroll" to health). */
+    (the review of c836970: a "run" rule took "Run payroll" to health). */
 function lifeNameIn(title: string, names: readonly LifeName[]): LifeName | undefined {
   const t = ` ${prefMatchKey(title)} `
   let root: Tag | undefined
