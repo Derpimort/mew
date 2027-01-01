@@ -22,6 +22,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ## [Unreleased]
 
+### Added
+
+- Google Calendar and ChatGPT plan sign-ins finish in any browser on this computer: beside the tap
+  that opens your browser, "copy the sign-in link" copies the exact link, for whichever browser or
+  profile holds your account. The line beside it says until when the link works.
+
 ## [2026.12.1] — 2027-01-01
 
 ### Added

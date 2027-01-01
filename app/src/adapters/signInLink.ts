@@ -1,6 +1,15 @@
-/* Rows first: the link a browser sign-in opened, held while its loopback
-   waits. This stand-in holds nothing yet; the rows beside it say what it
-   must hold. */
+/* A browser sign-in's link, held while its loopback waits (desktop only), so
+   the owner can copy it into whichever browser or profile holds the account:
+   "copy the sign-in link", beside the tap that opened the system browser
+   (task 296).
+
+   It holds what the browser was sent and nothing more: the state and, for a
+   code flow, the code challenge. The verifier, the code and every token stay
+   where they are (the verifier in the sign-in's own closure in chatgpt.ts,
+   the code and the tokens in the loopback's answer and the shell). The link
+   lives here in memory alone: in no store, log or backup. oauthLoopback
+   offers it and takes it back when its wait ends, on an answer, an error or
+   the time-out, so a link whose loopback has closed is never offered. */
 
 export interface SignInLink {
   /** the link the browser was sent: one line, fully percent-encoded */
@@ -11,32 +20,87 @@ export interface SignInLink {
   readonly until: number
 }
 
+/** The hosts of the two sign-ins MEW starts in the system browser. */
 export const GOOGLE_SIGN_IN = 'accounts.google.com'
 export const CHATGPT_SIGN_IN = 'auth.openai.com'
 
 const NONE: readonly SignInLink[] = Object.freeze([])
+let links: readonly SignInLink[] = NONE
+const listeners = new Set<() => void>()
 
+function changed(): void {
+  for (const fn of [...listeners]) fn()
+}
+
+/** RFC 3986's unreserved characters stay; every other byte is %XX. */
+function encode(value: string): string {
+  return encodeURIComponent(value).replace(
+    /[!'()*]/g,
+    (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`
+  )
+}
+
+/** The link as one line with every query value fully percent-encoded (a
+    space is %20, never '+'), the same parameters in the same order: what a
+    clipboard, a chat or a note carries across unchanged. A link with no
+    query comes back as it was. */
 export function shareableLink(url: string): string {
-  return url
+  const q = url.indexOf('?')
+  if (q < 0) return url
+  const h = url.indexOf('#', q)
+  const query = url.slice(q + 1, h < 0 ? undefined : h)
+  const pairs = [...new URLSearchParams(query)].map(([k, v]) => `${encode(k)}=${encode(v)}`)
+  return `${url.slice(0, q)}?${pairs.join('&')}${h < 0 ? '' : url.slice(h)}`
 }
 
-export function publishSignInLink(_url: string, _until: number): () => void {
-  return () => {}
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host
+  } catch {
+    return ''
+  }
 }
 
-export const signInLinks = (): readonly SignInLink[] => NONE
-
-export function subscribeSignInLinks(_fn: () => void): () => void {
-  return () => {}
+/** Offer a sign-in's link until its loopback stops listening. The answer
+    takes back this link only: another sign-in's stays. */
+export function publishSignInLink(url: string, until: number): () => void {
+  const link: SignInLink = Object.freeze({ url, host: hostOf(url), until })
+  links = Object.freeze([...links, link])
+  changed()
+  return () => {
+    if (!links.includes(link)) return
+    const rest = links.filter((l) => l !== link)
+    links = rest.length ? Object.freeze(rest) : NONE
+    changed()
+  }
 }
 
-export function signInLinkFor(
-  _host: string,
-  _all: readonly SignInLink[] = NONE
-): SignInLink | null {
+/** Every link on offer, oldest first (a stable snapshot between changes). */
+export const signInLinks = (): readonly SignInLink[] => links
+
+export function subscribeSignInLinks(fn: () => void): () => void {
+  listeners.add(fn)
+  return () => {
+    listeners.delete(fn)
+  }
+}
+
+/** The newest link on offer for a provider's host, or null. */
+export function signInLinkFor(host: string, all: readonly SignInLink[] = links): SignInLink | null {
+  for (let i = all.length - 1; i >= 0; i--) if (all[i].host === host) return all[i]
   return null
 }
 
-export async function copySignInLink(_url: string): Promise<boolean> {
-  return false
+/** Put the link on the clipboard. The write starts in the tap's own turn (a
+    webview asks for a user gesture). False when the webview refuses it: the
+    chip then shows the link in a field, to copy by hand. */
+export async function copySignInLink(url: string): Promise<boolean> {
+  const clipboard = typeof navigator === 'undefined' ? undefined : navigator.clipboard
+  if (!clipboard?.writeText) return false
+  try {
+    await clipboard.writeText(url)
+    return true
+  } catch {
+    return false
+  }
 }

@@ -1,6 +1,57 @@
-/* Rows first: the "copy the sign-in link" chip. This stand-in shows
-   nothing yet. */
+/* "copy the sign-in link" (task 296), beside a tap that opened the system
+   browser for a sign-in. While that sign-in waits, a tap puts the exact link
+   it opened on the clipboard, for whichever browser or profile on this
+   computer holds the account; the answer comes back to the same loopback.
+   One line says where the link works and until when. Nothing shows when no
+   sign-in for this provider waits. When the webview refuses the clipboard,
+   the link shows in a read-only field that selects itself on focus, to copy
+   by hand. */
+import { useState, useSyncExternalStore } from 'react'
+import {
+  copySignInLink,
+  signInLinkFor,
+  signInLinks,
+  subscribeSignInLinks,
+} from '../../adapters/signInLink'
+import { fmtTime, minOfDay } from '../../domain/time'
 
-export function SignInLinkChip(_props: { host: string }) {
-  return null
+export function SignInLinkChip({ host }: { host: string }) {
+  const all = useSyncExternalStore(subscribeSignInLinks, signInLinks, signInLinks)
+  const link = signInLinkFor(host, all)
+  /* the last tap's outcome, for the link it copied */
+  const [copied, setCopied] = useState<{ url: string; ok: boolean } | null>(null)
+  if (!link) return null
+  const outcome = copied?.url === link.url ? copied : null
+  const lead = !outcome ? '' : outcome.ok ? 'Copied. ' : 'Select the link below and copy it. '
+  const line = `${lead}Works in any browser on this computer until ${fmtTime(minOfDay(new Date(link.until)))}.`
+  return (
+    <span
+      className="mono"
+      style={{ display: 'inline-flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}
+    >
+      <button
+        type="button"
+        className="vis-chip det"
+        onClick={() => {
+          const url = link.url
+          void copySignInLink(url).then((ok) => setCopied({ url, ok }))
+        }}
+      >
+        copy the sign-in link
+      </button>
+      <span role="status" style={{ fontSize: 10.5, color: 'var(--ink)' }}>
+        {line}
+      </span>
+      {outcome && !outcome.ok && (
+        <input
+          className="keyfield"
+          readOnly
+          aria-label="sign-in link"
+          value={link.url}
+          onFocus={(e) => e.currentTarget.select()}
+          style={{ width: '100%' }}
+        />
+      )}
+    </span>
+  )
 }

@@ -9,6 +9,7 @@ import { logger } from './logger'
 import type { Caller, McpHttpRequest, McpHttpResponse } from './mcp/server'
 import { CLAUDE_SETUP_URL, isTauri, OAUTH_PORTS, SNAPSHOT_FILE, type Snapshot } from './desktop'
 import { OAUTH_RESPONSE_HTML } from './oauthLandingPage'
+import { publishSignInLink, shareableLink } from './signInLink'
 
 const log = logger.withContext('desktop')
 
@@ -533,7 +534,12 @@ export function loopbackState(url: string): string | null {
     `state` is the value the auth URL sends: only a hit that brings it back
     settles the sign-in (SEC 4). Any other hit on the loopback port (a local
     process posting ?error=x, a page with another state) gets the landing page
-    and changes nothing. */
+    and changes nothing.
+    Task 296: the link opened is the built one as one fully percent-encoded
+    line, and the same link is on offer to copy ("copy the sign-in link",
+    signInLink.ts) for exactly as long as the loopback listens: a browser or
+    profile other than the default one finishes the sign-in through this same
+    loopback, with this same state. The offer ends with the wait. */
 export async function oauthLoopback(
   state: string,
   buildAuthUrl: (port: number) => string | Promise<string>,
@@ -561,6 +567,8 @@ export async function oauthLoopback(
         })
         .then((un) => cleanups.push(un))
     })
+    /* when the loopback stops listening: the copy offer's line names it */
+    const until = Date.now() + timeoutMs
     const timeout = new Promise<never>((_, reject) => {
       const id = setTimeout(
         () =>
@@ -573,7 +581,9 @@ export async function oauthLoopback(
       )
       cleanups.push(() => clearTimeout(id))
     })
-    await Promise.resolve(buildAuthUrl(port)).then((url) => t.opener.openUrl(url))
+    const link = shareableLink(await Promise.resolve(buildAuthUrl(port)))
+    cleanups.push(publishSignInLink(link, until))
+    await t.opener.openUrl(link)
     /* a settled redirect (token OR error) means the human is done in the
        browser — raise MEW so the leftover tab isn't their problem. Never on
        timeout: nobody came back. Best-effort per focusMainWindow's contract. */
