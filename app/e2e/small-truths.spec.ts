@@ -5,7 +5,7 @@
        owner's next real click and eat it. Both releases are walked: on the block, and past its edge.
    (5) Settings' Brain row, brain off: the web line says "nothing leaves this tab"; on the desktop,
        with its shell's chunk out, the line says "this device".
-   Parts (2)-(4) are looks; they join after the pause, with the PR's before/after shots.
+   Parts (2)-(4) are looks: shoot-desktop.mjs (its task 162 step) shoots and measures them.
 
    The Week rows use the seeded week's Groceries (Sunday 10:00–11:30: open, not held, and tall
    enough to carry its grips, which need 24 px). Sunday's column is selected first, so the
@@ -13,8 +13,8 @@
 
    Shifted Date by init script (Wednesday 2027-01-13, 09:40, running), every non-local host
    blocked, neutral names; 0 page errors, 0 console errors and 0 non-local requests asserted (the
-   desktop case leaves out only the errors that name the chunk it cuts on purpose). Written by
-   ui-tester-view while local runs were paused: CI's e2e job is its first run. */
+   desktop case leaves out only the errors that name the chunk it cuts on purpose). Written
+   while local runs were paused: CI's e2e job was its first run. */
 
 import { expect, test, type BrowserContext, type Page } from '@playwright/test'
 
@@ -280,7 +280,7 @@ test.describe("task 162: Settings' Brain row, brain off, says what is true where
         },
         path: {
           BaseDirectory: { Document: 6 },
-          documentDir: async () => '/home/user/Documents',
+          documentDir: async () => '/stand-in/Documents',
           join: async (...parts: string[]) => parts.join('/'),
         },
         opener: { openPath: async () => {}, openUrl: async () => {} },
