@@ -52,7 +52,8 @@ import {
   weekKeys,
 } from '../domain/time'
 import * as week from '../domain/week'
-import { lifeNames, livedEvents, relabelLife } from '../domain/lifeTag'
+import { lifeNames, livedEvents, placeTag, relabelLife } from '../domain/lifeTag'
+import { inferTag } from '../domain/parseWords'
 import {
   searchIndex,
   searchIndexed,
@@ -14839,7 +14840,11 @@ export const useMew = create<MewState>((set, get) => {
         if (slot) {
           const placed = week.place(s.blocks, {
             title: clean,
-            tag: 'work',
+            tag: placeTag(
+              clean,
+              inferTag(clean),
+              activePrefsFrom(s.memory, brainOn() ? brainPrefs : null)
+            ),
             dayKey: todayKey,
             startMin: slot.startMin,
             durationMin: 30,

@@ -18,6 +18,15 @@ export default mergeConfig(
   viteConfig,
   defineConfig({
     test: {
+      /* Task 134: every fake clock starts at the suite clock, not the real now,
+         so a test that fakes timers without a time of its own, or a reset to
+         the install time (task 128), lands on the same instant in every zone
+         and at every hour: 2026-11-18 15:00 UTC, TEST_NOW in
+         src/state/__tests__/testClock.ts (clock-guard.test.ts holds the two
+         equal). */
+      fakeTimers: { now: Date.UTC(2026, 10, 18, 15, 0) },
+      /* Task 134: a store test that boots on the real date fails, by name */
+      setupFiles: ['./src/state/__tests__/realDateGuard.setup.ts'],
       coverage: {
         provider: 'v8',
         // text (console) · json+lcov (machine/CI) · html (app/coverage/index.html)
