@@ -1657,7 +1657,8 @@ async function readSnapshot(
   const json = held?.id === id ? held.json : await readRestoreSnapshot(which)
   if (!json) return null
   /* forward join J2: a copy that is there and reads as something other than
-     whole JSON is out of reach, never "none": its chip stays */
+     whole JSON is never "none", which drops its chip with no word: task 305
+     ends its chip with its own line (letGoUnparsed) */
   try {
     JSON.parse(json)
   } catch {
@@ -1960,22 +1961,36 @@ function keepRestoreSends(): void {
     log.warn('restore/way-back', { note: 'the copy on disk keeps what it had' }, err)
   )
 }
+/** whole JSON, as a way back's copy is written */
+const parses = (json: string) => {
+  try {
+    JSON.parse(json)
+    return true
+  } catch {
+    return false
+  }
+}
 /** Task 279 (a): after a start, the way back is held in the copy on disk
     alone (restoreSnapshot is null) and the last session's notes went with
     it. A replay reads them back first, in the notes' line, from a copy still
     offered: what it noted and what its backup decides (`decided`, kept since
     task 279), so what this replay sends is noted as that restore's.
-    Review m2: a copy offered that does not read (task 141) or parse (#291
-    J2) rejects, and the replay stops before it claims a page; the next
-    connect reads it again. Review m3: a replay whose read waited behind
-    another's finds that one's notes, and keeps them. */
+    Review m2: a copy offered that does not read (task 141) rejects, and
+    the replay stops before it claims a page; the next connect reads it
+    again. Task 305: one that does not parse (#291 J2) reads the same at
+    every start, so no put-back can take its sends back: the replay goes
+    on with nothing noted, and its chip ends with one line (letGoUnparsed).
+    Review m3: a replay whose read waited behind another's finds that
+    one's notes, and keeps them. */
 function sendsFromDisk(): Promise<void> | undefined {
   const offered = offeredOnDisk()
   if (!offered.length || useMew.getState().restoreSnapshot) return
   return inRestoreLine(async () => {
     if (restoreSends?.onDisk) return
+    const json = (await readRestoreSnapshot('restore')) || '{}'
+    if (!parses(json)) return
     const at = (
-      JSON.parse((await readRestoreSnapshot('restore')) || '{}') as {
+      JSON.parse(json) as {
         restoreSnapshot?: {
           id: string
           decided?: [string, string | null][]
@@ -5386,6 +5401,57 @@ export const useMew = create<MewState>((set, get) => {
     }))
   }
 
+  /** Task 305: a way back's copy on disk that does not parse (#291 J2)
+      reads the same at every start, so its restore stays. Each chip on
+      screen whose copy reads nowhere ends (snapshotFor's two reads, each
+      kept, say which file held it), and one line per such file says so and
+      that the file stays where it is, untouched. A chip whose copy still
+      reads, in the other file, stays offered. With the restore's file gone
+      from the chips, the replay no longer waits for it (sendsFromDisk). A
+      copy that does not open is not this: its chip stays, and it is read
+      again (task 141). Found at a start (resumePutBack) or by a tap. With
+      the backup chunk out, the chip stays and the reload line says why.
+      False when no chip reads such a copy. */
+  async function letGoUnparsed(): Promise<boolean> {
+    if (!isTauri() || !seated()) return false
+    const ending: { msg: string; id: string }[] = []
+    const named = new Set<Snapshot>()
+    for (const m of get().chat) {
+      if (!m.choices || !choicesActive(get().chat, m)) continue
+      for (const c of m.choices) {
+        const prefix = [PUT_BACK, SET_ASIDE].find((p) => c.id.startsWith(p))
+        if (!prefix) continue
+        const id = c.id.slice(prefix.length)
+        const reads = await (async () => {
+          const first = await readSnapshot(id, get().restoreSnapshot, 'restore')
+          if (first && first !== 'unread') return null
+          const then = await readSnapshot(id, get().restoreEarlier, 'earlier')
+          return then && then !== 'unread' ? null : { first, then }
+        })().catch(() => null)
+        if (!reads || (reads.first !== 'unread' && reads.then !== 'unread')) continue
+        ending.push({ msg: m.id, id })
+        if (reads.first === 'unread') named.add('restore')
+        if (reads.then === 'unread') named.add('earlier')
+      }
+    }
+    if (!ending.length) return false
+    const care = await backupCareOrSay()
+    if (!care || !seated()) return true
+    for (const e of ending) dropPutBackChip(e.msg, e.id)
+    for (const which of ['restore', 'earlier'] as const)
+      if (named.has(which))
+        sayBackup(
+          mewMsg(
+            care.backupLines.snapshotUnparsed(
+              restoreSnapshotPath(which),
+              which === 'earlier',
+              which === 'restore' && brainOn() && !brainRecordsOn()
+            )
+          )
+        )
+    return true
+  }
+
   /** PERF 6: a way back MEW could not read stays as it is: the chip, a
       planned put-back, the copy on disk. A tap (`tap`: its way back and the
       file it reads) says what brings it: the reload line when the desktop
@@ -5474,7 +5540,12 @@ export const useMew = create<MewState>((set, get) => {
           if (snap === UNREAD) return
           if (cutBySeat()) return
           if (!snap) return isTauri() ? dropPutBackChip(msgId, id) : undefined
-          if (snap === 'unread') return snapshotUnread('restore')
+          /* task 305: its chips end with one line; a copy that reads again
+             by then is out of reach just now, as before */
+          if (snap === 'unread') {
+            if (!(await letGoUnparsed())) await snapshotUnread('restore')
+            return
+          }
           const kept = brainRecordsOn() && snap.times !== null
           /* task 110: its import landed before a cut (the mark commits in the
              import's own transaction): the tables are the snapshot's, so it
@@ -6286,8 +6357,9 @@ export const useMew = create<MewState>((set, get) => {
   async function offerPutBackAgain(id: string) {
     /* PERF 6: a snapshot that did not read keeps the chips as they are,
        whether the desktop side is out or (task 141) the copy is there and
-       does not open, and so does one on disk that does not parse (#291 J2):
-       the next start reads it again */
+       does not open: the next start reads it again. One on disk that does
+       not parse (#291 J2) ended its chips just before, in the same start's
+       resumePutBack (task 305) */
     const snap = await snapshotFor(id, get().restoreSnapshot).catch((err: unknown): typeof UNREAD =>
       keptUnread(err)
     )
@@ -6357,6 +6429,7 @@ export const useMew = create<MewState>((set, get) => {
       crash would. */
   async function resumePutBack() {
     if (!seated()) return
+    let unparsed = false
     for (const m of get().chat) {
       if (!m.choices || !choicesActive(get().chat, m)) continue
       for (const chip of m.choices) {
@@ -6371,11 +6444,14 @@ export const useMew = create<MewState>((set, get) => {
         const snap = await snapshotFor(chip.id.slice(prefix.length), held, which).catch(
           (err: unknown) => keptUnread(err)
         )
+        if (snap === 'unread' && prefix !== BRING_BACK) unparsed = true
         /* H8: on the web a copy this tab does not hold may be in another
            tab's memory; its row stays as it is (wayBackHere shows it) */
         if (!snap && seated() && isTauri()) dropPutBackChip(m.id, chip.id.slice(prefix.length))
       }
     }
+    /* task 305: a restore's copy that does not parse ends its chips */
+    if (unparsed) await letGoUnparsed()
     if (puttingBack || !seated()) return
     let waiting: string | null = null
     resuming = puttingBack = ownerOp(

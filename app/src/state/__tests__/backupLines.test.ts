@@ -67,6 +67,17 @@ const forms: Record<keyof typeof backupLines | keyof typeof heldLines, () => str
     backupLines.snapshotOutOfReach('Documents/MEW/mew-backup-before-restore.json'),
     backupLines.snapshotOutOfReach('Documents/MEW/mew-backup-before-put-back.json'),
   ],
+  /* task 305: the last restore's copy (with this device's rules going to
+     the brain again, and with the brain off), and the earlier one's */
+  snapshotUnparsed: () => [
+    backupLines.snapshotUnparsed('Documents/MEW/mew-backup-before-restore.json', false, true),
+    backupLines.snapshotUnparsed('Documents/MEW/mew-backup-before-restore.json', false, false),
+    backupLines.snapshotUnparsed(
+      'Documents/MEW/mew-backup-before-earlier-restore.json',
+      true,
+      false
+    ),
+  ],
   putBackCopyOutOfReach: () => [
     backupLines.putBackCopyOutOfReach('Documents/MEW/mew-backup-before-put-back.json'),
   ],

@@ -22,6 +22,15 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ## [Unreleased]
 
+### Fixed
+
+- A restore's way back whose copy in Documents/MEW reads cut off, as a write stopped partway
+  leaves it, now ends at the start or tap that finds it, with one line: the way back has ended,
+  the file stays untouched where it is (named), and, with your gbrain and memory kept on this
+  device, your rules go to your brain again. Before, "put it back" stayed offered, and for as long
+  as it did no start sent this device's rules to your brain. A copy that is out of reach for now is
+  read again, as before, and of two way backs only the one whose copy is cut off ends.
+
 ## [2026.12.1] — 2027-01-01
 
 ### Added
