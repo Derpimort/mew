@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest'
 import { bendNotes, isReal, orderAsk } from '../askOrder'
 import type { PlanCtx } from '../placement'
-import type { PrefPayload } from '../types'
+import type { Block, PrefPayload } from '../types'
 import { at, block, HOURS, rule } from './referenceDay'
 
 const TUE = '2026-06-09'
@@ -131,14 +131,19 @@ describe('task 101 — a piece already under way keeps what was lived', () => {
       expect(!!p && p.dayKey === TUE && p.startMin < at(22) && p.endMin > at(20)).toBe(false)
   })
 
-  it('the same piece not yet started still yields', () => {
+  /* task 173: it gives the ask an hour and keeps the other, its minimum
+     (before, it rested whole) */
+  it('the same piece not yet started still yields: an hour of it, and it keeps 21:00–22:00', () => {
     const o = orderAsk(
       day,
       reading,
       { dayKey: TUE },
       { ...ctx(at(19, 30)), prefs: [...PREFS, gaming] }
     )
-    expect(o.yields.map((b) => b.title)).toEqual(['Gaming'])
+    expect(o.best && [o.best.startMin, o.best.endMin]).toEqual([at(20), at(21)])
+    const trims = (o as unknown as { trims?: { block: Block; keep: { startMin: number } }[] }).trims
+    expect(trims?.map((t) => [t.block.title, t.keep.startMin])).toEqual([['Gaming', at(21)]])
+    expect(o.yields.map((b) => b.title)).toEqual([])
   })
 })
 
@@ -155,5 +160,187 @@ describe('task 101 — an offer reads the standing times of its own day', () => 
     const c = { ...ctx(), prefs: STANDUP }
     expect(isReal({ ...sat, dayKey: THU }, { title: 'reading' }, c)).toBe(false)
     expect(isReal(sat, { title: 'reading' }, c)).toBe(true)
+  })
+})
+
+/* Task 173: a flexible piece that yields gives only the time the ask needs and
+   keeps the rest where it is, when what it keeps is at least its least length
+   (its flex rule's minimum, or half an hour with no rule); otherwise it rests
+   whole as #337 rules. The rows read `trims` loosely, so they run on the code
+   before it too and fail there at their claims. */
+describe('task 173 — a flexible piece that yields keeps what is left of it', () => {
+  type TrimRead = {
+    block: { id: string; title: string }
+    keep: { startMin: number; endMin: number }
+  }
+  const trimsOf = (o: ReturnType<typeof orderAsk>) =>
+    ((o as unknown as { trims?: TrimRead[] }).trims ?? []).map((t) => [
+      t.block.title,
+      t.keep.startMin,
+      t.keep.endMin,
+    ])
+  const skippable = (minMin: number) =>
+    rule('flex', 'reading', {
+      t: 'flex',
+      minMin,
+      maxMin: 120,
+      earliestStartMin: at(13),
+      latestStartMin: at(16),
+      skippable: true,
+    })
+  /* tomorrow held all day but for the piece: nothing there is free */
+  const around = (title: string, s: number, e: number, over: Partial<Block> = {}) => [
+    block('Workshop', HOURS.startMin, s, { dayKey: WED }),
+    block(title, s, e, { dayKey: WED, tag: 'private', ...over }),
+    block('Workshop', e, HOURS.endMin, { dayKey: WED }),
+  ]
+  const review = { title: 'budget review', tag: 'work' as const, durationMin: 60 }
+  const order = (
+    blocks: Block[],
+    prefs: PrefPayload[],
+    scope: { fromMin?: number; untilMin?: number } = {}
+  ) =>
+    orderAsk(
+      blocks,
+      review,
+      { dayKey: WED, ...scope },
+      { ...ctx(at(8)), prefs: [...PREFS, ...prefs] }
+    )
+  const spanOf = (p: { dayKey: string; startMin: number; endMin: number } | null) =>
+    p && [p.dayKey, p.startMin, p.endMin]
+  const yieldLine = (o: ReturnType<typeof orderAsk>) =>
+    o.best?.notes.find((n) => n.kind === 'yields')?.text
+
+  it('at its start: a 2h piece gives the 1h ask its first hour and keeps 15:00–16:00', () => {
+    const o = order(around('reading', at(14), at(16)), [skippable(60)])
+    expect(spanOf(o.best), '(premise) the ask lands over the piece').toEqual([WED, at(14), at(15)])
+    expect(trimsOf(o), 'CLAIM: it keeps its second hour').toEqual([['reading', at(15), at(16)]])
+    expect(
+      o.yields.map((b) => b.title),
+      'CLAIM: it does not rest'
+    ).toEqual([])
+    expect(yieldLine(o), 'CLAIM: the line says what it gave and what it keeps').toBe(
+      'reading gives 1h (14:00–15:00) and keeps 1h at 15:00–16:00, as a skippable piece'
+    )
+  })
+
+  it('at its end: an ask after 14:30 takes its last hour, and it keeps 14:00–15:00', () => {
+    const o = order(around('reading', at(14), at(16)), [skippable(60)], { fromMin: at(14, 30) })
+    /* 14:30 would leave half an hour on each side, under its hour, so it
+       would give all two; 15:00 takes only one */
+    expect(spanOf(o.best), 'CLAIM: the ask takes its end').toEqual([WED, at(15), at(16)])
+    expect(trimsOf(o), 'CLAIM: it keeps its first hour').toEqual([['reading', at(14), at(15)]])
+    expect(yieldLine(o)).toBe(
+      'reading gives 1h (15:00–16:00) and keeps 1h at 14:00–15:00, as a skippable piece'
+    )
+  })
+
+  it('in its middle, the longer part stays: 14:15–15:15 leaves 15 min before and 45 after, so it keeps 15:15–16:00', () => {
+    const o = order(around('reading', at(14), at(16)), [skippable(30)], {
+      fromMin: at(14, 15),
+      untilMin: at(15, 15),
+    })
+    expect(spanOf(o.best), '(premise) the ask sits inside the piece').toEqual([
+      WED,
+      at(14, 15),
+      at(15, 15),
+    ])
+    expect(trimsOf(o), 'CLAIM: the 45 min after stays').toEqual([['reading', at(15, 15), at(16)]])
+    expect(yieldLine(o)).toBe(
+      'reading gives 1h 15m (14:00–15:15) and keeps 45 min at 15:15–16:00, as a skippable piece'
+    )
+  })
+
+  it('in its middle on a tie, the earlier part stays (the start the owner gave it): 14:30–15:30 keeps 14:00–14:30', () => {
+    const o = order(around('reading', at(14), at(16)), [skippable(30)], {
+      fromMin: at(14, 30),
+      untilMin: at(15, 30),
+    })
+    expect(spanOf(o.best), '(premise) the ask sits in the middle').toEqual([
+      WED,
+      at(14, 30),
+      at(15, 30),
+    ])
+    expect(trimsOf(o), 'CLAIM: the earlier half hour stays').toEqual([
+      ['reading', at(14), at(14, 30)],
+    ])
+    expect(yieldLine(o)).toBe(
+      'reading gives 1h 30m (14:30–16:00) and keeps 30 min at 14:00–14:30, as a skippable piece'
+    )
+  })
+
+  it('a piece whose remainder would fall under its minimum rests whole, as #337 rules', () => {
+    const o = order(around('reading', at(14), at(16)), [skippable(90)])
+    expect(trimsOf(o)).toEqual([])
+    expect(o.yields.map((b) => b.title)).toEqual(['reading'])
+    expect(yieldLine(o)).toBe(
+      'reading gives it 14:00–16:00 and waits in your inbox, as a skippable piece'
+    )
+  })
+
+  it('with no flex rule, the least it keeps is half an hour: 90 min keeps 30, 75 min rests whole', () => {
+    const ranks = [
+      rule('priority', 'work', { t: 'priority', rank: 1 }),
+      rule('priority', 'journaling', { t: 'priority', rank: 5 }),
+    ]
+    const long = order(around('journaling', at(14), at(15, 30)), ranks)
+    expect(trimsOf(long), 'CLAIM: 30 min is enough to keep').toEqual([
+      ['journaling', at(15), at(15, 30)],
+    ])
+    expect(yieldLine(long)).toBe(
+      'journaling gives 1h (14:00–15:00) and keeps 30 min at 15:00–15:30, as lower in your priorities'
+    )
+    const short = order(around('journaling', at(14), at(15, 15)), ranks)
+    expect(trimsOf(short), '15 min is not').toEqual([])
+    expect(short.yields.map((b) => b.title)).toEqual(['journaling'])
+  })
+
+  it('the ask may start at the piece’s own start off the quarter hour, so it gives only the hour', () => {
+    const o = order(around('reading', at(14, 5), at(16, 5)), [skippable(60)])
+    expect(spanOf(o.best), 'CLAIM: the ask starts where the piece does').toEqual([
+      WED,
+      at(14, 5),
+      at(15, 5),
+    ])
+    expect(trimsOf(o)).toEqual([['reading', at(15, 5), at(16, 5)]])
+  })
+
+  it('CONTROL: a protected piece and an unprotected one give and keep the same', () => {
+    const read = (prot: boolean) => {
+      const o = order(around('reading', at(14), at(16), { protected: prot }), [skippable(60)])
+      return { best: spanOf(o.best), trims: trimsOf(o), line: yieldLine(o) }
+    }
+    expect(read(true), 'CLAIM: a protected piece trims').toEqual({
+      best: [WED, at(14), at(15)],
+      trims: [['reading', at(15), at(16)]],
+      line: 'reading gives 1h (14:00–15:00) and keeps 1h at 15:00–16:00, as a skippable piece',
+    })
+    expect(read(false), 'CONTROL: an unprotected piece reads the same').toEqual(read(true))
+  })
+
+  it('a fixed-time piece and a protected rest never trim: they never yield', () => {
+    const cal = { external: { calId: 'c', eventId: 'e' } }
+    for (const [title, over] of [
+      ['reading', cal],
+      ['Breather', { tag: 'rest' as const, protected: true }],
+    ] as const) {
+      const o = order(around(title, at(14), at(16), over), [
+        skippable(60),
+        rule('flex', 'breather', {
+          t: 'flex',
+          minMin: 15,
+          maxMin: 120,
+          earliestStartMin: at(13),
+          latestStartMin: at(16),
+          skippable: true,
+        }),
+      ])
+      expect(trimsOf(o), title).toEqual([])
+      expect(o.yields, title).toEqual([])
+      expect(
+        !!o.best && o.best.dayKey === WED && o.best.startMin < at(16) && o.best.endMin > at(14),
+        title
+      ).toBe(false)
+    }
   })
 })

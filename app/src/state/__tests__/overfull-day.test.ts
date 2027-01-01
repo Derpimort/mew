@@ -13,6 +13,7 @@ import {
   aiAdapterMock,
   brainMock,
   desktopMock,
+  fakeDb,
   freshStore,
   notifyMock,
   scriptedModel,
@@ -709,5 +710,179 @@ describe('task 101 — a bend is always said', () => {
     const line = mew().find((m) => m.body.includes('is held for budget review'))!.body
     expect(line).toContain('runs 2h 30m past your usual 22:00')
     expect(line.match(/past your usual/g)).toHaveLength(1)
+  })
+})
+
+/* Task 173, through the REAL store: a 2 h skippable piece gives the 1 h ask
+   its first hour and keeps the second, as one block on that day. Friday is
+   held by calendar events around the piece and up to the work stop, so the
+   ask lands at it. The rows run on the code before it too, and fail there at
+   their claims (the piece rested whole, to the inbox). */
+describe('task 173 — a piece that yields keeps what is left of it, through the store', () => {
+  const readingRule = (minMin = 60) =>
+    rule('flex', 'reading', {
+      t: 'flex',
+      minMin,
+      maxMin: 120,
+      earliestStartMin: at(13),
+      latestStartMin: at(16),
+      skippable: true,
+    })
+  const friday = (over: Partial<Block> = {}): Block[] => [
+    ...WEEK.filter((b) => b.dayKey !== FRI),
+    ...dayOf(FRI, [
+      ['team sync', at(9), at(14), cal],
+      ['reading', at(14), at(16), { tag: 'private', ...over }],
+      ['client call', at(16), at(16, 45), cal],
+      ['Gaming', at(16, 45), at(17, 30), { tag: 'private' }],
+    ]),
+  ]
+  const inbox = () => useMew.getState().captures.filter((c) => c.status === 'open')
+  /* the harness's database: written by the store's own writers */
+  const stored = () => [...fakeDb.blocks.values()] as Block[]
+  const fridayReadings = (from: readonly Block[]) =>
+    from.filter((b) => b.title === 'reading' && b.dayKey === FRI)
+  const heldLine = () => mew().find((m) => m.body.includes('is held for budget review'))!.body
+  const spanOf = (b: Block | undefined) => b && [b.dayKey, b.startMin, b.endMin]
+  const TRIM = 'reading gives 1h (14:00–15:00) and keeps 1h at 15:00–16:00, as a skippable piece'
+  const yieldBack = () => chat().find((m) => m.choices?.some((c) => c.id === 'yield-back'))!
+
+  it('the reply lands the hour and trims the piece, and says so; the week, the inbox and storage hold what the line says', async () => {
+    await boot(friday(), [...RULES, readingRule()])
+    const before = blocks()
+    const was = one('reading', fridayReadings(before))
+    await say('plan friday: budget review 1h')
+    const review = one('budget review', added(before))
+    expect(spanOf(review), '(premise) the ask lands at the piece').toEqual([FRI, at(14), at(15)])
+    expect(heldLine(), 'CLAIM: the line says what it gave and what it keeps').toContain(TRIM)
+    expect(
+      fridayReadings(blocks()).map((b) => [b.id, ...spanOf(b)!]),
+      'CLAIM: the same block keeps 15:00–16:00'
+    ).toEqual([[was.id, FRI, at(15), at(16)]])
+    for (const b of before)
+      expect(
+        blocks().some((x) => x.id === b.id),
+        b.title
+      ).toBe(true)
+    expect(inbox(), 'CLAIM: nothing waits in the inbox').toEqual([])
+    /* storage holds the week and the inbox the store holds */
+    expect(
+      stored()
+        .map((b) => b.id)
+        .sort()
+    ).toEqual(
+      blocks()
+        .map((b) => b.id)
+        .sort()
+    )
+    expect(spanOf(stored().find((b) => b.id === was.id)), 'CLAIM: stored as the line says').toEqual(
+      [FRI, at(15), at(16)]
+    )
+    expect([...fakeDb.captures.values()], 'CLAIM: no capture stored').toEqual([])
+  })
+
+  it('its way back is one lasting tap: the same block whole again, and the line says so', async () => {
+    await boot(friday(), [...RULES, readingRule()])
+    const was = one('reading', fridayReadings(blocks()))
+    await say('plan friday: budget review 1h')
+    const msg = yieldBack()
+    expect(msg.body, 'CLAIM: it returns to its whole span, with no inbox to leave').toBe(
+      'Putting reading back returns it to Friday 14:00–16:00; it then shares 14:00–15:00 with budget review.'
+    )
+    const chip = msg.choices!.find((c) => c.lasting)!
+    expect(chip.label).toBe('put reading back')
+    await useMew.getState().pickChoice(msg.id, chip.id)
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    expect(fridayReadings(blocks()), 'back as it stood, one block').toEqual([was])
+    expect(spanOf(stored().find((b) => b.id === was.id))).toEqual([FRI, at(14), at(16)])
+    expect(mew().at(-1)!.body).toMatch(/^Back as it was — reading Friday 14:00–16:00\./)
+  })
+
+  it('the other option gives the piece back whole too: the ask moves, and the same block grows back', async () => {
+    await boot(friday(), [...RULES, readingRule()])
+    const was = one('reading', fridayReadings(blocks()))
+    await say('plan friday: budget review 1h')
+    const ask = chat().find((m) => m.body.startsWith('budget review is held'))!
+    expect(ask.body).toMatch(/reading back at 14:00–16:00\)\.$/)
+    const alt = ask.choices!.find((c) => c.id === 'alt')!
+    const kinds = alt.preview!.ghosts.map((g) => `${g.kind} ${g.title}`)
+    expect(kinds, 'CLAIM: its preview grows the piece back').toContain('resize reading')
+    expect(kinds).not.toContain('add reading')
+    await useMew.getState().pickChoice(ask.id, alt.id)
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    expect(one('budget review', blocks()).dayKey, 'the ask took the other option').not.toBe(FRI)
+    expect(fridayReadings(blocks()), 'CLAIM: back as it stood, one block').toEqual([was])
+    expect(mew().at(-1)!.body).toMatch(/Reading .*14:00–16:00 is back as it was\./)
+  })
+
+  it('"undo that" takes back exactly the trim: the piece whole, the ask gone, storage the same; the way back is then stale', async () => {
+    await boot(friday(), [...RULES, readingRule()])
+    const before = blocks()
+    const was = one('reading', fridayReadings(before))
+    await say('plan friday: budget review 1h')
+    await say('undo that')
+    expect(blocks()).toEqual(before)
+    expect(inbox()).toEqual([])
+    expect(
+      stored()
+        .map((b) => b.id)
+        .sort()
+    ).toEqual(before.map((b) => b.id).sort())
+    expect(spanOf(stored().find((b) => b.id === was.id))).toEqual([FRI, at(14), at(16)])
+    const msg = yieldBack()
+    await useMew.getState().pickChoice(msg.id, msg.choices!.find((c) => c.lasting)!.id)
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    expect(blocks()).toEqual(before)
+    expect(mew().at(-1)!.body).toMatch(/^That way back was for the week as it stood then/)
+  })
+
+  it('CONTROL: a protected piece gives and keeps as an unprotected one does', async () => {
+    const read = async (prot: boolean) => {
+      await boot(friday({ protected: prot }), [...RULES, readingRule()])
+      const before = blocks()
+      const was = one('reading', fridayReadings(before))
+      await say('plan friday: budget review 1h')
+      return {
+        review: spanOf(one('budget review', added(before))),
+        reading: spanOf(blocks().find((b) => b.id === was.id)),
+        line: heldLine().includes(TRIM),
+        inbox: inbox().length,
+      }
+    }
+    const held = await read(true)
+    expect(held, 'CLAIM: the protected piece trims').toEqual({
+      review: [FRI, at(14), at(15)],
+      reading: [FRI, at(15), at(16)],
+      line: true,
+      inbox: 0,
+    })
+    expect(await read(false), 'CONTROL: the unprotected piece reads the same').toEqual(held)
+  })
+
+  it('a series piece trims on that day alone; the series keeps its other days whole', async () => {
+    const series = {
+      recurringBlockId: 'read-s',
+      rrule: { freq: 'WEEKLY' as const, interval: 1, byday: ['FR' as const] },
+    }
+    const NEXT_FRI = '2026-06-19'
+    await boot(
+      [
+        ...friday(series),
+        block('reading', at(14), at(16), { dayKey: NEXT_FRI, tag: 'private', ...series }),
+      ],
+      [...RULES, readingRule()]
+    )
+    await say('plan friday: budget review 1h')
+    expect(heldLine()).toContain(TRIM)
+    expect(
+      fridayReadings(blocks()).map(spanOf),
+      'CLAIM: that Friday keeps its second hour'
+    ).toEqual([[FRI, at(15), at(16)]])
+    expect(
+      blocks()
+        .filter((b) => b.title === 'reading' && b.dayKey === NEXT_FRI)
+        .map(spanOf)
+    ).toEqual([[NEXT_FRI, at(14), at(16)]])
+    expect(inbox()).toEqual([])
   })
 })
