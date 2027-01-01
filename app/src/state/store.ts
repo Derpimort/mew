@@ -6404,9 +6404,10 @@ export const useMew = create<MewState>((set, get) => {
          claims nothing, so the history is offered again when it lands
          (brainBack) or on the next start. A stack already in goes on in this
          turn, so the first claim lands with the call. */
-      const stack = await brainChunk.load()
+      const stack = brainChunk.stack() ?? (await brainChunk.load())
       const port = brainChunk.loaded()
       if (!stack || !port) return
+      const sendBackfill = (page: BrainPage) => brainChunk.ingestClaimed(() => page)
       await stack.replayBackfill({
         port,
         events,
@@ -6416,7 +6417,7 @@ export const useMew = create<MewState>((set, get) => {
           effectiveBrainKey(get().settings) === key &&
           brainHears(),
         claim: (ts) => claimBrainOffer(key, ts),
-        send: (page) => brainChunk.ingestClaimed(() => page),
+        send: sendBackfill,
       })
     })()
   }
