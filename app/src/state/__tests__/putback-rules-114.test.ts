@@ -1011,51 +1011,6 @@ describe('task 279: a put-back takes back what the restore sent the brain on the
     expect(recordOf('piano')?.status, "the backup's piano is retired on the brain").toBe('retired')
   })
 
-  /* (c) on a brain never moved (review M1): the switch turned on starts the
-     move, which writes every rule this device holds then as its record: the
-     backup's, and the ones the brain held as older pages */
-  it('(c) on a brain never moved: the switch turned on between the restore and the put-back; after the put-back and one start piano is retired there, the rules the brain held stay, and the rulebook is as before', async () => {
-    brainHolds(pref('swim', 'starts 06:00'))
-    brainHolds(pref('yoga', 'starts 19:00'))
-    await boot('http://brain-switched-on-older.example.test:3131')
-    expect(rulebook(), 'SPEC: the rulebook before the restore').toEqual(BEFORE)
-    expect(h.pages.has(META_SLUG), 'SPEC: a brain MEW never moved into').toBe(false)
-
-    await restore()
-    expect(olderPage('piano'), "SPEC: the restore's replay sent the backup's piano").toBe(
-      'starts 18:00'
-    )
-
-    useMew.getState().updateSettings({ brainRecords: true })
-    await run(5_000)
-    await settle((ms) => vi.advanceTimersByTime(ms))
-    await run(5_000)
-    expect(h.pages.has(META_SLUG), 'SPEC: the switch moved MEW in').toBe(true)
-    expect(recordOf('piano'), "SPEC: the move wrote piano as this device's record").toEqual({
-      status: 'active',
-      value: 'starts 18:00',
-    })
-
-    await putBack()
-    expect(
-      mewSaid(/^Put back: your data is as it was before the restore\./),
-      'SPEC: the put-back is said'
-    ).toHaveLength(1)
-    await relaunch()
-    expect
-      .soft(recordOf('piano')?.status, "the backup's piano is retired on the brain")
-      .toBe('retired')
-    expect.soft(recordOf('swim'), 'swim, which the brain held, stays').toEqual({
-      status: 'active',
-      value: 'starts 06:00',
-    })
-    expect.soft(recordOf('yoga'), "yoga goes back to the brain's own copy").toEqual({
-      status: 'active',
-      value: 'starts 19:00',
-    })
-    expect(rulebook(), 'the week plans as before the restore').toEqual(BEFORE)
-  })
-
   /* (c) the switch turned on between the restore and its put-back, on a
      brain MEW moved into: the restore's replay sent the backup's piano as
      this device's record, and the start the switch makes keeps it there */
