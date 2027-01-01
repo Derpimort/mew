@@ -262,9 +262,10 @@ export function indexDays(memory: readonly MemoryEvent[]): DayIndex {
     if (rows) rows.push(event)
     else days.set(event.dayKey, [event])
     const dayIds = ids.get(event.dayKey)
+    const had = dayIds?.has(event.id) ?? false
     if (dayIds) dayIds.add(event.id)
     else ids.set(event.dayKey, new Set([event.id]))
-    if (!dayIds?.has(event.id)) count.set(event.id, (count.get(event.id) ?? 0) + 1)
+    if (!had) count.set(event.id, (count.get(event.id) ?? 0) + 1)
   }
   const make = (of: readonly MemoryEvent[]): DayIndex => ({
     of,
