@@ -1367,6 +1367,11 @@ describe("task 305: a way back's copy that does not parse ends its chip with one
     chat()
       .filter((m) => choicesActive(chat(), m))
       .flatMap((m) => m.choices!.filter((c) => c.id.startsWith('put-back-')).map((c) => c.label))
+  /** a put-back's ask still standing, by its chip */
+  const asks = () =>
+    chat()
+      .filter((m) => choicesActive(chat(), m))
+      .flatMap((m) => m.choices!.filter((c) => c.id.startsWith('set-aside-')))
   /** the brain away at the restore, so its replay sends nothing then */
   const restoredAway = async (url: string) => {
     h.tauri = true
@@ -1565,5 +1570,64 @@ describe("task 305: a way back's copy that does not parse ends its chip with one
     expect(offered(), 'no way back is offered').toEqual([])
     await relaunch()
     expect(ended(), 'a later start says nothing more').toHaveLength(2)
+  })
+
+  /* review m1b: the ask a tap posts carries the way back's chip too, and
+     it comes after the first file's line; the file whose line was said is
+     said again at no start, whichever message holds the chip */
+  it("(5e) two restores, the last copy cut off at one start, then the earlier way back's ask left standing, then the earlier copy cut off: each file's line is said once", async () => {
+    await restoredAway('http://brain-two-ask-between.example.test:3131')
+    await restore()
+    h.file = torn(h.file!)
+    h.down = false
+    await relaunch()
+    expect(
+      ended().map((m) => m.body),
+      "SPEC: the last file's line"
+    ).toEqual([LAST])
+
+    useMew.getState().capture('Call the dentist')
+    await run(5_000)
+    const c = chip()
+    expect(c?.choice.label, 'SPEC: the earlier way back is offered').toBe(
+      'put back the earlier copy'
+    )
+    await tap(c!.msg.id, c!.choice.id)
+    expect(asks(), "SPEC: its ask stands, after the last file's line").toHaveLength(1)
+
+    h.others.earlier = torn(h.others.earlier!)
+    await relaunch()
+    expect(
+      ended().map((m) => m.body),
+      "the earlier file's line, and the last one's said once"
+    ).toEqual([LAST, EARLIER])
+    expect(offered(), 'no way back is offered').toEqual([])
+    expect(asks(), 'and the ask ends with it').toEqual([])
+  })
+
+  /* review n2: the line is one of MEW's own lines about the put-back, so it
+     is no change since the restore (chatAfter) */
+  it('(5f) two restores, the earlier copy cut off: with nothing else changed since, "put it back" acts at once, with no ask', async () => {
+    h.tauri = true
+    brainHolds(pref('swim', 'starts 06:00'))
+    brainHolds(pref('yoga', 'starts 19:00'))
+    await boot('http://brain-two-then-tap.example.test:3131')
+    await restore()
+    await restore()
+    await relaunch()
+    h.others.earlier = torn(h.others.earlier!)
+    await relaunch()
+    expect(
+      ended().map((m) => m.body),
+      "SPEC: the earlier file's line"
+    ).toEqual([EARLIER])
+    const c = chip()
+    expect(c?.choice.label, "SPEC: the last restore's way back stays").toBe('put it back')
+    await tap(c!.msg.id, c!.choice.id)
+    expect(asks(), 'the tap asks nothing').toEqual([])
+    expect(
+      mewSaid(/^Put back: your data is as it was before the restore\./),
+      'it puts back at once'
+    ).toHaveLength(1)
   })
 })
