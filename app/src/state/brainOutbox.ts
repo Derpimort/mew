@@ -386,6 +386,8 @@ export async function mergeDays(pass: DayPass): Promise<boolean> {
     }
     turnMarks = []
   }
+  /* INVARIANT with flushMergedDays: a deferred turn awaits no I/O before its
+     commit; marks happen after it, so no owner write can land in that window */
   try {
     for (const day of days) {
       if (done > 0 && done % DAYS_PER_TURN === 0) {

@@ -22,11 +22,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ## [Unreleased]
 
-### Fixed
+### Changed
 
-- A year-long brain merge patches each changed day in its index and commits every 32-day turn with
-  one memory update and one storage transaction, so joining a brain or restoring history reaches
-  the owner's next send sooner.
+- A year of history joins your brain faster: each changed day updates only its own rows, and every
+  32 days land with one memory update and one storage write, so your next send starts sooner.
 
 ## [2026.12.1] — 2027-01-01
 

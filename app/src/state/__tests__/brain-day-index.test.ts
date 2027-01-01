@@ -296,7 +296,8 @@ async function pass(
   loop: (pass: DayPass) => Promise<boolean>,
   merge: (run: Run) => DayPass['merge'],
   y: Year,
-  owner?: { at: number; write: (memory: MemoryEvent[]) => MemoryEvent[] }
+  owner?: { at: number; write: (memory: MemoryEvent[]) => MemoryEvent[] },
+  batch = false
 ) {
   const run: Run = { memory: [...y.memory], log: [], sliced: 0, merges: 0 }
   const merging = merge(run)!
@@ -316,6 +317,7 @@ async function pass(
       run.log.push(`mark ${slug}`)
       await storage()
     },
+    flush: batch ? async () => {} : undefined,
     live: () => true,
   })
   return { changed, ...run }
@@ -475,10 +477,10 @@ describe('PERF 9: the day loop reads memory, marks and pages by day once per pas
   it('bench: before and after patching the day index on a 20,000-event year', async () => {
     const y = year('raw')
     const before = performance.now()
-    await pass(daysAsTheyWere, mergeAsItWas, y)
+    await pass(mergeDays, mergeAsItWas, y)
     const beforeMs = performance.now() - before
     const after = performance.now()
-    await pass(mergeDays, mergeAsItIs, y)
+    await pass(mergeDays, mergeAsItIs, y, undefined, true)
     const afterMs = performance.now() - after
     console.table([
       { pass: 'before: rebuild per changed day', milliseconds: Math.round(beforeMs) },

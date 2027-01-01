@@ -1357,6 +1357,9 @@ export async function mergeInto(
   /* task 268: what the merge brought, against the slice just before */
   broughtSinceRestore(next.events, removed, new Map(next.before.map((event) => [event.id, event])))
   if (defer) {
+    /* a turn holds no I/O await before its flush: this branch is synchronous,
+       and mergeDays holds every mark until after the commit, so an owner write
+       cannot land inside the pending window */
     dayMerges ??= { current: memory, put: new Map(), removed: new Set() }
     dayMerges.current = memory
     for (const event of next.events) {
@@ -1381,6 +1384,9 @@ export async function mergeInto(
 }
 
 export async function flushMergedDays(): Promise<void> {
+  /* INVARIANT: mergeInto's deferred branch and mergeDays' day loop await no
+     I/O before this commit. Adding one there means rebasing this batch onto
+     useMew.getState().memory instead of replacing it */
   const batch = dayMerges
   if (!batch) return
   dayMerges = null

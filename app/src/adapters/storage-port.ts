@@ -453,8 +453,9 @@ export interface StoragePort {
   /** Prune chat by id — only the condensation pass removes messages, and only
       after their day's digest provably landed in a connected brain. */
   deleteChat(ids: string[]): Promise<void>
-  /** Commit a folded summary and every raw/absorbed row it replaces together.
-      Older vehicles may omit it; the store's fallback preserves their behavior. */
+  /** Commit a folded summary, or one turn's merged day rows, with every row they
+      replace together. Older vehicles may omit it; the store's fallback preserves
+      their behavior. */
   foldMemory?(put: MemoryEvent[], removeIds: string[]): Promise<void>
   putMemory(events: MemoryEvent[]): Promise<void>
   deleteMemory(ids: string[]): Promise<void>
