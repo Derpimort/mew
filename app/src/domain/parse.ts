@@ -2190,6 +2190,12 @@ function parseSaid(text: string, now: Date): ScheduleIntent {
     : cmd
 }
 
+/** Task 298: taking a block's mew off ("remove the mew from X", "take the
+    mew off of X"), X in group 1. The reopen line reads it, and the remove
+    line leaves exactly these words to it: one pattern, so the two keep the
+    same verbs (review m2) */
+const MEW_OFF = /^(?:remove|delete|drop|take)\s+(?:the\s+)?mews?\s+(?:from|off(?:\s+of)?)\s+(.+)$/
+
 function parseCommandInner(text: string, now: Date): ScheduleIntent {
   const trimmed = text.trim()
   if (!trimmed) return { kind: 'chat', reply: '' }
@@ -2462,7 +2468,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
      "remove the sleep block 22:30-5" (a start time pins which of several) */
   const dropM = lower.match(/^(?:drop|remove|delete|cancel|scrap|skip)\s+(.+)$/)
   /* task 298: "remove the mew from X" takes X's completion off, below */
-  if (dropM && !/\bfree\b|^(?:the\s+)?mews?\s+(?:from|off)\s/.test(dropM[1])) {
+  if (dropM && !/\bfree\b/.test(dropM[1]) && !MEW_OFF.test(lower)) {
     /* "drop it" / "delete that one" / "remove the one after lunch" — a referent
        removal carries no time/all pins; hand the sentinel straight through */
     const refQ = referentQuery(dropM[1])
@@ -2506,11 +2512,12 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
      not done"): the named done block opens again, with a receipt and "undo
      that". A name+time handle pins which, as for done (#334). Task 298:
      "uncheck the deck", "untick the deck", and taking its mew off ("remove
-     the mew from the deck", "take the mew off the deck") too */
+     the mew from the deck", "take the mew off of the deck": MEW_OFF) too */
   const undoneM =
     lower.match(
-      /^(?:not\s+done\s+with|undo\s+(?:the\s+)?done\s+(?:on|for|with)|re-?open|un-?complete|unmark|un-?check|un-?tick|(?:remove|take)\s+(?:the\s+)?mews?\s+(?:from|off))\s+(.+)$/
+      /^(?:not\s+done\s+with|undo\s+(?:the\s+)?done\s+(?:on|for|with)|re-?open|un-?complete|unmark|un-?check|un-?tick)\s+(.+)$/
     ) ??
+    lower.match(MEW_OFF) ??
     lower.match(/^(.+?)\s+(?:is|was)(?:\s+not|n't)\s+done(?:\s+yet)?$/) ??
     lower.match(/^mark\s+(.+?)\s+(?:as\s+)?(?:not\s+done|undone|open)$/)
   if (undoneM) {
