@@ -70,13 +70,14 @@ vi.mock('react', async (importOriginal) => ({
   useEffect: h.useEffect,
 }))
 
-const geometry = vi.hoisted(() => ({ noted: 0, offWindow: 0 }))
+const geometry = vi.hoisted(() => ({ noted: 0, offWindow: 0, candidates: [] as unknown[] }))
 vi.mock('../dragGeometry', async (importOriginal) => {
   const real = await importOriginal<typeof import('../dragGeometry')>()
   return {
     ...real,
     dropNoted: (...args: Parameters<typeof real.dropNoted>) => {
       geometry.noted++
+      geometry.candidates = args[0]
       return real.dropNoted(...args)
     },
     dropOffWindow: (...args: Parameters<typeof real.dropOffWindow>) => {
@@ -147,7 +148,7 @@ const grid = {
   ],
 }
 function mount(H: number) {
-  const drag = h.render(() => useGridDrag(H, () => {}))
+  const drag = h.render(() => useGridDrag(H, () => {}, new Map([[DAY, [BLOCK]]])))
   drag.gridRef.current = grid as unknown as HTMLDivElement
   return drag
 }
@@ -221,6 +222,14 @@ describe('PERF 13: the grid drag works once a frame, on the last pointer positio
     expect(geometry.offWindow).toBe(offWindow)
   })
 
+  it("a target checks only its own day from Week's index", () => {
+    const drag = mount(1440)
+    press(drag)
+    move(10 * 60)
+    runFrame()
+    expect(geometry.candidates).toEqual([BLOCK])
+  })
+
   it('a release with no frame since the last move drops at that move', () => {
     const drag = mount(1440)
     press(drag)
@@ -238,7 +247,7 @@ describe('PERF 13: the grid drag works once a frame, on the last pointer positio
     move(10 * 60)
     runFrame()
     move(11 * 60) // its frame is still waiting when the grid's height changes
-    h.render(() => useGridDrag(1500, () => {}))
+    h.render(() => useGridDrag(1500, () => {}, new Map([[DAY, [BLOCK]]])))
     expect(frames.size).toBe(0)
     fire('mouseup')
     expect(store.dragMove).toHaveBeenCalledExactlyOnceWith(BLOCK.id, DAY, 11 * 60)
@@ -326,7 +335,7 @@ describe('a resize keeps where on the grip the press began', () => {
 describe('task 89: a level carry lands where the pointer put it', () => {
   it('at a 560 px day, a press on the tile and a level move land the block where it was', () => {
     const H = 560
-    const drag = h.render(() => useGridDrag(H, () => {}))
+    const drag = h.render(() => useGridDrag(H, () => {}, new Map([[DAY, [BLOCK]]])))
     drag.gridRef.current = grid as unknown as HTMLDivElement
     const line = (BLOCK.startMin / (24 * 60)) * H
     drag.beginPress(BLOCK, {

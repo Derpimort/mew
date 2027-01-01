@@ -291,7 +291,7 @@ export function WeekColumns() {
     beginPress,
     beginResize,
     consumeSuppressedClick,
-  } = useGridDrag(H, clearPreview)
+  } = useGridDrag(H, clearPreview, byDay)
 
   /* Only the source and its noted neighbours change while the ghost moves.
      Paint those two classes without rebuilding every tile in the week. */
@@ -634,12 +634,12 @@ export function WeekColumns() {
         {drag &&
           ghostBox &&
           (() => {
-            const b = blocks.find((x) => x.id === drag.id)
+            const b = byDay.get(drag.fromDayKey)?.find((x) => x.id === drag.id)
             if (!b) return null
             /* it lands with a note beside held time, or for a meal outside
                its window (the drop's reply names either) */
             const noted = dragNoted.size > 0 || dragOffWindow
-            const beside = blocks
+            const beside = (byDay.get(drag.toDayKey) ?? [])
               .filter((x) => dragNoted.has(x.id))
               .map((x) => x.title.split('—')[0].trim())
             const top = nxwY(drag.toStartMin / 60, H) + 1.5

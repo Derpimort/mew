@@ -49,10 +49,14 @@ export interface GridDrag {
 }
 
 /** Drives the week-grid drag. `H` is the column height (px); `onArm` fires the
-    instant a press promotes to a real drag (the view clears any hover preview). */
-export function useGridDrag(H: number, onArm: () => void): GridDrag {
+    instant a press promotes to a real drag (the view clears any hover preview).
+    `dayBlocks` is Week's existing day index, so a target checks only its own day. */
+export function useGridDrag(
+  H: number,
+  onArm: () => void,
+  dayBlocks: ReadonlyMap<string, Block[]>
+): GridDrag {
   const dragMove = useMew((s) => s.dragMove)
-  const blocks = useMew((s) => s.blocks)
 
   const [drag, setDrag] = useState<DragState | null>(null)
   const [ghostBox, setGhostBox] = useState<{ left: number; width: number } | null>(null)
@@ -86,13 +90,13 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
   /* the listener effect mounts once; everything it reads that can change between
      frames is held in a ref, kept fresh by the effect below — so it never
      re-subscribes and never reads a stale closure. */
-  const blocksRef = useRef(blocks)
+  const dayBlocksRef = useRef(dayBlocks)
   /* the owner's rulebook for the drag in flight (null between drags) */
   const prefsRef = useRef<PrefPayload[] | null>(null)
   const dragMoveRef = useRef(dragMove)
   const onArmRef = useRef(onArm)
   useEffect(() => {
-    blocksRef.current = blocks
+    dayBlocksRef.current = dayBlocks
     dragMoveRef.current = dragMove
     onArmRef.current = onArm
   })
@@ -219,8 +223,10 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
          name (slice 1b) */
       /* the owner's rulebook, read once per drag: the same one the drop reads */
       const prefs = (prefsRef.current ??= dragRulebook())
-      setDragNoted(new Set(dropNoted(blocksRef.current, next, prefs).map((bl) => bl.id)))
-      setDragOffWindow(dropOffWindow(blocksRef.current, next, prefs))
+      const candidates = dayBlocksRef.current.get(next.toDayKey) ?? []
+      setDragNoted(new Set(dropNoted(candidates, next, prefs).map((bl) => bl.id)))
+      const sourceBlocks = dayBlocksRef.current.get(seed.fromDayKey) ?? []
+      setDragOffWindow(dropOffWindow(sourceBlocks, next, prefs))
       // ghost spans the FULL target column (grid-relative) so a multi-lane drop
       // reads as landing across every occupied lane, not just lane 0
       const col = colRectsRef.current.find((c) => c.dayKey === next.toDayKey)
