@@ -302,9 +302,11 @@ vi.mock('../writeKeeper', async (importOriginal) => {
             return yes
           },
         }),
+        /* review n1: with no hold set the write starts at once, as the
+           real keeper's does, so the rows keep the turns they have there */
         ...(writeIn && {
           writeIn: (copy: number, write: () => Promise<void>) =>
-            writeIn(copy, () => hold().then(write)),
+            writeIn(copy, () => (h.holdCheck ? hold().then(write) : write())),
         }),
       }
       return kept
@@ -422,6 +424,16 @@ const lateSaid = (chip: string) =>
         ` A change you made just before this was still being saved after 3 seconds, so the copy kept for "${chip}" lacks it, and so does your data here.`
       )
     )
+/** task 277 (review M1): the memory rows of the copy kept for "put it
+    back", as the restore took it (the web build holds it in this tab) */
+const wayBack = () => {
+  const held = useMew.getState().restoreSnapshot
+  const copy = held ? (JSON.parse(held.json) as { memory?: { id: string }[] }) : null
+  return (copy?.memory ?? []).map((e) => e.id).sort()
+}
+/** task 277 (review M1): a line that names a change made just before */
+const changeSaid = () =>
+  useMew.getState().chat.some((m) => m.body.includes('A change you made just before this'))
 /** the gates a row shut and has not opened: its end opens them (task 277),
     so a row that fails leaves nothing waiting for the next one */
 const shut = new Set<() => void>()
@@ -653,7 +665,10 @@ describe('task 111: a save on its way when the copy is replaced lands nothing ov
    its transaction not open), let the import start, then let the write go
    on, and read where its row went. Each claim's GUARD holds that the import
    was called only once the write had landed, so the claim leans on no
-   order between transactions.
+   order between transactions. Review M1: such a write lands in the copy
+   being replaced, after the restore took its copy of the way back, so the
+   rows read that copy too (it lacks a save, and still holds a removed row)
+   and the lines (none names the change).
 
    A write whose transaction is open when the import starts is IndexedDB's
    to order: it runs first and the import clears it. The in-memory stand-in
@@ -726,7 +741,7 @@ describe('task 277: a write past its copy check when a replace begins never land
     expect(onDisk(), 'the row leaves').not.toContain(row.id)
   })
 
-  it('(1) a save begun after the import waited for saves, the import starting between its check and its write: the restored copy holds no row from before', async () => {
+  it('(1) a save begun after the import waited for saves, the import starting between its check and its write: the restored copy holds no row from before, and the way back lacks it too', async () => {
     await boot()
     const copy = gate()
     h.holdExport = copy.at
@@ -756,12 +771,21 @@ describe('task 277: a write past its copy check when a replace begins never land
     expect(onDisk(), "SPEC: the restore landed: the backup's rows").toContain('e-old')
     expect(blocksOnDisk(), "SPEC: the week on the device is the backup's").toEqual(['b-old'])
     expect(onDisk(), 'the restored copy holds no row from before it').not.toContain(row.id)
+    expect(wayBack(), "SPEC: the restore kept its way back: this device's rows").toContain('e-mine')
+    expect(
+      wayBack(),
+      'the change went with the copy replaced: the copy kept for "put it back", taken before it landed, lacks it'
+    ).not.toContain(row.id)
+    expect(
+      changeSaid(),
+      "and no line names the change: none says it was kept, and #482's was decided before it began"
+    ).toBe(false)
     await relaunch()
     expect(shown(), 'the next start shows no row from before').not.toContain(row.id)
     expect(h.order, ORDER).toEqual(['write landed', 'import'])
   })
 
-  it('(1b) a removal begun after the import waited for saves, the import starting between its check and its write: the restored copy keeps the row the backup holds', async () => {
+  it('(1b) a removal begun after the import waited for saves, the import starting between its check and its write: the restored copy keeps the row the backup holds, and the way back still holds it', async () => {
     await boot()
     const { row, backup } = await doneAndKept()
     const copy = gate()
@@ -794,6 +818,15 @@ describe('task 277: a write past its copy check when a replace begins never land
       "SPEC: the restore landed: the week on the device is the backup's"
     ).toEqual(['b-old'])
     expect(onDisk(), 'the restored copy keeps the row the backup holds').toContain(row.id)
+    expect(wayBack(), "SPEC: the restore kept its way back: this device's rows").toContain('e-mine')
+    expect(
+      wayBack(),
+      'the removal went with the copy replaced: the copy kept for "put it back", taken before it landed, still holds the row'
+    ).toContain(row.id)
+    expect(
+      changeSaid(),
+      "and no line names the change: none says it was kept, and #482's was decided before it began"
+    ).toBe(false)
     await relaunch()
     expect(shown(), 'and the next start shows it').toContain(row.id)
     expect(h.order, ORDER).toEqual(['write landed', 'import'])
@@ -834,7 +867,7 @@ describe('task 277: a write past its copy check when a replace begins never land
     expect(shown(), 'the next start shows no row from before').not.toContain(row.id)
   })
 
-  it("(3) the store's plain save, the import starting between its check and its write: the restored copy holds no row from before", async () => {
+  it("(3) the store's plain save, the import starting between its check and its write: the restored copy holds no row from before, and the way back lacks it too", async () => {
     await boot()
     const refuse = gate()
     h.holdWrite = refuse.at
@@ -861,12 +894,21 @@ describe('task 277: a write past its copy check when a replace begins never land
     expect(onDisk(), "SPEC: the restore landed: the backup's rows").toContain('e-old')
     expect(blocksOnDisk(), "SPEC: the week on the device is the backup's").toEqual(['b-old'])
     expect(onDisk(), 'the restored copy holds no row from before it').not.toContain(row.id)
+    expect(wayBack(), "SPEC: the restore kept its way back: this device's rows").toContain('e-mine')
+    expect(
+      wayBack(),
+      'the change went with the copy replaced: the copy kept for "put it back", taken before it landed, lacks it'
+    ).not.toContain(row.id)
+    expect(
+      changeSaid(),
+      "and no line names the change: none says it was kept, and #482's was decided before it began"
+    ).toBe(false)
     await relaunch()
     expect(shown(), 'the next start shows no row from before').not.toContain(row.id)
     expect(h.order, ORDER).toEqual(['write landed', 'import'])
   })
 
-  it("(3b) the store's plain removal, the import starting between its check and its write: the restored copy keeps the row the backup holds", async () => {
+  it("(3b) the store's plain removal, the import starting between its check and its write: the restored copy keeps the row the backup holds, and the way back still holds it", async () => {
     await boot()
     const { row, backup } = await doneAndKept()
     h.refuseDelete = true
@@ -893,6 +935,15 @@ describe('task 277: a write past its copy check when a replace begins never land
       "SPEC: the restore landed: the week on the device is the backup's"
     ).toEqual(['b-old'])
     expect(onDisk(), 'the restored copy keeps the row the backup holds').toContain(row.id)
+    expect(wayBack(), "SPEC: the restore kept its way back: this device's rows").toContain('e-mine')
+    expect(
+      wayBack(),
+      'the removal went with the copy replaced: the copy kept for "put it back", taken before it landed, still holds the row'
+    ).toContain(row.id)
+    expect(
+      changeSaid(),
+      "and no line names the change: none says it was kept, and #482's was decided before it began"
+    ).toBe(false)
     await relaunch()
     expect(shown(), 'and the next start shows it').toContain(row.id)
     expect(h.order, ORDER).toEqual(['write landed', 'import'])

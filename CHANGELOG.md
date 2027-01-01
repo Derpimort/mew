@@ -24,8 +24,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
-- A change you make just as a restore or "put it back" begins stays with the copy it was made for,
-  so the copy that comes in holds exactly what was kept: no row from before it, and none missing.
+- A restore or "put it back" brings in exactly the copy it was asked for, even when you make a
+  change just as it begins: no row from before slips in, and none it holds goes missing. That change
+  goes with the copy being replaced, and the copy kept to go back to was taken a moment before the
+  change landed, so it lacks the change too (after a removal, it still holds the row).
 
 ## [2026.12.1] — 2027-01-01
 
