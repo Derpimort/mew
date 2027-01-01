@@ -153,7 +153,7 @@ function ModelPicker({
       }}
     >
       <select
-        className="modelsel"
+        className="modelsel modelsel-whole"
         aria-labelledby={labelledBy}
         aria-label={labelledBy ? undefined : 'Model'}
         value={custom ? '__custom__' : value}
@@ -1833,11 +1833,12 @@ export function PrivacyModelCard() {
           ) : (
             /* PERF 2: the brain's chunk did not arrive; a reload brings it
                (lazy-load rule 7), once the pending writes are saved. It sits
-               under the line, so the line keeps its width (#293). */
+               under the line, so the line keeps its width (#293). Ghost, as
+               every other "reload MEW" in Settings is (task 162). */
             effectiveOn &&
             brainUp === false &&
             brainMissed && (
-              <Button variant="primary" size="sm" onClick={() => void reloadMew(writesSettled)}>
+              <Button variant="ghost" size="sm" onClick={() => void reloadMew(writesSettled)}>
                 reload MEW
               </Button>
             )
