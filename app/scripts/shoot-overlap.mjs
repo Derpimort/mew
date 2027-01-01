@@ -478,10 +478,9 @@ await page.click('.seg2 button:has-text("Week")').catch(() => {})
    above does not see when the boxes cover without the glyphs touching). At
    1366x768 and wider nothing in the top row covers a header, and the stage
    scrolls to the week's last line. The top row is the wordmark, the switch
-   and the page links. 1100x740 is the narrow Week (task 69): on the base the
-   wordmark covered Mon and the switch Fri, Sat and Sun there, 3739 px² in all,
-   so the cover may not grow. */
-const BASE_NARROW_COVER = 3739
+   and the page links. 1100x740 was the narrow Week (task 69: the wordmark
+   covered Mon and the switch Fri, Sat and Sun, 3739 px² in all); since task
+   294 the Week folds its chat there and shows whole, so nothing may cover. */
 const topRowCover = () =>
   page.evaluate(() => {
     const nav = document.querySelector('.stage-nav')
@@ -514,27 +513,21 @@ const topRowCover = () =>
     }
     return { navFound: !!nav && !!brand, heads: heads.length, covers, unreached }
   })
-for (const [width, height, narrow] of [
-  [1366, 768, false],
-  [1440, 900, false],
-  [1536, 864, false],
-  [1920, 1080, false],
-  [1280, 800, false],
-  [1100, 740, true],
+for (const [width, height] of [
+  [1366, 768],
+  [1440, 900],
+  [1536, 864],
+  [1920, 1080],
+  [1280, 800],
+  [1100, 740],
 ]) {
   const label = `week-top-${width}x${height}`
   await page.setViewportSize({ width, height })
   await settle(label)
   const r = await topRowCover()
-  const area = r.covers.reduce((n, c) => n + c.area, 0)
   const problems = []
   if (!r.navFound || r.heads !== 7) problems.push(`top row ${r.navFound} / ${r.heads} day headers`)
-  if (!narrow && r.covers.length)
-    problems.push(...r.covers.map((c) => `${c.what} covers ${c.day} (${c.box})`))
-  if (narrow && area > BASE_NARROW_COVER)
-    problems.push(
-      `the top row covers ${Math.round(area)} px² of headers (the base: ${BASE_NARROW_COVER})`
-    )
+  if (r.covers.length) problems.push(...r.covers.map((c) => `${c.what} covers ${c.day} (${c.box})`))
   if (r.unreached > 1)
     problems.push(`the week's last ${Math.round(r.unreached)}px are out of reach`)
   if (problems.length) {
@@ -544,9 +537,7 @@ for (const [width, height, narrow] of [
       hits: problems.map((a) => ({ a, b: 'day headers', overlap: 'covered', at: label })),
     })
   } else {
-    console.log(
-      `✓ ${label}: ${narrow ? `cover ${Math.round(area)} px² (base ${BASE_NARROW_COVER})` : 'no day header under the top row'}, the whole week reachable`
-    )
+    console.log(`✓ ${label}: no day header under the top row, the whole week reachable`)
   }
   await page.screenshot({ path: `${outDir}/${label}.png` })
 }
