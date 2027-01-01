@@ -5728,8 +5728,6 @@ export const useMew = create<MewState>((set, get) => {
     })
   }
 
-  /** DS-1: the label an offer's card takes when an import answers it */
-  const OFFER_ANSWERED = 'answered by the data brought back'
   /** DS-1, read before an import and handed to landImport: a copy still
       owed to a declined offer stays owed, and the dated copy this device
       writes meanwhile stays its own (a backup's names another device's) */
@@ -5764,57 +5762,21 @@ export const useMew = create<MewState>((set, get) => {
         m.body.includes(backupPath(file))
     )
   async function landTables(landing: Landing, imported?: () => Promise<void>) {
-    try {
-      if (imported) await imported()
-    } finally {
-      /* the seat moved after the import landed: the new writer lands it,
-         and this tab's landing window closes (task 171, J1) */
-      if (!(await stillSeated())) holdDropped()
-      else {
-        if (importUnshown) {
-          importing = true
-          try {
-            await get().hydrate()
-          } finally {
-            importing = false
-          }
-        }
-        heldBackup = null
-        const machine = get().settings
-        if (landing === 'put-back') {
-          /* task 113, R1: the put-back's import brought back this device's
-           own hold and offer from before the restore, where the disk still
-           matches them (putBackDisk). Both are said after the put-back's
-           line (endPutBack) */
-          if (machine.backupKept) await saveMachineSettings({ backupKept: undefined })
-        } else {
-          /* DS-1: a profile brought back by a tap (a restore, a file, a
-           bring-back) is the owner's choice, so it answers any offer, and
-           an offer's hold never comes back with it, even in a copy taken
-           while one was open */
-          const hold = landing.keep ? ('keep' as const) : undefined
-          const dated = landing.keep ? landing.dated : undefined
-          if (
-            machine.backupHold !== hold ||
-            machine.backupOffer !== undefined ||
-            machine.backupKept !== undefined ||
-            machine.backupDated !== dated
-          )
-            await saveMachineSettings({
-              backupHold: hold,
-              backupOffer: undefined,
-              backupKept: undefined,
-              backupDated: dated,
-            })
-        }
-        /* the offer's card a copy brings with it reads as answered too, unless
-         a put-back brought its offer back */
-        if (landing !== 'put-back' || !get().settings.backupOffer)
-          for (const m of get().chat)
-            if (m.nudgeType === 'restore' && !m.resolved && m.actions?.length)
-              resolveNudge(m.id, OFFER_ANSWERED)
-      }
-    }
+    const care = await backupCareOrSay()
+    if (!care) throw new Error(NOT_LOADED.backupLines)
+    return care.landTables(landing, {
+      imported,
+      stillSeated,
+      holdDropped,
+      unshown: () => importUnshown,
+      importing: (on) => (importing = on),
+      hydrate: () => get().hydrate(),
+      held: () => (heldBackup = null),
+      settings: () => get().settings,
+      chat: () => get().chat,
+      save: saveMachineSettings,
+      resolve: resolveNudge,
+    })
   }
 
   /* task 272: the restore landing now, which the next one waits for */

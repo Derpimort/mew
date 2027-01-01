@@ -153,6 +153,68 @@ export class BackupQueue {
   }
 }
 
+export type Landing = { keep: boolean; dated: string | undefined } | 'put-back'
+
+/** The backup side of an import that landed. */
+export async function landTables(
+  landing: Landing,
+  d: {
+    imported?: () => Promise<void>
+    stillSeated: () => Promise<boolean>
+    holdDropped: () => void
+    unshown: () => boolean
+    importing: (on: boolean) => void
+    hydrate: () => Promise<unknown>
+    held: () => void
+    settings: () => Settings
+    chat: () => ChatMessage[]
+    save: (
+      patch: Partial<Pick<Settings, 'backupHold' | 'backupOffer' | 'backupKept' | 'backupDated'>>
+    ) => Promise<unknown>
+    resolve: (id: string, answer: string) => void
+  }
+): Promise<void> {
+  try {
+    if (d.imported) await d.imported()
+  } finally {
+    if (!(await d.stillSeated())) d.holdDropped()
+    else {
+      if (d.unshown()) {
+        d.importing(true)
+        try {
+          await d.hydrate()
+        } finally {
+          d.importing(false)
+        }
+      }
+      d.held()
+      const machine = d.settings()
+      if (landing === 'put-back') {
+        if (machine.backupKept) await d.save({ backupKept: undefined })
+      } else {
+        const hold = landing.keep ? ('keep' as const) : undefined
+        const dated = landing.keep ? landing.dated : undefined
+        if (
+          machine.backupHold !== hold ||
+          machine.backupOffer !== undefined ||
+          machine.backupKept !== undefined ||
+          machine.backupDated !== dated
+        )
+          await d.save({
+            backupHold: hold,
+            backupOffer: undefined,
+            backupKept: undefined,
+            backupDated: dated,
+          })
+      }
+      if (landing !== 'put-back' || !d.settings().backupOffer)
+        for (const m of d.chat())
+          if (m.nudgeType === 'restore' && !m.resolved && m.actions?.length)
+            d.resolve(m.id, 'answered by the data brought back')
+    }
+  }
+}
+
 const log = logger.withContext('store')
 
 /** A way back's copy as a tab holds it: its id, and the copy itself. */
