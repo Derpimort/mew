@@ -82,7 +82,7 @@ function batched(
   shape: (day: string, events: MemoryEvent[]) => MemoryEvent[] = (_day, events) =>
     events.map((event) => ({ ...event, title: `Merged ${event.id}` }))
 ): DayPass {
-  let pending = initial
+  let pending: readonly MemoryEvent[] = initial
   return {
     memory: () => pending,
     remote: [],
@@ -137,7 +137,7 @@ describe('PERF 19: the store commits one turn of day merges', () => {
     expect(h.folds).toHaveLength(2)
     expect(h.puts).toBe(0)
     expect(h.deletes).toBe(0)
-    expect(useMew.getState().memory.every((event) => event.title.startsWith('Merged '))).toBe(true)
+    expect(useMew.getState().memory.every((event) => event.title?.startsWith('Merged '))).toBe(true)
   })
 
   it('a stop mid-pass commits completed merges and writes no later marks', async () => {
@@ -160,7 +160,7 @@ describe('PERF 19: the store commits one turn of day merges', () => {
     expect(h.folds).toHaveLength(1)
     expect(marks).toEqual([])
     expect(
-      useMew.getState().memory.filter((event) => event.title.startsWith('Merged '))
+      useMew.getState().memory.filter((event) => event.title?.startsWith('Merged '))
     ).toHaveLength(5)
   })
 })
