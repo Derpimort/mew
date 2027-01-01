@@ -789,6 +789,7 @@ describe('task 303: a retry after reopen writes only into the copy it was made f
     expect([...db.tables.blocks.keys()], 'the restored copy holds none of the copy before').toEqual(
       ['new']
     )
+    expect(s.keeper.held(), 'nothing stays held for the copy that is gone').toBe(0)
     expect(h.trouble, 'the existing line said the write was held').toHaveBeenCalledTimes(1)
   })
 
