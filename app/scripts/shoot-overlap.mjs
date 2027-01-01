@@ -1019,8 +1019,9 @@ await detect('focus-crowded')
         over the next-week arrow, Mon and Tue ran past the left edge, Sat under
         the chat, and the foot line was cut at both ends. By centre-hit: every
         piece of the top band (the wordmark, the switch, the page links, the
-        chat toggle), every day header, the week's arrows and its foot line is
-        what shows at its own centre; no top-band piece's centre lies on a day
+        chat toggle), every day header, the week's arrows and its foot line
+        (where the stage's own scroll brings it) is what shows at its own
+        centre; no top-band piece's centre lies on a day
         header, an arrow or a block; and nothing the Week draws runs past the
         stage's edges (where the chat shows, its edge is the stage's).
    F2b · the current 30-minute block (Team standup, 11:30 to 12:00): at the
@@ -1145,7 +1146,7 @@ const FOLD_LOOK = (under) => {
     return [r.left + r.width / 2, r.top + r.height / 2]
   }
   const problems = []
-  for (const el of [...top, ...heads, ...arrows, ...foot, ...lineParts]) {
+  for (const el of [...top, ...heads, ...arrows, ...lineParts]) {
     const [x, y] = mid(el)
     const at = document.elementFromPoint(x, y)
     if (!at || !el.contains(at))
@@ -1168,6 +1169,20 @@ const FOLD_LOOK = (under) => {
         `"${name(el)}" runs past the stage's ${r.left < s.left - 0.5 ? 'left' : 'right'} edge (${Math.round(r.left)} to ${Math.round(r.right)}; the stage ${Math.round(s.left)} to ${Math.round(s.right)})`
       )
   }
+  /* the stage scrolls up and down (a short window; a wrapped top row starts
+     the week lower), so the foot line is read where that scroll brings it,
+     as a wheel or a focus would; the stage goes back to its top after */
+  for (const el of foot) {
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    const [x, y] = mid(el)
+    const at = document.elementFromPoint(x, y)
+    if (!at || !el.contains(at))
+      problems.push(
+        `"${name(el)}": scrolled into view, its centre (${Math.round(x)}, ${Math.round(y)}) shows ${at ? `"${name(at)}"` : 'nothing (off the window)'}`
+      )
+  }
+  stage.scrollTop = 0
+  stage.scrollLeft = 0
   const nav = document.querySelector('.stage-nav')
   const seg = document.querySelector('.stage-nav .seg2')
   const wn = document.querySelector('.week-nav')
