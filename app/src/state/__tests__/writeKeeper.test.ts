@@ -785,6 +785,7 @@ describe('task 303: a retry after reopen writes only into the copy it was made f
     await restoring
     landRetry()
     await round
+    await wait(0)
     expect([...db.tables.blocks.keys()], 'the restored copy holds none of the copy before').toEqual(
       ['new']
     )
@@ -800,6 +801,7 @@ describe('task 303: a retry after reopen writes only into the copy it was made f
     await wait(0)
     landRetry()
     await round
+    await wait(0)
     expect(db.tables.blocks.get('old'), 'the retry lands as today').toEqual({ id: 'old' })
     expect(s.keeper.held()).toBe(0)
     expect(h.recovered, 'the existing recovery line follows').toHaveBeenCalledTimes(1)
