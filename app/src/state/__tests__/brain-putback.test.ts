@@ -53,6 +53,7 @@ const h = vi.hoisted(() => ({
   /* gbrain's day-page timelines, which add_timeline_entry appends */
   timelines: new Map<string, { entries: { date: string; summary: string }[]; updatedAt: number }>(),
   tauri: true,
+  sidecarEndpoint: null as null | ((e: { url: string; token: string }) => void),
   /* the snapshot file on the desktop, and the one a put-back keeps */
   file: null as string | null,
   asideFile: null as string | null,
@@ -267,6 +268,9 @@ vi.mock('../../adapters/desktop', () => {
     {
       ...desktopMock(),
       isTauri: () => h.tauri,
+      onBrainEndpoint: (cb: (e: { url: string; token: string }) => void) => {
+        h.sidecarEndpoint = cb
+      },
       restoreSnapshotPath: (which: Snapshot = 'restore') => `Documents/MEW/${FILES[which]}`,
       /* one file of each kind, replaced by the next; no disk on the web */
       writeRestoreSnapshot: async (json: string, which = 'restore') => {
@@ -2884,7 +2888,7 @@ describe("task 113 — this device's machine keys, through every door", () => {
         entries: [{ date: '2026-06-09', summary: 'held before the restore' }],
         updatedAt: 1,
       })
-      setSidecarBrain({ url: 'http://127.0.0.1:3199', token: 'sidecar-token' })
+      h.sidecarEndpoint!({ url: 'http://127.0.0.1:3199', token: 'sidecar-token' })
       await run(5_000)
       expect(sent()).toEqual([])
       expect(useMew.getState().settings.brainBackfillAt).toEqual({ sidecar: at(12) })
