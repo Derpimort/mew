@@ -4163,7 +4163,7 @@ export const useMew = create<MewState>((set, get) => {
   registerCloseFlush(
     () =>
       writesInFlight() ||
-      backupsUnderWay > 0 ||
+      (backupWork?.underWay() ?? 0) > 0 ||
       (backupDirty && !get().settings.backupHold) ||
       storage.keeper.held() > 0 ||
       heldName != null,

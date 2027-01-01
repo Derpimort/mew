@@ -95,13 +95,18 @@ export class BackupQueue {
   private backupsUnderWay = 0
   private queue: Promise<unknown> = Promise.resolve()
   private idle: (() => void)[] = []
+  private d: {
+    following: () => boolean
+    writeNow: () => Promise<string | null>
+  }
 
-  constructor(
-    private d: {
-      following: () => boolean
-      writeNow: () => Promise<string | null>
-    }
-  ) {}
+  constructor(d: { following: () => boolean; writeNow: () => Promise<string | null> }) {
+    this.d = d
+  }
+
+  underWay(): number {
+    return this.backupsUnderWay
+  }
 
   async whileLanding<T>(run: () => Promise<T>): Promise<T> {
     this.importsLanding++
