@@ -43,14 +43,13 @@ const CONFIG_VERSION: string = JSON.parse(
   readFileSync(resolve(REPO, 'desktop/src-tauri/tauri.conf.json'), 'utf8')
 ).version
 
-/* written before the fix, so each is read by name and the rows compile on
-   the code they are red on */
+/* written before the fix, so each call is read by name inside its row and
+   the rows compile on the code they are red on (a mocked module throws on a
+   name it does not have) */
+type Ask = () => Promise<string | null>
 type Settle = (build: string, read: () => Promise<string | null>) => Promise<string>
-const settleVersion = (page as unknown as { settleVersion?: Settle }).settleVersion
-const shellVersion = (desktopShell as unknown as { shellVersion?: () => Promise<string | null> })
-  .shellVersion
-const askShell = (desktop as unknown as { shellVersion?: () => Promise<string | null> })
-  .shellVersion
+const named = <T,>(mod: object, key: string): T | undefined =>
+  key in mod ? (mod as Record<string, T | undefined>)[key] : undefined
 
 const text = (html: string) =>
   html
@@ -77,6 +76,7 @@ describe("task 297: Settings names MEW's version", () => {
   })
 
   it("the line settles on the shell's own answer; with none, or a refused call, the build's stands", async () => {
+    const settleVersion = named<Settle>(page, 'settleVersion')
     expect(typeof settleVersion).toBe('function')
     const settle = settleVersion!
     expect(await settle('2026.12.1', async () => '2027.1.0')).toBe('2027.1.0')
@@ -85,6 +85,7 @@ describe("task 297: Settings names MEW's version", () => {
   })
 
   it("inside the shell, the version is the app namespace's getVersion; a shell without it answers null", async () => {
+    const shellVersion = named<Ask>(desktopShell, 'shellVersion')
     expect(typeof shellVersion).toBe('function')
     shell.desktop = true
     const getVersion = vi.fn(async () => '2026.12.1')
@@ -96,6 +97,7 @@ describe("task 297: Settings names MEW's version", () => {
   })
 
   it('on the web build the call asks nothing and answers null', async () => {
+    const askShell = named<Ask>(desktop, 'shellVersion')
     expect(typeof askShell).toBe('function')
     expect(await askShell!()).toBeNull()
   })
