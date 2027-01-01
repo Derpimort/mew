@@ -22,6 +22,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ## [Unreleased]
 
+### Fixed
+
+- Settings reads true in four small places: the Model picker shows a model's whole name, every
+  "reload MEW" is the same quiet button, the Serve key's value reads in the key field's own look,
+  and in the desktop app the Brain row says that off means nothing leaves this device.
+
 ## [2026.12.1] — 2027-01-01
 
 ### Added

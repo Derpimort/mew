@@ -282,9 +282,10 @@ for (const vp of [
     console.log(`PAGE ERROR (${size}):`, e.message)
     if (!/brainStack|desktopShell/.test(e.message)) pageErrors.push(e.message)
   })
-  let cut = 0
+  /* each chunk's own count, so the precondition names both (round 1 review) */
+  const cut = { brainStack: 0, desktopShell: 0 }
   await p.route(CUT, (route) => {
-    cut++
+    cut[new URL(route.request().url()).pathname.match(CUT)[1]]++
     return route.abort('failed')
   })
   await p.addInitScript(installTauriStub, {})
@@ -316,7 +317,10 @@ for (const vp of [
     !!(await until(async () => (await waitRow.count()) === 1, 10000)),
     `${size}: (precondition) the restore waits for the shell, on its own row`
   )
-  check(cut > 0, `${size}: (precondition) the two chunks were asked for, and cut (${cut})`)
+  check(
+    cut.brainStack > 0 && cut.desktopShell > 0,
+    `${size}: (precondition) the two chunks were asked for, and cut (brain ${cut.brainStack}, shell ${cut.desktopShell})`
+  )
 
   for (const theme of ['carbon', 'white']) {
     await configure(p, { themeMode: theme })
