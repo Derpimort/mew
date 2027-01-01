@@ -27,7 +27,7 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - A change you make just as a restore or "put it back" begins stays with the copy it was made for,
   so the copy that comes in holds exactly what was kept: no row from before it, and none missing.
 
-## [2026.12.1] — 2026-12-31
+## [2026.12.1] — 2027-01-01
 
 ### Added
 
@@ -1145,7 +1145,7 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   right after Ctrl+K, while the palette is still on its way, runs the row the text selects, in
   the order it was typed.
 
-## [2026.12.0] — 2026-12-31
+## [2026.12.0] — 2027-01-01
 
 **The first published release since 0.7.0.** Everything under 2026.9.0 below ships in it for the
 first time — 2026.9.0 reached main on 2026-09-18 and was never published on its own.
