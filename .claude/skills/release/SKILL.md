@@ -146,7 +146,7 @@ pnpm --dir desktop build                      # = tauri build; do NOT pass cargo
 # print the artifact paths so the user can grab them:
 ls -lh "$BUNDLE"/{deb,rpm,appimage,msi,nsis,dmg}/* 2>/dev/null
 ```
-Report the exact files produced and restate the host platform. If the build wants to touch `Cargo.lock` (the `time` pin), stop — do not regenerate.
+Report the exact files produced and restate the host platform. On Windows, name `nsis/MEW_<version>_x64-setup.exe` first: it is the download (one click, per-user, no admin prompt, MEW opens when it is done); `msi/` is for IT (per-machine, admin, a wizard). If the build wants to touch `Cargo.lock` (the `time` pin), stop — do not regenerate.
 
 ### 6 · release — create/upload the GitHub Release
 Default published (deliberate choice — CI drafts; pick what you want). Don't clobber a published release: if `v<version>` already has a published release, **upload** to it (`--clobber` only the host artifacts you rebuilt) rather than recreating.

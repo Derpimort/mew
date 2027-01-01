@@ -22,6 +22,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ## [Unreleased]
 
+### Changed
+
+- Installing MEW on Windows is one click: run the setup and MEW opens when it is done. No pages to click through and no admin prompt; it installs just for you, and installing over an earlier MEW keeps your week and settings. If MEW is open, setup asks before closing it.
+
 ## [2026.12.1] — 2027-01-01
 
 ### Added

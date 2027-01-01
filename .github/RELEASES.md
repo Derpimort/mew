@@ -12,6 +12,10 @@ How MEW ships, and how a release entry becomes a GitHub Release.
   installers for 7 days as an artifact named `mew-<version>-<os>-<arch>`, so a release candidate
   can be installed before any tag: `gh workflow run desktop.yml --ref <rc branch>`, then
   `gh run download <run id> --name mew-<version>-windows-x64` (or `-linux-x64`, `-macos-arm64`).
+  On Windows the file to download and to name in release notes is the one-click setup,
+  `MEW_<version>_x64-setup.exe`: no pages, no admin prompt, installed for the signed-in user, and
+  MEW opens when it is done. The `.msi` beside it is for IT: per-machine (Program Files, admin),
+  with Windows Installer's own wizard. See *Install proof* below.
 - **Web** (`app/dist`) ships from the same tree, dockerized and deployed separately — the
   multi-stage image runs tests and typecheck inside the build, then serves the static bundle on
   unprivileged nginx with a strict CSP. See the `Makefile` (`make image` / `make up` /
@@ -66,6 +70,34 @@ anything that needs a desktop session: the container has no session bus, so the 
 notifications and the global shortcut are not exercised, and the `gbrain` sidecar's health is not
 asserted. It runs on a dry-run only and does not gate the tag path; whether it should is the
 owner's call.
+
+## Install proof: the Windows setup is one click
+
+The Windows setup skips every wizard page: `desktop/src-tauri/windows/hooks.nsh` (Tauri's
+`bundle.windows.nsis.installerHooks`) turns a double-click into the NSIS template's own passive
+run, opens MEW when it is done, and asks before closing a MEW that is open. The install is
+per-user (`installMode: currentUser`): the program goes to `%LOCALAPPDATA%\MEW`, and the data lives
+apart from it, where it always has: the week and settings in the webview profile under
+`%LOCALAPPDATA%\com.derpimort.mew\EBWebView`, the shell's own files under
+`%APPDATA%\com.derpimort.mew` and `%LOCALAPPDATA%\com.derpimort.mew`, and the backups in
+`Documents\MEW`. The uninstaller leaves all of them unless its "Delete the application data" box is
+ticked, and never touches `Documents\MEW`.
+
+A dry-run's Windows leg proves it on its clean runner
+(`desktop/scripts/windows-install-proof.ps1`): a double-click that finishes with no input and opens
+MEW once, for this user, with no admin rights asked; the uninstall page and the data it leaves; an
+upgrade over the newest published release's per-user install, with that MEW open (setup asks, OK
+goes on; one copy, the data folders untouched); the updater's own passive run (`/P /UPDATE /R`)
+starting MEW exactly once; a double-click with MEW open (Cancel keeps it open); and a switch from the
+MSI, whose own removal question is the one click. The screenshots, the log and a summary table
+land in the artifact `mew-<version>-windows-x64-install-proof`, and the table in the job summary.
+
+**What it does not prove.** The runner is elevated with UAC off, so the admin prompt an MSI user
+meets when the setup removes the MSI is not on screen. The setup is unsigned, so on a normal
+machine SmartScreen can stop it first ("Windows protected your PC": More info, then Run anyway)
+until the file has a reputation; signing it is the owner's decision. The data folders are checked
+by a file the proof leaves in each, not by reading the week. Like the Linux smoke, it runs on a
+dry-run only and does not gate the tag path.
 
 ## The updater's signing key (set from 2026.12.1)
 
