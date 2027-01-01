@@ -7,7 +7,7 @@
    fits the window, with the tap that opens it. Its height needs no line: the
    stage scrolls, so every hour stays in reach. */
 
-import { useEffect, useState, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useState, type RefObject } from 'react'
 import { WEEK_W } from '../components/weekWidth'
 
 /** the stage width the whole Week needs: its block's own width, the one
@@ -22,16 +22,18 @@ export const WEEK_ROOM_LINE = 'The Week reads best in a wider window. Focus fits
 
 /** The element's width as it lays out (its box, a scrollbar in it counted),
     kept as it resizes; null before the first layout, and where nothing lays
-    out (no width to read). */
-export function useStageWidth(ref: RefObject<HTMLElement | null>): number | null {
+    out (no width to read). `layout` names what changes the width by a class
+    (task 294: the Week folding the chat, the chat opened): a change is read
+    again before paint, so no frame draws with the width from before. */
+export function useStageWidth(ref: RefObject<HTMLElement | null>, layout?: string): number | null {
   const [width, setWidth] = useState<number | null>(null)
+  useLayoutEffect(() => {
+    setWidth(ref.current?.offsetWidth || null)
+  }, [ref, layout])
   useEffect(() => {
     const el = ref.current
-    if (!el) return
-    const read = () => setWidth(el.offsetWidth || null)
-    read()
-    if (typeof ResizeObserver !== 'function') return
-    const observer = new ResizeObserver(read)
+    if (!el || typeof ResizeObserver !== 'function') return
+    const observer = new ResizeObserver(() => setWidth(el.offsetWidth || null))
     observer.observe(el)
     return () => observer.disconnect()
   }, [ref])

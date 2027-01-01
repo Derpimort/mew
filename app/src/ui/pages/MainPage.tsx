@@ -85,10 +85,11 @@ export function MainPage() {
   /* the Week's columns (weekStage.ts): asked for once the first paint is up */
   useEffect(() => startWeekAtIdle(), [])
   const week = useWeekStage(view)
-  /* task 69: a Week on a stage narrower than it was laid out for says Focus
-     fits, at the stage's foot (weekRoom.ts) */
+  /* tasks 69 and 294: a stage too narrow for the Week shows its line in the
+     Week's place (weekRoom.ts); the width is read again before paint when the
+     Week folds the chat or the chat opens, so no frame draws the old width */
   const stageRef = useRef<HTMLElement>(null)
-  const stageW = useStageWidth(stageRef)
+  const stageW = useStageWidth(stageRef, `${!!week.Week} ${chatOpen}`)
   const weekCramped = !!week.Week && stageW !== null && !weekHasRoom(stageW)
   /* task 294: what MEW says while the chat column is on screen (its toggle
      hidden: beside Focus, or beside a Week with room) is seen, so a fold (the
