@@ -616,6 +616,9 @@ const RESTORED =
   "Restored. Your brain's pages for these records now match this backup. The week, captures, chat, and memory are back; keys stay per-device, so check Settings if the brain needs one."
 const PUT_BACK_LINE =
   "Put back: your data and your brain's pages are as they were before the restore."
+/* task 305: a restore's copy that does not parse, with brain records on */
+const UNPARSED =
+  'The way back from your last restore has ended: the copy I kept from before it reads as something other than a MEW copy. It stays untouched in Documents/MEW/mew-backup-before-restore.json.'
 
 /* the outbox loads on first use; a module load is real time, which fake
    timers cannot advance, so it loads once here, as a running app has it */
@@ -834,35 +837,30 @@ describe('MEMORY S6b — a restore keeps a way back', () => {
     expect((await exported()).memory).toEqual(before.local.memory)
   })
 
-  it('a snapshot that does not parse is never read as none: the chip stays and the line says the copy is out of reach (forward join J2)', async () => {
+  /* forward join J2 kept a copy that does not parse from reading as none;
+     task 305: it reads the same at every start, so the start that finds it
+     ends its way back, with one line, and the file stays where it is */
+  it('a snapshot that does not parse ends its way back at the start that finds it: one line says where the copy stays, the chip goes, and the week and the file stay as they are (task 305)', async () => {
     await boot()
     await restore()
-    const whole = h.file!
     const restoredWeek = await exported()
     /* a copy cut off partway, the way an in-place write left one */
-    h.file = whole.slice(0, Math.floor(whole.length / 2))
+    const dead = h.file!.slice(0, Math.floor(h.file!.length / 2))
+    h.file = dead
     await relaunch()
-    expect(chip()).not.toBeNull()
-    await putBack()
-    expect(chat().at(-1)!.body).toBe(
-      'Documents/MEW/mew-backup-before-restore.json is out of reach just now, so your week stays as it is, and so does that copy, ready for another try.'
-    )
-    expect(chip()).not.toBeNull()
-    expect((await exported()).memory).toEqual(restoredWeek.memory)
+    expect(mewSaid(/^The way back from your last restore has ended/).map((m) => m.body)).toEqual([
+      UNPARSED,
+    ])
+    expect(chip()).toBeNull()
+    expect(mewSaid(/out of reach just now/)).toEqual([])
     expect(mewSaid(/^Put back:/)).toEqual([])
-    /* once the file reads again, the same chip puts it back: the line above
-       is a chat message since the restore, so the tap names it and keeps a
-       copy of it first, as for any message */
-    h.file = whole
-    await putBack()
-    const ask = chat().at(-1)!
-    expect(ask.body).toMatch(
-      /^Putting it back sets aside what changed here since the restore: 1 chat message\./
-    )
-    await useMew.getState().pickChoice(ask.id, ask.choices![0].id)
-    await settle((ms) => vi.advanceTimersByTime(ms))
-    await run(5_000)
-    expect(mewSaid(/^Put back:/)).toHaveLength(1)
+    expect((await exported()).memory).toEqual(restoredWeek.memory)
+    expect(h.file).toBe(dead)
+    /* said once: a later start finds no chip to end */
+    await relaunch()
+    expect(mewSaid(/^The way back from your last restore has ended/)).toHaveLength(1)
+    expect(chip()).toBeNull()
+    expect(h.file).toBe(dead)
   })
 
   it('an interrupted put-back: the next tap or the next start finishes it, as if never cut off', async () => {
@@ -2246,29 +2244,28 @@ describe('a put-back cut off partway keeps the copy its first tap wrote', () => 
   })
 
   /* #291 J2 joined with task 118: a put-back whose import never landed is
-     let go at the next start; a restore copy that no longer parses keeps the
-     chips as they are, never "ready again" */
-  it('a plan cut off before its import, then a start whose restore copy no longer parses: the plan goes, the chip stays as it was, and its tap says the copy is out of reach', async () => {
+     let go at the next start; task 305: a restore copy that no longer
+     parses ends its way back there, with one line, never "ready again" */
+  it('a plan cut off before its import, then a start whose restore copy no longer parses: the plan goes, the way back ends with one line, and the week and the file stay as they are', async () => {
     await restored()
     h.failAt = 'import' // the put-back is cut off before its import,
     h.also = ['drop'] // and its plan stays planned (one database fails both)
     await putBack()
     expect(h.kv.get('brainPutBack')).toMatchObject({ stage: 'planned' })
-    const offered = chip()!
+    expect(chip()).not.toBeNull()
     const restoredWeek = await exported()
-    const whole = h.file!
-    h.file = whole.slice(0, Math.floor(whole.length / 2))
+    const dead = h.file!.slice(0, Math.floor(h.file!.length / 2))
+    h.file = dead
     await relaunch()
     expect(h.kv.get('brainPutBack')).toBeUndefined()
     expect(chat().filter((m) => /ready again/.test(m.body))).toEqual([])
-    expect(chip()?.msg.id).toBe(offered.msg.id)
-    await putBack()
-    expect(chat().at(-1)!.body).toBe(
-      'Documents/MEW/mew-backup-before-restore.json is out of reach just now, so your week stays as it is, and so does that copy, ready for another try.'
-    )
-    expect(chip()?.msg.id).toBe(offered.msg.id)
+    expect(mewSaid(/^The way back from your last restore has ended/).map((m) => m.body)).toEqual([
+      UNPARSED,
+    ])
+    expect(chip()).toBeNull()
     expect(mewSaid(/^Put back:/)).toEqual([])
     expect((await exported()).memory).toEqual(restoredWeek.memory)
+    expect(h.file).toBe(dead)
   })
 
   it.each(['plan', 'import'] as Step[])(
