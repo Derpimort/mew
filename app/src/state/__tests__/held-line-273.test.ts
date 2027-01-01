@@ -28,16 +28,22 @@ import { memStorage } from './memStorage'
    nothing more. The export holds every table, as a backup does (settings
    without the brain's token). Task 276: while `io.gate` is set, those writes
    wait at the port, ahead of their transaction (`io.waiting` counts them).
+   Task 281: `io.gated` names the writes the gate holds (all three unless
+   set), and a held write meets `io.refuse` again once the gate opens
+   (`io.refused` counts the writes refused).
    Task 282: while `io.noExport` is set, the export reads nothing. */
 const io = vi.hoisted(() => ({
   refuse: false,
   page: 0,
   gate: null as Promise<void> | null,
   waiting: 0,
+  gated: null as RegExp | null,
+  refused: 0,
   noExport: false,
 }))
 vi.mock('../../adapters/storage', () => {
   const real = storageMock()
+  const WRITES = /^(putBlocks|deleteBlocks|putSettings)$/
   return {
     ...real,
     createDexieStorage: () => {
@@ -54,11 +60,15 @@ vi.mock('../../adapters/storage', () => {
         if (typeof v === 'function' && /^(put|delete|fold)/.test(k))
           port[k] = async (...a: unknown[]) => {
             if (page !== io.page) return new Promise(() => {})
-            if (io.refuse && /^(putBlocks|deleteBlocks|putSettings)$/.test(k))
+            const refuse = () => {
+              io.refused++
               throw new DOMException('the disk is full', 'QuotaExceededError')
-            if (io.gate && /^(putBlocks|deleteBlocks|putSettings)$/.test(k)) {
+            }
+            if (io.refuse && WRITES.test(k)) refuse()
+            if (io.gate && (io.gated ?? WRITES).test(k)) {
               io.waiting++
               await io.gate
+              if (io.refuse && WRITES.test(k)) refuse()
             }
             return (v as (...x: unknown[]) => unknown)(...a)
           }
@@ -443,6 +453,8 @@ beforeEach(() => {
   io.refuse = false
   io.gate = null
   io.waiting = 0
+  io.gated = null
+  io.refused = 0
   io.noExport = false
   files.got = () => {}
   reloads = 0
@@ -1037,6 +1049,93 @@ describe("task 276: rows still on their way keep the held copy, past the exit's 
       a.getState().chat.find((m) => m.id === line.id)?.resolved,
       'the trouble line, whose rows are on their way'
     ).not.toBe('saved on this device')
+  })
+})
+
+describe('task 281: "Saved" waits for a write still on its way', () => {
+  /** the block (its row) in a copy's text */
+  const deckIn = (json: string | undefined) =>
+    (JSON.parse(json ?? '{"blocks":[]}') as { blocks: Block[] }).blocks.find((b) => b.id === 'deck')
+  /** a held block and held settings through the trouble line and its copy;
+      then the owner's edit of that block, sent and held at the port, and
+      the keeper's next round, which lands the settings: nothing is held,
+      and the edit is on its way. `saidWith`: the block's row on this device
+      each time "Saved" is said */
+  async function editOnItsWay() {
+    const a = await start()
+    const saidWith: (Block | undefined)[] = []
+    a.subscribe((st, before) => {
+      const saved = (c: ChatMessage[]) => c.filter((m) => m.body === SAVED).length
+      if (saved(st.chat) > saved(before.chat)) saidWith.push(stored('deck'))
+    })
+    clockMoves()
+    io.refuse = true
+    a.getState().dragMove('deck', NEXT, 11 * 60)
+    a.getState().updateSettings({ mewName: 'Pixie Two' })
+    const line = await troubleLine(a)
+    expect(heldFiles(), 'SPEC: the trouble line kept a copy').toEqual([HELD])
+    io.refuse = false
+    let release = () => {}
+    io.gated = /^putBlocks$/
+    io.gate = new Promise<void>((open) => (release = open))
+    a.getState().dragMove('deck', NEXT, 13 * 60) // the owner's edit of the held block
+    await vi.advanceTimersByTimeAsync(30_000) // the keeper's next round
+    expect(fakeDb.settings?.mewName, 'SPEC: the round landed the settings').toBe('Pixie Two')
+    expect(io.waiting, 'SPEC: the edit is on its way').toBeGreaterThan(0)
+    expect(stored('deck')?.dayKey, 'SPEC: the edit has not landed').toBe(TODAY)
+    return { a, line, release, saidWith }
+  }
+
+  it('(1) the edit sent and nothing held: no "Saved", the copy keeps its held name with the edit in it, and the trouble line stays open', async () => {
+    const { a, line, saidWith } = await editOnItsWay()
+    expect(saidWith, 'no "Saved" while the edit is on its way').toEqual([])
+    expect(heldFiles(), 'the copy keeps its held name').toEqual([HELD])
+    expect(a.getState().chat.find((m) => m.id === line.id)?.resolved).not.toBe(
+      'saved on this device'
+    )
+    expect(deckIn(sh.disk.get(HELD_PATH)), 'the copy holds the edit').toMatchObject({
+      dayKey: NEXT,
+      startMin: 13 * 60,
+    })
+  })
+
+  it('(2) the edit lands: "Saved" is said once, with the edit on this device, and the copy ends', async () => {
+    const { a, line, release, saidWith } = await editOnItsWay()
+    release()
+    await vi.waitFor(() =>
+      expect(stored('deck'), 'SPEC: the edit lands').toMatchObject({ startMin: 13 * 60 })
+    )
+    await vi.waitFor(() => expect(saidWith.length, 'SPEC: "Saved" is said').toBeGreaterThan(0))
+    expect(saidWith, '"Saved" once, said with the edit on this device').toEqual([
+      expect.objectContaining({ dayKey: NEXT, startMin: 13 * 60 }),
+    ])
+    await vi.waitFor(() =>
+      expect(sh.disk.has(`MEW/mew-backup-kept-${TODAY}.json`), 'the copy is kept').toBe(true)
+    )
+    expect(heldFiles()).toEqual([])
+    expect(a.getState().chat.find((m) => m.id === line.id)?.resolved).toBe('saved on this device')
+  })
+
+  it('(3) the edit is refused and goes back to held: nothing says "Saved", the copy keeps its held name with the edit, and the next start offers it', async () => {
+    const { a, line, release, saidWith } = await editOnItsWay()
+    const before = io.refused
+    io.refuse = true
+    release()
+    await vi.waitFor(() => expect(io.refused, 'SPEC: the edit is refused').toBeGreaterThan(before))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(saidWith, 'nothing says "Saved"').toEqual([])
+    expect(heldFiles(), 'the copy keeps its held name').toEqual([HELD])
+    expect(a.getState().chat.find((m) => m.id === line.id)?.resolved).not.toBe(
+      'saved on this device'
+    )
+    expect(deckIn(sh.disk.get(HELD_PATH)), 'the copy holds the edit').toMatchObject({
+      dayKey: NEXT,
+      startMin: 13 * 60,
+    })
+    io.gate = null
+    clockRuns()
+    const b = await start()
+    expect(offersIn(b).map((m) => m.body)).toEqual([OFFER(HELD, 'today 9:00')])
   })
 })
 

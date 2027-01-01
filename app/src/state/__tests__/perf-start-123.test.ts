@@ -21,6 +21,7 @@ import {
   fenceLost,
   fencePerTest,
   notifyMock,
+  suiteClockPerTest,
 } from './storeHarness'
 
 vi.mock('../../adapters/desktop', () => desktopMock())
@@ -102,6 +103,8 @@ async function start() {
 }
 
 fencePerTest()
+/* task 134: real timers and the real database, Date from the suite clock */
+suiteClockPerTest()
 beforeEach(async () => {
   counted.unsaid = false
   await new Promise<void>((done) => {

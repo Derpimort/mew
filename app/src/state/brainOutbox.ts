@@ -2094,9 +2094,11 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
           if (there?.body && recordHash(there.body) === page.hash) continue
         }
         if (opts.stop?.()) break
+        /* task 279 (b): heard as it goes, since a write can land with its
+           answer lost (a putRecord that throws) */
+        opts.sent?.(ref)
         await deps.brain.putRecord(page)
         sent++
-        opts.sent?.(ref)
       }
       return sent
     },

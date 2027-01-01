@@ -18,6 +18,7 @@ import {
   fencePerTest,
   fenceStorage,
   notifyMock,
+  suiteClockPerTest,
 } from '../../src/state/__tests__/storeHarness'
 import {
   desktopFakes,
@@ -66,6 +67,8 @@ vi.mock('../../src/adapters/brain/gbrainHttp', async (importOriginal) => ({
 const FAST: Timing = { quietMs: 300, moveCapMs: 60_000, launchCapMs: 30_000 }
 
 fencePerTest()
+/* task 134: real timers and the real database, Date from the suite clock */
+suiteClockPerTest()
 beforeEach(async () => {
   /* a fresh machine for each run: no profile, no brain */
   h.world = null
