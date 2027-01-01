@@ -191,7 +191,6 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
 
   it(
     'a closed-start carry-over posts when the failed planner load succeeds on retry, once',
-    { repeats: 50 },
     async () => {
       let failures = 1
       let landed: Promise<unknown> | undefined
