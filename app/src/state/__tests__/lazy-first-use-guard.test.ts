@@ -29,6 +29,7 @@ const LAZY: { module: string; loader: string }[] = [
   { module: 'adapters/model/tools.ts', loader: 'state/store.ts' },
   { module: 'domain/mover.ts', loader: 'state/store.ts' },
   { module: 'domain/nudges/morningSettle.ts', loader: 'state/store.ts' },
+  { module: 'state/lifeLines.ts', loader: 'state/store.ts' },
   { module: 'state/backupCare.ts', loader: 'state/store.ts' },
   /* task 185: the sample pass, loaded at a start whose memory may hold one */
   { module: 'domain/sampleHistory.ts', loader: 'state/store.ts' },
