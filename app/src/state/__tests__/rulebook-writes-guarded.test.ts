@@ -73,7 +73,15 @@ const RULEBOOK = new Set(['learned_rule', 'dismissed_rule', 'preference'])
       a profile that holds nothing of the owner's own. It runs only while no
       rule is theirs (`nothingOwn`), so what it deletes is the demo's history
       and MEW's own bookkeeping about it, never a rule; and "undo that" must
-      not bring the demo back. */
+      not bring the demo back.
+    - `takeBackRestoreSends` (task 290) is part of a put-back, a restore's
+      own way back. With the switch turned on since the restore, it keeps the
+      brain's own rules as rows here, since the copy from before holds none
+      of them. The put-back's landing lets any undo go (no undo reaches
+      across it), and a snapshot of its own would make the next "undo that"
+      retire the brain's own rules: the loss these rows prevent. An owner step
+      made between the landing and these rows keeps them through its undo too:
+      that undo takes back only the rows logged before its mark (task 78, M2). */
 const EXEMPT = [
   'execRemember',
   'execUndo',
@@ -81,6 +89,7 @@ const EXEMPT = [
   'undoAdoption',
   'reopenDone',
   'openFirstWeek',
+  'takeBackRestoreSends',
 ]
 
 /** PLANNER slice 2: the shared cores behind forget and reorder. A core writes
