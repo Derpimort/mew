@@ -26,7 +26,7 @@ import type { Block } from '../../domain/types'
 const pristine = useMew.getState()
 const st = () => useMew.getState()
 
-function tickAt(d: Date) {
+async function tickAt(d: Date) {
   vi.setSystemTime(d)
   useMew.setState({ lastActivityMs: d.getTime() })
   await st().tick()
@@ -85,15 +85,15 @@ describe.each(['America/New_York', 'America/Los_Angeles'])('date edges in the st
     expect(st().lastTickDay).toBe('2027-01-13')
 
     /* the clock goes back to Tuesday (set by hand, or a flight west) */
-    tickAt(new Date(2027, 0, 12, 22, 0))
+    await tickAt(new Date(2027, 0, 12, 22, 0))
     expect(restEvents()).toEqual([])
     expect(st().lastTickDay).toBe('2027-01-13')
 
     /* back on Wednesday: the same day, nothing rolls */
-    tickAt(new Date(2027, 0, 13, 10, 5))
+    await tickAt(new Date(2027, 0, 13, 10, 5))
     expect(restEvents()).toEqual([])
     /* Thursday comes: Wednesday's rest is logged once, for Wednesday */
-    tickAt(new Date(2027, 0, 14, 8, 0))
+    await tickAt(new Date(2027, 0, 14, 8, 0))
     expect(restEvents().map((e) => [e.kind, e.dayKey])).toEqual([['rest_skipped', '2027-01-13']])
     expect(st().lastTickDay).toBe('2027-01-14')
   })
@@ -108,24 +108,24 @@ describe.each(['America/New_York', 'America/Los_Angeles'])('date edges in the st
     })
     const posted = (type: string) => st().chat.filter((m) => m.nudgeType === type).length
     const proposalKey = () => st().engine.lastFired['day-proposal']?.key
-    tickAt(new Date(2027, 0, 13, 9, 1)) // Wednesday's brief, after 08:30
-    tickAt(new Date(2027, 0, 13, 17, 31)) // and its wrap, after 17:30
+    await tickAt(new Date(2027, 0, 13, 9, 1)) // Wednesday's brief, after 08:30
+    await tickAt(new Date(2027, 0, 13, 17, 31)) // and its wrap, after 17:30
     expect([posted('morning-brief'), posted('evening-wrap')]).toEqual([1, 1])
     expect(proposalKey()).toBe('2027-01-13')
 
     /* the clock goes back to Tuesday: nothing for a day MEW has passed */
-    tickAt(new Date(2027, 0, 12, 9, 1))
-    tickAt(new Date(2027, 0, 12, 17, 31))
+    await tickAt(new Date(2027, 0, 12, 9, 1))
+    await tickAt(new Date(2027, 0, 12, 17, 31))
     expect([posted('morning-brief'), posted('evening-wrap')]).toEqual([1, 1])
     expect(proposalKey()).toBe('2027-01-13')
 
     /* back on Wednesday: its lines stay said once */
-    tickAt(new Date(2027, 0, 13, 9, 5))
-    tickAt(new Date(2027, 0, 13, 17, 35))
+    await tickAt(new Date(2027, 0, 13, 9, 5))
+    await tickAt(new Date(2027, 0, 13, 17, 35))
     expect([posted('morning-brief'), posted('evening-wrap')]).toEqual([1, 1])
 
     /* Thursday comes: its brief posts */
-    tickAt(new Date(2027, 0, 14, 9, 1))
+    await tickAt(new Date(2027, 0, 14, 9, 1))
     expect(posted('morning-brief')).toBe(2)
   })
 
@@ -149,10 +149,10 @@ describe.each(['America/New_York', 'America/Los_Angeles'])('date edges in the st
     const posted = (type: string) => st().chat.filter((m) => m.nudgeType === type).length
     /* Wednesday to Saturday, the days between the real one and the preview's */
     for (const [i, d] of [13, 14, 15, 16].entries()) {
-      tickAt(new Date(2027, 0, d, 9, 1))
+      await tickAt(new Date(2027, 0, d, 9, 1))
       expect(posted('morning-brief')).toBe(i + 1)
       expect(st().engine.lastFired['day-proposal']?.key).toBe(`2027-01-${d}`)
-      tickAt(new Date(2027, 0, d, 17, 31))
+      await tickAt(new Date(2027, 0, d, 17, 31))
       expect(posted('evening-wrap')).toBe(i + 1)
     }
   })
@@ -173,7 +173,7 @@ describe.each(['America/New_York', 'America/Los_Angeles'])('date edges in the st
       durationMin: 60,
       window: 'afternoon',
     })
-    tickAt(new Date(2027, 2, 7, 23, 31))
+    await tickAt(new Date(2027, 2, 7, 23, 31))
     expect(st().engine.lastFired['scaffold-week']?.key).toBe('2027-03-08')
 
     expect(st().proposeScaffold()).toBe(true)

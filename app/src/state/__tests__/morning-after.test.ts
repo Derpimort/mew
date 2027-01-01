@@ -41,14 +41,14 @@ const at = (day: string, h: number, m = 0) => {
   return d
 }
 /** one tick of the store's clock at `d`, the owner at the screen */
-function tickAt(d: Date) {
+async function tickAt(d: Date) {
   vi.setSystemTime(d)
   useMew.setState({ lastActivityMs: d.getTime() })
   await st().tick()
 }
 /** a run of ticks a minute apart: the engine fires one nudge a tick */
-function minutes(day: string, h: number, from: number, to: number) {
-  for (let m = from; m <= to; m++) tickAt(at(day, h, m))
+async function minutes(day: string, h: number, from: number, to: number) {
+  for (let m = from; m <= to; m++) await tickAt(at(day, h, m))
 }
 
 const block = (over: Partial<Block> & Pick<Block, 'id' | 'title' | 'dayKey'>): Block => ({
@@ -119,7 +119,7 @@ describe('the morning after: what MEW queued overnight is true at 08:30', () => 
         }),
       ],
     })
-    minutes(WED, 23, 55, 59)
+    await minutes(WED, 23, 55, 59)
     /* everything made tonight waits for the morning */
     expect(nudges()).toEqual([])
     expect(st().queuedNudges.length).toBeGreaterThan(0)
@@ -412,9 +412,9 @@ describe('the morning after: what MEW queued overnight is true at 08:30', () => 
         block({ id: 'plan', title: 'Planning', dayKey: MON, startMin: 10 * 60, endMin: 11 * 60 }),
       ],
     })
-    minutes(SUN, 23, 50, 59)
+    await minutes(SUN, 23, 50, 59)
     expect(st().queuedNudges.map((m) => m.nudgeType)).toContain('weekly-ritual')
-    minutes(MON, 8, 0, 3) // the fresh start is made at 08:00, inside quiet hours
+    await minutes(MON, 8, 0, 3) // the fresh start is made at 08:00, inside quiet hours
     expect(st().queuedNudges.map((m) => m.nudgeType)).toContain('fresh-start')
     tickAt(at(MON, 8, 30))
     tickAt(at(MON, 8, 31))
@@ -462,7 +462,7 @@ describe('the same morning: a starter and the brief made in quiet hours are true
 
   it('a starter offered at 7:00 for a block removed at 7:01 posts nothing at 8:30', async () => {
     await thursdayAtSeven()
-    minutes(THU, 7, 0, 0)
+    await minutes(THU, 7, 0, 0)
     expect(st().queuedNudges.map((m) => m.nudgeType)).toContain('break-smaller')
     st().removeBlock('sweep')
     tickAt(at(THU, 8, 30))
@@ -471,7 +471,7 @@ describe('the same morning: a starter and the brief made in quiet hours are true
 
   it('a starter offered at 7:00 for 8:00 offers a time still ahead when it posts at 8:30', async () => {
     await thursdayAtSeven()
-    minutes(THU, 7, 0, 0)
+    await minutes(THU, 7, 0, 0)
     const made = st().queuedNudges.find((m) => m.nudgeType === 'break-smaller')!
     expect(chips(made)).toEqual(['Starter today 8:00', 'Leave it whole'])
     tickAt(at(THU, 8, 30))
@@ -481,7 +481,7 @@ describe('the same morning: a starter and the brief made in quiet hours are true
 
   it('the brief made at 7:35 counts the block added at 7:40 when it posts at 8:30', async () => {
     await thursdayAtSeven({ briefMin: 7 * 60 + 30 })
-    minutes(THU, 7, 30, 35)
+    await minutes(THU, 7, 30, 35)
     expect(st().queuedNudges.map((m) => m.nudgeType)).toContain('morning-brief')
     useMew.setState((s) => ({
       blocks: [
@@ -497,12 +497,12 @@ describe('the same morning: a starter and the brief made in quiet hours are true
 
   it('the brief made at 7:35, its time moved to 9:00 at 7:40: nothing at 8:30, and the brief at 9:00', async () => {
     await thursdayAtSeven({ briefMin: 7 * 60 + 30 })
-    minutes(THU, 7, 30, 35)
+    await minutes(THU, 7, 30, 35)
     expect(st().queuedNudges.map((m) => m.nudgeType)).toContain('morning-brief')
     st().updateSettings({ briefMin: 9 * 60 })
     tickAt(at(THU, 8, 30))
     expect(nudges('morning-brief')).toEqual([])
-    minutes(THU, 9, 0, 5)
+    await minutes(THU, 9, 0, 5)
     const briefs = nudges('morning-brief')
     expect(briefs.map(madeOn)).toEqual([THU])
     expect(new Date(briefs[0].ts).getHours()).toBe(9)
