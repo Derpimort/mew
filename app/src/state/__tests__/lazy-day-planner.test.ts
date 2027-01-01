@@ -189,31 +189,39 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
     }
   })
 
-  it('a closed-start carry-over posts when the failed planner load succeeds on retry, once', async () => {
-    let failures = 1
-    vi.doMock('../../domain/dayProposal', async (importOriginal) => {
-      if (failures-- > 0) throw new Error('chunk load failed')
-      return importOriginal()
-    })
-    try {
-      const { useMew } = await coldStore(TUE(8, 31), false)
-      closedNight(useMew.getState().settings)
-      await useMew.getState().hydrate()
-      expect(useMew.getState().queuedNudges.filter((m) => m.nudgeType === 'close-loop')).toEqual([])
+  it(
+    'a closed-start carry-over posts when the failed planner load succeeds on retry, once',
+    { repeats: 50 },
+    async () => {
+      let failures = 1
+      vi.doMock('../../domain/dayProposal', async (importOriginal) => {
+        if (failures-- > 0) throw new Error('chunk load failed')
+        return importOriginal()
+      })
+      try {
+        const { useMew } = await coldStore(TUE(8, 31), false)
+        closedNight(useMew.getState().settings)
+        await useMew.getState().hydrate()
+        expect(useMew.getState().queuedNudges.filter((m) => m.nudgeType === 'close-loop')).toEqual(
+          []
+        )
 
-      useMew.getState().tick()
-      await vi.dynamicImportSettled()
-      const offers = () => useMew.getState().chat.filter((m) => m.nudgeType === 'close-loop')
-      expect(offers().map((m) => m.payload)).toEqual([
-        { blockId: 'letters', toDayKey: TODAY, toStartMin: 9 * 60 },
-      ])
+        useMew.getState().tick()
+        await vi.dynamicImportSettled()
+        const offers = () => useMew.getState().chat.filter((m) => m.nudgeType === 'close-loop')
+        const store = await import('../store')
+        expect(
+          offers().map((m) => m.payload),
+          `the planner binding is ${store.dayPlanner ? 'set' : 'null'}`
+        ).toEqual([{ blockId: 'letters', toDayKey: TODAY, toStartMin: 9 * 60 }])
 
-      await useMew.getState().hydrate()
-      expect(offers()).toHaveLength(1)
-    } finally {
-      vi.doUnmock('../../domain/dayProposal')
+        await useMew.getState().hydrate()
+        expect(offers()).toHaveLength(1)
+      } finally {
+        vi.doUnmock('../../domain/dayProposal')
+      }
     }
-  })
+  )
 
   it('a carry-over card older than the start’s chat window still stops a duplicate', async () => {
     try {
