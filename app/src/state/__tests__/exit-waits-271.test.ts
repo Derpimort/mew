@@ -1,7 +1,8 @@
 /* Task 271: every way out waits for the brain outbox's memory write, up to
    3 s. Each door is exercised twice: the save lands before the door goes on,
    then a save past the bound lets the door go on with one warning in the log.
-   The outbox chunk and its ledger read are held independently. */
+   The close also says it in chat, and the shell's exit still starts its backup
+   by the 1.5 s write share. The outbox chunk and ledger read are held apart. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BrainPage, BrainRecordPage } from '../../adapters/brain/types'
@@ -33,6 +34,7 @@ const h = vi.hoisted(() => ({
   waiting: 0,
   reloads: 0,
   updates: 0,
+  backupWrites: null as string[] | null,
   close: [] as { dirty: () => boolean; flush: (within?: number) => Promise<void> }[],
 }))
 
@@ -79,6 +81,11 @@ vi.mock('../../adapters/desktop', async () => {
   const { desktopMock } = await import('./storeHarness')
   return {
     ...desktopMock(),
+    isTauri: () => h.backupWrites !== null,
+    writeBackup: async (json: string) => {
+      h.backupWrites?.push(json)
+      return true
+    },
     applyUpdate: async () => {
       h.updates++
     },
@@ -159,6 +166,8 @@ const onDisk = () => [...fakeDb.memory.keys()].sort()
 const warnCalls: unknown[][] = []
 const local = new Map<string, string>()
 const warning = () => JSON.stringify(warnCalls)
+const CLOSE_LATE_LINE =
+  'A change you made just before closing was still being saved after 3 seconds, so it may be lost.'
 const boot = async () => {
   vi.setSystemTime(WED)
   await freshStore(useMew, {
@@ -223,7 +232,7 @@ const updateDoor = () => {
 }
 const wayOut = (within?: number) => {
   const due = h.close.filter((hook) => hook.dirty())
-  expect(due.length, 'SPEC: the outbox makes the close dirty').toBeGreaterThan(0)
+  expect(due.length, 'the outbox makes the close dirty').toBeGreaterThan(0)
   return Promise.allSettled(due.map((hook) => hook.flush(within)))
 }
 const closeAsideDoor = () => {
@@ -271,6 +280,7 @@ beforeEach(() => {
   h.waiting = 0
   h.reloads = 0
   h.updates = 0
+  h.backupWrites = null
   warnCalls.length = 0
   outboxCopyReplaced()
   setBrainRecords(true)
@@ -293,7 +303,8 @@ afterEach(async () => {
 async function exercise(
   late: boolean,
   start: () => void | Promise<unknown>,
-  finished?: () => boolean
+  finished?: () => boolean,
+  ownerLine?: string
 ) {
   const held = await heldSave()
   const result = settled(Promise.resolve(start()))
@@ -304,6 +315,11 @@ async function exercise(
     await run(100)
     expect(done(), 'the bound lets the door go on').toBe(true)
     expect(warning(), 'the log says the change may be lost').toContain('memory change may be lost')
+    if (ownerLine)
+      expect(
+        st().chat.some((m) => m.body === ownerLine),
+        'the owner can read the late-save line in chat'
+      ).toBe(true)
   }
   held.open()
   await land()
@@ -350,11 +366,27 @@ describe('task 271: each way out waits for the outbox, then says what a wait pas
     })
     it(`the window's close: ${suffix}`, async () => {
       await boot()
-      await exercise(late, () => wayOut())
+      await exercise(late, () => wayOut(), undefined, CLOSE_LATE_LINE)
     })
     it(`the shell's exit: ${suffix}`, async () => {
       await boot()
-      await exercise(late, () => wayOut(1_500))
+      if (!late) return exercise(false, () => wayOut(1_500))
+      h.backupWrites = []
+      const held = await heldSave()
+      const exit = settled(wayOut(1_500))
+      await run(1_400)
+      expect(exit.done, 'the exit still waits inside its write share').toBe(false)
+      expect(h.backupWrites, 'the backup waits for the outbox inside the share').toEqual([])
+      await run(100)
+      expect(h.backupWrites, "the backup's write starts by 1.5 s with the save held").toHaveLength(
+        1
+      )
+      expect(exit.done, 'the exit goes on at its own bound').toBe(true)
+      expect(warning(), 'the log says the change may be lost').toContain(
+        'memory change may be lost'
+      )
+      held.open()
+      await land()
     })
     it(`the update restart: ${suffix}`, async () => {
       await boot()
@@ -370,6 +402,7 @@ describe('task 271: each way out waits for the outbox, then says what a wait pas
 
   it('an idle outbox adds no wait and no warning', async () => {
     await boot()
+    const lines = st().chat.length
     const outbox = settled(outboxWritesSettled())
     await run(0)
     expect(outbox.done).toBe(true)
@@ -378,5 +411,6 @@ describe('task 271: each way out waits for the outbox, then says what a wait pas
     expect(reload.done).toBe(true)
     expect(h.reloads).toBe(1)
     expect(warning()).not.toContain('memory change may be lost')
+    expect(st().chat, 'no owner line when nothing is pending').toHaveLength(lines)
   })
 })

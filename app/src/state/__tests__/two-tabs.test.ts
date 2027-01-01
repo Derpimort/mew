@@ -1802,8 +1802,10 @@ describe('two-tabs: with brain records on, one tab keeps the brain', () => {
     ).toHaveLength(1)
   })
 
-  /* task 271: a tab that starts to follow waits for the owner's outbox save,
-     so the row meets the seat and no loss line is needed */
+  /* task 271: a tab that starts to follow waits for the owner's outbox save.
+     In time, the row meets the seat and no loss line is needed; past the
+     bound, task 111's settled claims stand: the late row meets the moved
+     seat, and the following tab's owner line says it is not in the week. */
   it('"use MEW here" waits for an owner\'s memory save on its way, and the row meets the seat', async () => {
     vi.stubGlobal('window', new EventTarget())
     const { a } = await writerWithRule()
@@ -1832,6 +1834,33 @@ describe('two-tabs: with brain records on, one tab keeps the brain', () => {
     expect(a.getState().writerSeat).toBe('follower')
     expect(a.getState().seatLostWrite, 'the save landed, so A says nothing of a loss').toBe(false)
   })
+
+  it("an owner's memory save past the hand-over's bound meets the seat, and the tab says so (task 111)", async () => {
+    vi.stubGlobal('window', new EventTarget())
+    const { a } = await writerWithRule()
+    let answer = () => {}
+    br.marksHold = { until: new Promise<void>((r) => (answer = r)), reached: false }
+    a.getState().toggleComplete('review')
+    const row = a.getState().memory.findLast((e) => e.kind === 'completed')!
+    await until(() => br.marksHold?.reached === true, "A's save waits at its read")
+
+    const b = await openTab()
+    const taking = b.getState().takeOverHere()
+    await new Promise((r) => setTimeout(r, 3_100))
+    await taking
+    await landed()
+    expect(a.getState().writerSeat, 'the bound lets the seat move').toBe('follower')
+    expect(a.getState().seatLostWrite, 'SPEC: A has said nothing yet').toBe(false)
+
+    answer()
+    await landed()
+    const kept = await stored()
+    expect(
+      kept.memory.map((e) => e.id),
+      'SPEC: the row is not in the week'
+    ).not.toContain(row.id)
+    expect(a.getState().seatLostWrite, "the owner's tick did not land: A says so").toBe(true)
+  }, 15_000)
 })
 
 /* ── a restore and its way back are the writer's (H8, H9, H6) ─────────── */

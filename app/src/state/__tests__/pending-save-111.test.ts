@@ -5,11 +5,12 @@
    With memory kept in the brain, a memory row is saved through the brain
    ledger (the outbox's save), which awaits before it writes: the outbox
    chunk, the device id, the ledger's marks. When the ledger refuses, the
-   store saves the row the plain way instead. Task 137's import wait changes
-   the two read-gate rows: the restore or put-back waits, the save lands in
-   the copy kept first, and the imported copy still holds none of it. The
-   remaining replace rows let the replace land first, then let the save go
-   on, and read where its row went.
+   store saves the row the plain way instead. Either write can land after a
+   restore has replaced the copy, and then a row of the copy before sits in
+   the restored one. The settled rows hold a save at one of those awaits, let
+   the replace land, then let the save go on, and read where its row went.
+   Task 137's in-time rows sit beside them: the import waits, the save lands
+   in the copy kept first, and the imported copy still holds none of it.
    (The day pages on the brain carry the history of the copy before back
    into a restored one by design, a restore retiring none of them, so the
    rows read the held row alone, and the week to see the replace landed.)
@@ -260,6 +261,11 @@ const chip = () => {
     .findLast((m) => m.choices?.some((c) => c.id.startsWith('put-back-')))
   return msg ? { msg, choice: msg.choices!.find((c) => c.id.startsWith('put-back-'))! } : null
 }
+const pick = async (msgId: string, choiceId: string) => {
+  await useMew.getState().pickChoice(msgId, choiceId)
+  await settle((ms) => vi.advanceTimersByTime(ms))
+  await run(5_000)
+}
 /* task 137: an import waits up to 3 s for a save still on its way, then
    goes on and its line says so. With a save held, the clock goes through
    that wait (the rows above it hold one) */
@@ -271,6 +277,18 @@ const through = async (going: Promise<unknown>) => {
   await run(5_000)
 }
 const restoreThrough = () => through(useMew.getState().importData(BACKUP))
+/** the put-back's chip. A change made since the restore first asks to be
+    set aside ("put it back"), and that ask's chip runs the import: whether
+    it asked (review M1). The clock goes through the import's wait */
+const putBackThrough = async () => {
+  const c = chip()
+  if (!c) throw new Error('no put-back chip')
+  await pick(c.msg.id, c.choice.id)
+  const ask = useMew.getState().chat.at(-1)
+  const aside = ask?.choices?.find((x) => x.id.startsWith('set-aside-'))
+  if (ask && aside) await through(useMew.getState().pickChoice(ask.id, aside.id))
+  return !!aside
+}
 /** the 3 s line, naming the copy kept first by its chip */
 const lateSaid = (chip: string) =>
   useMew
@@ -353,6 +371,31 @@ describe('task 111: a save on its way when the copy is replaced lands nothing ov
     expect(onDisk(), 'the row lands').toContain(row.id)
   })
 
+  it('a restore lands while a save waits at its read: the restored copy holds no row from before', async () => {
+    await boot()
+    const read = gate()
+    h.holdRead = read.at
+    const row = tick('b1')
+    await reachHold()
+    expect(h.waiting, 'SPEC: the save waits at its read').toBe(1)
+
+    await restoreThrough()
+    expect(lateSaid('put it back'), 'task 137: it went on after 3 s, and says so').toBe(true)
+    expect(onDisk(), "SPEC: the restore landed: the backup's rows").toContain('e-old')
+    /* history rows of the copy before come back from the brain's day pages
+       (a restore retires none); its week does not */
+    expect(blocksOnDisk(), "SPEC: the week on the device is the backup's").toEqual(['b-old'])
+
+    read.open()
+    /* long enough for the outbox to send what it marked */
+    await run(60_000)
+    expect(h.waiting, 'SPEC: the save went on').toBe(0)
+    expect(onDisk(), 'the restored copy holds no row from before it').not.toContain(row.id)
+    expect.soft(dayPage(TODAY), "nor does the brain's page of today").not.toContain(row.id)
+    await relaunch()
+    expect(shown(), 'the next start shows no row from before').not.toContain(row.id)
+  })
+
   it('a restore waits for a save at its read: the way back holds its row, and the restored copy does not', async () => {
     await boot()
     const read = gate()
@@ -409,6 +452,34 @@ describe('task 111: a save on its way when the copy is replaced lands nothing ov
     expect(onDisk(), 'the restored copy holds no row from before it').not.toContain(row.id)
     await relaunch()
     expect(shown(), 'the next start shows no row from before').not.toContain(row.id)
+  })
+
+  it('a put-back lands while a save waits at its read: the copy put back holds no row from the restored one', async () => {
+    await boot()
+    await restore()
+    expect(chip(), 'SPEC: the restore offers its way back').not.toBeNull()
+
+    const read = gate()
+    h.holdRead = read.at
+    const row = tick('b-old')
+    await reachHold()
+    expect(h.waiting, 'SPEC: the save waits at its read').toBe(1)
+
+    expect(await putBackThrough(), 'SPEC: the tick since the restore is set aside first').toBe(true)
+    expect(lateSaid('bring it back'), 'task 137: it went on after 3 s, and says so').toBe(true)
+    expect(onDisk(), 'SPEC: the put-back landed: the rows from before the restore').toContain(
+      'e-mine'
+    )
+    expect(blocksOnDisk(), 'SPEC: the week on the device is the one from before').toEqual(['b1'])
+
+    read.open()
+    /* long enough for the outbox to send what it marked */
+    await run(60_000)
+    expect(h.waiting, 'SPEC: the save went on').toBe(0)
+    expect(onDisk(), 'the copy put back holds no row from the restored one').not.toContain(row.id)
+    expect.soft(dayPage(TODAY), "nor does the brain's page of today").not.toContain(row.id)
+    await relaunch()
+    expect(shown(), 'the next start shows no row from the restored copy').not.toContain(row.id)
   })
 
   it('a put-back waits for a save at its read: the copy set aside holds its row, and the copy put back does not', async () => {
