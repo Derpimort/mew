@@ -716,3 +716,83 @@ describe('task 277: a write past its copy check lands before a replace that begi
     expect(ran, 'then both land, in order').toEqual(['restore', 'put-back'])
   })
 })
+
+/* Task 303: reopen is an await too. A restore begun while it waits must not
+   get the rows the round held for the copy before. The retry's own write is
+   held separately, so the row lands after the restore on the unfixed keeper. */
+describe('task 303: a retry after reopen writes only into the copy it was made for', () => {
+  const setup = () => {
+    const { db, port } = fakeStore()
+    const h = hooks()
+    let reopenGate: Promise<void> | null = null
+    let open = () => {}
+    port.reopen = () => reopenGate ?? Promise.resolve()
+    const put = port.putBlocks
+    let landRetry = () => {}
+    port.putBlocks = async (rows) => {
+      if (db.refuse.has('blocks')) return put(rows)
+      await new Promise<void>((done) => (landRetry = done))
+      for (const row of rows) db.tables.blocks.set(row.id, row)
+    }
+    let landRestore = () => {}
+    port.importJson = () =>
+      new Promise<void>((done) => {
+        landRestore = () => {
+          db.tables.blocks.clear()
+          db.tables.blocks.set('new', { id: 'new' })
+          done()
+        }
+      })
+    const s = keepWrites(port, h)
+    return {
+      db,
+      h,
+      s,
+      holdReopen() {
+        reopenGate = new Promise<void>((done) => (open = done))
+      },
+      open: () => open(),
+      landRetry: () => landRetry(),
+      landRestore: () => landRestore(),
+    }
+  }
+
+  const afterTrouble = async () => {
+    const setupDone = setup()
+    setupDone.db.refuse.add('blocks')
+    await quiet(setupDone.s.putBlocks([{ id: 'old' } as never]))
+    await wait(RETRY_MS[0] + RETRY_MS[1] + RETRY_MS[2])
+    expect(setupDone.h.trouble, 'the existing line tells the owner').toHaveBeenCalledTimes(1)
+    setupDone.db.refuse.clear()
+    setupDone.holdReopen()
+    return setupDone
+  }
+
+  it('a restore begun during reopen never gets the held row, and the owner already has the line', async () => {
+    const { db, h, s, open, landRetry, landRestore } = await afterTrouble()
+    const round = wait(RETRY_EVERY_MS)
+    const restoring = s.importJson('{}', { restore: true })
+    open()
+    await wait(0)
+    landRestore()
+    await restoring
+    landRetry()
+    await round
+    expect([...db.tables.blocks.keys()], 'the restored copy holds none of the copy before').toEqual(
+      ['new']
+    )
+    expect(h.trouble, 'the existing line said the write was held').toHaveBeenCalledTimes(1)
+  })
+
+  it('CONTROL: with no replace, the same retry lands and says the held write recovered', async () => {
+    const { db, h, s, open, landRetry } = await afterTrouble()
+    const round = wait(RETRY_EVERY_MS)
+    open()
+    await wait(0)
+    landRetry()
+    await round
+    expect(db.tables.blocks.get('old'), 'the retry lands as today').toEqual({ id: 'old' })
+    expect(s.keeper.held()).toBe(0)
+    expect(h.recovered, 'the existing recovery line follows').toHaveBeenCalledTimes(1)
+  })
+})
