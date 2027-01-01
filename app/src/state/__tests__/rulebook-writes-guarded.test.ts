@@ -79,7 +79,9 @@ const RULEBOOK = new Set(['learned_rule', 'dismissed_rule', 'preference'])
       brain's own rules as rows here, since the copy from before holds none
       of them. The put-back's landing lets any undo go (no undo reaches
       across it), and a snapshot of its own would make the next "undo that"
-      retire the brain's own rules: the loss these rows prevent. */
+      retire the brain's own rules: the loss these rows prevent. An owner step
+      made between the landing and these rows keeps them through its undo too:
+      that undo takes back only the rows logged before its mark (task 78, M2). */
 const EXEMPT = [
   'execRemember',
   'execUndo',

@@ -28,7 +28,7 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   takes back a rule the restore sent once MEW had restarted, and a rule the brain took while its
   answer was lost. So a rule only the backup had stops shaping your week on those paths too.
 - If you turn on "keep memory in your brain" between a restore and "put it back", the put-back
-  keeps the rules your brain already had and lets go only of the ones the backup brought. A
+  keeps the rules MEW last read from your brain and lets go of the ones the backup brought. A
   put-back that MEW finishes at the next start waits until its saved copy opens, so it still takes
   back the backup's rules.
 
