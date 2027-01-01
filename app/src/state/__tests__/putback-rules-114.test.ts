@@ -1294,4 +1294,49 @@ describe("task 290: a put-back with the switch turned on since the restore keeps
     expect.soft(olderPage('yoga'), "yoga goes back to the brain's own copy").toBe('starts 19:00')
     expect(rulebook(), 'the week plans as before the restore').toEqual(BEFORE)
   })
+
+  /* task 290: with the switch on since the restore, a put-back cut after
+     its import committed is finished at the next start, which reads the
+     brain's list from the copy as the tap does */
+  it("the switch turned on since the restore, a put-back cut after its import: the start that finishes it keeps the brain's own swim and yoga, and the rulebook is as before", async () => {
+    h.tauri = true
+    brainHolds(pref('swim', 'starts 06:00'))
+    brainHolds(pref('yoga', 'starts 19:00'))
+    await boot('http://brain-switch-on-finish.example.test:3131')
+    await restore()
+    const id = useMew.getState().restoreSnapshot?.id
+    expect(olderPage('piano'), "SPEC: the restore's replay sent the backup's piano").toBe(
+      'starts 18:00'
+    )
+
+    useMew.getState().updateSettings({ brainRecords: true })
+    await run(5_000)
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    await run(5_000)
+    expect(h.pages.has(META_SLUG), 'SPEC: the switch moved MEW in').toBe(true)
+
+    h.cutAfterImport = true
+    await putBack()
+    expect(h.cutAfterImport, "SPEC: the put-back's import committed and was cut").toBe(false)
+    expect(h.kv.get('putBackLanded'), 'SPEC: its mark says it landed').toBe(id)
+
+    await relaunch()
+    expect(
+      mewSaid(/^Put back: your data is as it was before the restore\./),
+      'SPEC: the start finished the put-back'
+    ).toHaveLength(1)
+    await relaunch()
+    expect
+      .soft(recordOf('piano')?.status, "the backup's piano is retired on the brain")
+      .toBe('retired')
+    expect.soft(recordOf('swim'), 'swim, which the brain held, stays').toEqual({
+      status: 'active',
+      value: 'starts 06:00',
+    })
+    expect.soft(recordOf('yoga'), "yoga goes back to the brain's own copy").toEqual({
+      status: 'active',
+      value: 'starts 19:00',
+    })
+    expect(rulebook(), 'the week plans as before the restore').toEqual(BEFORE)
+  })
 })
