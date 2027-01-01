@@ -99,12 +99,12 @@ describe('the life lines, cold', () => {
     const line = useMew.getState().chat.find((m) => m.body === LIFE_LINE)!
     expect(useMew.getState().blocks[0].tag).toBe('private')
 
-    await useMew.getState().nudgeAction(line.id, 'life-back')
+    await useMew.getState().pickChoice(line.id, 'life-back')
     expect(useMew.getState().blocks[0].tag).toBe('private')
     expect(useMew.getState().chat.map((m) => m.body)).toContain(NOT_LOADED.life)
 
     chunk.fail = false
-    await useMew.getState().nudgeAction(line.id, 'life-back')
+    await useMew.getState().pickChoice(line.id, 'life-back')
     expect(useMew.getState().blocks[0]).toMatchObject({ tag: 'work', tagBy: 'owner' })
     expect(useMew.getState().chat.at(-1)?.body).toBe(
       'Put back: Gaming counts as work again, and keeps that tag as yours.'
