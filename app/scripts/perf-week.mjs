@@ -8,8 +8,8 @@
    - pointer moves over the grid with no drag (rows across every day, through
      blocks and the gaps between them): how often the grid renders, every
      commit, long tasks and frame times;
-   - a 2 s drag across the days and hours: frame times (p50, p95, longest,
-     frames over two frames' time) and long tasks.
+   - three 2 s drags across the days and hours, profiler-free: frame times and
+     long tasks for every run, then a fourth with the CPU profile attached.
    "The grid renders" is WeekColumns running: its first hook is a new object
    on each render and the same one when React skips it.
    Usage: node scripts/perf-week.mjs [base]. PERF_WEEK_ASSERT=0 reports
@@ -287,12 +287,17 @@ await page.evaluate(() => {
 
 /* control: a tap pins a block's card, and the grid renders for it */
 const tile = page.locator('.wk-grid .nxb-col:not(.past) .nxb-blk').first()
+const tappedId = await tile.getAttribute('data-block-id')
 await reset()
 await tile.click()
 await page
   .waitForFunction(() => window.__mewWeekPerf.gridRenders > 0, null, { timeout: 10000 })
   .catch(() => {})
 const control = (await read()).gridRenders
+const rovingStop = await page.evaluate(
+  () =>
+    document.querySelector('.wk-grid .nxb-blk[tabindex="0"]')?.getAttribute('data-block-id') ?? null
+)
 await page.click('.week-summary')
 await page.waitForTimeout(300)
 
@@ -334,47 +339,67 @@ const scrub = await page.evaluate(() => {
 })
 await page.mouse.move(grid.x + grid.width / 2, grid.y - 40)
 
-/* a 2 s drag across the days and hours */
-await page.evaluate(() => (window.__mewWeekPerf.watch = false))
-const handle = page.locator('.wk-grid .nxb-col:not(.past) .nxb-blk:not(.done):not(.thin)').first()
-const hb = await handle.boundingBox()
-await cdp.send('Profiler.enable')
-await cdp.send('Profiler.setSamplingInterval', { interval: 100 })
-await cdp.send('Profiler.start')
-await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2)
-await page.mouse.down()
-await reset()
-await page.evaluate(() => (window.__mewWeekPerf.framesOn = true))
-const dragStart = Date.now()
-let moves = 0
-for (;;) {
-  const t = (Date.now() - dragStart) / 2000
-  if (t >= 1) break
-  const across =
-    cols[
-      Math.min(cols.length - 1, Math.floor((0.5 - 0.5 * Math.cos(t * 2 * Math.PI)) * cols.length))
-    ]
-  const x = (across.left + across.right) / 2 + Math.sin(t * 40) * 10
-  const y = grid.y + grid.height * (0.2 + 0.6 * (0.5 - 0.5 * Math.cos(t * 6 * Math.PI)))
-  await page.mouse.move(x, y)
-  moves++
-  await page.waitForTimeout(16)
+/* Three 2 s drags across the days and hours, with no profiler perturbing the
+   long-task gate. A fourth pass carries the CPU profile for diagnostics only. */
+const dragOnce = async (profile = false) => {
+  await page.evaluate(() => (window.__mewWeekPerf.watch = false))
+  const handle = page.locator('.wk-grid .nxb-col:not(.past) .nxb-blk:not(.done):not(.thin)').first()
+  const hb = await handle.boundingBox()
+  if (profile) {
+    await cdp.send('Profiler.enable')
+    await cdp.send('Profiler.setSamplingInterval', { interval: 100 })
+    await cdp.send('Profiler.start')
+  }
+  await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2)
+  await page.mouse.down()
+  await reset()
+  await page.evaluate(() => (window.__mewWeekPerf.framesOn = true))
+  const dragStart = Date.now()
+  let moves = 0
+  for (;;) {
+    const t = (Date.now() - dragStart) / 2000
+    if (t >= 1) break
+    const across =
+      cols[
+        Math.min(cols.length - 1, Math.floor((0.5 - 0.5 * Math.cos(t * 2 * Math.PI)) * cols.length))
+      ]
+    const x = (across.left + across.right) / 2 + Math.sin(t * 40) * 10
+    const y = grid.y + grid.height * (0.2 + 0.6 * (0.5 - 0.5 * Math.cos(t * 6 * Math.PI)))
+    await page.mouse.move(x, y)
+    moves++
+    await page.waitForTimeout(16)
+  }
+  await page.evaluate(() => (window.__mewWeekPerf.framesOn = false))
+  const dragged = await read()
+  const ghost = (await page.locator('.wk-grid .wk-ghost').count()) > 0
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  let topSelf = null
+  if (profile) {
+    const cpuProfile = (await cdp.send('Profiler.stop')).profile
+    topSelf = cpuProfile.nodes
+      .filter((node) => node.hitCount > 0)
+      .sort((a, b) => b.hitCount - a.hitCount)
+      .slice(0, 12)
+      .map((node) => ({
+        function: node.callFrame.functionName || '(anonymous)',
+        url: `${node.callFrame.url}:${node.callFrame.lineNumber + 1}:${node.callFrame.columnNumber + 1}`,
+        samples: node.hitCount,
+      }))
+  }
+  return {
+    moves,
+    ghostShown: ghost,
+    commits: dragged.commits,
+    longTasksOver50Ms: dragged.longTasks.filter((ms) => ms >= 50).length,
+    longestTaskMs: +Math.max(0, ...dragged.longTasks).toFixed(1),
+    frameMs: stats(dragged.frames),
+    topSelf,
+  }
 }
-await page.evaluate(() => (window.__mewWeekPerf.framesOn = false))
-const dragged = await read()
-const ghost = await page.locator('.wk-grid .wk-ghost').count()
-await page.keyboard.press('Escape')
-await page.mouse.up()
-const cpuProfile = (await cdp.send('Profiler.stop')).profile
-const topSelf = cpuProfile.nodes
-  .filter((node) => node.hitCount > 0)
-  .sort((a, b) => b.hitCount - a.hitCount)
-  .slice(0, 12)
-  .map((node) => ({
-    function: node.callFrame.functionName || '(anonymous)',
-    url: `${node.callFrame.url}:${node.callFrame.lineNumber + 1}:${node.callFrame.columnNumber + 1}`,
-    samples: node.hitCount,
-  }))
+const dragRuns = []
+for (let i = 0; i < 3; i++) dragRuns.push(await dragOnce())
+const profiledDrag = await dragOnce(true)
 
 const result = {
   base,
@@ -387,7 +412,7 @@ const result = {
     week: `${loaded.days[0]}…${loaded.days.at(-1)}`,
   },
   cpu: `${RATE}x`,
-  control: { gridRendersForATap: control },
+  control: { gridRendersForATap: control, rovingStop },
   pointer: {
     moves: way.length,
     ms: sweepMs,
@@ -397,15 +422,7 @@ const result = {
     frameMs: stats(swept.frames),
     scrubber: scrub,
   },
-  drag: {
-    moves,
-    ghostShown: ghost > 0,
-    commits: dragged.commits,
-    longTasksOver50Ms: dragged.longTasks.filter((ms) => ms >= 50).length,
-    longestTaskMs: +Math.max(0, ...dragged.longTasks).toFixed(1),
-    frameMs: stats(dragged.frames),
-    topSelf,
-  },
+  drag: { runs: dragRuns, profiler: profiledDrag },
 }
 console.log(JSON.stringify(result, null, 2))
 await browser.close()
@@ -413,11 +430,15 @@ if (asserting) {
   if (control === 0) throw new Error('the control: a tap on a block did not render the grid')
   if (control > 2)
     throw new Error(`a tap rendered the grid ${control} times; at most 2 is expected`)
+  if (!tappedId || rovingStop !== tappedId)
+    throw new Error(`the tap left the roving stop on ${rovingStop}, not ${tappedId}`)
   if (swept.gridRenders !== 0)
     throw new Error(`the grid rendered ${swept.gridRenders} times under the pointer`)
   if (!scrub.shown) throw new Error('the scrubber is hidden after the sweep')
-  if (!ghost) throw new Error('the drag drew no ghost')
-  if (dragged.longTasks.some((ms) => ms >= 50))
-    throw new Error(`the drag had a ${Math.max(...dragged.longTasks).toFixed(1)} ms task`)
+  for (const [i, run] of dragRuns.entries()) {
+    if (!run.ghostShown) throw new Error(`drag ${i + 1} drew no ghost`)
+    if (run.longTasksOver50Ms)
+      throw new Error(`drag ${i + 1} had a ${run.longestTaskMs.toFixed(1)} ms task`)
+  }
 }
 if (errors.length) throw new Error(errors.join('\n'))

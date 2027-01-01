@@ -216,6 +216,8 @@ describe('PERF 13: the grid drag works once a frame, on the last pointer positio
     runFrame()
     const noted = geometry.noted
     const offWindow = geometry.offWindow
+    expect(noted).toBeGreaterThan(0)
+    expect(offWindow).toBeGreaterThan(0)
     move(10 * 60 + 1)
     runFrame()
     expect(geometry.noted).toBe(noted)
@@ -375,7 +377,7 @@ describe('task 91: a live drag is the top layer for Escape', () => {
     const page = vi.fn()
     window.addEventListener('click', page)
 
-    const drag = h.render(() => fresh(1440, () => {}))
+    const drag = h.render(() => fresh(1440, () => {}, new Map([[DAY, [BLOCK]]])))
     drag.gridRef.current = grid as unknown as HTMLDivElement
     press(drag)
     move(10 * 60)
