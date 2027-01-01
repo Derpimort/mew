@@ -278,6 +278,8 @@ export function WeekColumns() {
     tag.textContent = fmtTime(Math.round(((y / H) * 24 * 60) / 5) * 5)
   }
 
+  const [kbFocus, setKbFocus] = useState<string | null>(null)
+
   /* drag-to-reschedule (#158): grab a block, slide it across the time-true grid,
      drop it. All gesture/geometry lives in useGridDrag; the store's dragMove is
      the only mutation path. The view just wires the handlers/refs and renders the
@@ -291,7 +293,14 @@ export function WeekColumns() {
     beginPress,
     beginResize,
     consumeSuppressedClick,
-  } = useGridDrag(H, clearPreview, byDay)
+  } = useGridDrag(
+    H,
+    (id) => {
+      clearPreview()
+      setKbFocus(id)
+    },
+    byDay
+  )
 
   /* Only the source and its noted neighbours change while the ghost moves.
      Paint those two classes without rebuilding every tile in the week. */
@@ -308,7 +317,6 @@ export function WeekColumns() {
      chords nudge/resize through the SAME dragMove door the drop above uses.
      All rules are pure (weekKeys.ts); this is just the wiring. */
   const dragMove = useMew((s) => s.dragMove)
-  const [kbFocus, setKbFocus] = useState<string | null>(null)
   /* what the polite live region reads after an attempt — a moved block says
      where it landed; an immovable one says why it stays (never a silent no-op).
      Task 92: a dock action says what it did too, and a line about a block
@@ -454,6 +462,7 @@ export function WeekColumns() {
   /* tile, chip and keyboard all open the same pinned card in the dock */
   const openCard = (b: Block) => {
     clearPreview()
+    setKbFocus(b.id)
     setPinnedId(pinnedId === b.id ? null : b.id)
     setCard(b)
     noteReferent(b.id) // tapping a block makes it the conversational "it" (#320)

@@ -49,11 +49,11 @@ export interface GridDrag {
 }
 
 /** Drives the week-grid drag. `H` is the column height (px); `onArm` fires the
-    instant a press promotes to a real drag (the view clears any hover preview).
-    `dayBlocks` is Week's existing day index, so a target checks only its own day. */
+    instant a press promotes to a real drag (the view clears hover and moves the
+    roving stop). `dayBlocks` is Week's existing day index, scoped to the target. */
 export function useGridDrag(
   H: number,
-  onArm: () => void,
+  onArm: (id: string) => void,
   dayBlocks: ReadonlyMap<string, Block[]>
 ): GridDrag {
   const dragMove = useMew((s) => s.dragMove)
@@ -163,7 +163,10 @@ export function useGridDrag(
   useEffect(() => {
     /* one geometry read per gesture (and on scroll), not one per frame */
     captureColumns()
-    window.addEventListener('scroll', captureColumns, true)
+    const onScroll = () => {
+      if (pressRef.current) captureColumns()
+    }
+    window.addEventListener('scroll', onScroll, true)
     /* PERF 13: the drag's work (its drop, the blocks it lands beside, the
        ghost) runs once per animation frame, on the frame's last pointer
        position; a release, or Escape, settles the frame still waiting */
@@ -186,7 +189,7 @@ export function useGridDrag(
         const far = Math.hypot(e.clientX - press.startX, e.clientY - press.startY) >= DRAG_THRESHOLD
         if (!far) return
         press.armed = true
-        onArmRef.current()
+        onArmRef.current(seed.id)
         setDrag(seed)
       }
       pending = { x: e.clientX, y: e.clientY }
@@ -328,7 +331,7 @@ export function useGridDrag(
       /* a new grid height re-runs this effect mid-drag: the move still
          waiting for its frame lands now, so the next listeners drop at it */
       settle()
-      window.removeEventListener('scroll', captureColumns, true)
+      window.removeEventListener('scroll', onScroll, true)
       window.removeEventListener('mousemove', onMove)
       window.removeEventListener('mouseup', onUp)
       window.removeEventListener('keydown', onKey)
