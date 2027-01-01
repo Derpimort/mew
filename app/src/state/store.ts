@@ -344,7 +344,7 @@ import {
 } from './closeJournal'
 import { heldLines } from './heldLines'
 import { downloadJson } from '../adapters/download'
-import type { BackupQueue, HeldDoor, OfferDoor } from './backupCare'
+import type { HeldDoor, OfferDoor } from './backupCare'
 import { executorsChunk, loadAtIdle } from './executorsChunk'
 import type { ExecCtx, Executors } from './executors'
 
@@ -938,13 +938,6 @@ type BackupLines = (typeof import('./backupCare'))['backupLines']
 
 /** The backup chunk once it is in; null when it did not arrive. */
 const withBackupCare = () => backupCare.load()
-let backupWork: BackupQueue | null = null
-const withBackupQueue = async () => {
-  const care = await backupCareOrSay()
-  if (!care) return null
-  backupWork ??= new care.BackupQueue({ following: () => following, writeNow: writeBackupNow })
-  return backupWork
-}
 /** The same, and when it did not arrive the reload line says so. */
 const backupCareOrSay = () =>
   withBackupCare().then((care) => {
@@ -1143,10 +1136,25 @@ async function offerBackupAtStart(): Promise<void> {
    inside a landing awaits it. This guards every vehicle and door, also one whose
    settings do not come through restoredSettings (the keys rule, the first
    guard, covers the ones that do). */
+let importsLanding = 0
+let backupAfterLanding = false
 async function whileLanding<T>(run: () => Promise<T>): Promise<T> {
-  const work = await withBackupQueue()
-  if (!work) throw new Error(NOT_LOADED.backupLines)
-  return work.whileLanding(run)
+  importsLanding++
+  try {
+    return await run()
+  } finally {
+    importsLanding--
+    if (!importsLanding && backupAfterLanding) {
+      backupAfterLanding = false
+      /* the write asked during the landing: its mark, set at the ask, ends
+         once this write lands (task 188 m4) */
+      void backupToDisk()
+        .catch((err: unknown) =>
+          log.warn('backup/write', { note: 'will retry on the next change' }, err)
+        )
+        .finally(backupLanded)
+    }
+  }
 }
 
 /* Task 188 m4: every backup write under way, whoever asked for it (the
@@ -1154,14 +1162,42 @@ async function whileLanding<T>(run: () => Promise<T>): Promise<T> {
    put-back's end), so an exit waits for each of them. A write asked
    during a landing counts from the ask. Writes go one at a time, in the
    order asked, so the newest copy lands last. */
-async function backupsLanded(): Promise<void> {
-  return (await withBackupQueue())?.backupsLanded()
+let backupsUnderWay = 0
+let backupQueue: Promise<unknown> = Promise.resolve()
+let backupIdle: (() => void)[] = []
+function backupLanded(): void {
+  if (--backupsUnderWay) return
+  const waiting = backupIdle
+  backupIdle = []
+  for (const done of waiting) done()
+}
+/** Resolves once no backup write is under way: at once when none is. */
+function backupsLanded(): Promise<void> {
+  return backupsUnderWay ? new Promise((done) => backupIdle.push(done)) : Promise.resolve()
+}
+/** A write asked while an import lands: whileLanding writes it after. */
+function backupAfterTheLanding(): null {
+  if (!backupAfterLanding) backupsUnderWay++
+  backupAfterLanding = true
+  return null
 }
 
 /** The backup just written with the week on screen (its display path), or
     null when none was written. */
 async function backupToDisk(): Promise<string | null> {
-  return (await withBackupQueue())?.backupToDisk() ?? null
+  /* a tab that follows writes nothing to the disk either (task 77) */
+  if (!isTauri() || following) return null
+  if (importsLanding) return backupAfterTheLanding()
+  backupsUnderWay++
+  const write = backupQueue.then(() =>
+    following ? null : importsLanding ? backupAfterTheLanding() : writeBackupNow()
+  )
+  backupQueue = write.catch(() => undefined)
+  try {
+    return await write
+  } finally {
+    backupLanded()
+  }
 }
 
 async function writeBackupNow(): Promise<string | null> {
@@ -1496,7 +1532,7 @@ interface SinceRestore {
   chat?: string[]
 }
 
-export interface RestoreSnapshot {
+interface RestoreSnapshot {
   json: string
   memory: MemoryEvent[]
   times: LedgerTimes | null
@@ -4163,7 +4199,7 @@ export const useMew = create<MewState>((set, get) => {
   registerCloseFlush(
     () =>
       writesInFlight() ||
-      (backupWork?.underWay() ?? 0) > 0 ||
+      backupsUnderWay > 0 ||
       (backupDirty && !get().settings.backupHold) ||
       storage.keeper.held() > 0 ||
       heldName != null,
@@ -5728,6 +5764,8 @@ export const useMew = create<MewState>((set, get) => {
     })
   }
 
+  /** DS-1: the label an offer's card takes when an import answers it */
+  const OFFER_ANSWERED = 'answered by the data brought back'
   /** DS-1, read before an import and handed to landImport: a copy still
       owed to a declined offer stays owed, and the dated copy this device
       writes meanwhile stays its own (a backup's names another device's) */
@@ -5762,21 +5800,57 @@ export const useMew = create<MewState>((set, get) => {
         m.body.includes(backupPath(file))
     )
   async function landTables(landing: Landing, imported?: () => Promise<void>) {
-    const care = await backupCareOrSay()
-    if (!care) throw new Error(NOT_LOADED.backupLines)
-    return care.landTables(landing, {
-      imported,
-      stillSeated,
-      holdDropped,
-      unshown: () => importUnshown,
-      importing: (on) => (importing = on),
-      hydrate: () => get().hydrate(),
-      held: () => (heldBackup = null),
-      settings: () => get().settings,
-      chat: () => get().chat,
-      save: saveMachineSettings,
-      resolve: resolveNudge,
-    })
+    try {
+      if (imported) await imported()
+    } finally {
+      /* the seat moved after the import landed: the new writer lands it,
+         and this tab's landing window closes (task 171, J1) */
+      if (!(await stillSeated())) holdDropped()
+      else {
+        if (importUnshown) {
+          importing = true
+          try {
+            await get().hydrate()
+          } finally {
+            importing = false
+          }
+        }
+        heldBackup = null
+        const machine = get().settings
+        if (landing === 'put-back') {
+          /* task 113, R1: the put-back's import brought back this device's
+           own hold and offer from before the restore, where the disk still
+           matches them (putBackDisk). Both are said after the put-back's
+           line (endPutBack) */
+          if (machine.backupKept) await saveMachineSettings({ backupKept: undefined })
+        } else {
+          /* DS-1: a profile brought back by a tap (a restore, a file, a
+           bring-back) is the owner's choice, so it answers any offer, and
+           an offer's hold never comes back with it, even in a copy taken
+           while one was open */
+          const hold = landing.keep ? ('keep' as const) : undefined
+          const dated = landing.keep ? landing.dated : undefined
+          if (
+            machine.backupHold !== hold ||
+            machine.backupOffer !== undefined ||
+            machine.backupKept !== undefined ||
+            machine.backupDated !== dated
+          )
+            await saveMachineSettings({
+              backupHold: hold,
+              backupOffer: undefined,
+              backupKept: undefined,
+              backupDated: dated,
+            })
+        }
+        /* the offer's card a copy brings with it reads as answered too, unless
+         a put-back brought its offer back */
+        if (landing !== 'put-back' || !get().settings.backupOffer)
+          for (const m of get().chat)
+            if (m.nudgeType === 'restore' && !m.resolved && m.actions?.length)
+              resolveNudge(m.id, OFFER_ANSWERED)
+      }
+    }
   }
 
   /* task 272: the restore landing now, which the next one waits for */
@@ -6070,40 +6144,70 @@ export const useMew = create<MewState>((set, get) => {
     snap: Pick<RestoreSnapshot, 'brainSent' | 'had'> | null = null,
     late = false
   ) {
-    const care = await backupCareOrSay()
-    if (!care) throw new Error(NOT_LOADED.backupLines)
-    return care.endPutBack(id, kept, snap, late, {
-      seated,
-      settings: () => get().settings,
-      chat: () => get().chat,
-      latest: LATEST_FILE,
-      records,
-      stopReplays,
-      takeBack: takeBackRestoreSends,
-      mine: restoreSends?.id === id ? restoreSends : null,
-      clearMine: () => {
-        if (restoreSends?.id === id) restoreSends = null
-      },
-      refresh: refreshBrainPrefs,
-      tick: () => get().tick(),
-      lineId: putBackLineId,
-      copy: async (id) => {
-        const copy = await putBackCopy(id).catch(unreadWhileShellOut)
-        return copy === UNREAD ? 'waiting' : copy
-      },
-      line: putBackLine,
-      lateLine,
-      mew: mewMsg,
-      choices: choicesMsg,
-      bringBack: bringBackChoice,
-      post: (msg) => post([msg]),
-      keepSince: keepPutBackSince,
-      said: async (id) => storage.putBackSaid?.(id),
-      offerOn,
-      say: sayBackupLine,
-      nudge: restoreNudge,
-      backup: backupToDisk,
-    })
+    if (!seated()) return
+    const p = brainRecordsOn() ? await records.putBackState() : null
+    if (p?.id === id) {
+      if (p.stage === 'planned') await records.putBackImported()
+      await records.finishPutBack()
+    }
+    if (!seated()) return
+    if (!kept) {
+      /* task 114 (review M1): a replay still sending stops (one started
+         since the tap, or the put-back's own), and what this tab noted
+         joins the copy's notes, whichever came first */
+      const stopped = await stopReplays()
+      if (!seated()) return
+      const sent = snap?.brainSent ?? []
+      const mine = restoreSends?.id === id ? restoreSends : null
+      const here = mine?.sent ?? []
+      const all = [...sent, ...here.filter((x) => !sent.some((y) => prefKey(y) === prefKey(x)))]
+      takeBackRestoreSends(all, snap?.had ?? mine?.had)
+      /* a replay stopped with nothing to take back sends the rest now */
+      if (!all.length && stopped && !brainRecordsOn()) refreshBrainPrefs()
+    }
+    if (restoreSends?.id === id) restoreSends = null
+    get().tick()
+    const said = putBackLineId('said', id)
+    if (!get().chat.some((m) => m.id === said)) {
+      /* what the put-back set aside is offered back, as its tap offers it.
+         A copy that did not read while MEW's desktop side is out (PERF 6)
+         keeps the line owed: the import's mark stays, and the next start
+         says it */
+      const copy = await putBackCopy(id).catch(unreadWhileShellOut)
+      if (copy === UNREAD) return
+      /* #291 J2: a copy on disk that does not parse is out of reach, never
+         none: the line says where it stays, in words from the backup chunk */
+      const lines = copy === 'unread' ? (await withBackupCare())?.backupLines : null
+      /* the put-back's line is the writer's to say (task 77) */
+      if (!seated()) return
+      const line =
+        copy === 'unread'
+          ? mewMsg(
+              `${putBackLine(kept)}${lines ? ` ${lines.putBackCopyOutOfReach(restoreSnapshotPath('put-back'))}` : ''}`
+            )
+          : copy?.changed
+            ? choicesMsg(`${putBackLine(kept, copy.at)}${late ? lateLine('bring it back') : ''}`, [
+                bringBackChoice(copy.id),
+              ])
+            : mewMsg(putBackLine(kept))
+      post([{ ...line, id: said }])
+      if (copy === 'unread' && !lines) get().noteNotLoaded(NOT_LOADED.backupLines)
+      if (copy && copy !== 'unread' && copy.changed) keepPutBackSince(copy.id, line.ts, said)
+    }
+    await storage.putBackSaid?.(id)
+    /* task 113, R1: after the put-back's line, an offer on a kept copy whose
+       card is not in the chat is said once, with its card; a copy owed, as
+       it was before the restore, is kept now, and offered (settleKeep) */
+    const offer = get().settings.backupOffer
+    if (offer && offer !== LATEST_FILE && !offerOn(offer))
+      await sayBackupLine(
+        (l) => restoreNudge(l.keptAndOffered(backupPath(offer))),
+        'kept as a dated copy'
+      )
+    if (get().settings.backupHold === 'keep')
+      void backupToDisk().catch((err: unknown) =>
+        log.warn('backup/write', { note: 'will retry on the next change' }, err)
+      )
   }
 
   /** Task 97 (N6): what changes from the put-back's line on is what "bring
