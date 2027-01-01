@@ -75,15 +75,31 @@ export function publishSignInLink(url: string, until: number): () => void {
   }
 }
 
-/* Task 296 review M1, rows first: inert stand-ins for the door a chat card
-   holds while its tap's sign-in waits (the fix makes them real). */
+/* A chat card whose tap started a browser sign-in (the calendar cleanup
+   card's "sign in and remove" and "try again"), held while that tap's work
+   runs. The card shows the chip only while its own tap is held, so a link
+   offered for a Settings tap does not show on a card nobody tapped. */
 const NO_DOORS: readonly string[] = Object.freeze([])
+let doors: readonly string[] = NO_DOORS
 
-export function holdSignInDoor(_door: string): () => void {
-  return () => {}
+/** Hold a card as the door of the sign-in its tap starts, until the returned
+    let-go runs (once; later calls do nothing). */
+export function holdSignInDoor(door: string): () => void {
+  doors = Object.freeze([...doors, door])
+  changed()
+  let held = true
+  return () => {
+    if (!held) return
+    held = false
+    const i = doors.indexOf(door)
+    const rest = [...doors.slice(0, i), ...doors.slice(i + 1)]
+    doors = rest.length ? Object.freeze(rest) : NO_DOORS
+    changed()
+  }
 }
 
-export const signInDoors = (): readonly string[] => NO_DOORS
+/** Every card held as a sign-in's door (a stable snapshot between changes). */
+export const signInDoors = (): readonly string[] => doors
 
 /** Every link on offer, oldest first (a stable snapshot between changes). */
 export const signInLinks = (): readonly SignInLink[] => links
