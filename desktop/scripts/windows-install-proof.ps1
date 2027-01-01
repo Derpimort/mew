@@ -14,8 +14,10 @@
               asks before closing it (OK is the one click), one copy, the data folders
               untouched, MEW opens once
     update    the updater's own run (/P /UPDATE /R /ARGS) starts MEW exactly once
-    open      a double-click on the same version while MEW is open asks before closing it
-              (Cancel keeps it open and installed)
+    open      a double-click on the same version while MEW is open asks, and Cancel ends the
+              run there: setup exits with no setup or uninstall window left, MEW still runs
+              and is still installed, and the proof ends no window itself
+    open-ok   the same, and OK: MEW closes, setup goes on (one click), MEW opens once
     msi       the per-machine MSI installed, then a double-click: the MSI is removed (its own
               msiexec question is the one click), one per-user copy, data untouched
 
@@ -96,10 +98,6 @@ public static class ProofWin {
 }
 '@
 
-$WM_COMMAND = 0x0111
-$IDOK = 1
-$IDCANCEL = 2
-$IDYES = 6
 $UninstKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall'
 $Identifier = 'com.derpimort.mew'
 $DataDirs = [ordered]@{
@@ -229,9 +227,13 @@ function WaitDialog([string[]] $processNames, [int] $seconds, [switch] $Owned) {
   }
   $null
 }
-function Press($win, [int] $id) {
-  $null = [ProofWin]::PostMessage($win.Handle, $WM_COMMAND, [IntPtr] $id, [IntPtr]::Zero)
+# the prompt about an open MEW, told apart from any other box by its own text
+function IsMewPrompt($dlg) { $null -ne $dlg -and $dlg.Text -match 'MEW is (open|running)' }
+# every setup or uninstall window on screen, whatever process holds it
+function SetupWindows {
+  @([ProofWin]::Visible() | Where-Object { $_.Title -like 'MEW Setup*' -or $_.Title -like 'MEW Uninstall*' })
 }
+function Titles($wins) { ($wins | ForEach-Object { "'$($_.Title)'" }) -join ', ' }
 
 # A double-click: ShellExecute with no arguments. Returns the setup's process, finished or not.
 function DoubleClick([string] $path, [string] $shotName) {
@@ -270,7 +272,7 @@ function CheckData([string] $case, $sentinels) {
 function WriteSummary {
   $lines = @('| case | check | | detail |', '|---|---|---|---|')
   foreach ($r in $script:results) {
-    $lines += '| {0} | {1} | {2} | {3} |' -f $r.Case, $r.Check, $(if ($r.Ok) { 'pass' } else { '**FAIL**' }), ($r.Detail -replace '\|', '/')
+    $lines += '| {0} | {1} | {2} | {3} |' -f $r.Case, $r.Check, $(if ($r.Ok) { 'pass' } else { '**FAIL**' }), ($r.Detail -replace '\|', '/' -replace '\r?\n', ' / ')
   }
   $lines += ''
   $lines += 'Not shown here: the runner is elevated with UAC off, so the admin prompt an MSI user meets ' +
@@ -294,7 +296,10 @@ Check 'start' 'no MEW installed before the proof' (-not (UserEntry) -and (Machin
 # -- control -----------------------------------------------------------------------------
 $p = DoubleClick $Msi 'control-1-msi-wizard'
 $finished = WaitExit $p 60
-Check 'control' "the MSI's wizard waits on its first page (so a page that waits is caught)" (-not $finished)
+$wizard = @([ProofWin]::Visible() | Where-Object {
+    $_.Title -like '*MEW*' -and (Get-Process -Id $_.Pid -ErrorAction SilentlyContinue).ProcessName -eq 'msiexec' })
+Shot 'control-2-at-60s'
+Check 'control' "the MSI's wizard is still on screen at 60 s (so a page that waits is caught)" (-not $finished -and $wizard.Count -gt 0) "$($wizard.Count) window(s): $(Titles $wizard)"
 if (-not $finished) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
 Start-Sleep -Seconds 5
 Check 'control' 'and it installed nothing' (-not (UserEntry) -and (MachineEntries).Count -eq 0)
@@ -369,12 +374,9 @@ $t0 = Get-Date
 $p = DoubleClick $Setup 'upgrade-1-progress'
 $clicks = 0
 $ask = WaitDialog @([IO.Path]::GetFileNameWithoutExtension($Setup)) 120 -Owned
-if ($ask) {
-  Shot 'upgrade-2-asks'
-  Press $ask $IDOK
-  $clicks++
-}
-Check 'upgrade' 'with the earlier MEW open, setup asks before closing it' ($null -ne $oldWin -and $null -ne $ask) $(if ($ask) { "'$($ask.Text)'" })
+if ($ask) { Shot 'upgrade-2-asks' }
+Check 'upgrade' 'with the earlier MEW open, setup asks before closing it' ($null -ne $oldWin -and (IsMewPrompt $ask)) $(if ($ask) { "'$($ask.Text)'" })
+if ((IsMewPrompt $ask) -and [ProofWin]::Click($ask.Handle, 'OK')) { $clicks++ }
 $done = WaitExit $p 300
 if (-not $done) { Shot 'upgrade-1b-waiting'; Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
 Check 'upgrade' "setup finished ($clicks click: OK to close the open MEW)" ($done -and $clicks -eq 1)
@@ -403,26 +405,61 @@ Check 'update' 'MEW restarted exactly once' ((StartsOf $exeName $t0) -eq 1 -and 
 CheckData 'update' $sent
 
 # -- open --------------------------------------------------------------------------------
-# MEW is open (from the update); a double-click on the same setup must ask before closing it
-# the same version: the template's reinstall step runs the installed uninstaller with /P,
-# and that uninstaller is the one that asks
+# MEW is open (from the update). A double-click on the same setup asks, and Cancel must end
+# the run there, as an owner would meet it: setup exits, no setup or uninstall window is
+# left, MEW still runs, and nothing is removed. The proof ends no window on that path.
+$sent = Sentinels
 $running = @(MewProcesses $exe | ForEach-Object Id)
 $setupName = [IO.Path]::GetFileNameWithoutExtension($Setup)
 $askers = @($setupName, 'uninstall', 'Au_', 'Un_A')
 $p = Start-Process -FilePath $Setup -PassThru
 $ask = WaitDialog $askers 120 -Owned
 Shot 'open-1-asks'
-Check 'open' 'an open MEW is asked about, not closed' ($null -ne $ask) $(if ($ask) { "'$($ask.Text)'" })
-if ($ask) { Press $ask $IDCANCEL } # Cancel: keep MEW open
-Start-Sleep -Seconds 5
+Check 'open' 'an open MEW is asked about, not closed' (IsMewPrompt $ask) $(if ($ask) { "'$($ask.Text)'" })
+$clicks = 0
+if ((IsMewPrompt $ask) -and [ProofWin]::Click($ask.Handle, 'Cancel')) { $clicks++ }
+$ended = WaitExit $p 30
+Start-Sleep -Seconds 2
+$left = SetupWindows
 Shot 'open-2-after-cancel'
+Check 'open' "after Cancel ($clicks click), setup ends with no setup or uninstall window left" ($ended -and $clicks -eq 1 -and $left.Count -eq 0) "setup ended: $ended; left: $(Titles $left)"
 $still = @(MewProcesses $exe | ForEach-Object Id)
 Check 'open' 'after Cancel, MEW is still running' ($running.Count -gt 0 -and @($still | Where-Object { $running -contains $_ }).Count -gt 0) "before: $($running -join ','), after: $($still -join ',')"
-# what Cancel leaves waiting (the aborted uninstaller's page, setup waiting on it) is ended by PID
-$null = WaitExit $p 20
-foreach ($q in @(Get-Process -Name $askers -ErrorAction SilentlyContinue)) { Stop-Process -Id $q.Id -Force -ErrorAction SilentlyContinue }
-Start-Sleep -Seconds 2
+if (-not $ended -or $left.Count -gt 0) {
+  # only after the check above failed: what Cancel left is ended, so the cases after it run
+  Log 'cleanup after the failed check above: ending what Cancel left, by PID'
+  foreach ($q in @(Get-Process -Name $askers -ErrorAction SilentlyContinue)) { Stop-Process -Id $q.Id -Force -ErrorAction SilentlyContinue }
+  Start-Sleep -Seconds 2
+}
 Check 'open' 'still installed after Cancel' ((Prop (UserEntry) 'DisplayVersion') -eq $Version -and (Test-Path -LiteralPath $exe))
+CheckData 'open' $sent
+
+# -- open-ok -----------------------------------------------------------------------------
+# the same, and OK: MEW closes, setup goes on over the same version, and MEW opens once
+if (-not (MewProcesses $exe)) { $null = Start-Process -FilePath $exe; $null = WaitWindow $exe; Start-Sleep -Seconds 8 }
+$t0 = Get-Date
+$p = Start-Process -FilePath $Setup -PassThru
+$ask = WaitDialog $askers 120 -Owned
+if ($ask) { Shot 'open-3-asks' }
+Check 'open-ok' 'an open MEW is asked about' (IsMewPrompt $ask) $(if ($ask) { "'$($ask.Text)'" })
+$clicks = 0
+if ((IsMewPrompt $ask) -and [ProofWin]::Click($ask.Handle, 'OK')) { $clicks++ }
+# a second question is not answered: it shows as a setup that never finished
+$done = WaitExit $p 180
+$left = SetupWindows
+Check 'open-ok' "setup finished ($clicks click: OK), no setup or uninstall window left" ($done -and $clicks -eq 1 -and $left.Count -eq 0) "left: $(Titles $left)"
+if (-not $done) {
+  Shot 'open-3b-waiting'
+  Log 'cleanup after the failed check above: ending the setup, by PID'
+  foreach ($q in @(Get-Process -Name $askers -ErrorAction SilentlyContinue)) { Stop-Process -Id $q.Id -Force -ErrorAction SilentlyContinue }
+}
+Check 'open-ok' 'still one copy, the same version' ((InstalledExe) -eq $exe -and (Prop (UserEntry) 'DisplayVersion') -eq $Version -and (MachineEntries).Count -eq 0) "$(InstalledExe)"
+$w = WaitWindow $exe
+ShotMew 'open-4-mew'
+Check 'open-ok' "MEW's window opened" ($null -ne $w)
+Start-Sleep -Seconds 5
+Check 'open-ok' 'MEW started exactly once' ((StartsOf $exeName $t0) -eq 1) "starts: $(StartsOf $exeName $t0)"
+CheckData 'open-ok' $sent
 CloseMew $exe
 
 # -- msi ---------------------------------------------------------------------------------
