@@ -308,6 +308,11 @@ describe('the calendar cleanup card: a Google sign-in from chat (task 296, revie
     sent('second', 'stand-in-two')
     const offer = cleanupCard('cleanup-card')
     useMew.setState({ chat: [offer] })
+    /* its own client id, so its own account: the first row's answer left a live token on
+       the suite's account, and a tap with a live token opens no browser */
+    useMew.setState((s) => ({
+      settings: { ...s.settings, googleClientId: 'client-296-two-doors' },
+    }))
     const shell = fakeShell()
     const clip = fakeClipboard()
     /* the Calendar API: the account's calendars for the picker, then the deletes */
