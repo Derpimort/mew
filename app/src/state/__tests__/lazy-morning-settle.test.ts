@@ -36,6 +36,7 @@ type Store = typeof import('../store')
 let useMew: Store['useMew']
 
 beforeEach(async () => {
+  vi.useFakeTimers()
   vi.resetModules()
   chunk.loads = 0
   chunk.fail = false
