@@ -1,7 +1,62 @@
 //! The way out of MEW (task 188): the order every exit takes, and on Windows a job that ends
 //! the brain sidecar and Claude Code together with MEW, however MEW ends.
 
-use std::{process::Child, sync::mpsc, time::Duration};
+use std::{
+    process::Child,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    time::Duration,
+};
+
+/// Whether an exit is on its way, and whether its routine has run: what the shell reads at
+/// every exit request (tasks 188 and 301).
+#[derive(Debug, Default)]
+pub struct ExitFlags {
+    leaving: AtomicBool,
+    done: AtomicBool,
+}
+
+/// What the shell does with an exit request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExitStep {
+    /// The exit goes on: a restart, or a quit whose routine has run.
+    Go,
+    /// The exit is held and starts nothing: one is already on its way.
+    Hold,
+    /// The exit is held while the routine runs on a thread of its own, which then asks for
+    /// the same exit again.
+    RunRoutine,
+}
+
+impl ExitFlags {
+    /// An exit request; `restart` when it carries Tauri's restart code. A restart goes on at
+    /// once: its routine ran before it was asked for, and Tauri cannot hold it anyway.
+    ///
+    /// Only [`ExitFlags::routine_ran`] sets `done`, after a quit's routine. An install's restart
+    /// never sets it, so a quit that lands after the install claimed the exit is held, and
+    /// that exit ends in the restart.
+    pub fn exit_requested(&self, restart: bool) -> ExitStep {
+        if restart || self.done.load(Ordering::SeqCst) {
+            ExitStep::Go
+        } else if self.leaving.swap(true, Ordering::SeqCst) {
+            ExitStep::Hold
+        } else {
+            ExitStep::RunRoutine
+        }
+    }
+
+    /// The routine a quit started has run: the exit it asks for next goes on.
+    pub fn routine_ran(&self) {
+        self.done.store(true, Ordering::SeqCst);
+    }
+
+    /// An install's restart claims the exit: true when no exit was on its way.
+    fn claim(&self) -> bool {
+        !self.leaving.swap(true, Ordering::SeqCst)
+    }
+}
 
 /// Every exit first asks the webview for the backup that waits, then stops the children.
 ///
@@ -26,26 +81,26 @@ pub fn exit_in_order(
 /// - `install` runs the updater's install. On Windows a started installer ends the process
 ///   inside it (its hook runs the exit routine first), so an answer there is an error. On
 ///   macOS and Linux the install answers once the new version is in place, and the restart is
-///   MEW's: it claims the exit, runs the exit routine, then restarts.
+///   MEW's: it claims the exit in `exits`, runs the exit routine, then restarts. A quit that
+///   lands after the claim is held, and the exit ends in the restart. A quit already on its way
+///   keeps its exit (no restart: the next start runs the new version).
 /// - `hook_ran` says whether that hook ran: an installer that failed to start after it starts
 ///   MEW again through `restart`.
-/// - `claim_exit` marks an exit as on its way and says whether it was this call that did it.
-///   A quit already on its way keeps its exit (no restart: the next start runs the new version).
 /// - `shut_down` is the exit routine, `restart` Tauri's own restart.
 ///
 /// An install error restarts nothing (unless the hook ran) and claims no exit.
 pub fn install_in_order<E>(
     windows: bool,
+    exits: &ExitFlags,
     install: impl FnOnce() -> Result<(), E>,
     hook_ran: impl FnOnce() -> bool,
-    claim_exit: impl FnOnce() -> bool,
     shut_down: impl FnOnce(),
     restart: impl FnOnce(),
 ) -> Result<(), E> {
     let installed = install();
     match &installed {
         Ok(()) if !windows => {
-            if claim_exit() {
+            if exits.claim() {
                 shut_down();
                 restart();
             }

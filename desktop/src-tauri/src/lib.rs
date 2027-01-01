@@ -43,21 +43,24 @@ async fn apply_update(
          it again.
        - macOS and Linux (task 301): install() answers once the new version is
          in place (the bundle swapped, dpkg done) and leaves the restart to
-         MEW. MEW claims the exit (a quit meanwhile is held and adds nothing;
-         one already on its way keeps its exit, and the next start runs the
-         new version), runs shut_down as a quit does, then restarts through
-         Tauri's exit, whose cleanup lets go of the single-instance lock
-         before the new process starts. The install, with the owner's
-         password on Linux, waits on a blocking thread, not the async
-         runtime's.
+         MEW. MEW claims the exit, runs shut_down as a quit does, then
+         restarts through Tauri's exit, whose cleanup lets go of the
+         single-instance lock before the new process starts. A quit that
+         lands after the claim (during the flush, FLUSH_WAIT at most) is held
+         and starts nothing, so the exit ends in the restart, not a quit:
+         nothing here may set `done` before the restart, or such a quit would
+         end MEW with no restart queued (ExitFlags' rows). A quit already on
+         its way when the install answers keeps its exit, and the next start
+         runs the new version. The install, with the owner's password on
+         Linux, waits on a blocking thread, not the async runtime's.
        An install error restarts nothing there: the page shows its words. */
     let install = move || {
         let exit = app.state::<ExitState>();
         mew_agent::install_in_order(
             cfg!(windows),
+            &exit.exits,
             || update.install(bytes),
             || exit.installing.load(Ordering::SeqCst),
-            || !exit.leaving.swap(true, Ordering::SeqCst),
             || shut_down(&app, true),
             || app.request_restart(),
         )
@@ -96,13 +99,13 @@ const FLUSH_WAIT: Duration = Duration::from_secs(3);
 
 #[derive(Default)]
 struct ExitState {
-    /// an exit is on its way: a second quit while it runs adds nothing
-    leaving: AtomicBool,
+    /// whether an exit is on its way (a second quit while it runs adds
+    /// nothing) and whether its routine has run (the next ExitRequested lets
+    /// MEW go): mew_agent::ExitFlags, whose rows give each case
+    exits: mew_agent::ExitFlags,
     /// the updater's on_before_exit hook has run: an install that fails
     /// after it restarts MEW (apply_update)
     installing: AtomicBool,
-    /// the routine has run: the next ExitRequested lets MEW go
-    done: AtomicBool,
     /// the webview's answer to mew://flush-backup, while one is awaited
     answer: Mutex<Option<mpsc::Sender<()>>>,
 }
@@ -771,30 +774,28 @@ pub fn run() {
         } => focus_main(handle),
         /* app.exit (the tray's quit, the macOS app menu's Quit): the exit
            waits while shut_down runs on its own thread, then goes on with the
-           same code. A second quit meanwhile is held and adds nothing. */
+           same code. A second quit meanwhile is held and adds nothing.
+           A restart (apply_update's: after an installer that failed to start
+           on Windows, or after an install on macOS and Linux) goes straight
+           on: the hook or apply_update already ran shut_down, and
+           RunEvent::Exit stops anything left. Its exit cleanup lets go of the
+           single-instance lock, then the new process starts. The decision is
+           mew_agent::ExitFlags::exit_requested, whose rows give each case. */
         tauri::RunEvent::ExitRequested { api, code, .. } => {
-            /* a restart (apply_update's: after an installer that failed to
-               start on Windows, or after an install on macOS and Linux) goes
-               straight on: the hook or apply_update already ran shut_down,
-               and RunEvent::Exit stops anything left. Its exit cleanup lets
-               go of the single-instance lock, then the new process starts. */
-            if code == Some(tauri::RESTART_EXIT_CODE) {
-                return;
+            let restart = code == Some(tauri::RESTART_EXIT_CODE);
+            match handle.state::<ExitState>().exits.exit_requested(restart) {
+                mew_agent::ExitStep::Go => {}
+                mew_agent::ExitStep::Hold => api.prevent_exit(),
+                mew_agent::ExitStep::RunRoutine => {
+                    api.prevent_exit();
+                    let app = handle.clone();
+                    std::thread::spawn(move || {
+                        shut_down(&app, true);
+                        app.state::<ExitState>().exits.routine_ran();
+                        app.exit(code.unwrap_or(0));
+                    });
+                }
             }
-            let exit = handle.state::<ExitState>();
-            if exit.done.load(Ordering::SeqCst) {
-                return;
-            }
-            api.prevent_exit();
-            if exit.leaving.swap(true, Ordering::SeqCst) {
-                return;
-            }
-            let app = handle.clone();
-            std::thread::spawn(move || {
-                shut_down(&app, true);
-                app.state::<ExitState>().done.store(true, Ordering::SeqCst);
-                app.exit(code.unwrap_or(0));
-            });
         }
         /* every end of the event loop: serve and Claude Code must not outlive
            the window. After the routine above this finds nothing left to

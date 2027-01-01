@@ -192,7 +192,12 @@ signing pair made for the test, never the release key.
    - one MEW runs: one process and one tray icon. A second launch brings the same window
      forward;
    - no brain or Claude Code process is left from A;
-   - where the window comes up: in front, or behind the app in front.
+   - where the window comes up. On macOS the system starts MEW without bringing it to the
+     front: note whether the window sits behind the app in front, and that a click on MEW's
+     Dock icon raises it. On Linux, note whether the new window takes focus (the window
+     manager decides);
+   - a quit from the tray after the password is given, while MEW closes (3 s at most), is
+     held: MEW still comes back as B.
    Then reinstall A and decline every password prompt. MEW keeps running A and says "The update
    is on hold: …".
 

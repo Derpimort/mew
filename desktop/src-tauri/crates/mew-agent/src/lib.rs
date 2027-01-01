@@ -9,7 +9,7 @@ mod hotkey;
 mod shutdown;
 
 pub use hotkey::{rebind, release_refused};
-pub use shutdown::{exit_in_order, install_in_order, KillOnClose};
+pub use shutdown::{exit_in_order, install_in_order, ExitFlags, ExitStep, KillOnClose};
 
 pub const MIN_CLAUDE_VERSION: (u64, u64, u64) = (2, 1, 221);
 
