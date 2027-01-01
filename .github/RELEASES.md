@@ -67,6 +67,37 @@ notifications and the global shortcut are not exercised, and the `gbrain` sideca
 asserted. It runs on a dry-run only and does not gate the tag path; whether it should is the
 owner's call.
 
+## The updater's signing key (set from 2026.12.1)
+
+An installed MEW accepts an update only when the update's signature verifies against the public
+key it was built with (`plugins.updater.pubkey` in `desktop/src-tauri/tauri.conf.json`). The
+updater cannot skip that check.
+
+- **Where the key lives.** The public half is committed in `plugins.updater.pubkey` (minisign key
+  id `B1600916CDAB4720`). The private half and its password are the repository secrets
+  `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. The owner made the pair on
+  their own machine and holds the only other copy; no one else reads, asks for or handles it, and
+  no log, artifact, pull request or note carries it.
+- **What each build does with it.** With the secret set, `desktop.yml`'s build job:
+  - signs the updater artifacts (Windows: the `.msi` and the NSIS `-setup.exe`; macOS: the
+    `.app.tar.gz`) and, on a tag, uploads `latest.json`;
+  - then verifies every signature it just made against the committed public key, the way the
+    updater does (`desktop/scripts/verify-updater-signatures.mjs`, step "Verify the updater
+    signatures against the committed public key"). A pair that does not match fails that step by
+    name, and on a tag `publish` never makes the release live.
+  The Linux leg builds a `.deb`, which is no updater artifact: a Linux install takes a new
+  version from its `.deb`.
+- **The half-set-up state fails early.** A signing secret with the placeholder (or an empty)
+  public key fails the promotion and tag guards (`check-release-version.mjs --promotion` and
+  `--tag`, which see `HAS_SIGNING_KEY`).
+- **Losing or rotating the key costs one manual reinstall on every install.** Each install trusts
+  only the public key it shipped with. Lose the private key or its password, or replace the pair,
+  and no later update verifies on an existing install: each one must install a build carrying the
+  new public key by hand, once; updates flow again after that. Keep the private key and its
+  password backed up where the owner can reach them.
+- **2026.12.0 and earlier shipped the placeholder.** Those installs can verify no update at all, so
+  2026.12.1 must be installed by hand on them once. From 2026.12.1 on, MEW updates itself.
+
 ## Versioning: CalVer (since 2026.9.0)
 
 MEW's desktop version is the **calendar**: `YYYY.M.PATCH`. It is still a valid semver, so the

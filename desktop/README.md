@@ -60,7 +60,10 @@ Releases self-update from GitHub Releases: tagging `v*` builds installers and
 in chat — *"v… is downloaded and ready — restart when you like"*. It never
 restarts on its own; install runs only when you accept.
 
-Updater artifacts must be signed. One-time, on a trusted machine:
+Updater artifacts must be signed. This is set up from 2026.12.1: the public key is committed
+and both secrets are set; what the key costs to lose or rotate is in
+[`.github/RELEASES.md`](../.github/RELEASES.md) ("The updater's signing key"). For a new pair
+(a rotation), on a trusted machine:
 
 ```sh
 cd desktop && pnpm install
@@ -68,7 +71,7 @@ pnpm tauri signer generate -w ~/.tauri/mew.key   # prompts for a password
 ```
 
 1. Paste the contents of `~/.tauri/mew.key.pub` into `plugins.updater.pubkey`
-   in `src-tauri/tauri.conf.json` (replacing the committed placeholder) — the
+   in `src-tauri/tauri.conf.json` (replacing the committed key) — the
    public half is meant to be committed.
 2. Add two repo **Actions secrets** (the names the workflow passes through):
    - `TAURI_SIGNING_PRIVATE_KEY` — contents of `~/.tauri/mew.key`

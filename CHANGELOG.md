@@ -26,6 +26,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Added
 
+- MEW can update itself from this version on: it checks at launch, downloads a new version quietly,
+  and asks in chat before it installs (Windows and macOS; on Linux a new `.deb` installs as before).
+  Coming from 2026.12.0, install 2026.12.1 by hand this once.
 - "Plan my week" places what you ask for and what your budgets still ask, from now to Sunday.
   "Plan my week: paperwork 4h, gaming 3 sessions, partner time long block, personal time 21h"
   puts each amount on the days your rules allow, by your priorities: paperwork on its days, the
