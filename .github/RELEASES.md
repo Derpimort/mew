@@ -80,13 +80,13 @@ updater cannot skip that check.
   no log, artifact, pull request or note carries it.
 - **What each build does with it.** With the secret set, `desktop.yml`'s build job:
   - signs the updater artifacts (Windows: the `.msi` and the NSIS `-setup.exe`; macOS: the
-    `.app.tar.gz`) and, on a tag, uploads `latest.json`;
+    `.app.tar.gz`; Linux: the `.deb`) and, on a tag, uploads `latest.json` with an entry for each;
   - then verifies every signature it just made against the committed public key, the way the
     updater does (`desktop/scripts/verify-updater-signatures.mjs`, step "Verify the updater
     signatures against the committed public key"). A pair that does not match fails that step by
     name, and on a tag `publish` never makes the release live.
-  The Linux leg builds a `.deb`, which is no updater artifact: a Linux install takes a new
-  version from its `.deb`.
+  A Linux install updates from the new `.deb`: the updater installs it with `dpkg -i`, asking
+  for the system password first (pkexec).
 - **If that check goes red on a tag.** The build has already put the signed installers and
   `latest.json` into the tag's draft release when the check runs. The red fails the `release`
   job, so `publish` never makes that draft live and no install sees it. To recover:

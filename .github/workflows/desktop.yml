@@ -296,12 +296,13 @@ jobs:
       # a mismatched pair ships updates every client drops without a word. Verify each
       # updater signature this build just made against the committed key, the way the
       # updater does, and fail by name if one does not (desktop/scripts/
-      # verify-updater-signatures.mjs). Windows (msi, nsis) and macOS (app.tar.gz) must
-      # have made some; the Linux leg builds a .deb only, which is no updater artifact.
-      # On a tag this fails the build job, so `publish` never makes the draft live.
+      # verify-updater-signatures.mjs). Every leg must have made some (--require): Windows
+      # the msi and nsis, macOS the app.tar.gz, Linux the deb (tauri-cli signs a .deb too,
+      # and latest.json carries it). On a tag a red fails the build job, so `publish` never
+      # makes the draft live.
       - name: Verify the updater signatures against the committed public key
         if: env.HAS_SIGNING_KEY == 'true'
-        run: node desktop/scripts/verify-updater-signatures.mjs ${{ runner.os != 'Linux' && '--require' || '' }}
+        run: node desktop/scripts/verify-updater-signatures.mjs --require
       # Dry-run only: keep the installers this build just made as a workflow
       # artifact, so a release candidate can be installed and tried before any
       # tag. A tag build skips both steps — it publishes to the GitHub Release,
