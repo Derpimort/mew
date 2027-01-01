@@ -1331,18 +1331,18 @@ let dayMerges: {
     store and to storage: the rows it now holds are written, the rows it
     dropped are deleted. False when it is as it was. A deferred day returns
     the pending array it will set, so the outbox can patch that day's index. */
-async function mergeInto(
+export async function mergeInto(
   inSlice: (event: MemoryEvent) => boolean,
   merged: MemoryEvent[],
   slice?: DaySlice
 ): Promise<boolean>
-async function mergeInto(
+export async function mergeInto(
   inSlice: (event: MemoryEvent) => boolean,
   merged: MemoryEvent[],
   slice: DaySlice | undefined,
   defer: true
 ): Promise<readonly MemoryEvent[] | false>
-async function mergeInto(
+export async function mergeInto(
   inSlice: (event: MemoryEvent) => boolean,
   merged: MemoryEvent[],
   slice?: DaySlice,
@@ -1380,7 +1380,7 @@ async function mergeInto(
   return true
 }
 
-async function flushMergedDays(): Promise<void> {
+export async function flushMergedDays(): Promise<void> {
   const batch = dayMerges
   if (!batch) return
   dayMerges = null
