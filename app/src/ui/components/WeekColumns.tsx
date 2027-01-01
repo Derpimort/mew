@@ -737,7 +737,7 @@ export function WeekColumns() {
                       aria-label={blockAriaLabel(b)}
                       ref={refFor(b.id)}
                       onFocus={(e) => {
-                        setKbFocus(b.id)
+                        if (e.currentTarget.matches(':focus-visible')) setKbFocus(b.id)
                         previewOnFocus(b, e.currentTarget)
                       }}
                       onBlur={() => {
