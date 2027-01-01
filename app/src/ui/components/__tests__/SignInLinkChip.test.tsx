@@ -66,7 +66,7 @@ describe('the "copy the sign-in link" chip', () => {
     /* a native button: in the tab order, and Enter or Space presses it */
     expect(chips[0]).toContain('type="button"')
     expect(chips[0]).not.toMatch(/tabindex="-1"|\sdisabled|aria-hidden|aria-disabled/)
-    expect(chips[0]).toContain('class="vis-chip det"')
+    expect(chips[0]).toContain('class="vis-chip det link-chip"')
     /* the line, floored to the minute the loopback still listens in */
     expect(text(html)).toContain('Works in any browser on this computer until 12:47.')
     /* the link is on the clipboard after a tap, not on the page */
@@ -78,6 +78,12 @@ describe('the "copy the sign-in link" chip', () => {
     )
     expect(rule(css, '.vis-chip')).toMatch(/border-radius:\s*9px/)
     expect(rule(css, '.vis-chip.det')).toMatch(/background:\s*var\(--ice-soft\)/)
+    /* a button: the app's `.stl button` reset outranks a lone .vis-chip and
+       takes its font and padding, so the chip's own rule brings them back */
+    const own = rule(css, '.stl button.link-chip')
+    expect(own).toMatch(/padding:\s*6px 14px/)
+    expect(own).toMatch(/font-size:\s*11\.5px/)
+    expect(own).toMatch(/font-weight:\s*600/)
   })
 
   it("shows nothing when no sign-in of its provider waits, and only its provider's link", () => {

@@ -171,7 +171,7 @@ const otherCard = (id: string): ChatMessage => ({
   actions: [{ id: 'reload', label: 'reload', kind: 'primary' }],
 })
 
-const CHIP = '<button type="button" class="vis-chip det">copy the sign-in link</button>'
+const CHIP = '<button type="button" class="vis-chip det link-chip">copy the sign-in link</button>'
 const card = (m: ChatMessage) => renderToStaticMarkup(<LogLine msg={m} />)
 const chipOn = (m: ChatMessage) => card(m).includes(CHIP)
 

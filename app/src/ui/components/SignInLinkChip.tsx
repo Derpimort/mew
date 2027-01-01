@@ -34,7 +34,7 @@ export function SignInLinkChip({ host, door }: { host: string; door?: string }) 
     >
       <button
         type="button"
-        className="vis-chip det"
+        className="vis-chip det link-chip"
         onClick={() => {
           const url = link.url
           void copySignInLink(url).then((ok) => setCopied({ url, ok }))
