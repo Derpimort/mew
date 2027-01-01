@@ -61,12 +61,16 @@ const EARLIER = 'put back the earlier copy'
     `set` are the store's own, for the copies this tab holds. Gives the
     words and the chip for the later restore's line; null when none is
     offered; false when the copy could not be kept (the disk took none, or
-    MEW's desktop side is out), and the restore then waits, as for its own. */
+    MEW's desktop side is out), and the restore then waits, as for its own.
+    Task 272: the copies are read, and the earlier one written, in `line`,
+    the one every write of the way back goes in (store.ts inRestoreLine),
+    so a write of the last copy already in it lands first. */
 export async function keepEarlier(
   chat: readonly ChatMessage[] | undefined,
   get: () => HeldCopies,
   set: (held: { restoreEarlier: Copy }) => void,
-  brought: ((id: string) => Promise<void>) | false
+  brought: ((id: string) => Promise<void>) | false,
+  line: <T>(step: () => Promise<T>) => Promise<T>
 ): Promise<{ words: string; choices: ChatChoice[] } | null | false> {
   const offered = new Set(
     (chat ?? []).flatMap((m) =>
@@ -90,11 +94,19 @@ export async function keepEarlier(
     }
   }
   try {
-    const last = offered.size ? await copyOf('restore') : null
-    /* the kept copy is read only when a chip offers a copy the last one is
-       not, so a file the chat no longer offers never holds a restore up */
-    const kept = [...offered].some((o) => o !== last?.id) ? await copyOf('earlier') : null
-    const keep = kept && offered.has(kept.id) ? kept : last && offered.has(last.id) ? last : null
+    const keep = await line(async () => {
+      const last = offered.size ? await copyOf('restore') : null
+      /* the kept copy is read only when a chip offers a copy the last one
+         is not, so a file the chat no longer offers never holds a restore up */
+      const kept = [...offered].some((o) => o !== last?.id) ? await copyOf('earlier') : null
+      const keep = kept && offered.has(kept.id) ? kept : last && offered.has(last.id) ? last : null
+      if (keep && keep === last) {
+        if ((await writeRestoreSnapshot(keep.json, 'earlier')) === false) return false
+        set({ restoreEarlier: keep })
+      }
+      return keep
+    })
+    if (keep === false) return false
     /* on the web a copy lives in the tab that made it (task 77, H8): one
        offered that this tab does not hold went with a reload, or stays in
        a tab this one took the seat from, and a tab cannot tell the two
@@ -102,10 +114,6 @@ export async function keepEarlier(
        says so (review m1) */
     if (!keep)
       return isTauri() || !offered.size ? null : { words: backupLines.earlierReplaced, choices: [] }
-    if (keep === last) {
-      if ((await writeRestoreSnapshot(keep.json, 'earlier')) === false) return false
-      set({ restoreEarlier: keep })
-    }
     /* one the ledger does not take leaves the brain's part as a restore
        made while the brain is out leaves it */
     if (brought)
