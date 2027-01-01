@@ -23,7 +23,6 @@ import {
   hasBackup,
   isTauri,
   keepBackup,
-  latestBackupDate,
   readBackup,
   readRestoreSnapshot,
   restoreSnapshotPath,
@@ -87,6 +86,71 @@ export async function offerBackupAtStart(d: {
   d.held(json)
   const when = (await d.latest()) ?? 'earlier'
   await d.say((l) => d.nudge(l.offer(when)))
+}
+
+/** The backup queue, with the store's current write and seat. */
+export class BackupQueue {
+  private importsLanding = 0
+  private backupAfterLanding = false
+  private backupsUnderWay = 0
+  private queue: Promise<unknown> = Promise.resolve()
+  private idle: (() => void)[] = []
+
+  constructor(
+    private d: {
+      following: () => boolean
+      writeNow: () => Promise<string | null>
+    }
+  ) {}
+
+  async whileLanding<T>(run: () => Promise<T>): Promise<T> {
+    this.importsLanding++
+    try {
+      return await run()
+    } finally {
+      this.importsLanding--
+      if (!this.importsLanding && this.backupAfterLanding) {
+        this.backupAfterLanding = false
+        void this.backupToDisk()
+          .catch((err: unknown) =>
+            log.warn('backup/write', { note: 'will retry on the next change' }, err)
+          )
+          .finally(() => this.landed())
+      }
+    }
+  }
+
+  private afterLanding(): null {
+    if (!this.backupAfterLanding) this.backupsUnderWay++
+    this.backupAfterLanding = true
+    return null
+  }
+
+  private landed(): void {
+    if (--this.backupsUnderWay) return
+    const waiting = this.idle
+    this.idle = []
+    for (const done of waiting) done()
+  }
+
+  backupsLanded(): Promise<void> {
+    return this.backupsUnderWay ? new Promise((done) => this.idle.push(done)) : Promise.resolve()
+  }
+
+  async backupToDisk(): Promise<string | null> {
+    if (!isTauri() || this.d.following()) return null
+    if (this.importsLanding) return this.afterLanding()
+    this.backupsUnderWay++
+    const write = this.queue.then(() =>
+      this.d.following() ? null : this.importsLanding ? this.afterLanding() : this.d.writeNow()
+    )
+    this.queue = write.catch(() => undefined)
+    try {
+      return await write
+    } finally {
+      this.landed()
+    }
+  }
 }
 
 const log = logger.withContext('store')

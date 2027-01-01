@@ -344,7 +344,7 @@ import {
 } from './closeJournal'
 import { heldLines } from './heldLines'
 import { downloadJson } from '../adapters/download'
-import type { HeldDoor, OfferDoor } from './backupCare'
+import type { BackupQueue, HeldDoor, OfferDoor } from './backupCare'
 import { executorsChunk, loadAtIdle } from './executorsChunk'
 import type { ExecCtx, Executors } from './executors'
 
@@ -938,6 +938,13 @@ type BackupLines = (typeof import('./backupCare'))['backupLines']
 
 /** The backup chunk once it is in; null when it did not arrive. */
 const withBackupCare = () => backupCare.load()
+let backupWork: BackupQueue | null = null
+const withBackupQueue = async () => {
+  const care = await backupCareOrSay()
+  if (!care) return null
+  backupWork ??= new care.BackupQueue({ following: () => following, writeNow: writeBackupNow })
+  return backupWork
+}
 /** The same, and when it did not arrive the reload line says so. */
 const backupCareOrSay = () =>
   withBackupCare().then((care) => {
@@ -1136,25 +1143,10 @@ async function offerBackupAtStart(): Promise<void> {
    inside a landing awaits it. This guards every vehicle and door, also one whose
    settings do not come through restoredSettings (the keys rule, the first
    guard, covers the ones that do). */
-let importsLanding = 0
-let backupAfterLanding = false
 async function whileLanding<T>(run: () => Promise<T>): Promise<T> {
-  importsLanding++
-  try {
-    return await run()
-  } finally {
-    importsLanding--
-    if (!importsLanding && backupAfterLanding) {
-      backupAfterLanding = false
-      /* the write asked during the landing: its mark, set at the ask, ends
-         once this write lands (task 188 m4) */
-      void backupToDisk()
-        .catch((err: unknown) =>
-          log.warn('backup/write', { note: 'will retry on the next change' }, err)
-        )
-        .finally(backupLanded)
-    }
-  }
+  const work = await withBackupQueue()
+  if (!work) throw new Error(NOT_LOADED.backupLines)
+  return work.whileLanding(run)
 }
 
 /* Task 188 m4: every backup write under way, whoever asked for it (the
@@ -1162,42 +1154,14 @@ async function whileLanding<T>(run: () => Promise<T>): Promise<T> {
    put-back's end), so an exit waits for each of them. A write asked
    during a landing counts from the ask. Writes go one at a time, in the
    order asked, so the newest copy lands last. */
-let backupsUnderWay = 0
-let backupQueue: Promise<unknown> = Promise.resolve()
-let backupIdle: (() => void)[] = []
-function backupLanded(): void {
-  if (--backupsUnderWay) return
-  const waiting = backupIdle
-  backupIdle = []
-  for (const done of waiting) done()
-}
-/** Resolves once no backup write is under way: at once when none is. */
-function backupsLanded(): Promise<void> {
-  return backupsUnderWay ? new Promise((done) => backupIdle.push(done)) : Promise.resolve()
-}
-/** A write asked while an import lands: whileLanding writes it after. */
-function backupAfterTheLanding(): null {
-  if (!backupAfterLanding) backupsUnderWay++
-  backupAfterLanding = true
-  return null
+async function backupsLanded(): Promise<void> {
+  return (await withBackupQueue())?.backupsLanded()
 }
 
 /** The backup just written with the week on screen (its display path), or
     null when none was written. */
 async function backupToDisk(): Promise<string | null> {
-  /* a tab that follows writes nothing to the disk either (task 77) */
-  if (!isTauri() || following) return null
-  if (importsLanding) return backupAfterTheLanding()
-  backupsUnderWay++
-  const write = backupQueue.then(() =>
-    following ? null : importsLanding ? backupAfterTheLanding() : writeBackupNow()
-  )
-  backupQueue = write.catch(() => undefined)
-  try {
-    return await write
-  } finally {
-    backupLanded()
-  }
+  return (await withBackupQueue())?.backupToDisk() ?? null
 }
 
 async function writeBackupNow(): Promise<string | null> {
