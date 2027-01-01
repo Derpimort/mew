@@ -1192,6 +1192,10 @@ first time — 2026.9.0 reached main on 2026-09-18 and was never published on it
   them was held a step back by the age pin from the last advisory sweep, and that pin moves up to the
   version the fix asks for. These releases are less than a week old, which the security fix
   justifies; nothing else in either lockfile changed version.
+- A fourth advisory, published on 31 December against the same Linux D-Bus library, is cleared the
+  same way: zbus moves to 5.19.3, together with the companion crate released alongside it. The fix
+  stops a deadlock that could keep a D-Bus service from answering calls. This release is less than a
+  week old, which the security fix justifies; nothing else in the lockfile changed version.
 - The desktop shell and installer builder move to Tauri 2.13.1, bringing the latest tray and window
   fixes plus corrected per-machine MSI registry handling.
 - A trial build now opens the Linux app it made instead of stopping at the installer. The `.deb` is
