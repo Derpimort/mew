@@ -1514,4 +1514,56 @@ describe("task 305: a way back's copy that does not parse ends its chip with one
     expect(h.file, 'the file stays exactly as it is').toBe(dead)
     expect(h.others.earlier, 'the earlier copy stays as it was').toBe(earlier)
   })
+
+  /* review m1: the second file cut off at a later start, in either order.
+     A cut-off file cannot say which restore it holds, so a chip that reads
+     cut off in both names both; the file whose line was said since that
+     chip's restore line is said again at no start */
+  it("(5c) two restores, the earlier copy cut off at one start and the last one at the next: each file's line is said once", async () => {
+    await restoredAway('http://brain-two-earlier-then-last.example.test:3131')
+    await restore()
+    h.others.earlier = torn(h.others.earlier!)
+    h.down = false
+    await relaunch()
+    expect(
+      ended().map((m) => m.body),
+      "SPEC: the earlier file's line"
+    ).toEqual([EARLIER])
+    expect(offered(), "SPEC: the last restore's chip stays").toEqual(['put it back'])
+
+    h.file = torn(h.file!)
+    await relaunch()
+    expect(
+      ended().map((m) => m.body),
+      "the last file's line, and the earlier one's said once"
+    ).toEqual([EARLIER, LAST])
+    expect(offered(), 'no way back is offered').toEqual([])
+    await relaunch()
+    expect(ended(), 'a later start says nothing more').toHaveLength(2)
+  })
+
+  it("(5d) two restores, the last copy cut off at one start and the earlier one at the next: each file's line is said once", async () => {
+    await restoredAway('http://brain-two-last-then-earlier.example.test:3131')
+    await restore()
+    h.file = torn(h.file!)
+    h.down = false
+    await relaunch()
+    expect(
+      ended().map((m) => m.body),
+      "SPEC: the last file's line"
+    ).toEqual([LAST])
+    expect(offered(), "SPEC: the earlier restore's chip stays").toEqual([
+      'put back the earlier copy',
+    ])
+
+    h.others.earlier = torn(h.others.earlier!)
+    await relaunch()
+    expect(
+      ended().map((m) => m.body),
+      "the earlier file's line, and the last one's said once"
+    ).toEqual([LAST, EARLIER])
+    expect(offered(), 'no way back is offered').toEqual([])
+    await relaunch()
+    expect(ended(), 'a later start says nothing more').toHaveLength(2)
+  })
 })
