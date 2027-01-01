@@ -1315,7 +1315,7 @@ const weekWithRoom = async (width, height, why) => {
   await page.waitForTimeout(300)
   assert((await weekRoom.count()) === 0, `the Week at ${width}x${height} (${why}) shows no line`)
   assert(
-    (await page.locator('.nxs1').count()) === 1,
+    (await page.locator('.nxs1').count()) === 1 && (await page.locator('.nxs1').isVisible()),
     `the Week at ${width}x${height} (${why}) draws`
   )
 }
@@ -1349,7 +1349,11 @@ assert(
   'the line, word for word'
 )
 assert(await onScreen(weekRoom), 'the line is on screen at 520x360')
-assert((await page.locator('.nxs1').count()) === 0, 'no Week draws under the line at 520x360')
+/* the Week stays mounted under its line (hidden), so read what lays out */
+assert(
+  !(await page.locator('.nxs1').first().isVisible()),
+  'no Week draws under the line at 520x360'
+)
 const lineAt = await atCentre(weekRoom.locator('span').first())
 assert(lineAt.shown, `at 520x360 the window shows the line at its centre: ${lineAt.at}`)
 await painted()

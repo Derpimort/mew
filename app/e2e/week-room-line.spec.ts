@@ -6,7 +6,7 @@
    window's size, as the proof shows it (shoot-focusview.mjs):
    1. At 1000 x 740 the Week shows whole: the chat folded behind its toggle, the week block inside
       the stage across, and no line.
-   2. At 700 x 740 and 520 x 360 the Week gives way to its line: no week block, the line whole in
+   2. At 700 x 740 and 520 x 360 the Week gives way to its line: no week block shows, the line in
       the window, word for word, in the middle of the stage across; what the window shows at the
       middle of the line and of its "Focus view" tap is each of them; and the tap opens Focus.
    3. At 520 x 360 the tour's card fits the window, its Next is reachable (the card scrolled to
@@ -107,8 +107,9 @@ const stageRead = (p: Page) =>
   p.evaluate(() => {
     const stage = document.querySelector('.left-stage') as HTMLElement
     const s = stage.getBoundingClientRect()
+    /* the Week stays mounted under its line (round 2, m2): it draws when it lays out */
     const week = document.querySelector('.nxs1')
-    const w = week?.getBoundingClientRect()
+    const w = week?.getClientRects().length ? week.getBoundingClientRect() : undefined
     const line = document.querySelector('[data-week-room]')
     const l = line?.getBoundingClientRect()
     return {

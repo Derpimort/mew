@@ -280,15 +280,23 @@ test.describe('VIEW 5: a ranged option is drawn as its window at each width (#34
          person would to reach the chip. Beside the opened chat, a stage with no room for the Week
          draws none and its line stands in its place: no band to read there (Focus reads it below) */
       await chatInReach(page)
-      if (await page.locator('[data-week-room]').isVisible()) {
+      /* round 2 (m3): the branch is the size's, not what the page shows. Under 1199 px the opened
+         chat leaves the stage under 747 px, so the line stands alone; from 1199 up the Week draws
+         beside the chat (the chat folded or beside it), with no line */
+      const lineOnly = size.width < 1199
+      if (lineOnly) {
+        await expect
+          .soft(page.locator('[data-week-room]'), `${at}: beside the opened chat, the line`)
+          .toBeVisible()
         test.info().annotations.push({
           type: 'band',
           description: `${at}: beside the opened chat the Week gives way to its line; no band`,
         })
-        await expect
-          .soft(page.locator('.nxs1'), `${at}: no Week draws under its line`)
-          .toHaveCount(0)
+        await expect.soft(page.locator('.nxs1'), `${at}: no Week shows under its line`).toBeHidden()
       } else {
+        await expect
+          .soft(page.locator('[data-week-room]'), `${at}: the Week has room, with no line`)
+          .toHaveCount(0)
         const column = page.locator(`.wk-grid [data-daykey="${today}"]`)
         await expect.soft(column, `${at}: the Week shows today's column`).toHaveCount(1)
         await chip.focus()

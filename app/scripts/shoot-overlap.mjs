@@ -1036,6 +1036,10 @@ await detect('focus-crowded')
    (a 720 px window, or 1000 with the chat opened) the Week gives way to its
    line alone. */
 const FOLD_AT = 1236
+/* the Week's line, by what it is true of (round 2): no room in this window, or
+   room once the chat that shares the window closes (weekRoom.ts) */
+const ROOM_LINE = 'The Week reads best in a wider window. Focus fits this one.'
+const FOLD_LINE = 'The Week shows whole with the chat closed.'
 const FOLD_WIDTHS = [720, 800, 900, 1000, 1236, 1280]
 const foldPage = await (
   await browser.newContext({ viewport: { width: 1280, height: 800 } })
@@ -1133,9 +1137,10 @@ const FOLD_LOOK = (under) => {
   const toggle = document.querySelector('.main-chat-toggle')
   const week = document.querySelector('.nxs1')
   const line = document.querySelector('[data-week-room]')
-  const heads = [...document.querySelectorAll('.nxb-dl')]
-  const arrows = [...document.querySelectorAll('.week-nav button')]
-  const foot = [...document.querySelectorAll('.week-summary')]
+  /* the Week stays mounted under its line (round 2, m2): read what lays out */
+  const heads = [...document.querySelectorAll('.nxb-dl')].filter(shown)
+  const arrows = [...document.querySelectorAll('.week-nav button')].filter(shown)
+  const foot = [...document.querySelectorAll('.week-summary')].filter(shown)
   const top = [
     document.querySelector('.brand'),
     ...document.querySelectorAll('.stage-nav button'),
@@ -1161,6 +1166,21 @@ const FOLD_LOOK = (under) => {
       .map((e) => e.closest(under))
       .find((e) => e && !e.contains(el) && !el.contains(e))
     if (hit) problems.push(`"${name(el)}" lies over "${name(hit)}"`)
+  }
+  /* round 2 (m1): each top-row label keeps one line (its text's line boxes) */
+  for (const el of top.filter((e) => e.tagName === 'BUTTON')) {
+    const range = document.createRange()
+    range.selectNodeContents(el)
+    const rects = [...range.getClientRects()]
+      .filter((r) => r.width > 0 && r.height > 0)
+      .sort((a, b) => a.top - b.top)
+    let lines = 0
+    let bottom = -Infinity
+    for (const r of rects) {
+      if (r.top >= bottom - 1) lines++
+      bottom = r.top >= bottom - 1 ? r.bottom : Math.max(bottom, r.bottom)
+    }
+    if (lines > 1) problems.push(`"${name(el)}" wraps onto ${lines} lines`)
   }
   for (const el of [...heads, ...arrows, ...foot]) {
     const r = el.getBoundingClientRect()
@@ -1200,8 +1220,10 @@ const FOLD_LOOK = (under) => {
     problems,
     chatShown: shown(chat),
     toggle: shown(toggle) ? toggle.textContent.trim() : null,
-    week: !!week,
+    week: shown(week),
     line: shown(line),
+    lineText: shown(line) ? (line.querySelector('span')?.textContent ?? '').trim() : null,
+    lineButton: shown(line) ? (line.querySelector('button')?.textContent ?? '').trim() : null,
     geometry: {
       stage: `${s.left.toFixed(1)}..${s.right.toFixed(1)} (${stage.offsetWidth} offset, ${stage.clientWidth} client)`,
       nav: nav
@@ -1296,6 +1318,10 @@ for (const theme of ['carbon', 'white']) {
     if (width === 720 && (r.week || !r.line))
       problems.push(
         `the Week ${r.week ? 'still draws' : 'is gone'} and its line ${r.line ? 'shows' : 'is missing'} (the Week gives way to its line alone here)`
+      )
+    if (width === 720 && r.line && (r.lineText !== ROOM_LINE || r.lineButton !== 'Focus view'))
+      problems.push(
+        `at 720 with the chat folded the line reads "${r.lineText}" with "${r.lineButton}" (no window this wide holds the Week)`
       )
     if (width > 720 && (!r.week || r.line))
       problems.push(
@@ -1433,8 +1459,30 @@ for (const theme of ['carbon', 'white']) {
       openProblems.push(
         `with the chat open the Week ${o.week ? 'still draws' : 'is gone'} and its line ${o.line ? 'shows' : 'is missing'}`
       )
+    /* round 2: closing the chat gives this window the Week, so the line says
+       that, and its button closes the chat (the fold's toggle, in the line) */
+    if (o.line && (o.lineText !== FOLD_LINE || o.lineButton !== 'close chat'))
+      openProblems.push(
+        `with the chat open the line reads "${o.lineText}" with "${o.lineButton}", not "${FOLD_LINE}" with "close chat"`
+      )
     await foldPage.screenshot({ path: `${outDir}/week-fold-1000-chat-open-${theme}.png` })
-    await foldPage.locator('.main-chat-toggle').click()
+    const closed = await foldPage
+      .locator('[data-week-room] button', { hasText: 'close chat' })
+      .click({ timeout: 2000 })
+      .then(() => true)
+      .catch(() => false)
+    if (!closed) {
+      openProblems.push('the line has no "close chat" to tap')
+      await foldPage.locator('.main-chat-toggle').click()
+    } else {
+      await settle(`week-fold-1000-chat-closed-${theme}`, foldPage)
+      const c = await foldPage.evaluate(FOLD_LOOK, UNDER)
+      openProblems.push(...c.problems)
+      if (c.chatShown || !c.week || c.line)
+        openProblems.push(
+          `after "close chat" the chat ${c.chatShown ? 'still shows' : 'folds'}, the Week ${c.week ? 'draws' : 'does not draw'} and the line ${c.line ? 'still shows' : 'is gone'}`
+        )
+    }
   }
   foldProblems(`week-fold-1000-chat-open-${theme}`, openProblems)
   await foldPage.setViewportSize({ width: 1280, height: 800 })
