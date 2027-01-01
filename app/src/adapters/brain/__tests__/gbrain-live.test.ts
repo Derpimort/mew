@@ -128,7 +128,9 @@ describe.skipIf(!LIVE)('gbrain serve, live round-trip', () => {
     )
     await port.ingest(page)
     await port.ingest(page)
-    expect(await timeline(page.timeline![0].slug)).toHaveLength(1)
+    const rows = await timeline(page.timeline![0].slug)
+    console.log('timeline dedupe rows:', JSON.stringify(rows))
+    expect(rows).toHaveLength(1)
   }, 30_000)
 
   /* task 108 (4548): MEW reads a rule's page before it writes it, so a page
