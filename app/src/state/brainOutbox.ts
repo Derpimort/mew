@@ -300,6 +300,7 @@ export function indexDays(memory: readonly MemoryEvent[]): DayIndex {
     of days is no one long task. The turn is a message, not a timer: a hidden
     window's timers are slowed, its messages are not. */
 const DAYS_PER_TURN = 32
+const TURN_BUDGET_MS = 30
 function aTurn(): Promise<void> {
   if (typeof MessageChannel !== 'function') return new Promise((resolve) => setTimeout(resolve, 0))
   return new Promise((resolve) => {
@@ -329,6 +330,8 @@ export interface DayPass {
   /** Commit this turn's pending day merges to the store and storage once,
       before their marks and before the next turn. */
   flush?: () => Promise<void>
+  /** A monotonic clock for the turn's time budget; the real clock by default. */
+  now?: () => number
   /** whether the pass is still the outbox's own (the same generation, the
       same brain, the switch on): a restore or a put-back restarts the
       outbox, and the pass then merges and marks nothing more (task 151) */
@@ -339,7 +342,8 @@ export interface DayPass {
     store, and a day whose own page lacks a row of this device's is marked to
     send. PERF 9: marks, pages and memory are grouped by day once per pass;
     a merge's own array patches its day in the index. PERF 19: with `flush`,
-    a turn of DAYS_PER_TURN days commits once before its marks and yields.
+    a turn of at most DAYS_PER_TURN days and TURN_BUDGET_MS commits once before
+    its marks and yields.
     The outbox's lane holds every other pass back meanwhile, and a restart
     (a restore, a put-back) waits for this one to leave it: a tap can land
     during a turn or a merge's write, so the pass asks `live()` at each day
@@ -348,6 +352,7 @@ export interface DayPass {
     and marks as reading everything per day (brain-day-index.test.ts). */
 export async function mergeDays(pass: DayPass): Promise<boolean> {
   const { remote, marks, device, queued } = pass
+  const now = pass.now ?? (() => performance.now())
   let changed = false
   const days = new Set<string>([
     ...remote.flatMap((record) => (record.rec === 'events' ? [record.period] : [])),
@@ -375,7 +380,8 @@ export async function mergeDays(pass: DayPass): Promise<boolean> {
     if (record.rec === 'events' && record.by === device && !ownOf.has(record.period))
       ownOf.set(record.period, record)
   let index: DayIndex | undefined
-  let done = 0
+  let inTurn = 0
+  let turnStart = now()
   let finished = false
   let turnMarks: { slug: string; ref: PageRef }[] = []
   const commit = async () => {
@@ -390,12 +396,14 @@ export async function mergeDays(pass: DayPass): Promise<boolean> {
      commit; marks happen after it, so no owner write can land in that window */
   try {
     for (const day of days) {
-      if (done > 0 && done % DAYS_PER_TURN === 0) {
+      if (inTurn > 0 && (inTurn >= DAYS_PER_TURN || now() - turnStart > TURN_BUDGET_MS)) {
         await commit()
         await aTurn()
+        inTurn = 0
+        turnStart = now()
       }
       if (!pass.live()) return changed
-      done++
+      inTurn++
       const memory = pass.memory()
       if (index?.of !== memory) index = indexDays(memory)
       const slice = index.slice(day)
