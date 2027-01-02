@@ -23,9 +23,28 @@ export const WEIGHING = 'weighing what came back…'
 export const WRITING = 'writing the answer…'
 export const READING_PAGE = 'reading a page…'
 
-/** The model's query as the line shows it (stub: rows first). */
-export function queryWords(_raw: unknown): string | null {
-  return null
+/* a token that reads as a key or token: a provider's prefix, or a long run of
+   key characters with letters and digits both */
+const KEY_PREFIX = /^(?:sk-|sk_|pk_|rk_|ghp_|gho_|ghs_|github_pat_|glpat-|xox[abprs]-|AIza|ya29\.)/i
+const KEY_RUN = /^[A-Za-z0-9_-]{24,}$|^[A-Za-z0-9+/]{32,}={0,2}$/
+
+/** One word of a query, or '' when it must stay off the screen: anything with
+    an @ inside (a mail address, or an address with credentials in it) and
+    anything shaped like a key. */
+function shown(word: string): string {
+  if (/\S@\S/.test(word)) return ''
+  if (KEY_PREFIX.test(word)) return ''
+  if (KEY_RUN.test(word) && /\d/.test(word) && /[A-Za-z]/.test(word)) return ''
+  return word
+}
+
+/** The model's query as the line shows it: its own words, whitespace folded,
+    at most QUERY_MAX characters; null when nothing is left to show. */
+export function queryWords(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const text = raw.split(/\s+/).map(shown).filter(Boolean).join(' ')
+  if (!text) return null
+  return text.length > QUERY_MAX ? `${text.slice(0, QUERY_MAX - 1).trimEnd()}…` : text
 }
 
 export const searchingFor = (query: string) => `searching: ${query}…`
@@ -43,13 +62,43 @@ export function readingLine(pages: number | null, query?: string | null): string
 export const emptyLine = (haveSome: boolean) =>
   `the search came back empty; writing from what ${haveSome ? 'came back before' : 'MEW knows'}…`
 
-/** A search the provider could not run (stub: rows first). */
-export function missLine(_code: string | null, haveSome: boolean): string {
-  return `that search did not come back; writing from ${haveSome ? 'what came back' : 'what MEW knows'}…`
+/* What each of the provider's search error codes says, in plain words
+   (Anthropic's web_search_tool_result_error; the plan route's codes are read
+   from Claude Code's error text by searchCode). */
+const MISSES: Record<string, string> = {
+  too_many_requests: 'the search is busy just now',
+  max_uses_exceeded: "this turn's searches are all used",
+  unavailable: 'the search is unavailable just now',
+  query_too_long: 'that search was too long to send',
+  invalid_input: 'the search could not read that query',
+  invalid_tool_input: 'the search could not read that query',
+  request_too_large: 'that search asked for too much at once',
+  switched_off: 'web search is off for this sign-in',
 }
 
-/** The error code in a failed search's answer (stub: rows first). */
-export function searchCode(_text: string): string | null {
+/** A search the provider could not run, in the words of its error code where it
+    gave one; a general line only when no code came back. */
+export function missLine(code: string | null, haveSome: boolean): string {
+  const from = haveSome ? 'what came back' : 'what MEW knows'
+  const said =
+    (code && Object.hasOwn(MISSES, code) && MISSES[code]) || 'that search did not come back'
+  return `${said}; writing from ${from}…`
+}
+
+/** The error code in the text of a failed search's answer (the plan route,
+    where Claude Code words the provider's error): the code itself, or its
+    plain-words form; null when the text names none. (Search turned away for the
+    sign-in is claudeStream's SEARCH_REFUSED, read first: 'switched_off'.) */
+export function searchCode(text: string): string | null {
+  const named =
+    /\b(too_many_requests|max_uses_exceeded|unavailable|query_too_long|invalid_tool_input|invalid_input|request_too_large)\b/.exec(
+      text
+    )
+  if (named) return named[1]
+  if (/\brate.?limit|\btoo many requests\b/i.test(text)) return 'too_many_requests'
+  if (/\bmax(?:imum)? uses\b/i.test(text)) return 'max_uses_exceeded'
+  if (/\bquery (?:is )?too long\b/i.test(text)) return 'query_too_long'
+  if (/\bunavailable\b/i.test(text)) return 'unavailable'
   return null
 }
 
@@ -76,16 +125,53 @@ export interface ResearchLine {
     the line would not change), each marked `research`, so the store shows it
     even after a reply line streamed. */
 export function researchLine(): ResearchLine {
-  /* stub: rows first */
+  let searched = false
+  /* some pages came back this turn (a count the search gave, or none given) */
+  let got = false
+  let wrote = false
+  let last = ''
+  const say = (label: string): ConverseChunk[] => {
+    if (label === last) return []
+    last = label
+    return [{ activity: label, research: true }]
+  }
   return {
-    start: () => [],
-    query: () => [],
-    results: () => [],
-    page: () => [],
-    failed: () => [],
-    text: () => [],
-    thinking: () => ({ activity: THINKING }),
-    searched: false,
+    start() {
+      searched = true
+      wrote = false
+      return say(SEARCH_STARTS)
+    },
+    query(raw) {
+      const q = queryWords(raw)
+      return q ? say(searchingFor(q)) : []
+    },
+    results(found, rawQuery) {
+      searched = true
+      if (found === 0) return say(emptyLine(got))
+      got = true
+      return say(readingLine(found, queryWords(rawQuery)))
+    },
+    page() {
+      searched = true
+      return say(READING_PAGE)
+    },
+    failed(code) {
+      searched = true
+      return say(missLine(typeof code === 'string' ? code : null, got))
+    },
+    text() {
+      if (!searched || wrote) return []
+      wrote = true
+      return say(WRITING)
+    },
+    thinking() {
+      const label = got ? WEIGHING : THINKING
+      last = label
+      return got ? { activity: label, research: true } : { activity: label }
+    },
+    get searched() {
+      return searched
+    },
   }
 }
 
@@ -99,6 +185,19 @@ export interface SearchPart {
   error?: unknown
 }
 
+const record = (v: unknown): Record<string, unknown> | null =>
+  v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null
+
+/** A tool call's input: the SDK parses it, and a string is read as JSON. */
+function inputOf(input: unknown): Record<string, unknown> | null {
+  if (typeof input !== 'string') return record(input)
+  try {
+    return record(JSON.parse(input))
+  } catch {
+    return null
+  }
+}
+
 /** The keyed route's line for one stream part of the provider's own search
     (ai 7 parts, as the installed providers emit them):
     - Anthropic: tool-input-start, then tool-call with { query }, then
@@ -109,10 +208,27 @@ export interface SearchPart {
       query }, sources }, or an action that opens a page (its address stays off
       the line); a result with no action is a search that did not run. */
 export function searchPartLine(
-  _line: ResearchLine,
-  _part: SearchPart,
-  _searchTool: string
+  line: ResearchLine,
+  part: SearchPart,
+  searchTool: string
 ): ConverseChunk[] {
-  /* stub: rows first */
-  return []
+  if (part.toolName !== searchTool || part.providerExecuted !== true) return []
+  switch (part.type) {
+    case 'tool-input-start':
+      return line.start()
+    case 'tool-call':
+      return line.query(inputOf(part.input)?.query)
+    case 'tool-error':
+      return line.failed(record(part.error)?.errorCode)
+    case 'tool-result': {
+      if (Array.isArray(part.output)) return line.results(part.output.length)
+      const action = record(record(part.output)?.action)
+      if (!action) return line.failed()
+      if (action.type !== 'search') return line.page()
+      const found = record(part.output)?.sources
+      return line.results(Array.isArray(found) ? found.length : null, action.query)
+    }
+    default:
+      return []
+  }
 }
