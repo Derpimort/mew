@@ -3473,6 +3473,57 @@
   white-space: nowrap;
 }
 
+/* task 314: the one step the card gives (update, or sign in), its command on a tinted
+   box with its copy chip beside it, and the notes under it. A command too long for one
+   line with its chip takes the box's width, the chip under it on the right, and a path
+   longer than that fills each line, so the card keeps its width. */
+.plan-step {
+  margin-top: 10px;
+}
+.plan-cmd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin: 6px 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--panel2);
+}
+.plan-cmd code {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11.5px;
+  color: var(--ink);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.plan-cmd .cmd-copy {
+  margin-left: auto;
+}
+.plan-note {
+  margin-top: 8px;
+  color: var(--muted);
+}
+.plan-note code {
+  overflow-wrap: anywhere;
+}
+.cmd-copy {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.cmd-copy .cmd-copy-said {
+  font-size: 10.5px;
+  color: var(--ink);
+}
+.cmd-copy-field {
+  flex-basis: 100%;
+  width: 100%;
+}
+
 .plan-actions {
   display: flex;
   flex-wrap: wrap;

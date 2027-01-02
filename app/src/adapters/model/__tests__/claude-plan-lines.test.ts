@@ -111,7 +111,6 @@ describe('"Show the plan first" on the Claude plan', () => {
 describe('the card’s Claude Code lines', () => {
   const READY = {
     installed: true,
-    path: '/test/claude',
     version: '2.1.336 (Claude Code)',
     supported: true,
     loggedIn: true,
@@ -119,14 +118,16 @@ describe('the card’s Claude Code lines', () => {
   }
 
   it('say where Claude Code comes from, the command for each step, and to come back', () => {
-    expect(claudeProbeFix(true, { ...READY, installed: false, path: null })).toBe(
+    expect(claudeProbeFix(true, { ...READY, installed: false })).toBe(
       'Install Claude Code from code.claude.com/docs/en/setup, then come back to MEW.'
     )
+    /* task 314: a probe that names no install points at the card, which shows the command
+       for the install it names (claude-install-314.test.tsx) */
     expect(claudeProbeFix(true, { ...READY, supported: false })).toBe(
-      'Update Claude Code to 2.1.221 or newer: run claude update in a terminal, then come back to MEW.'
+      'Update Claude Code to 2.1.221 or newer with the command under Use your Claude plan in Settings, then come back to MEW.'
     )
     expect(claudeProbeFix(true, { ...READY, loggedIn: false })).toBe(
-      'Sign in to Claude Code: run claude auth login in a terminal, then come back to MEW.'
+      'Sign in to Claude Code with the command under Use your Claude plan in Settings, then come back to MEW.'
     )
     expect(claudeProbeFix(true, READY)).toBeNull()
     for (const line of Object.values(CLAUDE_PROBE_FIXES)) {

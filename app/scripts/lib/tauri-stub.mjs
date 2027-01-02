@@ -15,13 +15,23 @@
      refuseRelease  boolean        while true, set_capture_hotkey answers as the
                                    shell does when the OS refuses to release the
                                    key it holds (task 117)
-   options: { files?: Record<string,string>, oauthPort?: number } */
+     claudeProbe    object|undefined  what claude_probe answers (task 314): set it
+                                   to stand in for the owner's install changing
+                                   outside MEW, then check again
+   options: { files?: Record<string,string>, oauthPort?: number, claudeProbe?: object } */
 
 export function installTauriStub(options = {}) {
   const files = new Map(Object.entries(options.files ?? {}))
   const listeners = new Map() // name -> Set<cb>
   const closeHandlers = []
-  const rec = { invokes: [], openedUrls: [], writes: 0, files, refuseRelease: false }
+  const rec = {
+    invokes: [],
+    openedUrls: [],
+    writes: 0,
+    files,
+    refuseRelease: false,
+    claudeProbe: options.claudeProbe,
+  }
   rec.emit = (name, payload) => {
     for (const cb of listeners.get(name) ?? []) cb({ payload })
   }
@@ -98,6 +108,8 @@ export function installTauriStub(options = {}) {
               code_challenge_method: 'S256',
               code_challenge: args.challenge,
             })}`
+          case 'claude_probe':
+            return rec.claudeProbe
           case 'brain_endpoint':
             return null
           case 'brain_status':

@@ -11,3 +11,11 @@ export function keySetupView(activeKey: string, editing: boolean): 'edit' | 'mas
   if (editing) return 'edit'
   return activeKey.trim().length > 0 ? 'masked' : 'setup'
 }
+
+/** Where the keys page opens, said true per build (task 314): the desktop hands it to the
+    system's default browser, and the web build opens it in a new tab beside MEW. */
+export function keysPageOpens(desktop: boolean): string {
+  return desktop
+    ? 'It opens in your browser — come back to MEW when you have the key.'
+    : 'It opens in a new tab — come back here when you have the key.'
+}
