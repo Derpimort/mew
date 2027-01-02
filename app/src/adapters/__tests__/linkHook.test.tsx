@@ -8,6 +8,14 @@ import { readFileSync } from 'node:fs'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { Markdown } from '../../ui/components/Markdown'
+import { LinkNotOpenedRow } from '../../ui/components/SessionLog'
+import {
+  clearLinkNotice,
+  getLinkNotice,
+  LINK_NOT_OPENED,
+  showLinkNotOpened,
+  subscribeLinkNotice,
+} from '../../ui/linkNotice'
 import { desktopShellReady, installLinkHook } from '../desktop'
 import { browserUrl, linkClickHook, type LinkClick } from '../desktopShell'
 import { capability, openUrlEntries, openUrlPatterns, openerAllows } from './openerScope'
@@ -73,6 +81,14 @@ describe('SEC 3 — the desktop opener scope', () => {
       'opener:allow-open-path',
       'opener:allow-open-url',
     ])
+  })
+
+  it('grants no shell permission, so the shell plugin’s own link script opens nothing', () => {
+    /* the shell plugin (kept for the brain sidecar) asks for shell.open on
+       every target=_blank web link it sees (linkHookShellScript.test.ts); a
+       shell grant would open each chat link a second time */
+    const named = capability().permissions.map((p) => (typeof p === 'string' ? p : p.identifier))
+    expect(named.filter((id) => id?.startsWith('shell:'))).toEqual([])
   })
 
   it('the plugin’s own link script is off, so the hook below is the only one', () => {
@@ -157,6 +173,77 @@ describe('SEC 3 — the click hook', () => {
     expect(listeners).toHaveLength(0)
   })
 
+  it('reports how each open came out: taken, or refused by the opener', async () => {
+    const reports: [string, boolean][] = []
+    const report = (url: string, opened: boolean) => void reports.push([url, opened])
+    linkClickHook(async () => {}, APP, report)(click('https://example.org/ok'))
+    linkClickHook(
+      async () => {
+        throw new Error('not allowed')
+      },
+      APP,
+      report
+    )(click('https://example.org/refused'))
+    linkClickHook(
+      () => {
+        throw new TypeError('opener missing')
+      },
+      APP,
+      report
+    )(click('https://example.org/thrown'))
+    await settle()
+    await settle()
+    /* each settles on its own turn, so the order is the opener's, not the clicks' */
+    expect(new Map(reports)).toEqual(
+      new Map([
+        ['https://example.org/ok', true],
+        ['https://example.org/refused', false],
+        ['https://example.org/thrown', false],
+      ])
+    )
+    expect(reports).toHaveLength(3)
+  })
+
+  it('reports nothing for a click it leaves alone or a scheme it keeps in place', async () => {
+    const report = vi.fn()
+    for (const event of [click('file:///etc/hosts'), click('https://example.org/', { target: '' })])
+      linkClickHook(async () => {}, APP, report)(event)
+    await settle()
+    expect(report).not.toHaveBeenCalled()
+  })
+
+  it('installs with the report, so an open the shell refuses reaches the page', async () => {
+    const listeners: ((e: LinkClick) => void)[] = []
+    vi.stubGlobal('window', {
+      __TAURI_INTERNALS__: {},
+      __TAURI__: {
+        opener: {
+          openUrl: async () => {
+            throw new Error('Not allowed to open url')
+          },
+        },
+      },
+      location: { origin: APP },
+      addEventListener: (name: string, cb: (e: LinkClick) => void) => {
+        if (name === 'click') listeners.push(cb)
+      },
+      removeEventListener: () => {},
+    })
+    const report = vi.fn()
+    installLinkHook(report)
+    listeners[0](click('https://example.org/paper'))
+    await settle()
+    await settle()
+    expect(report).toHaveBeenCalledWith('https://example.org/paper', false)
+  })
+
+  it('main.tsx shows a link that did not open under the chat box, and clears it on the next open', () => {
+    const main = readFileSync(new URL('../../main.tsx', import.meta.url), 'utf8')
+    expect(main).toMatch(
+      /installLinkHook\(\(url, opened\) => \(opened \? clearLinkNotice\(\) : showLinkNotOpened\(url\)\)\)/
+    )
+  })
+
   it('adds nothing in a browser tab, where a link opens a new tab as usual', () => {
     const addEventListener = vi.fn()
     vi.stubGlobal('window', { location: { origin: 'https://mew.example' }, addEventListener })
@@ -170,5 +257,33 @@ describe('SEC 3 — the click hook', () => {
     )
     expect(html).toContain('href="https://example.org/paper"')
     expect(html).toContain('target="_blank"')
+  })
+})
+
+describe('a link that did not open says so', () => {
+  afterEach(() => clearLinkNotice())
+
+  it('keeps the latest address until it is closed, and tells its readers', () => {
+    const heard = vi.fn()
+    const off = subscribeLinkNotice(heard)
+    showLinkNotOpened('https://example.org/a')
+    showLinkNotOpened('https://example.org/b')
+    expect(getLinkNotice()).toBe('https://example.org/b')
+    clearLinkNotice()
+    clearLinkNotice() // closing a closed note tells no one again
+    expect(getLinkNotice()).toBeNull()
+    expect(heard).toHaveBeenCalledTimes(3)
+    off()
+  })
+
+  it('reads as one plain line with the whole address and a way to close it', () => {
+    const html = renderToStaticMarkup(
+      <LinkNotOpenedRow url="https://doi.org/10.1016/j.obhdp.2009.04.002" onClose={() => {}} />
+    )
+    expect(html).toContain('role="status"')
+    expect(html).toContain(LINK_NOT_OPENED)
+    expect(html).toContain('https://doi.org/10.1016/j.obhdp.2009.04.002')
+    expect(html).toContain('aria-label="close the link note"')
+    expect(LINK_NOT_OPENED).toBe('That link did not open in your browser. Its address:')
   })
 })

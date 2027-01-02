@@ -846,7 +846,17 @@ export async function openClaudeSetup(): Promise<void> {
    held back from the webview; an http or https one opens in the default
    browser, and every other scheme (file:, a custom scheme, javascript:,
    data:, mailto:, tel:) opens nothing. The capability matches it:
-   opener:allow-open-url allows http://* and https://*, default browser only. */
+   opener:allow-open-url allows http://* and https://*, default browser only.
+
+   The hook listens in the capture phase at the window, so it reads each
+   click before anything in the page does. The shell plugin (lib.rs keeps it
+   for the brain sidecar) injects a click script of its own that cannot be
+   switched off: on document.body, for any target=_blank http(s) link, it
+   cancels the click and asks for shell.open. The capability grants no shell
+   permission, so that ask is refused and opens nothing. While this hook
+   listened in the bubble phase at the window, it came after that script,
+   found the click already cancelled and let it be: on the built app no chat
+   link opened and nothing said so (the maintainer's 'Leroy, 2009'). */
 const BROWSER_SCHEMES = new Set(['http:', 'https:'])
 
 /** The address a link click hands to the system browser: an absolute http or
@@ -889,13 +899,19 @@ const siteOf = (href: string): string | null => {
   }
 }
 
+/** How a link the hook took came out: the opener took it (`opened`), or
+    refused or failed (`false`), so the page can say so. */
+export type LinkReport = (url: string, opened: boolean) => void
+
 /** The click hook: a left click on a link that asks for a new window
     (target=_blank, or Ctrl/Shift held) opens it in the system browser when
     `browserUrl` accepts it, and otherwise stays put. A link to the app's own
-    origin and a plain in-page click are left to the webview. */
+    origin and a plain in-page click are left to the webview. Each open it
+    asks for is reported once it settles. */
 export function linkClickHook(
   open: (url: string) => unknown,
-  appOrigin: string
+  appOrigin: string,
+  report: LinkReport = () => {}
 ): (event: LinkClick) => void {
   return (event) => {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.altKey) return
@@ -908,16 +924,22 @@ export function linkClickHook(
     if (!url) return
     void Promise.resolve()
       .then(() => open(url))
-      .catch((err) => log.warn('link/open', {}, err))
+      /* red first (task 308): the report is not made yet */
+      .then(
+        () => void report,
+        (err: unknown) => log.warn('link/open', {}, err)
+      )
   }
 }
 
-/** Install the click hook in the desktop shell; a no-op in a browser tab,
-    where a link opens in a new tab as usual. Returns its removal. */
-export function installLinkHook(): () => void {
+/** Install the click hook in the desktop shell, in the capture phase at the
+    window (see above); a no-op in a browser tab, where a link opens in a new
+    tab as usual. `report` hears how each open came out. Returns its
+    removal. */
+export function installLinkHook(report?: LinkReport): () => void {
   const t = api()
   if (!t) return () => {}
-  const hook = linkClickHook((url) => t.opener.openUrl(url), window.location.origin)
+  const hook = linkClickHook((url) => t.opener.openUrl(url), window.location.origin, report)
   const onClick = (event: MouseEvent) => hook(event)
   window.addEventListener('click', onClick)
   return () => window.removeEventListener('click', onClick)

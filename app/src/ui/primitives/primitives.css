@@ -652,6 +652,15 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* a link that did not open: the whole address shows, to select and open by hand */
+.prompt-link-note .q-text {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.prompt-link-note .link-addr {
+  color: var(--ink);
+  user-select: text;
+}
 .prompt-hints {
   display: flex;
   align-items: center;

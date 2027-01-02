@@ -9,10 +9,12 @@ import './ui/components/components.css'
 import App from './App.tsx'
 import { installLinkHook, isTauri } from './adapters/desktop'
 import { useMew } from './state/store'
+import { clearLinkNotice, showLinkNotOpened } from './ui/linkNotice'
 
 /* on the desktop, a link clicked in chat opens in the system browser (http
-   and https only); in a browser tab this adds nothing */
-installLinkHook()
+   and https only), and one that does not open says so under the chat box;
+   in a browser tab this adds nothing */
+installLinkHook((url, opened) => (opened ? clearLinkNotice() : showLinkNotOpened(url)))
 
 if (isTauri()) {
   void import('./adapters/mcp/bridge').then(({ startMcpBridge }) =>

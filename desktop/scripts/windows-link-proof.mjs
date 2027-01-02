@@ -182,6 +182,9 @@ async function main(argv) {
     port = debugPort(opts, log)
     app = startApp(opts, out, log, port.env)
     cdp = await attach(opts, log, app)
+    // whether the exe runs elevated (a GitHub runner is): an installer's "run MEW now" can start it so
+    report.elevated = elevated(app.pid)
+    log(`app elevated: ${report.elevated}`)
     await watch(cdp, report)
     await boot(cdp, log, opts)
     report.facts = await evaluate(cdp, FACTS, { commandLine: true })
@@ -261,6 +264,7 @@ async function main(argv) {
 export function summarize(report, code) {
   const head = code === 0 ? 'every link opened its address in the default browser' : code === 1 ? 'a link did not open' : 'could not test'
   const lines = [`## Windows link proof: ${head}`, '']
+  if (report.elevated != null) lines.push(`MEW ran ${report.elevated ? 'elevated' : 'not elevated'}.`, '')
   for (const c of report.cases) {
     lines.push(`- ${c.opened ? 'opened' : '**not opened**'}: ${c.what} → ${c.url}`)
     for (const r of c.reasons) lines.push(`  - ${r}`)
@@ -561,6 +565,24 @@ const INSTRUMENT = `(() => {
 
 function powershell(script) {
   return spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+}
+
+/** Whether the process runs elevated, read from its own token (TokenElevation); null when
+    Windows does not say. */
+function elevated(pid) {
+  const r = powershell(
+    `Add-Type @'\nusing System; using System.Runtime.InteropServices;\n` +
+      `public static class ProofToken {\n` +
+      `  [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint a, bool i, uint p);\n` +
+      `  [DllImport("advapi32.dll")] static extern bool OpenProcessToken(IntPtr h, uint a, out IntPtr t);\n` +
+      `  [DllImport("advapi32.dll")] static extern bool GetTokenInformation(IntPtr t, int c, out int v, int l, out int r);\n` +
+      `  public static int Elevated(uint pid) { IntPtr h = OpenProcess(0x1000, false, pid); IntPtr t; int v, r;\n` +
+      `    if (h == IntPtr.Zero || !OpenProcessToken(h, 0x8, out t)) return -1;\n` +
+      `    return GetTokenInformation(t, 20, out v, 4, out r) ? v : -1; } }\n'@\n` +
+      `[ProofToken]::Elevated(${Number(pid)})`
+  )
+  const v = Number((r.stdout ?? '').trim())
+  return v === 1 ? true : v === 0 ? false : null
 }
 
 function processes() {
