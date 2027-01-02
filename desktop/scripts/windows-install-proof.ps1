@@ -5,6 +5,13 @@
   except where a case says so, so a wizard page that waits for one shows up as a setup
   that never finished.
 
+  Only on a throwaway machine. It shoots the whole screen, installs and uninstalls MEW (per
+  user, and the per-machine MSI), closes any MEW that runs, removes MEW's folder key from the
+  registry and leaves marker files in MEW's data folders. So it refuses to start (exit 2,
+  before it writes anything) unless it is on a GitHub Actions runner (GITHUB_ACTIONS=true) or
+  -CleanVm says it is on a clean virtual machine made for it. Never run it where anything of
+  yours is open, or where a MEW you use is installed.
+
   Cases, in order, on one machine:
     control   a double-click on the .msi, which keeps Windows Installer's own wizard, does NOT
               finish on its own: the wait that finds "no input needed" below can fail
@@ -29,7 +36,7 @@
               MEW opens once, per-user
 
   Usage (pwsh): windows-install-proof.ps1 -Setup <new -setup.exe> -Msi <new .msi>
-                  -OldSetup <earlier -setup.exe> -Version <new version> [-Out <dir>]
+                  -OldSetup <earlier -setup.exe> -Version <new version> [-Out <dir>] [-CleanVm]
   Writes proof.log, summary.md and the screenshots to -Out. Exit 1 on any failed check.
 #>
 param(
@@ -37,8 +44,16 @@ param(
   [Parameter(Mandatory)] [string] $Msi,
   [Parameter(Mandatory)] [string] $OldSetup,
   [Parameter(Mandatory)] [string] $Version,
-  [string] $Out = 'install-proof'
+  [string] $Out = 'install-proof',
+  [switch] $CleanVm
 )
+# only on a machine made for it (see above), before anything is shot, written or installed
+if ($env:GITHUB_ACTIONS -ne 'true' -and -not $CleanVm) {
+  Write-Host ('windows-install-proof: refused. It shoots the whole screen, installs and uninstalls MEW, ' +
+    'closes any MEW that runs and removes its registry key, so it runs only on a GitHub Actions runner ' +
+    '(GITHUB_ACTIONS=true) or, with -CleanVm, on a clean virtual machine made for it.')
+  exit 2
+}
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
 $Out = (Resolve-Path $Out).Path
@@ -285,6 +300,23 @@ function WaitMewPrompt([string[]] $processNames, [int] $seconds) {
   }
   $null
 }
+# the same, put up by one process: the uninstaller runs from a temporary copy of itself, so it
+# is known by the process that holds its window, not by a name
+function WaitMewPromptOf([uint32] $processId, [int] $seconds) {
+  $deadline = (Get-Date).AddSeconds($seconds)
+  while ((Get-Date) -lt $deadline) {
+    foreach ($w in [ProofWin]::Visible()) {
+      if ($w.Class -eq '#32770' -and $w.Pid -eq $processId -and (IsMewPrompt $w)) { return $w }
+    }
+    Start-Sleep -Milliseconds 500
+  }
+  $null
+}
+# the process with this id, if it still runs (none for 0)
+function Alive([uint32] $processId) {
+  if (-not $processId) { return @() }
+  @(Get-Process -Id $processId -ErrorAction SilentlyContinue)
+}
 function SetupWindows {
   @([ProofWin]::Visible() | Where-Object { $_.Title -like 'MEW Setup*' -or $_.Title -like 'MEW Uninstall*' })
 }
@@ -400,7 +432,6 @@ $null = Start-Process -FilePath $exe
 $mewWin = WaitWindow $exe
 Start-Sleep -Seconds 8
 $running = @(MewProcesses $exe | ForEach-Object Id)
-$unNames = @('uninstall', 'Au_', 'Un_A')
 $uninstaller = Join-Path (Split-Path $exe) 'uninstall.exe'
 $null = Start-Process -FilePath $uninstaller -PassThru
 $page = $null
@@ -412,9 +443,11 @@ while (-not $page -and (Get-Date) -lt $deadline) {
 Start-Sleep -Seconds 1
 Shot 'uninstall-1-page'
 Check 'uninstall' 'the uninstall page opened (its text names what stays: see the shot)' ($null -ne $page)
+$unPid = if ($page) { $page.Pid } else { 0 }
+Log "the uninstaller runs as '$((Alive $unPid | ForEach-Object ProcessName) -join ',')' (pid $unPid)"
 $clicks = 0
 if ($page -and [ProofWin]::ClickOnce($page.Handle, 'Uninstall')) { $clicks++ }
-$ask = WaitMewPrompt $unNames 60
+$ask = WaitMewPromptOf $unPid 60
 if ($ask) { Shot 'uninstall-2-asks' }
 Check 'uninstall' 'with MEW open, the uninstaller asks before closing it' ($null -ne $mewWin -and (IsMewPrompt $ask)) $(if ($ask) { "'$($ask.Text)'" })
 # the uninstaller reads the same strings as setup: nothing in them may speak of setup
@@ -429,10 +462,10 @@ Check 'uninstall' 'after Cancel, its page says MEW is open and to try again, wit
 # the aborted page's one live button is Cancel: the template leaves Close greyed there
 if ($page -and [ProofWin]::Click($page.Handle, 'Cancel')) { $clicks++ }
 $deadline = (Get-Date).AddSeconds(30)
-while ((@(Get-Process -Name $unNames -ErrorAction SilentlyContinue).Count -gt 0 -or (SetupWindows).Count -gt 0) -and (Get-Date) -lt $deadline) {
+while ((@(Alive $unPid).Count -gt 0 -or (SetupWindows).Count -gt 0) -and (Get-Date) -lt $deadline) {
   Start-Sleep -Milliseconds 500
 }
-$unLeft = @(Get-Process -Name $unNames -ErrorAction SilentlyContinue)
+$unLeft = @(Alive $unPid)
 $left = SetupWindows
 Check 'uninstall' "the page's Cancel ends the uninstaller ($clicks clicks: Uninstall, Cancel, Cancel), nothing left" (
   $clicks -eq 3 -and $unLeft.Count -eq 0 -and $left.Count -eq 0) "left: $(Titles $left); processes: $(($unLeft | ForEach-Object ProcessName) -join ', ')"
@@ -443,6 +476,7 @@ if ($unLeft.Count -gt 0 -or $left.Count -gt 0) {
   # only after the check above failed: what Cancel left is ended, so the cases after it run
   Log 'cleanup after the failed check above: ending the uninstaller, by PID'
   foreach ($q in $unLeft) { Stop-Process -Id $q.Id -Force -ErrorAction SilentlyContinue }
+  foreach ($w in $left) { Stop-Process -Id $w.Pid -Force -ErrorAction SilentlyContinue }
   Start-Sleep -Seconds 2
 }
 CloseMew $exe
@@ -530,6 +564,7 @@ if (-not $ended -or $left.Count -gt 0) {
   # only after the check above failed: what Cancel left is ended, so the cases after it run
   Log 'cleanup after the failed check above: ending what Cancel left, by PID'
   foreach ($q in @(Get-Process -Name $askers -ErrorAction SilentlyContinue)) { Stop-Process -Id $q.Id -Force -ErrorAction SilentlyContinue }
+  foreach ($w in $left) { Stop-Process -Id $w.Pid -Force -ErrorAction SilentlyContinue }
   Start-Sleep -Seconds 2
 }
 Check 'open' 'still installed after Cancel' ((Prop (UserEntry) 'DisplayVersion') -eq $Version -and (Test-Path -LiteralPath $exe))
@@ -549,10 +584,11 @@ if ((IsMewPrompt $ask) -and [ProofWin]::Click($ask.Handle, 'OK')) { $clicks++ }
 $done = WaitExit $p 180
 $left = SetupWindows
 Check 'open-ok' "setup finished ($clicks click: OK), no setup or uninstall window left" ($done -and $clicks -eq 1 -and $left.Count -eq 0) "left: $(Titles $left)"
-if (-not $done) {
+if (-not $done -or $left.Count -gt 0) {
   Shot 'open-3b-waiting'
   Log 'cleanup after the failed check above: ending the setup, by PID'
   foreach ($q in @(Get-Process -Name $askers -ErrorAction SilentlyContinue)) { Stop-Process -Id $q.Id -Force -ErrorAction SilentlyContinue }
+  foreach ($w in $left) { Stop-Process -Id $w.Pid -Force -ErrorAction SilentlyContinue }
 }
 Check 'open-ok' 'still one copy, the same version' ((InstalledExe) -eq $exe -and (Prop (UserEntry) 'DisplayVersion') -eq $Version -and (MachineEntries).Count -eq 0) "$(InstalledExe)"
 $w = WaitWindow $exe
