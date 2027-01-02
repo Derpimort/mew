@@ -33,9 +33,10 @@
 // little longer, then counts: exactly one openUrl call for the address (resolved), exactly one
 // recorder start with it, and exactly one refusal of the shell plugin's own ask for it. That
 // plugin's script asks for shell.open on every new-window click, and the capability grants no
-// shell permission; its rejection ("shell.open not allowed …") reaches the page unhandled, where
-// the DevTools exception event carries its reason. The ask itself cannot be wrapped from the
-// page: Tauri defines __TAURI_INTERNALS__ and its invoke as read-only.
+// shell permission; its rejection (a release build's "Command plugin:shell|open not allowed by
+// ACL") reaches the page unhandled, where the DevTools exception event carries its reason. The
+// ask itself cannot be wrapped from the page: Tauri defines __TAURI_INTERNALS__ and its invoke
+// as read-only.
 //
 // WHAT IT RECORDS PER CLICK, so a red names its cause: a window-level trace (the click's path,
 // and whether it was handled by the time it bubbled back to the window), every call to the
@@ -109,8 +110,10 @@ export const LANDMARKS = [
 ]
 
 /** The shell plugin's ask for shell.open, refused by the capability: the rejection's reason,
-    as Tauri words it (tauri ipc/authority.rs: "<plugin>.<command> not allowed. …"). */
-export const SHELL_REFUSAL = /^shell\.open not allowed\b/
+    as Tauri words it. A release build, the one the proof runs, says "Command plugin:shell|open
+    not allowed by ACL" (tauri webview/mod.rs); a debug build says "shell.open not allowed. …"
+    (ipc/authority.rs). */
+export const SHELL_REFUSAL = /^(?:Command plugin:shell\|open not allowed by ACL$|shell\.open not allowed\b)/
 
 /** Pure: what one click came to, from what was recorded around it. `opened` is the addresses
     the stand-in browser (or a new process) was started with; `calls` the opener's openUrl calls
