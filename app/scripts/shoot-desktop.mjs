@@ -5,7 +5,9 @@
    (the window's close request flushes a pending snapshot through the stub,
    instead of sitting out the 30s coalescer).
    It also shoots (task 117) the Global quick-capture row after the OS refused to
-   release the key: desktop-4-hotkey-held.png.
+   release the key: desktop-4-hotkey-held.png, and (task 307) Settings' note after
+   its "download", saved and refused, in both themes: desktop-5-copy-saved(-white).png
+   and desktop-5-copy-refused(-white).png.
    Owns canon: shots/desktop-1-restore-offer.png · shots/desktop-2-settings-row.png ·
                shots/desktop-3-restored.png, and the way back (MEMORY S6b): the ask,
                the put-back, and what "bring it back" says, each also in the white theme
@@ -126,6 +128,93 @@ await page.evaluate(() => {
 })
 await keyRow.scrollIntoViewIfNeeded().catch(() => {})
 await shot(page, `${out}/desktop-4-hotkey-held.png`)
+
+/* 2c · task 307: Settings' "download" on the desktop. The shell saves the copy
+   (save_backup_copy) and a tinted note under the Backup & restore row says where,
+   with "show in folder"; a copy the shell refuses says why there, and "download"
+   stays. Each in both themes. */
+const backupRow = page.locator('.set-row', { hasText: 'Backup & restore' })
+const download = backupRow.locator('button', { hasText: /^download$/ })
+const noteShots = async (note, name) => {
+  await note.scrollIntoViewIfNeeded().catch(() => {})
+  await shot(page, `${out}/${name}.png`)
+  await configure(page, { themeMode: 'white' })
+  await page.waitForTimeout(150)
+  await note.scrollIntoViewIfNeeded().catch(() => {})
+  await shot(page, `${out}/${name}-white.png`)
+  await configure(page, { themeMode: 'carbon' })
+  await page.waitForTimeout(150)
+}
+/* the note's look: tinted, rounded, its ring inside, no border on any side */
+const noteLook = (note) =>
+  note.evaluate((el) => {
+    const cs = getComputedStyle(el)
+    return {
+      tinted: cs.backgroundColor !== 'rgba(0, 0, 0, 0)',
+      radius: cs.borderTopLeftRadius,
+      ring: cs.boxShadow.includes('inset'),
+      borders: ['Top', 'Right', 'Bottom', 'Left'].map((e) => cs[`border${e}Width`]),
+    }
+  })
+/* a key-shaped value made at run time, set for this tap alone */
+const key = ['sk', 'ant', Math.random().toString(36).slice(2, 12)].join('-')
+await configure(page, { anthropicKey: key })
+await page.waitForTimeout(300) // the settings write lands before the export reads it
+await download.click()
+const savedNote = page.locator('.copy-note[data-copy="saved"]')
+const savedText = await until(() => savedNote.textContent(), 4000)
+const copyAsks = await page.evaluate(() =>
+  window.__tauri.invokes.filter((c) => c.cmd === 'save_backup_copy').map((c) => c.args)
+)
+const copyName = copyAsks[0]?.name ?? ''
+console.log('copy saved:', savedText?.trim() ?? 'NOT FOUND')
+check(
+  copyAsks.length === 1 && /^mew-backup-\d{4}-\d{2}-\d{2}\.json$/.test(copyName),
+  "Settings' download asks the shell to save the day's file"
+)
+check(
+  /"blocks":/.test(copyAsks[0]?.json ?? '') && !(copyAsks[0]?.json ?? key).includes(key),
+  'the shell is handed the export, and the key set a moment before is in none of it'
+)
+await configure(page, { anthropicKey: '' })
+check(
+  !!savedText?.includes(`Saved ${copyName} in Downloads: /Users/you/Downloads/${copyName}`),
+  'the note names the file and Downloads, and shows the whole path while it is on screen'
+)
+const look = await noteLook(savedNote)
+check(
+  look.tinted && look.radius === '10px' && look.ring && look.borders.every((w) => w === '0px'),
+  `the note is tinted and rounded with no edge border (${JSON.stringify(look)})`
+)
+await savedNote.locator('button', { hasText: 'show in folder' }).click()
+const revealed = await until(async () => {
+  const files = await page.evaluate(() =>
+    window.__tauri.invokes.filter((c) => c.cmd === 'reveal_saved_copy').map((c) => c.args.file)
+  )
+  return files.length ? files : null
+}, 3000)
+check(
+  JSON.stringify(revealed) === JSON.stringify([copyName]),
+  '"show in folder" asks the shell to show that exact file'
+)
+await noteShots(savedNote, 'desktop-5-copy-saved')
+await page.evaluate(() => {
+  window.__tauri.refuseCopy = 'Access is denied. (os error 5)'
+})
+await download.click()
+const refusedNote = page.locator('.copy-note[data-copy="refused"]')
+const refusedText = await until(() => refusedNote.textContent(), 4000)
+check(
+  refusedText ===
+    'This device refused that copy just now (Access is denied. (os error 5)). "download" tries again whenever you like.',
+  'a refused copy: the note gives the reason and the tap that tries again'
+)
+check((await savedNote.count()) === 0, 'a refused copy shows no "Saved"')
+check(await download.isEnabled(), '"download" stays for another try')
+await noteShots(refusedNote, 'desktop-5-copy-refused')
+await page.evaluate(() => {
+  window.__tauri.refuseCopy = null
+})
 
 /* 3 · accepting restores the week through the real store */
 await page.click('text=back to your week')

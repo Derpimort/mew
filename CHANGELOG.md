@@ -112,6 +112,18 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   it, the keys page in the key setup, and the console links in the tour. Clicking one did nothing.
   Cmd-click and Alt-click open them too. When a link does not open, a note where you clicked it
   says so, with the address and a "copy link" chip to paste it into your browser.
+- In Focus with the chat open on a window 800 to 859 px wide, "close chat" in the top row stays
+  on one line, as it does in the Week.
+- On the desktop, "download a copy" in the chat and "download" in Settings save the copy and say
+  where it went. MEW writes the file itself into Downloads (Documents/MEW on a computer without
+  one) as `mew-backup-<day>.json`; a second copy that day becomes `mew-backup-<day> (2).json`, so a
+  file already there stays as it is. Where you tapped, a line names the file and its folder, with
+  "show in folder" to open the folder with the copy selected; Settings shows the whole path too.
+  When the system refuses the copy, the line gives its reason and the tap stays for another try.
+  Like every backup the copy carries no key, and on macOS and Linux only your account can read it.
+- In the Week, the summary's "nudge in chat" opens the nudge its words name: "thu wants a kinder
+  shape" opens the nudge about Thursday's load, even when a newer nudge waits below it. When no
+  such nudge waits, the line reads "something is waiting" and opens the newest nudge.
 
 ### Under the hood
 

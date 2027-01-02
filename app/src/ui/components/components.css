@@ -83,12 +83,14 @@
   align-self: flex-end;
   margin: -4px 24px -30px 0;
 }
-/* Task 294 (round 2): in the Week each link keeps its label on one line (the
-   row wraps between links, never inside one: "close chat" wrapped to two
-   lines beside the opened chat). Where the stage shows the Week's line in its
-   place (week-cramped), no ‹ this week › control sits under the row, so it
-   may run to the wordmark's edge (MEW at 28 px, about 60 px wide) */
-.left-stage.week-stage > .stage-nav .navlink {
+/* Task 294 (round 2), task 317: each link keeps its label on one line, in
+   the Week and in Focus ("close chat" wrapped to two lines beside the opened
+   chat, in the Week and in Focus at 800 to 859 px). The row wraps between the
+   view switch and the links; the links stay one row. Where the stage shows
+   the Week's line in its place (week-cramped), no ‹ this week › control sits
+   under the row, so it may run to the wordmark's edge (MEW at 28 px, about
+   60 px wide) */
+.stage-nav .navlink {
   white-space: nowrap;
 }
 .left-stage.week-stage.week-cramped > .stage-nav {
