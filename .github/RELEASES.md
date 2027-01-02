@@ -139,7 +139,9 @@ release exe it just built (the file both installers carry):
   source. The reply also carries a markdown link of its own.
 - For this Windows user, the `http` and `https` handlers run a stand-in browser that writes
   down the address Windows started it with. The script clicks the source, then the reply's
-  link, with trusted input, and fails unless each address reached that stand-in exactly.
+  link, with trusted input, and fails unless each click opened its address once: one
+  `openUrl` call for it, resolved; one start of the stand-in with it; and one refused
+  `shell.open`, the shell plugin's own ask, read from the page's exception reason.
 - Per click it keeps a window-level trace (the click's path, and whether it was handled by
   the time it bubbled back to the window), each `openUrl` call and how it ended, the IPC the
   webview sent, console warnings, new processes, and shots of the webview and the screen.
