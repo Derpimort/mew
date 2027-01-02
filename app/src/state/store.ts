@@ -3174,6 +3174,11 @@ export function mewNoteOf(err: unknown): string | null {
   return line || null
 }
 
+/** A transport's line closed as a sentence: one mark at its end, so a line
+    that ends in a cut reason's ellipsis (or a ? or !) gets no full stop after
+    it (task 313). */
+const closedNote = (own: string): string => (/[!?…]$/.test(own) ? own : `${own}.`)
+
 /** The #254 chips message shape — one home, shared by the offer_choices
     executor and the sync-side rescue offers (#286), so the two paths can
     never drift. Chat-only by law: a pick posts the choice's reply as an
@@ -3452,7 +3457,7 @@ function modelOutLine(
   kind: ReturnType<typeof classifyFailure>,
   local: boolean
 ): string {
-  if (own) return `(${own}.)`
+  if (own) return `(${closedNote(own)})`
   switch (kind) {
     case 'auth':
       return `(your API key was rejected — open Settings to check it.)`
@@ -12291,7 +12296,7 @@ export const useMew = create<MewState>((set, get) => {
               const done = acted ? changedSince(turnMark) : []
               const handled =
                 own && acted
-                  ? `(${own}. I handled this one myself, and ${done.length ? `it's done: ${joinHuman(done)}` : `what's above stands`}.)`
+                  ? `(${closedNote(own)} I handled this one myself, and ${done.length ? `it's done: ${joinHuman(done)}` : `what's above stands`}.)`
                   : null
               post([
                 mewMsg(
@@ -12344,7 +12349,7 @@ export const useMew = create<MewState>((set, get) => {
               post([
                 mewMsg(
                   own
-                    ? `(${own}. Everything above did go through.)`
+                    ? `(${closedNote(own)} Everything above did go through.)`
                     : `(The connection hiccuped mid-thought — everything above did go through.)`
                 ),
               ])

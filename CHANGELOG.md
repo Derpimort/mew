@@ -114,10 +114,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   says so, with the address and a "copy link" chip to paste it into your browser.
 - When a turn on your ChatGPT plan fails, MEW says why in plain words, with the one next step: not
   signed in, the sign-in expired or could not be renewed, no connection, the plan's usage limit,
-  the plan not available for the account, OpenAI busy, or a request OpenAI refused, with its own
-  short reason. It used to say "the model was out of reach just now" or "your API key was
-  rejected", beside a tip to connect a model you had connected; that tip now stays out. No token,
-  id or email goes into the line or the log.
+  the plan not available for the account, a model the plan can't run, OpenAI busy, or a request
+  OpenAI refused, with its own short reason. It used to say "the model was out of reach just now"
+  or "your API key was rejected", beside a tip to connect a model you had connected; that tip now
+  stays out. No token, id or email goes into the line or the log; the log keeps which kind of
+  failure it was, with OpenAI's status and code.
 
 ### Under the hood
 
