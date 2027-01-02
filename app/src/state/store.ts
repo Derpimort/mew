@@ -53,6 +53,7 @@ import {
 } from '../domain/time'
 import * as week from '../domain/week'
 import { lifeNames, livedEvents, placeTag, relabelLife } from '../domain/lifeTag'
+import { movedTitles } from '../domain/lifeTitles'
 import { inferTag } from '../domain/parseWords'
 import {
   searchIndex,
@@ -3189,6 +3190,9 @@ export let dayPlanner: typeof import('../domain/dayProposal') | null = null
 /* the morning queue's settle, loaded on its first flush (PERF 23): a failed
    load leaves the queue intact and says a reload brings it */
 const morningSettle = firstUse(() => import('../domain/nudges/morningSettle'), 'settleQueued')
+/* the life receipt and its put-back lines (PERF 23, limited): relabel, lived
+   history, placement and the synchronous undo contract stay eager */
+const lifeLines = firstUse(() => import('./lifeLines'), 'lifeMoved')
 /** what a failed planner load tells the owner (lazy-load rule 7, the
     manager's ruling on reviewer-gate's line): a reload is the way through,
     and the day it was asked about stays as it is */
@@ -8827,7 +8831,9 @@ export const useMew = create<MewState>((set, get) => {
 
   async function runTickEngine(opts?: { skipLearn?: boolean }) {
     /* task 103: the life pass, first, so the brief and every count below read
-       the tags right; it waits while "undo that" could still act */
+       the tags right; it waits while "undo that" could still act. Its receipt's
+       lines load here; the retag and every undo mark stay synchronous. */
+    if (!lifeLines.ready()) await loadLifeLines()
     if (!(preMutationSnapshot && (snapshotHolds || turnInFlight))) relabelLifeNow()
     /* task 221: quiet hours hold the offers a tick makes, as they hold its
        nudges ("Queued nudges wait for morning", Settings). The learn, scaffold
@@ -9277,12 +9283,18 @@ export const useMew = create<MewState>((set, get) => {
      holds the retags too ("undo that" takes a rule and its retags back
      together), and at the tick while no undo is pending. A week and rulebook
      it has read already are not read again. A tag set by hand stays. */
+  function loadLifeLines() {
+    return lifeNames(rulebookNow()).some((n) => n.tag) ? lifeLines.load() : Promise.resolve(null)
+  }
   let lifeSeen: { blocks: Block[]; print: string } | null = null
   function relabelLifeNow(): void {
     const prefs = rulebookNow()
     const names = lifeNames(prefs)
     /* PERF 22: while no name leaves work, no block moves: nothing to read */
     if (!names.some((n) => n.tag)) return
+    /* a rule made with the lines still out keeps the exact eager receipt, so
+       this retag and its undo mark stay synchronous; the next use has the chunk */
+    if (!lifeLines.ready()) void lifeLines.load()
     const print = JSON.stringify(names)
     const { blocks } = get()
     if (lifeSeen?.blocks === blocks && lifeSeen.print === print) return
@@ -9340,23 +9352,32 @@ export const useMew = create<MewState>((set, get) => {
       and the titles that moved (task 145), with "put them back" (the blocks it
       moved, as the preview's touches) */
   function lifeMovedMsg(changed: Block[], names: string[]): ChatMessage {
-    return choicesMsg(`I count ${andList(names)} apart from work now: ${movedTitles(changed)}.`, [
-      {
-        id: LIFE_BACK,
-        label: 'put them back',
-        reply: 'put them back',
-        /* a way back, live whatever is said after it, until it is picked */
-        lasting: true,
-        preview: {
-          ...noChangePreview(dayKey(new Date(get().nowMs))),
-          touches: changed.map((b) => ({ blockId: b.id, label: 'counts as work' })),
+    const words = lifeLines.ready()?.lifeMoved(changed, names)
+    const choice = words?.choice ?? {
+      label: 'put them back',
+      reply: 'put them back',
+      /* a way back, live whatever is said after it, until it is picked */
+      lasting: true,
+      touches: changed.map((b) => ({ blockId: b.id, label: 'counts as work' })),
+    }
+    return choicesMsg(
+      words?.body ?? `I count ${andList(names)} apart from work now: ${movedTitles(changed)}.`,
+      [
+        {
+          id: LIFE_BACK,
+          ...choice,
+          preview: {
+            ...noChangePreview(dayKey(new Date(get().nowMs))),
+            touches: choice.touches,
+          },
         },
-      },
-    ])
+      ]
+    )
   }
   /** "put them back": the blocks the pass moved that still wear its tag count
       as work again, as the owner's, so no later pass moves them; one undo step */
   function putLifeBack(ids: Set<string>): void {
+    const lines = lifeLines.ready()!
     const back = new Set(
       get()
         .blocks.filter((b) => ids.has(b.id) && b.tag !== 'work' && b.tagBy !== 'owner')
@@ -9366,14 +9387,7 @@ export const useMew = create<MewState>((set, get) => {
        the owner's last undo stays where it was */
     if (!back.size) {
       const own = get().blocks.filter((b) => ids.has(b.id) && b.tag !== 'work')
-      const one = own.length === 1
-      post([
-        mewMsg(
-          own.length
-            ? `${movedTitles(own)} keep${one ? 's' : ''} the tag you gave ${one ? 'it' : 'them'}, so everything stays as it is.`
-            : 'Those blocks count as work already, so everything stays as it is.'
-        ),
-      ])
+      post([mewMsg(own.length ? lines.lifeKept(own) : lines.lifeAlreadyBack)])
       return
     }
     snapshotForUndo()
@@ -9384,8 +9398,7 @@ export const useMew = create<MewState>((set, get) => {
           back.has(b.id) ? { ...b, tag: 'work' as const, tagBy: 'owner' as const } : b
         )
       )
-      const n = back.size
-      return `Put back: ${movedTitles(moved)} count${n === 1 ? 's' : ''} as work again, and keep${n === 1 ? 's' : ''} that tag as yours.`
+      return lines.lifePutBack(moved)
     })
     post([mewMsg(line)])
   }
@@ -11216,7 +11229,8 @@ export const useMew = create<MewState>((set, get) => {
           persistBlocks(filled.blocks)
         if (filled.changed || held?.laid) persistSettings(settings)
         /* task 103: the week as stored meets the rulebook (no undo reaches
-           across a start) */
+           across a start). A life rule's receipt waits for its lines here. */
+        await loadLifeLines()
         relabelLifeNow()
         if (filled.fresh.length) sayFilled(filled.fresh)
         if (samplePass) samplePassDone = markSample(samplePass).catch(() => {})
@@ -12236,6 +12250,12 @@ export const useMew = create<MewState>((set, get) => {
       ) {
         await loadDayPlanner()
         if (!dayPlanner) return get().noteNotLoaded(plannerReload('the week'))
+        return get().pickChoice(msgId, choiceId, opts)
+      }
+      /* the life receipt's way back spends its chip only with its lines in:
+         a failed load leaves the blocks and the live chip as they are */
+      if (choice.id === LIFE_BACK && !lifeLines.ready()) {
+        if (!(await lifeLines.load())) return get().noteNotLoaded(NOT_LOADED.life)
         return get().pickChoice(msgId, choiceId, opts)
       }
       /* task 139: a journal kept aside is answered in the replay's chunk */
@@ -15197,20 +15217,6 @@ function restoreAsideLine(aside: RestoreAside): string {
     ? ` Settings holds the backup's brain address, ${aside.brainReady}, ready to switch on with its token.`
     : ''
   return `${own}${ready}`
-}
-
-/** Task 145: the blocks the life pass moved, by title: up to three titles (one
-    several blocks hold says how many), then how many blocks more */
-function movedTitles(blocks: Block[]): string {
-  const by = new Map<string, number>()
-  for (const b of blocks) {
-    const t = b.title.split('—')[0].trim()
-    by.set(t, (by.get(t) ?? 0) + 1)
-  }
-  const named = [...by].map(([t, k]) => (k > 1 ? `${t} (${k} blocks)` : t))
-  if (named.length <= 3) return andList(named)
-  const rest = [...by.values()].slice(3).reduce((n, k) => n + k, 0)
-  return `${named.slice(0, 3).join(', ')} and ${rest} more block${rest === 1 ? '' : 's'}`
 }
 
 /** #90: the spoken names of the blocks with `ids`, in id order, each title once */
