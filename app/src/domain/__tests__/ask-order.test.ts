@@ -450,9 +450,10 @@ describe('task 173 (round 3) — a tap that gives a piece back short of its whol
     blocks: readonly Block[],
     todayKey: string
   ) => { body: string; chip: ChatChoice } | null
-  /* cast: the rows reach their claims before the function exists */
+  /* cast and optional call: on code without it the rows fail at their
+     claims (null), not at a TypeError (round 3: ci 53226170826 died there) */
   const backAgain = (...a: Parameters<Again>) =>
-    (askOrder as unknown as { backAgain: Again }).backAgain(...a)
+    (askOrder as unknown as { backAgain?: Again }).backAgain?.(...a) ?? null
   const R = block('reading', at(14), at(16), { dayKey: WED, tag: 'private' })
   const review = block('budget review', at(14), at(15), { dayKey: WED })
   const report = block('report', at(15), at(15, 30), { dayKey: WED })
