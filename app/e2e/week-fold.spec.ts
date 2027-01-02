@@ -19,7 +19,10 @@
    5. At 1280 x 800 the Week keeps the chat beside it, with no toggle.
    6. Round 2: a jump to a chat message (the Week's "nudge in chat") opens the folded chat and
       brings that message into view; the CONTROL, the same chat opened by its toggle, shows its
-      newest lines with the nudge out of view.
+      newest lines with the nudge out of view. Round 4: focus lands on that message.
+   7. Round 4: a door that leaves the screen hands focus to what it opened: the toggle, when the
+      window widens past the fold with the chat open (in Focus and in the Week), to the composer;
+      the narrow line's "Focus view" to the Focus view's first stop.
    A boot waits for the dial at 1280 x 800 (a narrower stage lists the day, with no dial), then the
    window shrinks. Quiet hours hold the engine's nudges (rows 1 to 5). One shifted Date for the
    context (09:40 today, running; no ?t), so MEW's lines and the proof's own are stamped by one
@@ -234,6 +237,51 @@ test.describe('the Week folds the chat under 1236 px (task 294)', () => {
     await expect(dock(page), 'CLAIM: the chosen block is still chosen').toContainText('Lunch')
   })
 
+  /* round 4 (m1): the toggle leaves the screen when the window widens past
+     the fold with the chat open; focus then lands on the chat it opened */
+  for (const [where, from, to] of [
+    ['Focus', 800, 1000],
+    ['Week', 1000, 1280],
+  ] as const)
+    test(`the toggle leaves the screen with the chat open (${where}, ${from} then ${to}): focus lands on the composer`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 1280, height: 800 })
+      await boot(page, { at: '' })
+      await view(page, where)
+      await page.setViewportSize({ width: from, height: 800 })
+      await toggle(page).focus()
+      await page.keyboard.press('Enter')
+      await expect(chat(page), '(premise) the toggle opens the chat').toBeVisible()
+      await expect(toggle(page), '(premise) focus is on the toggle').toBeFocused()
+      await page.setViewportSize({ width: to, height: 800 })
+      await expect(toggle(page), '(premise) the toggle leaves the screen').toBeHidden()
+      await expect(chat(page), '(premise) the chat shows beside').toBeVisible()
+      await expect.soft(composer(page), 'CLAIM: focus lands on the composer').toBeFocused()
+    })
+
+  /* round 4 (m1): the narrow line's "Focus view" leaves with the Week it
+     stood for; focus lands on the Focus view's first stop */
+  test('720 x 800: the line’s "Focus view" opens Focus, and focus lands on its first stop', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await boot(page, { at: '' })
+    await page.setViewportSize({ width: 720, height: 800 })
+    await view(page, 'Week')
+    const go = lineButton(page, 'Focus view')
+    await expect(go, '(premise) the line alone, with its tap').toBeVisible()
+    await go.focus()
+    await page.keyboard.press('Enter')
+    await expect(page.locator('.focus-view'), '(premise) Focus opens').toBeVisible()
+    await expect
+      .soft(
+        page.locator('.focus-view .focus-mode-switch button').first(),
+        'CLAIM: focus lands on the Focus view’s first stop'
+      )
+      .toBeFocused()
+  })
+
   test('1280 x 800: the Week keeps the chat beside it', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 })
     await boot(page, { at: '' })
@@ -276,7 +324,9 @@ test.describe('a jump to a chat message opens the folded chat (task 294, round 2
     await expect(chat(page), '(premise) the Week folds the chat').toBeHidden()
     const door = page.getByRole('button', { name: 'nudge in chat', exact: true })
     await expect(door, '(premise) a nudge waits in the chat').toBeVisible()
-    await door.click()
+    /* round 4 (m1): by the keyboard, as the browser pass found focus lost */
+    await door.focus()
+    await page.keyboard.press('Enter')
     await expect.soft(chat(page), 'CLAIM: the jump opens the chat').toBeVisible()
     await expect.soft(toggle(page)).toHaveAttribute('aria-expanded', 'true')
     /* the door names the newest open nudge with actions */
@@ -284,6 +334,10 @@ test.describe('a jump to a chat message opens the folded chat (task 294, round 2
     await expect
       .poll(() => inView(nudge), { message: 'CLAIM: the jump lands on that nudge' })
       .toBe(true)
+    /* round 4 (m1): the door is hidden with the Week under the line, so
+       focus lands on the nudge, in the chat, where the next Tab reaches its
+       chips */
+    await expect.soft(nudge, 'CLAIM: focus lands on that nudge').toBeFocused()
   })
 
   /* round 3 (n2): the same chat opened by its toggle shows its newest lines,
