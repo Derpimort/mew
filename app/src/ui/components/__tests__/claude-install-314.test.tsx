@@ -14,6 +14,7 @@ import type { AgentProbe, ClaudeInstall } from '../../../adapters/desktop'
 import {
   CLAUDE_COMMAND_BY_HAND,
   CLAUDE_COMMAND_COPIED,
+  CLAUDE_OUTSIDE_HOME,
   CLAUDE_PROBE_FIXES,
   CLAUDE_WINDOWS_OWN,
   claudeGuide,
@@ -444,5 +445,55 @@ describe('task 314: every line in positive words', () => {
       }
     lines.push('When you come back to MEW, this card checks again.')
     for (const line of lines) expect(line.replace(/`[^`]*`/g, '')).not.toMatch(NEGATION)
+  })
+})
+
+/* the privacy read: a folder that would name the user (a per-user folder in a system tree,
+   or one named like the user in the home folder) is said by its file alone, with the bare
+   command (mew-agent install_tests.rs pins the Rust side); the words set only the file as
+   code */
+describe('task 314: an install in a folder the words leave unnamed', () => {
+  const UNNAMED: Found = {
+    system: 'windows',
+    install: {
+      kind: 'other',
+      place: `claude.exe${CLAUDE_OUTSIDE_HOME}`,
+      run: 'claude',
+      update: 'claude update',
+      signIn: 'claude auth login',
+      powershell: true,
+    },
+  }
+
+  it('chat sets the file as code, then says where in words, with the bare command', () => {
+    expect(claudeProbeFix(true, tooOld(UNNAMED))).toBe(
+      'Claude Code 2.1.220 at `claude.exe` in a folder outside your home folder is older than MEW needs: 2.1.221 or newer. ' +
+        'Update it with `claude update` in PowerShell, then come back to MEW. ' +
+        CLAUDE_WINDOWS_OWN
+    )
+    expect(
+      claudeProbeFix(true, {
+        ...tooOld(WINDOWS_NATIVE),
+        others: [{ kind: 'other', place: `claude.exe${CLAUDE_OUTSIDE_HOME}` }],
+      })
+    ).toContain(
+      'the one at `claude.exe` in a folder outside your home folder is a separate install'
+    )
+  })
+
+  it('the card does the same', () => {
+    const html = card(signedOut(UNNAMED))
+    expect(html).toContain(
+      '<p class="rs plan-fix" role="status">Claude Code 2.1.336 at <code>claude.exe</code> in a folder outside your home folder is signed out.</p>'
+    )
+    expect(html).toContain('<div class="plan-cmd"><code>claude auth login</code>')
+  })
+
+  it('the words are the ones Rust sends', () => {
+    const rust = readFileSync(
+      new URL('../../../../../desktop/src-tauri/crates/mew-agent/src/install.rs', import.meta.url),
+      'utf8'
+    )
+    expect(rust).toContain(`format!("{name}${CLAUDE_OUTSIDE_HOME}")`)
   })
 })

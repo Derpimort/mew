@@ -101,10 +101,25 @@ export const CLAUDE_WINDOWS_OWN =
   'MEW runs Claude Code installed in Windows itself. One in the Windows Subsystem for Linux is a separate install, with its own updates and sign-in.'
 
 /** "a, b and c", each as code */
+/** Rust's words for an install whose folder is outside the home and the system's, or
+    would name the user (mew-agent place_of): the file alone, then these words. */
+export const CLAUDE_OUTSIDE_HOME = ' in a folder outside your home folder'
+
+/** A place as the words say it: a path as code, or the file as code with Rust's words for a
+    folder it leaves unnamed, so only the file reads as code. */
+/* RED (task 314, the privacy read): the place as one piece of code, until the fix */
+const OLD_PLACE = true as boolean
+function placeSaid(place: string): ClaudeSaid {
+  return !OLD_PLACE && place.endsWith(CLAUDE_OUTSIDE_HOME)
+    ? [{ code: place.slice(0, -CLAUDE_OUTSIDE_HOME.length) }, CLAUDE_OUTSIDE_HOME]
+    : [{ code: place }]
+}
+
+/** "a, b and c", each place as placeSaid says it */
 function listed(places: readonly string[]): ClaudeSaid {
   return places.flatMap((place, i): ClaudeSaid => [
     ...(i === 0 ? [] : [i === places.length - 1 ? ' and ' : ', ']),
-    { code: place },
+    ...placeSaid(place),
   ])
 }
 
@@ -121,7 +136,7 @@ export function claudeOthersNote(probe?: AgentProbe | null): ClaudeSaid | null {
   const one = others.length === 1
   return [
     'MEW runs the one at ',
-    { code: install.place },
+    ...placeSaid(install.place),
     one ? '; the one at ' : '; the ones at ',
     ...listed(others),
     one
@@ -169,12 +184,12 @@ export function claudeGuide(desktop: boolean, probe?: AgentProbe | null): Claude
       found: version
         ? [
             `Claude Code ${version} at `,
-            { code: install.place },
+            ...placeSaid(install.place),
             ' is older than MEW needs: 2.1.221 or newer.',
           ]
         : [
             'Claude Code at ',
-            { code: install.place },
+            ...placeSaid(install.place),
             ' needs an update to 2.1.221 or newer for MEW.',
           ],
       step: {
@@ -188,7 +203,7 @@ export function claudeGuide(desktop: boolean, probe?: AgentProbe | null): Claude
   return {
     found: [
       `Claude Code${version ? ` ${version}` : ''} at `,
-      { code: install.place },
+      ...placeSaid(install.place),
       ' is signed out.',
     ],
     step: {

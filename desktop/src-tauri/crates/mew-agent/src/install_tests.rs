@@ -225,6 +225,27 @@ fn rows() -> Vec<Row> {
             "~/'it'\\''s here/claude' update",
             "~/'it'\\''s here/claude' auth login",
         ),
+        // a system tree with a folder of the user's own: said by its file alone
+        row(
+            "Linux, a per-user Nix profile",
+            Linux,
+            "/nix/var/nix/profiles/per-user/owner/profile/bin/claude",
+            None,
+            Other,
+            "claude in a folder outside your home folder",
+            "claude update",
+            "claude auth login",
+        ),
+        row(
+            "Windows, ProgramData with the user's folder",
+            Windows,
+            "C:\\ProgramData\\owner\\tools\\claude.exe",
+            None,
+            Other,
+            "claude.exe in a folder outside your home folder",
+            "claude update",
+            "claude auth login",
+        ),
     ];
     for (tool, kind, update) in [
         (
@@ -289,6 +310,59 @@ fn no_place_or_command_names_the_user() {
             assert!(!said.contains("owner"), "{}: {said}", row.name);
         }
     }
+}
+
+/* A place or command is said as it is only when none of its parts is the user's name (the
+   home folder's last part, without case on Windows): a system tree can hold a folder of the
+   user's own, and a home folder can hold one named like the user. Otherwise the file is
+   said alone and the command is the bare `claude`, so no name reaches the card, the
+   command or the stored chat line. */
+#[test]
+fn a_place_with_the_users_name_in_it_is_said_by_its_file_alone() {
+    let cases = [
+        (
+            Platform::Linux,
+            LINUX_HOME,
+            "/nix/var/nix/profiles/per-user/owner/profile/bin/claude",
+            "claude",
+        ),
+        (
+            Platform::Windows,
+            WINDOWS_HOME,
+            "C:\\ProgramData\\owner\\tools\\claude.exe",
+            "claude.exe",
+        ),
+        (
+            Platform::Windows,
+            WINDOWS_HOME,
+            "C:\\Program Files\\OWNER\\claude.exe",
+            "claude.exe",
+        ),
+        (Platform::Mac, MAC_HOME, "/opt/owner/bin/claude", "claude"),
+        (Platform::Mac, MAC_HOME, "/Users/owner/owner/bin/claude", "claude"),
+    ];
+    for (platform, home, path, file) in cases {
+        let install = claude_install(path, None, home, platform, None);
+        assert_eq!(
+            install.place,
+            format!("{file} in a folder outside your home folder"),
+            "{path}: the place"
+        );
+        assert_eq!(install.run, "claude", "{path}: the command's first word");
+        assert_eq!(install.update, "claude update", "{path}: the update");
+        assert_eq!(install.sign_in, "claude auth login", "{path}: the sign-in");
+        let folder = &path[..path.len() - file.len() - 1];
+        assert_eq!(folder_place(folder, home, platform), None, "{folder}: a folder looked in");
+    }
+    /* the install's own file name says nothing of the user, even one named "claude" */
+    let install = claude_install("/Users/claude/.local/bin/claude", None, "/Users/claude", Platform::Mac, None);
+    assert_eq!(install.place, "~/.local/bin/claude");
+    assert_eq!(install.update, "~/.local/bin/claude update");
+    assert_eq!(folder_place("/Users/claude/claude", "/Users/claude", Platform::Mac), None);
+    /* a system folder that names nobody is still said as it is */
+    let install = claude_install("/nix/var/nix/profiles/default/bin/claude", None, LINUX_HOME, Platform::Linux, None);
+    assert_eq!(install.place, "/nix/var/nix/profiles/default/bin/claude");
+    assert_eq!(install.run, "/nix/var/nix/profiles/default/bin/claude");
 }
 
 #[test]
