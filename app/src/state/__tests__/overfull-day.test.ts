@@ -1021,13 +1021,15 @@ describe('task 173 — a piece that yields keeps what is left of it, through the
     expect
       .soft(backLine(), 'CLAIM: the line names where it is back, not "as it was"')
       .toContain(`Reading is back at ${dayInWords(FRI, MON)} 15:00–16:00.`)
-    expect(
-      wayBacks().map((m) => m.body),
-      'CLAIM: the way back comes again, from where reading stands'
-    ).toEqual([
-      'Putting reading back returns it to Friday 14:00–16:00; it then shares 14:00–15:30 with budget review and report.',
-      'Putting reading back returns it to Friday 14:00–16:00; it then shares 14:00–15:00 with budget review.',
-    ])
+    expect
+      .soft(
+        wayBacks().map((m) => m.body),
+        'CLAIM: the way back comes again, from where reading stands'
+      )
+      .toEqual([
+        'Putting reading back returns it to Friday 14:00–16:00; it then shares 14:00–15:30 with budget review and report.',
+        'Putting reading back returns it to Friday 14:00–16:00; it then shares 14:00–15:00 with budget review.',
+      ])
     await tapBack(wayBacks().at(-1))
     expect(fridayReadings(blocks()), 'CLAIM: one tap: the same block whole again').toEqual([was])
     expect(spanOf(stored().find((b) => b.id === was.id))).toEqual([FRI, at(14), at(16)])
@@ -1057,9 +1059,11 @@ describe('task 173 — a piece that yields keeps what is left of it, through the
     expect
       .soft(backLine(), 'CLAIM: the line names where it is back')
       .toContain(`Reading is back at ${dayInWords(FRI, MON)} 15:30–16:00.`)
-    expect(wayBacks().at(-1)!.body, 'CLAIM: the way back comes again, from where it stands').toBe(
-      'Putting reading back returns it to Friday 14:00–16:00; it then shares 14:00–15:30 with budget review and report.'
-    )
+    expect
+      .soft(wayBacks().at(-1)!.body, 'CLAIM: the way back comes again, from where it stands')
+      .toBe(
+        'Putting reading back returns it to Friday 14:00–16:00; it then shares 14:00–15:30 with budget review and report.'
+      )
     await tapBack(wayBacks().at(-1))
     expect(fridayReadings(blocks()), 'CLAIM: one tap: one block, whole').toEqual([was])
     expect(spanOf(stored().find((b) => b.id === was.id))).toEqual([FRI, at(14), at(16)])
