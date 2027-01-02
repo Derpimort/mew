@@ -37,6 +37,7 @@ import { lifeTag } from './lifeTag'
 import { budgetSpecOf } from './planPrefs'
 import { followedOn, heldOn, orderFor, proposalDay, rankFor, workStopMin } from './plannerTerms'
 import { matchesPref, parseTimeValue, type LearnedRule } from './prefs'
+import { closeLoopOffer, NUDGES, type NudgeCtx, type NudgeInstance } from './nudges/library'
 import { asPlannerPrefs, standingLine, weightOf } from './standing'
 import {
   addGhost,
@@ -49,6 +50,7 @@ import { mealClassOf, olderMealRule, scaffoldDay } from './sustenance'
 import { fmtTime, fromDayKey, weekKeys } from './time'
 import type {
   Block,
+  ChatMessage,
   PlannableHours,
   PrefPayload,
   PrefSpec,
@@ -57,8 +59,39 @@ import type {
   Tag,
   WeekAsk,
 } from './types'
-import { freeWindows, isAllDay } from './week'
+import { freeWindows, isAllDay, openItems } from './week'
 import { weekPlan, type WeekPlan } from './weekProposal'
+
+/** A closed night has no in-memory queue. The day MEW last ran, or without a
+   run marker the latest eligible past day, gets the live close-loop's one offer. */
+export function closedCarryOffers(
+  chat: ChatMessage[],
+  ctx: NudgeCtx,
+  leftDay = ''
+): NudgeInstance[] {
+  const def = NUDGES.find((d) => d.id === 'close-loop')!
+  const days = leftDay ? [leftDay] : [...new Set(ctx.blocks.map((b) => b.dayKey))].sort().reverse()
+  for (const day of days) {
+    if (day >= ctx.todayKey) continue
+    const b = openItems(ctx.blocks, day).find((item) => !item.external)
+    if (!b) continue
+    if (chat.some((m) => m.nudgeType === 'close-loop' && m.payload?.blockId === b.id)) return []
+    return [
+      {
+        type: def.id,
+        label: def.label,
+        ...closeLoopOffer(
+          b,
+          { toDayKey: ctx.todayKey, toStartMin: Math.max(ctx.nowMin + 15, 9 * 60) },
+          ctx.todayKey,
+          false
+        ),
+        key: b.dayKey,
+      },
+    ]
+  }
+  return []
+}
 
 export interface DayCtx {
   todayKey: string
@@ -112,7 +145,7 @@ export interface DayProposal {
   dayStart?: number
   /** why each standing time in the recommended day is held ("fitness is in
       your priorities, so I hold 5:45 for it each day"); the store says each
-      the first time (ruling 4386) */
+      the first time */
   standing?: string[]
   /** an anchor the day holds something else on, at the nearest room for it:
       one tap places it there (round of #298, check 8) */
@@ -524,7 +557,7 @@ export function proposeDay(
   ctx: DayCtx
 ): DayProposal | null {
   /* the owner's records as the planner reads them: a taught time with a
-     length is an anchor on the days it stands (task 100, ruling 4386) */
+     length is an anchor on the days it stands (task 100) */
   const prefs = asPlannerPrefs(stored, { dayKey, blocks })
   const today = dayKey === ctx.todayKey
   const fit = fitCheck(blocks, dayKey, prefs, ctx.hours, today ? ctx.nowMin : undefined)
@@ -682,8 +715,8 @@ export function proposeDay(
               text: `${(ctx.title ?? asWritten)(b)} runs to ${fmtTime(b.endMin)}, ${spanText(b.endMin - stop)} past your ${fmtTime(stop)} stop${after.length ? `; ${after.map((x) => `${x.title.toLowerCase()} starts ${fmtTime(x.startMin)}`).join(', ')} after it` : ''}`,
             }
           })
-  /* why a standing time is held, for the store to say the first time
-     (ruling 4386): only a taught time made one; a model-written anchor is
+  /* why a standing time is held, for the store to say the first time:
+     only a taught time made one; a model-written anchor is
      the owner's own rule as written */
   const standing = rules.flatMap(({ p, spec }) => {
     if (p.kind !== 'time-default' || spec.t !== 'anchor') return []
@@ -814,6 +847,8 @@ export {
   removedNames,
   restKeepsLine,
   scopeMoveLine,
+  seriesDayLine,
+  seriesDayOne,
   seriesMove,
   seriesOffer,
 } from './seriesWords'

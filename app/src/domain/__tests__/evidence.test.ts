@@ -3,7 +3,7 @@
    the lane research supports, each finding with its strength in plain words. */
 
 import { describe, expect, it } from 'vitest'
-import { EVIDENCE, evidenceAnswer, evidenceFor } from '../evidence'
+import { EVIDENCE, evidenceAnswer, evidenceFor, evidenceSource } from '../evidence'
 import { createRulesAdapter } from '../../adapters/model/rules'
 import type { ConverseChunk, ToolExecutor, WeekContext } from '../../adapters/model/types'
 
@@ -17,8 +17,17 @@ describe('the keyless answer to "is a 90-minute focus block better?"', () => {
     expect(ans!.text).toContain('Keep focus in one unbroken stretch, sized to the work.')
     expect(ans!.text).toContain('How strong: two lab experiments agree (Leroy, 2009).')
     expect(ans!.sources).toEqual([
-      { url: 'https://doi.org/10.1016/j.obhdp.2009.04.002', title: 'Leroy, 2009' },
+      {
+        url: 'https://doi.org/10.1016/j.obhdp.2009.04.002',
+        title: 'Leroy, 2009',
+        preview:
+          'Finishing a task before you switch keeps your full attention for the next one; switching mid-task leaves part of it behind.',
+      },
     ])
+  })
+
+  it("every paper's finding fits the sources list's preview whole", () => {
+    for (const e of EVIDENCE) expect(evidenceSource(e).preview).toBe(e.finding)
   })
 
   it('calls the set length a rule of thumb rather than a finding', () => {

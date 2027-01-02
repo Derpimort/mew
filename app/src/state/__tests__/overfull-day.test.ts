@@ -351,7 +351,7 @@ describe('task 101 — a lower-ranked or skippable piece yields, named, with one
   })
 })
 
-/* round 3 (reviewer-mem, 8223168199; the manager's ruling): a piece that
+/* round 3 (review comment 8223168199): a piece that
    yields is never deleted. A one-off waits in the inbox, a series day is
    skipped, the line says which, and the reply carries its own lasting way back */
 describe('task 101 — a piece that yields is never deleted', () => {
@@ -576,7 +576,7 @@ describe('task 101 — a piece that yields is never deleted', () => {
     expect(inbox()).toEqual([])
   })
 
-  /* round 4 (the manager's rulings 6101 and 6158; reviewer-mem's m1 and m2):
+  /* round 4 (review m1 and m2):
      the inbox copy and the way back stay in step, the line that says a piece
      gave its time comes first, and "undo that" takes the whole reply back */
   const placedFromInbox = async () => {

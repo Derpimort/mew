@@ -76,6 +76,14 @@ export const backupLines = {
       something other than whole JSON (cut off by a write in place) */
   snapshotOutOfReach: (path: string) =>
     `${path} is out of reach just now, so your week stays as it is, and so does that copy, ready for another try.`,
+  /** task 305: a way back's copy on disk that reads as something other than
+      whole JSON reads the same at every start, so its restore stays. Said
+      once per file, as the chips that read it end; the file stays as it is.
+      `earlier`: the copy from before the earlier of two restores. `brain`:
+      this device's rules go to the brain again (its replay read that copy
+      first, and the restore's file held it) */
+  snapshotUnparsed: (path: string, earlier: boolean, brain: boolean) =>
+    `The way back from your ${earlier ? 'earlier' : 'last'} restore has ended: the copy I kept from before it reads as something other than a MEW copy. It stays untouched in ${path}${brain ? ', and your rules go to your brain again' : ''}.`,
   /** the same for the copy a put-back kept, read when the next start
       finishes that put-back: the put-back is done, the copy stays put */
   putBackCopyOutOfReach: (path: string) =>

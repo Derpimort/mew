@@ -233,7 +233,7 @@ describe('PLANNER slice 8 — what the last four weeks say (pure)', () => {
   })
 })
 
-/* ── PLANNER 8 round 3: the manager's ruling on #268 ───────────────────
+/* ── PLANNER 8 round 3: the decision on #268 ───────────────────────────
    A kept "X after Y" is honoured by placement, keyless, in the domain: when
    MEW picks X's time on a day that holds Y, X goes into the first fitting
    slot after Y ends and the reply says why; a time the owner names for X

@@ -6,8 +6,7 @@
    chunk, cut off on its way, gives the reload offer. Its chip waits: one
    line says where the changes are, its "download a copy" gives a file that
    holds them, and its own "reload MEW" reloads. What the stand-in refused
-   is recorded and attached. Written while local runs were paused: CI's e2e
-   job is its first run. */
+   is recorded and attached. */
 
 import { readFile } from 'node:fs/promises'
 import { test, expect, type Page } from '@playwright/test'

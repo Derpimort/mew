@@ -4953,7 +4953,12 @@ describe('nudges defer until the turn completes', () => {
     expect(reply.body).toContain('Keep focus in one unbroken stretch')
     expect(reply.body).toContain('How strong: two lab experiments agree (Leroy, 2009).')
     expect(reply.sources).toEqual([
-      { url: 'https://doi.org/10.1016/j.obhdp.2009.04.002', title: 'Leroy, 2009' },
+      {
+        url: 'https://doi.org/10.1016/j.obhdp.2009.04.002',
+        title: 'Leroy, 2009',
+        preview:
+          'Finishing a task before you switch keeps your full attention for the next one; switching mid-task leaves part of it behind.',
+      },
     ])
   })
 

@@ -7,6 +7,7 @@ import { FocusView } from '../focus/FocusView'
 import { CompanionStage } from '../components/CompanionStage'
 import { SessionLog } from '../components/SessionLog'
 import { CHAT_INPUT_ID } from '../components/chatInputId'
+import { landFocus } from '../components/focusAfterTap'
 import { ErrorBoundary } from '../components/ErrorBoundary'
 import { Button, Segc } from '../primitives'
 import { CommandPaletteHost } from '../components/CommandPaletteHost'
@@ -15,7 +16,7 @@ import { reloadMew } from '../../state/reloadMew'
 import { writesSettled } from '../../state/pendingWrites'
 import { useFirstUse } from '../useFirstUse'
 import { startWeekAtIdle, useWeekStage } from './weekStage'
-import { useStageWidth, WEEK_ROOM_LINE, weekHasRoom } from './weekRoom'
+import { useStageWidth, WEEK_FOLD_LINE, WEEK_ROOM_LINE, weekHasRoom } from './weekRoom'
 import { chatToggleLabel, latestTs, ownerLastSpoke, unseenMewTurns } from './chatFold'
 
 /* First-run onboarding is lazy (#340): the tour + guided steps (and their
@@ -72,8 +73,9 @@ export function MainPage() {
   }
   const toggleRef = useRef<HTMLButtonElement>(null)
   /* task 92: the first Tab stop goes to the chat input, the page's most used
-     control and otherwise its last stop. Under 860 px the chat folds away, so
-     the link opens it first and focuses the input once it shows. */
+     control and otherwise its last stop. Where the chat is folded (under
+     860 px, or in the Week under 1236 px), the link opens it first and
+     focuses the input once it shows. */
   const toChat = (event: React.MouseEvent) => {
     event.preventDefault()
     const focusInput = () => document.getElementById(CHAT_INPUT_ID)?.focus()
@@ -85,11 +87,38 @@ export function MainPage() {
   /* the Week's columns (weekStage.ts): asked for once the first paint is up */
   useEffect(() => startWeekAtIdle(), [])
   const week = useWeekStage(view)
-  /* task 69: a Week on a stage narrower than it was laid out for says Focus
-     fits, at the stage's foot (weekRoom.ts) */
+  /* tasks 69 and 294: a stage too narrow for the Week shows its line in the
+     Week's place (weekRoom.ts); the width is read again before paint when the
+     Week folds the chat or the chat opens, so no frame draws the old width */
   const stageRef = useRef<HTMLElement>(null)
-  const stageW = useStageWidth(stageRef)
+  const stageW = useStageWidth(stageRef, `${!!week.Week} ${chatOpen}`)
   const weekCramped = !!week.Week && stageW !== null && !weekHasRoom(stageW)
+  /* task 294: the page's width is the folded stage's (one column, no gap), so
+     with the chat opened over a Week it says whether closing the chat gives
+     the Week its room back: the line then says that, and its tap closes the
+     chat; "a wider window" is said only where even the fold has no room */
+  const pageRef = useRef<HTMLDivElement>(null)
+  const pageW = useStageWidth(pageRef)
+  const foldGives = weekCramped && chatOpen && pageW !== null && weekHasRoom(pageW)
+  /* task 294: what MEW says while the chat column is on screen (its toggle
+     hidden: beside Focus, or beside a Week with room) is seen, so a fold (the
+     Week's, or under 860 px) counts from the moment the chat left the screen.
+     A chat the owner opened in a fold closes when the fold ends (the toggle
+     off screen), so the next fold starts folded and the Week whole. Round 2:
+     a jump to a chat message (the Week's "nudge in chat", a nudge's notice,
+     the palette's chat hit) opens a folded chat, as the skip link does; the
+     log keeps the jump until the chat shows (SessionLog.tsx) */
+  const chatLen = useMew((s) => s.chat.length)
+  const jump = useMew((s) => s.scrollToMsgId)
+  useEffect(() => {
+    const folded = !!toggleRef.current?.offsetParent
+    if (folded && (chatOpen || !jump)) return
+    /* round 4: the toggle left the screen with the chat it opened, which
+       now shows beside: focus lost with the toggle lands on the composer */
+    if (!folded && chatOpen) landFocus(() => document.getElementById(CHAT_INPUT_ID))
+    setSeenAt(latestTs(useMew.getState().chat))
+    setChatOpen(folded)
+  }, [chatLen, stageW, view, jump, chatOpen])
   /* Escape in the opened (folded) chat closes it and hands focus back to the
      toggle; an Escape the composer used (stopping a turn) is its own */
   const onChatKeyDown = (event: React.KeyboardEvent) => {
@@ -101,7 +130,10 @@ export function MainPage() {
   }
 
   return (
-    <div className={`main-page${chatOpen ? ' chat-open' : ''}`}>
+    <div
+      ref={pageRef}
+      className={`main-page${chatOpen ? ' chat-open' : ''}${week.Week ? ' week-view' : ''}`}
+    >
       <a className="skip-link" href={`#${CHAT_INPUT_ID}`} onClick={toChat}>
         to chat
       </a>
@@ -125,31 +157,11 @@ export function MainPage() {
             MEW
           </span>
         </div>
-        {/* the Focus/Week switch and the two page links share one row where it
-            fits, so the overlay is one control tall and ends above the week's
-            day headers (as a second row, the links sat over 'Sun sep 20' at
-            1280x800). The row keeps clear of the week's centred ‹ this week ›
-            control: half the stage, less that control's half-width (118px) and
-            the overlay's 24px inset, with a small gap. A narrower window wraps
-            the links under the switch, as before. Left to right, top to bottom
+        {/* the Focus/Week switch and the page links share one row where it
+            fits (.stage-nav, components.css): one control tall, clear of the
+            week's centred ‹ this week › control. Left to right, top to bottom
             is also the Tab order: switch, inbox, settings. */}
-        <nav
-          className="stage-nav"
-          aria-label="views and pages"
-          style={{
-            position: 'absolute',
-            top: 20,
-            right: 24,
-            zIndex: 10,
-            display: 'flex',
-            flexWrap: 'wrap',
-            justifyContent: 'flex-end',
-            alignItems: 'center',
-            columnGap: 14,
-            rowGap: 7,
-            maxWidth: 'calc(50% - 150px)',
-          }}
-        >
+        <nav className="stage-nav" aria-label="views and pages">
           {/* looking is not writing: a following tab switches it too (task 77) */}
           <span data-reads style={{ display: 'contents' }}>
             <Segc
@@ -180,7 +192,8 @@ export function MainPage() {
             >
               settings
             </button>
-            {/* under 860 px only: the folded chat column */}
+            {/* where the chat folds (under 860 px, or in the Week under
+                1236 px): the folded chat column's toggle */}
             <button
               type="button"
               ref={toggleRef}
@@ -197,12 +210,23 @@ export function MainPage() {
         {/* the stage (Focus dial / Week grid) is the heaviest render — canvas,
             geometry, motion. Contain a crash here so the session stays usable. */}
         {/* the Focus view names itself (its dial's heading); the Week has no visible title */}
-        {week.Week && <h2 className="sr-only">Your week</h2>}
-        <ErrorBoundary label="the stage">{week.Week ? <week.Week /> : <FocusView />}</ErrorBoundary>
+        {week.Week && !weekCramped && <h2 className="sr-only">Your week</h2>}
+        {/* task 294: a stage with no room for the Week shows its line alone.
+            The Week stays mounted under it, hidden, so the block the owner
+            chose is still chosen when the room comes back (components.css) */}
+        <ErrorBoundary label="the stage">
+          {week.Week ? (
+            <div className="week-slot" hidden={weekCramped}>
+              <week.Week />
+            </div>
+          ) : (
+            <FocusView />
+          )}
+        </ErrorBoundary>
         {/* a Week that could not load says so here, where the owner asked
-            for it; the live region stays mounted so the line is read. In the
-            Week, the room line rides after the week block, at the stage's
-            visible foot, so it covers no row (components.css, task 69) */}
+            for it; the live region stays mounted so the line is read. A stage
+            too narrow for the Week shows the room line in its place, with the
+            tap that opens Focus (components.css, tasks 69 and 294) */}
         <div role="status" className="stage-reload">
           {week.missing && (
             <div data-week-reload className="stage-reload-line">
@@ -214,11 +238,28 @@ export function MainPage() {
           )}
           {weekCramped && (
             <div data-week-room className="stage-reload-line">
-              <span>{WEEK_ROOM_LINE}</span>
-              {/* looking is not writing: a following tab switches it too */}
+              <span>{foldGives ? WEEK_FOLD_LINE : WEEK_ROOM_LINE}</span>
+              {/* looking is not writing: a following tab takes it too. Where
+                  closing the chat gives the Week back, the tap closes it (the
+                  fold's toggle, in the line) and focus goes to the toggle */}
               <span data-reads style={{ display: 'contents' }}>
-                <Button variant="ghost" size="sm" onClick={() => setView('focus')}>
-                  Focus view
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    /* round 4: the tap leaves with the Week; focus lands on
+                       the Focus view's first stop */
+                    if (!foldGives) {
+                      setView('focus')
+                      return landFocus(() =>
+                        stageRef.current?.querySelector<HTMLElement>('.focus-view button')
+                      )
+                    }
+                    toggleChat()
+                    toggleRef.current?.focus()
+                  }}
+                >
+                  {foldGives ? 'close chat' : 'Focus view'}
                 </Button>
               </span>
             </div>
@@ -238,7 +279,7 @@ export function MainPage() {
         {/* the chat is the other independent panel — its own boundary so a bad
             message render never takes the stage down with it */}
         <ErrorBoundary label="the session">
-          <SessionLog />
+          <SessionLog open={chatOpen} />
         </ErrorBoundary>
       </section>
       {/* power-user surface (#169/#170/#171): one Cmd/Ctrl-K overlay hosting

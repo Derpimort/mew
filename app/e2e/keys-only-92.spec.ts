@@ -46,8 +46,7 @@
 
    The clock: one shifted Date for the context, Wednesday 2027-01-13 at 09:40,
    with the sample week (Q3 deck runs; Monday and Tuesday are past, with done
-   blocks). The tour is closed by its Escape. Every non-local host is refused.
-   Written while local runs were paused: CI's e2e job is its first run. */
+   blocks). The tour is closed by its Escape. Every non-local host is refused. */
 
 import { expect, test, type BrowserContext, type Page } from '@playwright/test'
 import { boot } from './helpers'

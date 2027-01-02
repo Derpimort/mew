@@ -26,6 +26,7 @@
 import { anthropic } from '@ai-sdk/anthropic'
 import { openai } from '@ai-sdk/openai'
 import { APICallError, type Tool } from 'ai'
+import { sourcePreview } from '../../domain/sources'
 import type { SourceRef } from '../../domain/types'
 import type { AiAdapterSpec } from './aiAdapter'
 import { PROVIDER_CONTRACT, anthropicWebSearch } from './contract'
@@ -175,7 +176,9 @@ type SourcePart = {
 
 /** Gathers a turn's `source` parts into the sources row: http(s) pages only,
     one per URL, at most MAX_SOURCES. Pages the reply cites come first; a turn
-    that searched but cited nothing shows the pages its searches returned. */
+    that searched but cited nothing shows the pages its searches returned. A
+    cited page keeps the text the reply cited from it as its preview (the
+    search's own words, capped by sourcePreview); a page is never fetched. */
 export function sourceCollector(): {
   add(part: SourcePart): void
   take(): SourceRef[]
@@ -187,13 +190,23 @@ export function sourceCollector(): {
   return {
     add(part) {
       if (part.sourceType !== 'url' || !part.url || !/^https?:\/\//i.test(part.url)) return
-      const ref: SourceRef = { url: part.url, ...(part.title ? { title: part.title } : {}) }
       /* Anthropic reports every search hit as a source (metadata: pageAge) and
          every citation in the text as another (metadata: citedText) */
       const meta = part.providerMetadata?.anthropic
       const hitOnly = !!meta && 'pageAge' in meta && !('citedText' in meta)
       const into = hitOnly ? found : cited
-      if (!into.has(ref.url)) into.set(ref.url, ref)
+      const preview = sourcePreview(meta?.citedText)
+      const had = into.get(part.url)
+      /* a page cited twice keeps its first words; a first cite with none takes the next's */
+      if (had) {
+        if (preview && !had.preview) had.preview = preview
+        return
+      }
+      into.set(part.url, {
+        url: part.url,
+        ...(part.title ? { title: part.title } : {}),
+        ...(preview ? { preview } : {}),
+      })
     },
     take() {
       const pick = cited.size ? cited : found

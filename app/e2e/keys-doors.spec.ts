@@ -29,8 +29,7 @@
    The rule in (3) is one preference record put into IndexedDB after the first start, then read
    by a reload, as a rule the owner stated before (the console edits rules; it does not make
    them). Shifted Date by init script (Wednesday 2027-01-13, 09:40, running), keyless, every
-   non-local host refused; 0 page errors, 0 console errors and 0 non-local requests asserted.
-   Written while local runs were paused: CI's e2e job is its first run. */
+   non-local host refused; 0 page errors, 0 console errors and 0 non-local requests asserted. */
 
 import { expect, test, type BrowserContext, type Page, type Route } from '@playwright/test'
 
