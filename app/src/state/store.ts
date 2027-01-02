@@ -8290,8 +8290,9 @@ export const useMew = create<MewState>((set, get) => {
             .join(' ')
         })
         post([mewMsg(line)])
-        /* task 173 (round 3): a piece given back short of the reply's way
-           back leaves it stale; it comes again from where the piece stands */
+        /* task 173 (rounds 3 and 4): a piece given back short of the reply's
+           way back leaves it stale; each such way back comes again, one
+           message per chip, from where its pieces stand */
         const again = dayPlanner?.backAgain(
           get().chat,
           YIELD_BACK,
@@ -8299,7 +8300,7 @@ export const useMew = create<MewState>((set, get) => {
           get().blocks,
           dayKey(new Date(get().nowMs))
         )
-        if (again) post([choicesMsg(again.body, [again.chip])])
+        if (again?.length) post(again.map((a) => choicesMsg(a.body, [a.chip])))
       } catch (err) {
         log.error('pickChoice/applyPreview', {}, err)
       }

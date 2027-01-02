@@ -286,57 +286,66 @@ export function foldGiven(gave: readonly Given[]): {
   }
 }
 
-/** The reply's lasting way back again (task 173, round 3). When several asks
-    took from one piece, an ask's other option gives back only what that ask
-    took, so its tap leaves the piece short of its whole span and the way back
-    (`id`) stale. The newest way back that tap left stale (fresh in `was`, the
-    week before it) comes again from where each piece now stands inside its
-    whole span; a piece still at rest comes back from the inbox as before.
-    Null when no piece stands short of its span. */
+/** The reply's lasting way backs again (task 173, rounds 3 and 4). When
+    several asks took from one piece, an ask's other option gives back only
+    what that ask took, so its tap leaves the piece short of its whole span
+    and the way back (`id`) stale. Every way back that tap left stale (fresh
+    in `was`, the week before it) comes again, one per chip, in the order the
+    reply posted them: from where each piece now stands inside its whole
+    span, a piece still at rest from the inbox as before. A piece two stale
+    chips hold comes again once, on the newer. None when no piece stands
+    short of its span. */
 export function backAgain(
   chat: readonly ChatMessage[],
   id: string,
   was: readonly Block[],
   blocks: readonly Block[],
   todayKey: string
-): { body: string; chip: ChatChoice } | null {
+): { body: string; chip: ChatChoice }[] {
   const fresh = (week: readonly Block[], c: ChatChoice) =>
     !!c.preview && previewFresh([...week], c.preview, todayKey)
-  const old = chat
+  const seen = new Set<string>()
+  return chat
     .flatMap((m) => m.choices ?? [])
+    .filter((c) => c.id === id && fresh(was, c) && !fresh(blocks, c))
     .reverse()
-    .find((c) => c.id === id && fresh(was, c) && !fresh(blocks, c))
-  const rested: Block[] = []
-  const trims: Trim[] = []
-  for (const g of old?.preview?.ghosts ?? []) {
-    const w = g.restores
-    const b = w && blocks.find((x) => x.id === w.id)
-    if (w && !b && g.kind === 'add') rested.push(w)
-    else if (
-      w &&
-      b &&
-      b.status === 'open' &&
-      b.dayKey === w.dayKey &&
-      w.startMin <= b.startMin &&
-      b.endMin <= w.endMin &&
-      b.endMin - b.startMin < w.endMin - w.startMin
-    )
-      trims.push({ block: w, keep: { startMin: b.startMin, endMin: b.endMin } })
-  }
-  const back = trims.length ? yieldBackOffer(rested, blocks, todayKey, trims) : null
-  return (
-    back && {
-      body: back.body,
-      chip: {
-        id,
-        label: back.label,
-        reply: back.reply,
-        preview: previewOf(todayKey, back.ghosts),
-        appliesPreview: true,
-        lasting: true,
-      },
-    }
-  )
+    .flatMap((old) => {
+      const rested: Block[] = []
+      const trims: Trim[] = []
+      for (const g of old.preview?.ghosts ?? []) {
+        const w = g.restores
+        const b = w && blocks.find((x) => x.id === w.id)
+        if (!w || seen.has(w.id)) continue
+        seen.add(w.id)
+        if (!b && g.kind === 'add') rested.push(w)
+        else if (
+          b &&
+          b.status === 'open' &&
+          b.dayKey === w.dayKey &&
+          w.startMin <= b.startMin &&
+          b.endMin <= w.endMin &&
+          b.endMin - b.startMin < w.endMin - w.startMin
+        )
+          trims.push({ block: w, keep: { startMin: b.startMin, endMin: b.endMin } })
+      }
+      const back = trims.length ? yieldBackOffer(rested, blocks, todayKey, trims) : null
+      return back
+        ? [
+            {
+              body: back.body,
+              chip: {
+                id,
+                label: back.label,
+                reply: back.reply,
+                preview: previewOf(todayKey, back.ghosts),
+                appliesPreview: true,
+                lasting: true,
+              },
+            },
+          ]
+        : []
+    })
+    .reverse()
 }
 
 /** The ghost that gives a trimmed piece its whole span back (task 173): a
