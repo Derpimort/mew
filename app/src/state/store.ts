@@ -7214,58 +7214,54 @@ export const useMew = create<MewState>((set, get) => {
         else queueMicrotask(() => post([msg]))
         continue
       }
-      msgs.push(
-        ...dayPlanner.driftChoices(
-          s.blocks,
-          [rec],
-          todayKey,
-          hours,
-          choicesMsg,
-          (placed, slot, day) => {
-            const toDay = dayWord(slot.dayKey, day)
-            if (!toDay) return null
-            const reply = `move the ${base(placed)} at ${fmtTime(placed.startMin)} to ${toDay} at ${fmtTime(slot.startMin)}`
-            /* PERF 8: the grammar rides the keyless floor's chunk; with it out,
-               the shift chip waits, since its reply cannot be checked */
-            const ask = keyless.ready()?.parseCommand(reply, now)
-            const hit =
-              ask?.kind === 'move' && ask.at
-                ? week.findTarget(s.blocks, ask.query ?? '', todayKey, {
-                    at: parseTimeValue(ask.at),
-                  })
-                : null
-            const landsOn =
-              ask?.toDayKey != null && /^\d+$/.test(ask.toDayKey)
-                ? addDaysKey(todayKey, Number(ask.toDayKey))
-                : null
-            return hit?.status === 'ok' &&
-              hit.block.id === placed.id &&
-              landsOn === slot.dayKey &&
-              ask?.toStartMin === slot.startMin
-              ? {
-                  id: 'shift',
-                  label: `move ${base(placed)} to ${toDay === 'today' ? '' : `${toDay} `}${fmtTime(slot.startMin)}`,
-                  reply,
-                }
+      const msg = dayPlanner.driftChoice(
+        s.blocks,
+        placed,
+        flex,
+        rec.keptIds,
+        todayKey,
+        hours,
+        choicesMsg,
+        (placed, slot, day) => {
+          const toDay = dayWord(slot.dayKey, day)
+          if (!toDay) return null
+          const reply = `move the ${base(placed)} at ${fmtTime(placed.startMin)} to ${toDay} at ${fmtTime(slot.startMin)}`
+          /* PERF 8: the grammar rides the keyless floor's chunk; with it out,
+             the shift chip waits, since its reply cannot be checked */
+          const ask = keyless.ready()?.parseCommand(reply, now)
+          const hit =
+            ask?.kind === 'move' && ask.at
+              ? week.findTarget(s.blocks, ask.query ?? '', todayKey, {
+                  at: parseTimeValue(ask.at),
+                })
               : null
-          },
-          (b, day) => {
-            /* only a one-off its own reply singles out, named by its DAY (#62) */
-            const word = dayWord(b.dayKey, day)
-            const onDay =
-              word == null
-                ? ''
-                : word === 'today' || word === 'tomorrow'
-                  ? ` ${word}`
-                  : ` on ${word}`
-            const reply = `remove the ${base(b)}${onDay} at ${fmtTime(b.startMin)}`
-            return dropReplySinglesOut(s.blocks, reply, now, todayKey, b.id)
-              ? { id: `drop-${b.id}`, label: `drop ${base(b)}`, reply }
+          const landsOn =
+            ask?.toDayKey != null && /^\d+$/.test(ask.toDayKey)
+              ? addDaysKey(todayKey, Number(ask.toDayKey))
               : null
-          },
-          dayPlanner.keptLine
-        )
+          return hit?.status === 'ok' &&
+            hit.block.id === placed.id &&
+            landsOn === slot.dayKey &&
+            ask?.toStartMin === slot.startMin
+            ? {
+                id: 'shift',
+                label: `move ${base(placed)} to ${toDay === 'today' ? '' : `${toDay} `}${fmtTime(slot.startMin)}`,
+                reply,
+              }
+            : null
+        },
+        (b, day) => {
+          /* only a one-off its own reply singles out, named by its DAY (#62) */
+          const word = dayWord(b.dayKey, day)
+          const onDay =
+            word == null ? '' : word === 'today' || word === 'tomorrow' ? ` ${word}` : ` on ${word}`
+          const reply = `remove the ${base(b)}${onDay} at ${fmtTime(b.startMin)}`
+          return dropReplySinglesOut(s.blocks, reply, now, todayKey, b.id)
+            ? { id: `drop-${b.id}`, label: `drop ${base(b)}`, reply }
+            : null
+        }
       )
+      if (msg) msgs.push(msg)
     }
     if (!msgs.length) return false
     postOffer('overlap', msgs, pendingDriftMsgs)
