@@ -44,7 +44,7 @@ import { streamAnnouncement } from './sessionAnnounce'
 import { cardCase } from './cardCase'
 import { nudgeSubject } from './nudgeSubject'
 import { CHAT_INPUT_ID } from './chatInputId'
-import { focusAfterTap } from './focusAfterTap'
+import { focusAfterTap, landFocus } from './focusAfterTap'
 import {
   PAGE,
   historyCount,
@@ -73,7 +73,8 @@ const ScenarioCards = lazy(() =>
   import('./ScenarioPicker').then((m) => ({ default: m.ScenarioCards }))
 )
 
-export function SessionLog() {
+/** `open`: the page opened a folded chat (MainPage), so a jump that waited runs */
+export function SessionLog({ open }: { open?: boolean }) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   /* sticky-bottom state: are we pinned to the latest line, or has the user
@@ -186,7 +187,7 @@ export function SessionLog() {
           onKeyDown={releaseHold}
         >
           <DayHeader />
-          <LogList onJump={holdView} />
+          <LogList onJump={holdView} open={open} />
         </div>
         <TurnAnnouncer />
         {/* a button that says what it does (task 92): the log itself reads each
@@ -239,7 +240,7 @@ function TurnAnnouncer() {
    sentinel scrolls into view, and widens the window when a jump (scrollToMsgId)
    targets a row above it. Subscribes to chat through the memoizing window
    selector, so per-chunk stream updates never reach it (sessionWindow.ts). */
-const LogList = memo(function LogList({ onJump }: { onJump: () => void }) {
+const LogList = memo(function LogList({ onJump, open }: { onJump: () => void; open?: boolean }) {
   const chat = useMew(useMemo(() => makeWindowSourceSelector(), []))
   const thinking = useMew((s) => s.thinking)
   const scrollToMsgId = useMew((s) => s.scrollToMsgId)
@@ -372,11 +373,17 @@ const LogList = memo(function LogList({ onJump }: { onJump: () => void }) {
        holds there first, so rows landing below it in the same tick keep it */
     const row = logRef.current?.querySelector<HTMLElement>(`[data-msg="${scrollToMsgId}"]`)
     const view = logRef.current?.closest<HTMLElement>('.session-scroll')
+    /* task 294 (round 2): the chat is folded (its view lays nothing out), so
+       the jump waits; the page opens the chat on it, and `open` runs it again */
+    if (row && view && !view.getClientRects().length) return
     if (row) onJump()
+    /* round 4: a door hidden with the Week leaves focus nowhere; it lands
+       on the row, so the next Tab reaches its chips */
+    if (row) landFocus(() => row)
     if (row && view) view.scrollTo({ top: jumpTop(row, view), behavior: 'smooth' })
     else row?.scrollIntoView({ behavior: 'smooth', block: 'center' })
     clearScroll()
-  }, [scrollToMsgId, chat, start, boundary, clearScroll, onJump])
+  }, [scrollToMsgId, chat, start, boundary, clearScroll, onJump, open])
 
   return (
     <SessionWindow
