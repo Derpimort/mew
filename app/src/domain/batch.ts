@@ -4,7 +4,11 @@
    start window and title words); one op moves them. Pure: planBatch says exactly
    which blocks move where and which stay put and why, so the confirm MEW offers
    before a wide change lists what the pick will touch, and nothing else. The
-   store (execBatch) owns the offer, the one mutation and the reply. */
+   store (execBatch) owns the offer, the one mutation and the reply.
+   The owner's batch lands as asked (PLANNER 1c, "land it, note it"): fixed
+   blocks and calendar events move with the rest (an event as MEW's own copy),
+   and a move that lands on time held by a block staying where it is names that
+   block in `over`. */
 
 import type { Block, PrefPayload, Tag } from './types'
 import { blocksForDay, isAllDay, isBackground, isFixedTime, seriesOf } from './week'
@@ -34,13 +38,14 @@ export interface BatchMove {
   endMin: number
   /** setTag: the tag the block takes (its time stays) */
   tag?: Tag
+  /** the fixed or calendar blocks staying where they are that this move lands
+      over (PLANNER 1c): the reply names them */
+  over?: Block[]
 }
 
 export type BatchSkipReason =
-  /** a [calendar] event — never moved by MEW */
+  /** a retag of a [calendar] event: the calendar keeps its own tag */
   | 'calendar'
-  /** a fixed-time block — scheduled around, never moved in a sweep */
-  | 'fixed'
   /** already done — a mew is history */
   | 'done'
   /** a repeating block, and no scope answered yet — the store asks which
@@ -52,16 +57,12 @@ export type BatchSkipReason =
   | 'series-day'
   /** the shift would run it past midnight or before 0:00 */
   | 'off-day'
-  /** its new time would sit over a fixed or calendar block */
-  | 'lands-on'
   /** setTag: it already has that tag */
   | 'already'
 
 export interface BatchSkip {
   block: Block
   reason: BatchSkipReason
-  /** for 'lands-on': the blocks it would sit over */
-  on?: Block[]
 }
 
 /** Which occurrences of a repeating block a batch means (#75 slice 3) — the same
@@ -139,12 +140,10 @@ export function planBatch(
   const candidates: BatchMove[] = []
   const moves: BatchMove[] = []
   for (const b of selected) {
-    if (b.external) skipped.push({ block: b, reason: 'calendar' })
+    /* a move takes a calendar event as MEW's own copy; a retag leaves the
+       calendar's event as the calendar has it */
+    if (b.external && op.kind === 'setTag') skipped.push({ block: b, reason: 'calendar' })
     else if (b.status === 'done') skipped.push({ block: b, reason: 'done' })
-    /* fixed-time is about time: a retag moves nothing, so an own fixed block
-       ("Client call") takes the tag (#75 slice 2); a move still never touches it */
-    else if (op.kind !== 'setTag' && isFixedTime(b, prefs))
-      skipped.push({ block: b, reason: 'fixed' })
     /* a series without an answer stays whole and is named; with an answer, only
        a move onto one day is refused — that would stack every occurrence the
        scope reaches on the same day, which is never what "move them" means */
@@ -173,11 +172,11 @@ export function planBatch(
       else candidates.push({ block: b, ...target })
     }
   }
-  /* a moved block never lands on a fixed or calendar block that stays where it
-     is (fixed-time is scheduled around, never over): that one stays put, named */
+  /* a move that lands on a fixed or calendar block staying where it is lands
+     there as the owner asked, and names it */
   const moving = new Set(candidates.map((m) => m.block.id))
   for (const m of candidates) {
-    const on = blocksForDay(blocks, m.dayKey).filter(
+    const over = blocksForDay(blocks, m.dayKey).filter(
       (b) =>
         !moving.has(b.id) &&
         b.status === 'open' &&
@@ -187,10 +186,25 @@ export function planBatch(
         b.startMin < m.endMin &&
         b.endMin > m.startMin
     )
-    if (on.length) skipped.push({ block: m.block, reason: 'lands-on', on })
-    else moves.push(m)
+    moves.push(over.length ? { ...m, over } : m)
   }
   return { selected, moves, skipped }
+}
+
+/** Whether a batch acts on this ask (#75): a narrow sweep (fewer than three
+    blocks selected, on its own day) acts at once; a wide one (three or more
+    selected, or any move to another day) first offers its list, and acts only
+    on a yes that names that exact list, its count and its token. A yes whose
+    list has changed since is offered again. The executor and the option
+    preview read it here. */
+export function batchActsNow(
+  plan: BatchPlan,
+  op: BatchOp,
+  yes: { count?: number | null; token?: string | null }
+): boolean {
+  const wide = plan.selected.length >= 3 || op.kind === 'moveToDay'
+  if (!wide && yes.count == null) return true
+  return yes.count === plan.moves.length && yes.token === batchToken(plan)
 }
 
 /** The list a confirm names, as a short token (#75 review): a hash of exactly

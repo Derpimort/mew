@@ -216,6 +216,11 @@ const lastMew = () =>
     .at(-1)!.body
 
 const chipMsgs = () => chat().filter((m) => (m.choices?.length ?? 0) > 0)
+/** the reply itself: a way back posts after it as its own chip row */
+const lastReply = () =>
+  chat()
+    .filter((m) => m.role === 'mew' && !m.choices?.length)
+    .at(-1)!.body
 /** the list token a batch yes carries after its "·" */
 const tokenOf = (reply: string) => reply.match(/· ([a-z0-9]+)$/)![1]
 const pick = async (label: string) => {
@@ -224,7 +229,9 @@ const pick = async (label: string) => {
   await useMew.getState().pickChoice(msg.id, choice.id)
   await settle()
 }
-/** three flexible blocks after 15:00, a fixed call and a calendar event among them */
+/** three flexible blocks after 15:00, a fixed call and a calendar event among
+    them: since PLANNER 1c the call and the event move with the rest, the event
+    as MEW's own copy */
 const afternoon = () => [
   deck('d1', 15 * 60, 16 * 60, { title: 'Deck' }),
   deck('d2', 17 * 60, 17 * 60 + 30, { title: 'Email' }),
@@ -252,16 +259,16 @@ describe('#75 — a wide batch is offered first, and the pick moves exactly what
     expect(snapshot()).toBe(before)
     const offer = chipMsgs().at(-1)!
     expect(offer.body).toBe(
-      'move 3 blocks 60 min later today? Deck 15:00→16:00 · Email 17:00→18:00 · Notes 18:00→19:00. Client call 15:30 (fixed) and Quarterly planning 20:00 (from your calendar) stay where they are.'
+      'move 5 blocks 60 min later today? Deck 15:00→16:00 · Client call 15:30→16:30 · Email 17:00→18:00 · Notes 18:00→19:00 · Quarterly planning 20:00→21:00. Quarterly planning becomes your own copy; your calendar keeps the original.'
     )
-    expect(offer.choices!.map((c) => c.label)).toEqual(['do it', 'not now'])
+    expect(offer.choices!.map((c) => c.label)).toEqual(['do it', 'keep them as they are'])
     expect(offer.choices![0].reply).toMatch(
-      /^push everything after 15:00 today later by 60 min — yes, all 3 · [a-z0-9]+$/
+      /^push everything after 15:00 today later by 60 min — yes, all 5 · [a-z0-9]+$/
     )
-    expect(offer.choices![1].reply).toBe('ok, leave them as they are')
+    expect(offer.choices![1].reply).toBe('ok, keep them as they are')
   })
 
-  it('the pick moves exactly the listed blocks; the fixed call and the calendar event stay put', async () => {
+  it('the pick moves exactly the listed blocks, the fixed call and the calendar event too (PLANNER 1c)', async () => {
     await fresh(afternoon())
     await say('push everything after 3pm back an hour')
     await settle()
@@ -269,19 +276,20 @@ describe('#75 — a wide batch is offered first, and the pick moves exactly what
     expect(at('d1')).toEqual([TODAY, 16 * 60, 17 * 60])
     expect(at('d2')).toEqual([TODAY, 18 * 60, 18 * 60 + 30])
     expect(at('d3')).toEqual([TODAY, 19 * 60, 19 * 60 + 30])
-    expect(at('call')).toEqual([TODAY, 15 * 60 + 30, 15 * 60 + 45])
-    expect(at('mtg')).toEqual([TODAY, 20 * 60, 20 * 60 + 30])
-    expect(lastMew()).toBe(
-      'Moved 3 blocks 60 min later today — Deck 15:00→16:00 · Email 17:00→18:00 · Notes 18:00→19:00. Client call 15:30 (fixed) and Quarterly planning 20:00 (from your calendar) stay where they are.'
+    expect(at('call')).toEqual([TODAY, 16 * 60 + 30, 16 * 60 + 45])
+    expect(at('mtg')).toEqual([TODAY, 21 * 60, 21 * 60 + 30])
+    expect(byId('mtg')!.external).toBeUndefined()
+    expect(lastReply()).toBe(
+      'Moved 5 blocks 60 min later today — Deck 15:00→16:00 · Client call 15:30→16:30 · Email 17:00→18:00 · Notes 18:00→19:00 · Quarterly planning 20:00→21:00. Quarterly planning is your own copy now; your calendar keeps the original. Putting them back is one tap away on screen.'
     )
   })
 
-  it('"not now" changes nothing', async () => {
+  it('"keep them as they are" changes nothing', async () => {
     await fresh(afternoon())
     const before = snapshot()
     await say('push everything after 3pm back an hour')
     await settle()
-    await pick('not now')
+    await pick('keep them as they are')
     expect(snapshot()).toBe(before)
   })
 
@@ -299,12 +307,12 @@ describe('#75 — a wide batch is offered first, and the pick moves exactly what
       countOnly = exec.batch({
         selector: { afterMin: 15 * 60 },
         op: { kind: 'shift', deltaMin: 60 },
-        confirmCount: 3,
+        confirmCount: 5,
       })
       moved = exec.batch({
         selector: { afterMin: 15 * 60 },
         op: { kind: 'shift', deltaMin: 60 },
-        confirmCount: 3,
+        confirmCount: 5,
         confirmToken: token,
       })
       undone = exec.undoLast()
@@ -314,7 +322,7 @@ describe('#75 — a wide batch is offered first, and the pick moves exactly what
     expect(offered).toMatch(/^The options are on screen as clickable chips/)
     /* a yes without the list token names no list: offered again, nothing moves */
     expect(countOnly).toMatch(/^The options are on screen as clickable chips/)
-    expect(moved).toMatch(/^Moved 3 blocks 60 min later today — /)
+    expect(moved).toMatch(/^Moved 5 blocks 60 min later today — /)
     expect(undone).toMatch(/^Undone — /)
     expect(snapshot()).toBe(before)
   })
@@ -342,7 +350,7 @@ describe('#75 — a wide batch is offered first, and the pick moves exactly what
     await pick('do it')
     expect(snapshot()).toBe(before)
     expect(chipMsgs().at(-1)!.body).toMatch(
-      /^the week changed since then — move 2 blocks 60 min later today\?/
+      /^the week changed since then — move 4 blocks 60 min later today\?/
     )
   })
 })
@@ -360,7 +368,7 @@ describe('#75 — narrow batches, collisions, and a pick after midnight', () => 
     expect(at('d2')).toEqual([TODAY, 18 * 60 + 30, 19 * 60])
   })
 
-  it('three or more selected is offered even when fewer can move (the live-app case): the list says which stay put', async () => {
+  it('three or more selected is offered first (the live-app case); a fixed call in the run moves with it (PLANNER 1c)', async () => {
     await fresh([
       deck('pa', 19 * 60, 19 * 60 + 30, { title: 'Probe alpha' }),
       deck('pb', 20 * 60, 20 * 60 + 30, { title: 'Probe beta' }),
@@ -372,11 +380,12 @@ describe('#75 — narrow batches, collisions, and a pick after midnight', () => 
     await settle()
     expect(snapshot()).toBe(before)
     expect(chipMsgs().at(-1)!.body).toBe(
-      'move 2 blocks 30 min later today? Probe alpha 19:00→19:30 · Probe gamma 21:00→21:30. Client call 20:30 (fixed) and Probe beta 20:00 (would sit over Client call 20:30–20:45) stay where they are.'
+      'move 4 blocks 30 min later today? Probe alpha 19:00→19:30 · Probe beta 20:00→20:30 · Client call 20:30→21:00 · Probe gamma 21:00→21:30.'
     )
     await pick('do it')
     expect(at('pa')).toEqual([TODAY, 19 * 60 + 30, 20 * 60])
-    expect(at('pb')).toEqual([TODAY, 20 * 60, 20 * 60 + 30])
+    expect(at('pb')).toEqual([TODAY, 20 * 60 + 30, 21 * 60])
+    expect(at('call')).toEqual([TODAY, 21 * 60, 21 * 60 + 15])
     expect(at('pg')).toEqual([TODAY, 21 * 60 + 30, 22 * 60])
   })
 
@@ -418,7 +427,7 @@ describe('#75 — narrow batches, collisions, and a pick after midnight', () => 
     await say('push everything after 3pm on thursday back an hour')
     await settle()
     expect(chipMsgs().at(-1)!.choices![0].reply).toMatch(
-      /^push everything after 15:00 on thursday later by 60 min — yes, all 3 · [a-z0-9]+$/
+      /^push everything after 15:00 on thursday later by 60 min — yes, all 5 · [a-z0-9]+$/
     )
     vi.setSystemTime(new Date(2026, 5, 10, 0, 5))
     useMew.getState().tick()
@@ -426,9 +435,9 @@ describe('#75 — narrow batches, collisions, and a pick after midnight', () => 
     expect(at('d1')).toEqual([THU, 16 * 60, 17 * 60])
     expect(at('d2')).toEqual([THU, 18 * 60, 18 * 60 + 30])
     expect(at('d3')).toEqual([THU, 19 * 60, 19 * 60 + 30])
-    expect(at('call')).toEqual([THU, 15 * 60 + 30, 15 * 60 + 45])
-    expect(at('mtg')).toEqual([THU, 20 * 60, 20 * 60 + 30])
-    expect(lastMew()).toMatch(/^Moved 3 blocks 60 min later/)
+    expect(at('call')).toEqual([THU, 16 * 60 + 30, 16 * 60 + 45])
+    expect(at('mtg')).toEqual([THU, 21 * 60, 21 * 60 + 30])
+    expect(lastReply()).toMatch(/^Moved 5 blocks 60 min later/)
   })
 })
 
@@ -465,7 +474,7 @@ describe('#75 review — a yes moves exactly the list it answered, on either flo
     await settle()
     expect(snapshot()).toBe(before)
     expect(chipMsgs().at(-1)!.body).toMatch(
-      /^the week changed since then — move 3 blocks 60 min later today\? Deck 15:00→16:00 · file the taxes 16:30→17:30 · Email 17:00→18:00\./
+      /^the week changed since then — move 5 blocks 60 min later today\? Deck 15:00→16:00 · Client call 15:30→16:30 · file the taxes 16:30→17:30 · Email 17:00→18:00 · Quarterly planning 20:00→21:00\./
     )
   })
 
@@ -499,7 +508,7 @@ describe('#75 review — a yes moves exactly the list it answered, on either flo
       'a window with a move to another day',
       { afterMin: 15 * 60 },
       { kind: 'moveToDay' as const, toDayOffset: 1 },
-      /^move all today's blocks after 15:00 to tomorrow — yes, all 3 · [a-z0-9]+$/,
+      /^move all today's blocks after 15:00 to tomorrow — yes, all 5 · [a-z0-9]+$/,
       [
         ['d1', WED, 15 * 60],
         ['d2', WED, 17 * 60],
@@ -510,7 +519,7 @@ describe('#75 review — a yes moves exactly the list it answered, on either flo
       'both edges and title words in a shift',
       { afterMin: 15 * 60, beforeMin: 18 * 60 + 30, titleQuery: 'e' },
       { kind: 'shift' as const, deltaMin: -30 },
-      /^push all "e" after 15:00 and before 18:30 today earlier by 30 min — yes, all 3 · [a-z0-9]+$/,
+      /^push all "e" after 15:00 and before 18:30 today earlier by 30 min — yes, all 4 · [a-z0-9]+$/,
       [
         ['d1', TODAY, 14 * 60 + 30],
         ['d2', TODAY, 16 * 60 + 30],
@@ -521,7 +530,7 @@ describe('#75 review — a yes moves exactly the list it answered, on either flo
       'a day past this week',
       { tag: 'work' as const, afterMin: 15 * 60 },
       { kind: 'moveToDay' as const, toDayOffset: 8 },
-      /^move all today's work after 15:00 to 2026-06-17 — yes, all 3 · [a-z0-9]+$/,
+      /^move all today's work after 15:00 to 2026-06-17 — yes, all 5 · [a-z0-9]+$/,
       [
         ['d1', '2026-06-17', 15 * 60],
         ['d2', '2026-06-17', 17 * 60],
@@ -537,7 +546,7 @@ describe('#75 review — a yes moves exactly the list it answered, on either flo
       await pick('do it')
       expect(moved.map(([id]) => [id, ...at(id as string).slice(0, 2)])).toEqual(moved)
       expect(useMew.getState().captures).toEqual([])
-      expect(lastMew()).toMatch(/^Moved 3 blocks /)
+      expect(lastReply()).toMatch(/^Moved \d blocks /)
     }
   )
 
@@ -628,7 +637,7 @@ describe('#75 review — a yes moves exactly the list it answered, on either flo
     await say('push everything after 3pm back an hour')
     await settle()
     useMew.setState((st) => ({
-      blocks: st.blocks.filter((b) => !['d2', 'd3', 'mtg'].includes(b.id)),
+      blocks: st.blocks.filter((b) => !['d2', 'd3', 'mtg', 'call'].includes(b.id)),
     }))
     const before = snapshot()
     await pick('do it')
@@ -657,7 +666,7 @@ describe('#75 — the batch_blocks tool', () => {
     const { MEW_TOOLS } = await import('../../adapters/model/tools')
     const tool = MEW_TOOLS.find((x) => x.name === 'batch_blocks')!
     expect((tool.parameters as { required: string[] }).required).toEqual(['op'])
-    expect(tool.description).toMatch(/nothing changes until the user says yes/)
+    expect(tool.description).toMatch(/the week changes when the user says yes/)
     const calls: unknown[][] = []
     const exec = {
       batch: (...args: unknown[]) => {
@@ -707,7 +716,7 @@ describe('#75 — the batch_blocks tool', () => {
         },
       ],
     ])
-    expect(await runTool('batch_blocks', { op: 'shift' }, exec)).toMatch(/^nothing to shift/)
+    expect(await runTool('batch_blocks', { op: 'shift' }, exec)).toMatch(/^to shift, pass deltaMin/)
     const { sanitizeIntent } = await import('../../adapters/model/rules')
     expect(
       sanitizeIntent({

@@ -176,6 +176,10 @@ async function fresh(
     true
   )
   await useMew.getState().hydrate()
+  /* the morning's day proposal (PLANNER slice 6), tapped: the day holds the
+     meals and breather the morning scaffold used to place unasked */
+  const proposal = useMew.getState().chat.find((m) => m.choices?.some((c) => c.id === 'day-use'))
+  if (proposal) await useMew.getState().pickChoice(proposal.id, 'day-use')
 }
 
 const chat = () => useMew.getState().chat
@@ -245,6 +249,8 @@ describe('#21 — a capture placed from the inbox or the rail leaves a receipt',
       status: 'open',
       calendarRefs: [],
       estimateSource: 'user',
+      /* task 107: a block new to the week keeps the day it came */
+      why: { act: 'placed', on: TODAY, day: TODAY, start: 735 },
     })
   })
 
@@ -273,6 +279,8 @@ describe('#21 — a capture placed from the inbox or the rail leaves a receipt',
       status: 'open',
       calendarRefs: [],
       estimateSource: 'user',
+      /* task 107: a block new to the week keeps the day it came */
+      why: { act: 'placed', on: TODAY, day: TODAY, start: 735 },
     })
   })
 
@@ -284,7 +292,7 @@ describe('#21 — a capture placed from the inbox or the rail leaves a receipt',
         .getState()
         .placeFromInbox(res.item!.id, { dayKey: '2026-06-11', startMin: 600, durationMin: 45 })
     ).toBe(true)
-    expect(toolCards().at(-1)!.tool).toMatchObject({ target: 'thursday 10:00–10:45' })
+    expect(toolCards().at(-1)!.tool).toMatchObject({ target: 'Thursday 10:00–10:45' })
   })
 
   it('"undo that" right after takes the block back and returns the item to the inbox', async () => {

@@ -12,10 +12,11 @@
 
 import { useState } from 'react'
 import { useMew } from '../../state/store'
+import { asDayDump } from '../../domain/parseWords'
 import { Button } from '../primitives'
 import { KeyProbeField } from './KeyProbeField'
-import { consoleUrl } from '../../adapters/model'
-import { OAUTH_PORTS } from '../../adapters/desktop'
+import { consoleUrl } from '../../adapters/model/validate'
+import { OAUTH_PORTS, isTauri } from '../../adapters/desktop'
 
 /** Google's own credentials console — where the user makes the OAuth client
     MEW signs in with (MEW has no server, so the client ID is theirs, like the
@@ -65,7 +66,7 @@ function StepFoot({
   laterLabel: string
   laterHint: string
   onLater: () => void
-  children: React.ReactNode
+  children?: React.ReactNode
 }) {
   return (
     <div className="ob-foot">
@@ -79,7 +80,14 @@ function StepFoot({
 
 /* ── Step 1 · Keys ───────────────────────────────────────────────────────── */
 
-export function OnboardingKeysStep({ titleId, bodyId }: OnboardingStepProps) {
+export function OnboardingKeysStep({
+  titleId,
+  bodyId,
+  desktop = isTauri(),
+}: OnboardingStepProps & {
+  /** the desktop app (default: this build): what its Settings offers */
+  desktop?: boolean
+}) {
   const provider = useMew((s) => s.settings.remoteProvider)
   const anthropicModel = useMew((s) => s.settings.anthropicModel)
   const openaiModel = useMew((s) => s.settings.openaiModel)
@@ -97,30 +105,33 @@ export function OnboardingKeysStep({ titleId, bodyId }: OnboardingStepProps) {
 
   return (
     <div className="ob-guide">
+      {/* task 87: what is true on the first run, each thing once. MEW plans
+          keyless now; a model is optional; Settings connects one in the
+          ways this build offers: a key on the web, and in the desktop app
+          the Claude plan and the ChatGPT plan too */}
       <StepHead
         titleId={titleId}
         bodyId={bodyId}
-        eyebrow="Step 1 of 3 · your key"
-        title="Understand looser asks"
-        body={`MEW already plans from plain phrases. Your own ${host} key lets it hold a real back-and-forth — and it never leaves this device.`}
+        eyebrow="Step 1 of 3 · a model"
+        title="MEW plans keyless, right now"
+        body={`Plain phrases already place your week. A model is optional: it lets MEW follow looser asks. Settings connects one whenever you like${
+          desktop
+            ? ': your Claude plan, your ChatGPT plan, or a key of your own.'
+            : ' with a key of your own.'
+        }`}
       />
       <p className="ob-mini mono">
-        Need one?{' '}
+        {`Have an ${host} key? Test it here; it never leaves this device. Need one? `}
         <a href={consoleUrl(provider)} target="_blank" rel="noreferrer noopener">
           open {host} keys ↗
-        </a>{' '}
-        — free to create, then paste it here.
+        </a>
       </p>
       <KeyProbeField provider={provider} model={model} onValidated={save} />
       <StepFoot
         laterLabel="later — stay keyless"
-        laterHint="The keyless floor stays: plain phrases like “block 90m for the deck” already work."
+        laterHint="Try “block 90m for the deck” in the chat."
         onLater={advance}
-      >
-        <span className="ob-count mono" aria-hidden="true">
-          test a key to continue
-        </span>
-      </StepFoot>
+      />
     </div>
   )
 }
@@ -226,6 +237,8 @@ const CANNED_BRAINDUMP =
 export function OnboardingPlanStep({ titleId, bodyId }: OnboardingStepProps) {
   const speak = useMew((s) => s.speak)
   const advance = useMew((s) => s.advanceOnboarding)
+  /* task 87: "later — an empty week" gives one */
+  const emptyWeek = useMew((s) => s.endOnboardingEmpty)
   const [text, setText] = useState(CANNED_BRAINDUMP)
 
   const planIt = () => {
@@ -233,7 +246,7 @@ export function OnboardingPlanStep({ titleId, bodyId }: OnboardingStepProps) {
     // complete onboarding FIRST so the modal clears and the picker + reply are
     // what the user sees; then send it as an ordinary turn (chat-first law).
     advance()
-    if (dump) void speak(dump)
+    if (dump) void speak(asDayDump(dump))
   }
 
   return (
@@ -256,7 +269,7 @@ export function OnboardingPlanStep({ titleId, bodyId }: OnboardingStepProps) {
       <StepFoot
         laterLabel="later — an empty week"
         laterHint="The week stays open. Talk to MEW whenever you're ready."
-        onLater={advance}
+        onLater={emptyWeek}
       >
         <Button variant="primary" size="sm" disabled={!text.trim()} onClick={planIt}>
           plan my day →

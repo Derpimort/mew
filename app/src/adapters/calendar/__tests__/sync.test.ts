@@ -1,13 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import {
-  adoptOrphanedExternals,
-  adoptRemoteLedger,
-  mergePull,
-  planPush,
-  runSync,
-  staleSyncEntries,
-  syncWindow,
-} from '../sync'
+import { adoptOrphanedExternals, mergePull, syncWindow } from '../merge'
+import { adoptRemoteLedger, planPush, runSync, staleSyncEntries } from '../sync'
 import type { CalendarAccount, PushEventBody, RemoteEvent, SyncEntry } from '../types'
 import type { Block, ConnectedCalendar, RoutingMatrix } from '../../../domain/types'
 
@@ -419,6 +412,54 @@ describe('runSync — end to end against a fake account', () => {
     expect(report.pushed.created).toBe(1) // recovered, not aborted
     expect(map[0].eventId).toBe('g-recreated')
   })
+
+  /* a calendar disconnected while the run was owed: its disconnect deletes
+     MEW's events there and forgets its rows, so the run leaves them be (a
+     plan of its own sent each event a second DELETE) */
+  it("leaves the ledger rows of a calendar it does not sync to that calendar's disconnect", async () => {
+    const b = mk({ id: 'w1', dayKey: '2026-06-09' })
+    const deleted: string[] = []
+    const account: CalendarAccount = {
+      async authorize() {},
+      async listCalendars() {
+        return []
+      },
+      async listEvents() {
+        return []
+      },
+      async createEvent() {
+        return 'g-new'
+      },
+      async updateEvent() {},
+      async deleteEvent(cal, id) {
+        deleted.push(`${cal}/${id}`)
+      },
+    }
+    const elsewhere: SyncEntry = {
+      id: 'w1:old@acme',
+      blockId: 'w1',
+      calId: 'old@acme',
+      eventId: 'ev-old',
+      hash: 'x',
+    }
+    let map: SyncEntry[] = [elsewhere]
+    const report = await runSync({
+      account,
+      calendars: [CAL],
+      matrix: { 'work@acme': { work: 'hidden', private: 'hidden', health: 'hidden' } },
+      now: new Date(2026, 5, 9, 12, 0),
+      getBlocks: () => [b],
+      setBlocks: () => {},
+      loadSyncMap: async () => map,
+      saveSyncMap: async (put, removeIds) => {
+        const putIds = new Set(put.map((x) => x.id))
+        map = map.filter((e) => !putIds.has(e.id) && !removeIds.includes(e.id)).concat(put)
+      },
+    })
+    expect(deleted).toEqual([])
+    expect(report.pushed).toEqual({ created: 0, updated: 0, deleted: 0 })
+    expect(map).toEqual([elsewhere])
+  })
 })
 
 describe('staleSyncEntries — the ledger vs the listing', () => {
@@ -448,7 +489,7 @@ describe('staleSyncEntries — the ledger vs the listing', () => {
     expect(staleSyncEntries([entry({ calId: 'other@cal' })], [], [b], W2, [CAL])).toHaveLength(0)
   })
 
-  it('leaves gone/external/out-of-window blocks to the delete sweep', () => {
+  it('leaves gone/external blocks to the delete sweep, and out-of-window ones to the plan to forget (task 198)', () => {
     const external = mk({ id: 'b', external: { calId: 'work@acme', eventId: 'z' } })
     const outOfWindow = mk({ id: 'b', dayKey: '2026-07-20' })
     expect(staleSyncEntries([entry({})], [], [], W2, [CAL])).toHaveLength(0) // block gone
@@ -541,7 +582,11 @@ describe('adoptRemoteLedger — a fresh ledger claims events that are already ou
       eventId: 'old',
       hash: 'h',
     }
-    expect(adoptRemoteLedger([existing], [mine({})], [mk({ id: 'w1' })])).toHaveLength(0)
+    /* a slot holds while its own event is listed; one naming a gone event
+       yields to the listed one (#80 m10, sync-edges.test.ts) */
+    expect(
+      adoptRemoteLedger([existing], [mine({ eventId: 'old' }), mine({})], [mk({ id: 'w1' })])
+    ).toHaveLength(0)
   })
 
   it('a claim whose plan immediately deletes (tag went hidden) does not persist', async () => {

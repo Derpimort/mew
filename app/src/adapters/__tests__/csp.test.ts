@@ -13,7 +13,12 @@
 import { readFileSync, existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, resolve } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { REMOTE_OFFERS, REMOTE_ORIGIN } from '../model/contract'
+import { DEFAULT_SETTINGS } from '../../domain/types'
+import { effectiveBrain, WEB_ORIGINS } from '../brain/sidecar'
+
+afterEach(() => vi.unstubAllGlobals())
 
 const here = dirname(fileURLToPath(import.meta.url)) // app/src/adapters/__tests__
 const APP = resolve(here, '../../..') //                app/
@@ -51,6 +56,17 @@ function directive(csp: string, name: string): string {
   return found
 }
 
+/** The one cross-origin origin MEW's web policy admits for code/styles: Google
+    Identity Services. The desktop admits none (SEC 3). */
+const GIS_ORIGIN = 'https://accounts.google.com'
+
+/** A directive with one source taken out. */
+const withoutSource = (dir: string, source: string) =>
+  dir
+    .split(/\s+/)
+    .filter((t) => t !== source)
+    .join(' ')
+
 const POLICIES: ReadonlyArray<[string, () => string]> = [
   ['web (security-headers.conf)', webCsp],
   ['desktop (tauri.conf.json)', desktopCsp],
@@ -75,14 +91,107 @@ describe('CSP — style-src is tight (no unsafe-inline)', () => {
     expect(csp()).not.toContain("'unsafe-eval'")
   })
 
-  it('web and desktop agree on the style-src directive', () => {
-    expect(directive(webCsp(), 'style-src')).toBe(directive(desktopCsp(), 'style-src'))
+  it('the desktop style-src is the web one without the GIS origin only the web loads', () => {
+    expect(directive(desktopCsp(), 'style-src')).toBe(
+      withoutSource(directive(webCsp(), 'style-src'), GIS_ORIGIN)
+    )
   })
 
-  it('still allows the GIS origin styles need (accounts.google.com)', () => {
-    for (const [, csp] of POLICIES) {
-      expect(directive(csp(), 'style-src')).toContain('https://accounts.google.com')
-    }
+  it('the web build still allows the GIS origin its styles need (accounts.google.com)', () => {
+    expect(directive(webCsp(), 'style-src')).toContain(GIS_ORIGIN)
+  })
+})
+
+/* SEC 3 (security audit minor 4): the desktop never loads Google's script. GIS
+   loads only when !isTauri() (adapters/calendar/google.ts); the desktop signs in
+   through the system browser and a loopback, and reads the calendar from the
+   Calendar API alone. With withGlobalTauri on, any script that ran in the
+   webview would reach every command, so the desktop policy admits no Google
+   origin for code, styles or images, loads no frame from anywhere (the app
+   draws none), and connects to Google's Calendar API and nothing else of
+   Google's. The web policy keeps what Google sign-in needs there. */
+describe('CSP — the desktop names no Google origin', () => {
+  const GOOGLE = /https?:\/\/[^\s;]*(google|gstatic)[^\s;]*/gi
+
+  it('the desktop policy names no Google origin: code, styles and images are its own, frames are none, and it connects to the Calendar API only', () => {
+    const desktop = desktopCsp()
+    for (const name of ['script-src', 'style-src', 'img-src'])
+      expect(directive(desktop, name).match(GOOGLE)).toBeNull()
+    /* frame-src 'none', so frames do not fall back to default-src 'self' */
+    expect(directive(desktop, 'frame-src')).toBe("frame-src 'none'")
+    expect(desktop.match(GOOGLE)).toEqual(['https://www.googleapis.com'])
+    expect(directive(desktop, 'connect-src')).toContain('https://www.googleapis.com')
+  })
+
+  it('the web policy keeps Google sign-in: script, style, frame and connect name accounts.google.com', () => {
+    const web = webCsp()
+    for (const name of ['script-src', 'style-src', 'frame-src', 'connect-src'])
+      expect(directive(web, name)).toContain(GIS_ORIGIN)
+    expect(directive(web, 'img-src')).toContain('https://*.gstatic.com')
+  })
+})
+
+/* FIX (task 192): each build reaches every model provider Settings offers. The list
+   comes from the code that offers them: Settings draws its remote choice from
+   REMOTE_OFFERS, and its local choice reaches the default Ollama URL. A provider
+   added there and not to a policy fails here. The web and desktop connect-src
+   differ only in the origins named below, each with its reason. */
+describe('CSP — connect-src reaches every provider Settings offers', () => {
+  const sources = (csp: string) => directive(csp, 'connect-src').split(/\s+/).slice(1)
+  const OFFERED = [
+    ...REMOTE_OFFERS.map(({ id }) => REMOTE_ORIGIN[id]),
+    new URL(DEFAULT_SETTINGS.ollamaUrl).origin,
+  ]
+
+  it.each(POLICIES)('%s admits the origin of every provider Settings offers', (_label, csp) => {
+    expect(OFFERED.filter((origin) => !sources(csp()).includes(origin))).toEqual([])
+  })
+
+  it('Settings draws its remote choice from that list, with no provider written inline', () => {
+    const page = readFileSync(resolve(APP, 'src/ui/pages/SettingsPage.tsx'), 'utf8')
+    expect(page).toContain('options={REMOTE_OFFERS.map(')
+    expect(page).not.toMatch(/\{ id: '(anthropic|openai)', label:/)
+  })
+
+  const WEB_ONLY: Record<string, string> = {
+    [GIS_ORIGIN]: 'Google sign-in on the web; the desktop signs in through the system browser',
+  }
+  const DESKTOP_ONLY: Record<string, string> = {
+    'http://localhost:3131': 'a local brain serve on its default port',
+    'http://127.0.0.1:3131': 'the same serve by its loopback address',
+    'http://127.0.0.1:*': 'the brain sidecar, on a port chosen fresh each launch',
+  }
+
+  it('the web and desktop connect-src differ only where named', () => {
+    const web = sources(webCsp())
+    const desktop = sources(desktopCsp())
+    expect(web.filter((source) => !desktop.includes(source))).toEqual(Object.keys(WEB_ONLY))
+    expect(desktop.filter((source) => !web.includes(source))).toEqual(Object.keys(DESKTOP_ONLY))
+  })
+
+  it('the Brain row agrees with every web connect-src origin, in both directions', () => {
+    vi.stubGlobal('location', { origin: 'https://mew.example' })
+    const offers = (brainUrl: string) =>
+      effectiveBrain({ brainEnabled: true, brainUrl, brainToken: '' }, false).on
+    const allowed = sources(webCsp()).filter((source) => source.startsWith('http'))
+    expect(WEB_ORIGINS).toEqual(allowed)
+    const known = [
+      ...new Set([
+        ...allowed,
+        'https://api.anthropic.com',
+        'https://api.openai.com',
+        'https://www.googleapis.com',
+        'https://accounts.google.com',
+        'http://localhost:11434',
+        'http://127.0.0.1:11434',
+        'http://localhost:3131',
+        'https://elsewhere.example',
+      ]),
+    ]
+    for (const origin of known) expect(offers(origin), origin).toBe(allowed.includes(origin))
+
+    expect(offers('https://mew.example/brain'), "connect-src 'self'").toBe(true)
+    expect(offers('https://elsewhere.example/brain')).toBe(false)
   })
 })
 
@@ -131,9 +240,6 @@ describe.skipIf(!existsSync(DIST_HTML))('CSP — built bundle has no inline styl
    only same-origin resource tags (no static cross-origin <script>/<link> that SRI
    should have guarded). If a future asset breaks either invariant, revisit D11. */
 
-/** The one cross-origin origin MEW's policy legitimately admits for code/styles. */
-const GIS_ORIGIN = 'https://accounts.google.com'
-
 /** Cross-origin tokens in a directive: anything that isn't a keyword/'self'/scheme. */
 function crossOriginSources(dir: string): string[] {
   return dir
@@ -143,12 +249,17 @@ function crossOriginSources(dir: string): string[] {
 }
 
 describe('CSP — SRI decision invariant (script/style stay self + audited GIS only)', () => {
-  it.each(POLICIES)('%s script-src admits no cross-origin source beyond GIS', (_label, csp) => {
-    expect(crossOriginSources(directive(csp(), 'script-src'))).toEqual([GIS_ORIGIN])
+  it('web script-src admits no cross-origin source beyond GIS', () => {
+    expect(crossOriginSources(directive(webCsp(), 'script-src'))).toEqual([GIS_ORIGIN])
   })
 
-  it.each(POLICIES)('%s style-src admits no cross-origin source beyond GIS', (_label, csp) => {
-    expect(crossOriginSources(directive(csp(), 'style-src'))).toEqual([GIS_ORIGIN])
+  it('web style-src admits no cross-origin source beyond GIS', () => {
+    expect(crossOriginSources(directive(webCsp(), 'style-src'))).toEqual([GIS_ORIGIN])
+  })
+
+  it('desktop script-src and style-src admit no cross-origin source at all', () => {
+    expect(crossOriginSources(directive(desktopCsp(), 'script-src'))).toEqual([])
+    expect(crossOriginSources(directive(desktopCsp(), 'style-src'))).toEqual([])
   })
 
   it.each(POLICIES)(
@@ -161,8 +272,10 @@ describe('CSP — SRI decision invariant (script/style stay self + audited GIS o
     }
   )
 
-  it('web and desktop agree on the script-src directive', () => {
-    expect(directive(webCsp(), 'script-src')).toBe(directive(desktopCsp(), 'script-src'))
+  it('the desktop script-src is the web one without the GIS origin only the web loads', () => {
+    expect(directive(desktopCsp(), 'script-src')).toBe(
+      withoutSource(directive(webCsp(), 'script-src'), GIS_ORIGIN)
+    )
   })
 })
 

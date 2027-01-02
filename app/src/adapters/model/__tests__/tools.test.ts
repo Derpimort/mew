@@ -132,6 +132,38 @@ describe('undo_last_action tool', () => {
   })
 })
 
+describe('uncomplete_task tool', () => {
+  it('is registered with title, day and start targeting', () => {
+    const tool = MEW_TOOLS.find((t) => t.name === 'uncomplete_task')
+    expect(tool).toBeDefined()
+    expect((tool!.parameters as { required: string[] }).required).toEqual(['query'])
+    expect(
+      Object.keys((tool!.parameters as { properties: Record<string, unknown> }).properties).sort()
+    ).toEqual(['at', 'fromDayOffset', 'query'])
+  })
+
+  it('ignores an id-like extra and dispatches the title, day and start', async () => {
+    const uncomplete = vi.fn(
+      () =>
+        'Paperwork (today 14:00) is open again: zero mews today; say "undo that" and it\'s done again.'
+    )
+    const exec = { uncomplete } as unknown as ToolExecutor
+    const out = await runTool(
+      'uncomplete_task',
+      { blockId: 'made-up-id', query: 'Paperwork', fromDayOffset: -1, at: '14:00' },
+      exec
+    )
+    expect(uncomplete).toHaveBeenCalledWith({
+      query: 'Paperwork',
+      fromDayOffset: -1,
+      at: '14:00',
+    })
+    expect(out).toBe(
+      'Paperwork (today 14:00) is open again: zero mews today; say "undo that" and it\'s done again.'
+    )
+  })
+})
+
 /* propose_scenarios (#293): the plan-mode tool — schema registration, the
    runTool sanitize pass, and the mewTools planMode gear that re-advertises
    the registry per Settings without touching the executor. */
@@ -180,7 +212,7 @@ describe('propose_scenarios tool (#293)', () => {
     const exec = { proposeScenarios } as unknown as ToolExecutor
     const out = await runTool('propose_scenarios', { tasks: [] }, exec)
     expect(proposeScenarios).not.toHaveBeenCalled()
-    expect(out).toMatch(/nothing to propose/)
+    expect(out).toMatch(/to propose, the call needs at least one task/)
   })
 
   it("mewTools gears the registry: 'off' drops the tool, 'always' lowers the floor to two", () => {
@@ -205,7 +237,7 @@ describe('list_blocks tool', () => {
     expect(tool).toBeDefined()
     expect((tool!.parameters as { required: string[] }).required).toEqual([])
     // the description names it read-only and points the model at name+time targeting
-    expect(tool!.description).toMatch(/changes nothing/i)
+    expect(tool!.description).toMatch(/Read-only\./)
     expect(tool!.description).toMatch(/before editing, moving, or removing/i)
   })
 
@@ -214,25 +246,25 @@ describe('list_blocks tool', () => {
     const exec = { listBlocks } as unknown as ToolExecutor
 
     await runTool('list_blocks', { day: 'today' }, exec)
-    expect(listBlocks).toHaveBeenLastCalledWith({ day: 0, tag: undefined })
+    expect(listBlocks).toHaveBeenLastCalledWith({ day: 0, tag: undefined, forModel: true })
     await runTool('list_blocks', { day: 'tomorrow' }, exec)
-    expect(listBlocks).toHaveBeenLastCalledWith({ day: 1, tag: undefined })
+    expect(listBlocks).toHaveBeenLastCalledWith({ day: 1, tag: undefined, forModel: true })
     await runTool('list_blocks', { day: 'week' }, exec)
-    expect(listBlocks).toHaveBeenLastCalledWith({ day: 'week', tag: undefined })
+    expect(listBlocks).toHaveBeenLastCalledWith({ day: 'week', tag: undefined, forModel: true })
     await runTool('list_blocks', { day: '2' }, exec)
-    expect(listBlocks).toHaveBeenLastCalledWith({ day: 2, tag: undefined })
+    expect(listBlocks).toHaveBeenLastCalledWith({ day: 2, tag: undefined, forModel: true })
     // an omitted day defaults to today
     await runTool('list_blocks', {}, exec)
-    expect(listBlocks).toHaveBeenLastCalledWith({ day: 0, tag: undefined })
+    expect(listBlocks).toHaveBeenLastCalledWith({ day: 0, tag: undefined, forModel: true })
   })
 
   it('passes a valid tag and drops an invalid one', async () => {
     const listBlocks = vi.fn(() => 'ok')
     const exec = { listBlocks } as unknown as ToolExecutor
     await runTool('list_blocks', { day: 'today', tag: 'health' }, exec)
-    expect(listBlocks).toHaveBeenLastCalledWith({ day: 0, tag: 'health' })
+    expect(listBlocks).toHaveBeenLastCalledWith({ day: 0, tag: 'health', forModel: true })
     await runTool('list_blocks', { day: 'today', tag: 'bogus' }, exec)
-    expect(listBlocks).toHaveBeenLastCalledWith({ day: 0, tag: undefined })
+    expect(listBlocks).toHaveBeenLastCalledWith({ day: 0, tag: undefined, forModel: true })
   })
 })
 
@@ -280,7 +312,7 @@ describe('resize_block tool (#335)', () => {
     const exec = { resize } as unknown as ToolExecutor
     const out = await runTool('resize_block', { query: 'deck' }, exec)
     expect(resize).not.toHaveBeenCalled()
-    expect(out).toMatch(/nothing to resize/)
+    expect(out).toMatch(/to resize, pass a durationMin or a deltaMin/)
   })
 })
 
@@ -364,5 +396,59 @@ describe('move_relative tool (#335)', () => {
     const out = await runTool('move_relative', { query: 'deck', direction: 'sideways' }, exec)
     expect(relativeMove).not.toHaveBeenCalled()
     expect(out).toMatch(/pass a direction/)
+  })
+})
+
+/* get_planning_context (PLANNER slice 3) — a READ-ONLY tool: priorities, the
+   budget ledger, and each day's calendar load and fit in one read. */
+describe('get_planning_context tool (PLANNER slice 3)', () => {
+  it('is registered, read-only, with no required args, and described in the positive voice', () => {
+    const tool = MEW_TOOLS.find((t) => t.name === 'get_planning_context')
+    expect(tool).toBeDefined()
+    expect((tool!.parameters as { required: string[] }).required).toEqual([])
+    expect(tool!.description).toMatch(/the week and the undo history stay exactly as they are/i)
+    expect(tool!.description).toMatch(
+      /has room at your minimums, with 30 min free; at your maximums it runs 2 hours over/
+    )
+    /* says what to do, with no negation words (the slice 0 ratchet's regex) */
+    expect(
+      tool!.description.match(/\b(never|not|no|without|nothing|neither|nor|cannot)\b|\w+n't/gi)
+    ).toBeNull()
+  })
+
+  it('the tool count is 26 with uncomplete_task', () => {
+    expect(MEW_TOOLS).toHaveLength(26)
+  })
+
+  it('dispatches a clamped day and span to exec.planningContext', async () => {
+    const planningContext = vi.fn(() => 'Priorities, in order: 1 fitness')
+    const exec = { planningContext } as unknown as ToolExecutor
+    expect(await runTool('get_planning_context', {}, exec)).toBe('Priorities, in order: 1 fitness')
+    expect(planningContext).toHaveBeenLastCalledWith({ dayOffset: 0, span: 1 })
+    await runTool('get_planning_context', { dayOffset: 2, span: 7 }, exec)
+    expect(planningContext).toHaveBeenLastCalledWith({ dayOffset: 2, span: 7 })
+    await runTool('get_planning_context', { dayOffset: 40, span: 0 }, exec)
+    expect(planningContext).toHaveBeenLastCalledWith({ dayOffset: 13, span: 1 })
+  })
+})
+
+/* task 161 round 2 (B2): a keyed move carries the recurring scope, as #343's
+   edit, remove, resize, split and batch do */
+describe('move_task tool: the recurring scope', () => {
+  it('has the scope in its schema, and dispatches it to the executor', async () => {
+    const tool = MEW_TOOLS.find((t) => t.name === 'move_task')!
+    expect(
+      (tool.parameters as { properties: Record<string, unknown> }).properties.scope
+    ).toMatchObject({
+      enum: ['this', 'following', 'series'],
+    })
+    const move = vi.fn(() => 'ok')
+    const exec = { move } as unknown as ToolExecutor
+    await runTool('move_task', { query: 'gym', toStartMin: 1200, scope: 'following' }, exec)
+    expect(move).toHaveBeenCalledWith(
+      expect.objectContaining({ query: 'gym', toStartMin: 1200, scope: 'following' })
+    )
+    await runTool('move_task', { query: 'gym', toStartMin: 1200, scope: 'everything' }, exec)
+    expect(move).toHaveBeenLastCalledWith(expect.not.objectContaining({ scope: expect.anything() }))
   })
 })

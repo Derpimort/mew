@@ -22,10 +22,12 @@ import {
   dismissedMatchesFrom,
   offerPhrase,
   ruleLabel,
+  taskRuleCovered,
 } from './learn'
 import type { LearnedRule } from './prefs'
 import type { MemoryEvent, PrefPayload } from './types'
 import { ENERGY_BANDS, type EnergyProfile, type FocusClass } from './energy'
+import { prefValueText, prioritiesFrom, rankIn, saysOnce } from './planPrefs'
 
 export const MEMORY_CONSOLE_TITLE = "what i've picked up about you"
 
@@ -61,6 +63,8 @@ export interface StandingRuleView {
       seeded there) — shown with a quiet source mark, forgettable like any other.
       Present only when true, so a local-only console is byte-identical. */
   fromBrain?: true
+  /** A priority the rulebook does not rank; its row says it stays a note. */
+  unranked?: true
 }
 
 /** A pattern MEW is about to ask about — the next learn-offer, shown before
@@ -72,11 +76,49 @@ export interface PendingOfferView {
   rule: LearnedRule
 }
 
+/** A priority, in rank order (PLANNER slice 2): `rank` is its place in the
+    list as the owner sees it. */
+export interface PriorityView {
+  rank: number
+  match: string
+  pref: PrefPayload
+  fromBrain?: true
+}
+
+/** A weekly budget (PLANNER slice 2); `line` is the budget in words. */
+export interface BudgetView {
+  match: string
+  line: string
+  pref: PrefPayload
+  fromBrain?: true
+}
+
+/** A shape of the day (PLANNER slice 2): a fixed point, a flexible length,
+    time held for several uses, or a when → then habit. */
+export interface ShapeView {
+  kind: 'anchor' | 'flex' | 'float' | 'if-then'
+  match: string
+  line: string
+  pref: PrefPayload
+  fromBrain?: true
+}
+
 export interface MemoryConsoleData {
   title: string
   taskRules: TaskRuleView[]
   rhythm: RhythmRow[]
   standingRules: StandingRuleView[]
+  /** the planner's rules (PLANNER slice 2), also listed in standingRules so
+      each is editable and forgettable today; memoryConsole always fills them.
+      reorderPriorities (store) takes the list back in a new order. */
+  priorities?: PriorityView[]
+  budgets?: BudgetView[]
+  shapes?: ShapeView[]
+  /** task 256: the series the owner made, blocks that repeat, each in words
+      (seriesNamed). Only the spoken console carries them: the keyless reply
+      adds them to this data (adapters/model/rules.ts), so the Settings card
+      shows no series row and seriesNamed stays off the app's main chunk */
+  series?: string[]
   pending: PendingOfferView[]
   /** matches on the won't-learn list (dismissed offers + forgotten rules),
       each re-enablable */
@@ -181,17 +223,51 @@ export function memoryConsole(input: ConsoleInputs): MemoryConsoleData {
     }
   }
 
-  const standingRules: StandingRuleView[] = prefs.map((p) => ({
+  const brainMark = (p: PrefPayload) =>
+    brainOnly?.has(prefKey(p)) ? { fromBrain: true as const } : {}
+  /* PLANNER 8 round 3: the priorities read as one run in rank order, 1 first,
+     where the first of them sits; every other rule keeps its place (newest
+     first, as the rulebook comes) */
+  const ranked = prioritiesFrom(prefs)
+  const firstRanked = prefs.findIndex((p) => ranked.includes(p))
+  const unranked = prefs.filter((p) => !ranked.includes(p))
+  const listed =
+    firstRanked < 0
+      ? prefs
+      : [...unranked.slice(0, firstRanked), ...ranked, ...unranked.slice(firstRanked)]
+  const standingRules: StandingRuleView[] = listed.map((p) => ({
     match: p.match,
-    value: p.value,
+    value: prefValueText(p),
     stated: p.stated,
     pref: p,
-    ...(brainOnly?.has(prefKey(p)) ? { fromBrain: true as const } : {}),
+    ...(p.kind === 'priority' && rankIn(p, prefs) == null ? { unranked: true as const } : {}),
+    ...brainMark(p),
   }))
+  /* PLANNER slice 2: the planner's rules, grouped for the console's sections */
+  const priorities: PriorityView[] = ranked.map((p, i) => ({
+    rank: i + 1,
+    match: p.match,
+    pref: p,
+    ...brainMark(p),
+  }))
+  const budgets: BudgetView[] = prefs
+    .filter((p) => p.kind === 'budget')
+    .map((p) => ({ match: p.match, line: prefValueText(p), pref: p, ...brainMark(p) }))
+  const shapes: ShapeView[] = prefs
+    .filter((p): p is PrefPayload & { kind: ShapeView['kind'] } =>
+      ['anchor', 'flex', 'float', 'if-then'].includes(p.kind)
+    )
+    .map((p) => ({
+      kind: p.kind,
+      match: p.match,
+      line: prefValueText(p),
+      pref: p,
+      ...brainMark(p),
+    }))
 
   /* pending — the next candidates the learn pass would offer (already covered
      rules/prefs skipped, dismissed skipped), shown before they interrupt. */
-  const covered = [...rules.map((r) => r.match), ...prefs.map((p) => p.match)]
+  const covered = taskRuleCovered(rules, prefs)
   const dismissed = dismissedMatchesFrom(events)
   const pending: PendingOfferView[] = detectTaskRules(events, covered, dismissed)
     .slice(0, 3)
@@ -214,10 +290,21 @@ export function memoryConsole(input: ConsoleInputs): MemoryConsoleData {
     taskRules,
     rhythm,
     standingRules,
+    priorities,
+    budgets,
+    shapes,
     pending,
     dismissed,
     empty,
   }
+}
+
+/** Where a standing rule came from, as the console says it: the brain, the
+    owner's own words, or (PLANNER slice 8) a pattern in what they do that
+    they confirmed with a tap. */
+export function ruleSource(r: Pick<StandingRuleView, 'fromBrain' | 'pref'>): string {
+  if (r.fromBrain) return 'from your brain'
+  return r.pref.source === 'observed' ? 'from what you do' : 'you told me'
 }
 
 /** The kind line shown (and spoken) when there's genuinely nothing yet. */
@@ -232,7 +319,9 @@ export function consoleSummary(data: MemoryConsoleData): string[] {
   for (const r of data.taskRules) lines.push(`• ${r.title}: ${r.label} (${r.claim})`)
   for (const r of data.rhythm) lines.push(`• ${r.label}: ${r.value}`)
   for (const r of data.standingRules)
-    lines.push(`• ${r.fromBrain ? 'from your brain' : 'you told me'}: ${r.match} → ${r.value}`)
+    lines.push(`• ${ruleSource(r)}: ${saysOnce(r.pref) ? r.match : `${r.match} → ${r.value}`}`)
+  /* task 256: a series is blocks, not a rule, said once as such */
+  if (data.series?.length) lines.push(`• repeating blocks: ${data.series.join(' · ')}`)
   if (data.pending.length)
     lines.push(`about to ask about: ${data.pending.map((p) => p.match).join(', ')}`)
   if (data.dismissed.length) lines.push(`not learning (your call): ${data.dismissed.join(', ')}`)

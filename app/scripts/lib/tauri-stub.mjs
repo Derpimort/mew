@@ -1,6 +1,6 @@
 /* A complete stand-in for the desktop shell's `window.__TAURI__` (withGlobalTauri)
    so the Tauri-only surfaces render in a plain headless browser. It covers the
-   whole surface app/src/adapters/desktop.ts reads: fs, path, opener,
+   whole surface app/src/adapters/desktopShell.ts reads: fs, path, opener,
    window.getCurrentWindow, core.invoke, event.listen. A partial stub used to
    crash hydrate at `t.event.listen` (#31).
    Pass it to page.addInitScript(installTauriStub, options) BEFORE the first goto.
@@ -12,13 +12,16 @@
      emit(name, payload)           fire a shell event at the app's listeners
      requestClose()                fire the window's close request (the app's
                                    close-time backup flush listens for it)
+     refuseRelease  boolean        while true, set_capture_hotkey answers as the
+                                   shell does when the OS refuses to release the
+                                   key it holds (task 117)
    options: { files?: Record<string,string>, oauthPort?: number } */
 
 export function installTauriStub(options = {}) {
   const files = new Map(Object.entries(options.files ?? {}))
   const listeners = new Map() // name -> Set<cb>
   const closeHandlers = []
-  const rec = { invokes: [], openedUrls: [], writes: 0, files }
+  const rec = { invokes: [], openedUrls: [], writes: 0, files, refuseRelease: false }
   rec.emit = (name, payload) => {
     for (const cb of listeners.get(name) ?? []) cb({ payload })
   }
@@ -45,6 +48,13 @@ export function installTauriStub(options = {}) {
       remove: async (p) => {
         files.delete(p)
       },
+      /* each copy goes to a temp file first and is renamed over its name
+         (DATA-SAFETY m2), so the fake tree moves it the way the shell does */
+      rename: async (from, to) => {
+        if (!files.has(from)) throw new Error(`ENOENT: ${from}`)
+        files.set(to, files.get(from))
+        files.delete(from)
+      },
     },
     path: {
       BaseDirectory: { Document: 6 },
@@ -69,6 +79,9 @@ export function installTauriStub(options = {}) {
     core: {
       invoke: async (cmd, args) => {
         rec.invokes.push({ cmd, args })
+        if (cmd === 'set_capture_hotkey' && rec.refuseRelease) {
+          throw 'release refused: the OS kept the hotkey'
+        }
         switch (cmd) {
           case 'plugin:oauth|start':
             return options.oauthPort ?? 17893

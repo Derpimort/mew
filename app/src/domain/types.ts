@@ -4,6 +4,7 @@
 import type { Rrule } from './recurrence'
 import type { Scenario } from './scenarios'
 import type { LearnedRule } from './prefs'
+import type { OptionPreview } from './preview'
 
 export type Tag = 'work' | 'private' | 'health' | 'rest'
 export type BlockStatus = 'open' | 'done' | 'rolled'
@@ -15,10 +16,24 @@ export type VisibleTag = Exclude<Tag, 'rest'>
     here so the resolver (prefs.ts) and the scorer (scheduler.ts) share it. */
 export type TimeWindow = 'morning' | 'afternoon' | 'evening'
 
+/** One event on one connected calendar. */
+export interface CalendarLink {
+  calId: string
+  eventId: string
+  /** task 263: a live calendar's event names its meeting by this (Google's
+      iCalUID), so a file's copy meets it by UID. An .ics file's event id is
+      its UID already, so a file's link holds none; a link pulled before this
+      holds none until its next pull. */
+  iCalUID?: string
+}
+
 export interface Block {
   id: string
   title: string
   tag: Tag
+  /** the owner set this tag by hand (an edit or a retag): the pass that moves
+      life blocks out of work (task 103) leaves it as they set it */
+  tagBy?: 'owner'
   dayKey: string // YYYY-MM-DD (local)
   startMin: number // minutes from local midnight
   endMin: number
@@ -31,14 +46,43 @@ export interface Block {
       so the weekly review never offers it to roll into next week. Unset for
       every block the owner asked for, including meals and rest they named. */
   placedBy?: 'pacing' | 'sustenance'
+  /** Task 84: a day's shape laid this block (the store's setDay, on every
+      piece it adds). "propose today again" reads the day's pieces from it:
+      the ones a new shape may take back. A block the owner placed carries
+      none, also once MEW has rolled it to another day. The mark holds for
+      the day the shape laid the piece on: a piece that changes day (a roll,
+      a move, a batch move) leaves it behind and is the owner's on its new
+      day, and a move inside the day keeps it (week.onDay, task 245). */
+  setBy?: 'shape'
   rolledToId?: string
   completedAt?: number
+  /** Task 233: a block of the sample week a first run seeds carries its own
+      print as seeded (domain/sampleWeek's samplePrint). While its print is
+      still that one it is the sample's, and no calendar is sent it; a change
+      of the owner's makes it theirs. Task 87 shares this mark. */
+  sample?: string
   /** Set by "Start now" — a started block completes or gets interrupted; it
       never silently re-starts. */
   startedAt?: number
   /** Set when this block came IN from a connected calendar. External blocks are
-      never pushed back out, and MEW never reschedules them (not ours to move). */
-  external?: { calId: string; eventId: string }
+      never pushed back out, and MEW never reschedules them (not ours to move).
+      One meeting on several calendars is one block: `calId`/`eventId` name the
+      copy it follows, and `alsoOn` the copies on the other calendars (the same
+      iCalUID, or the same start, end and title), so a takeover tombstones
+      every copy and a pull matches the block by any of them. */
+  external?: CalendarLink & { alsoOn?: CalendarLink[] }
+  /** SEC 5b (task 163): the calendar a block's words came from, once MEW took its
+      event as the owner's own copy (a move, an edit, a split, a merge, a copy, a
+      calendar let go; outsideText.ts's ownCopy). Someone else wrote that title, so
+      the model reads it quoted, as it read the event. A title written anew drops it. */
+  takenFrom?: string
+  /** SEC 5d (task 222): the calendar whose event a block's TITLE repeats, when the
+      block itself is MEW's own piece: one placed or retitled under an invite's words
+      (12 characters of them in a row, or a short title that is not plain words,
+      whole), by the model or the owner alike (modelCopy.ts's markOf). The model reads
+      the title quoted, as it reads the event's. Unlike takenFrom, it says nothing of
+      the block's time: the piece plans and yields as any other. */
+  titleFrom?: string
   /** Optional events don't hard-block time: invisible to free-slot search,
       load math, the now-headline and close-the-loop; rendered as a thin tint. */
   optional?: boolean
@@ -65,6 +109,11 @@ export interface Block {
   /** Optional hard deadline (minutes from midnight), independent of endMin.
       With duration it yields latest-start math for the start-by nudge. */
   due?: number
+  /** Task 107: why the block stands where it is, kept when MEW places or
+      moves it and when the owner moves it, so "why is X there?" answers
+      after the receipt has scrolled away. A block found away from the place
+      its reason explains has moved since, by a step that keeps none. */
+  why?: BlockWhy
   /** Links every block expanded from one user-created recurring rule (#159), so
       the whole series can be removed together while a single occurrence still
       deletes alone. Absent ⇒ a one-off block. */
@@ -73,6 +122,42 @@ export interface Block {
       save/load cycle preserves the series and a UI can show "repeats weekly".
       DAILY/WEEKLY only; recurrence is MEW's, never pushed to a calendar. */
   rrule?: Rrule
+}
+
+/** Task 107: a block's reason, in the owner's words where it has them. */
+export interface BlockWhy {
+  /** who set the place: MEW, or the owner (a drag, a typed move). Absent
+      when the step that placed it keeps no reason yet */
+  by?: 'mew' | 'owner'
+  act: 'placed' | 'moved'
+  /** the day of the act (YYYY-MM-DD) */
+  on: string
+  /** the place the reason explains */
+  day: string
+  start: number
+  /** a move: where the block stood before it */
+  from?: { day: string; start: number }
+  /** the standing rule it follows, by its match ("paperwork") */
+  rule?: string
+  /** the owner's words that asked for it */
+  ask?: string
+  /** the bends its receipt named, in owner words */
+  notes?: string[]
+  /** a move MEW made to make room: what it cleared the way for */
+  cleared?: string
+  /** a day's shape laid it ("plan my day", a day proposal) */
+  shape?: true
+}
+
+/** Task 107: "why is X there?" as the keyless floor reads it: the block as
+    the owner named it, the place they named, and whether they asked about a
+    move. `weekday` is 0 (Sunday) to 6. */
+export interface WhyAsk {
+  query: string
+  moved?: boolean
+  dayOffset?: number
+  weekday?: number
+  startMin?: number
 }
 
 export interface Capture {
@@ -121,6 +206,9 @@ export type NudgeId =
   | 'micro-break'
   | 'update' // system offer (desktop update staged), not an engine nudge
   | 'restore' // system offer (desktop backup found on first boot), not an engine nudge
+  | 'reload' // system offer (a part that loads on first use did not arrive; state/reloadMew.ts), not an engine nudge
+  | 'storage' // system line (this device did not take MEW's writes), not an engine nudge
+  | 'held-copy' // system offer (task 109: a copy a reload's line kept on the desktop), not an engine nudge
   | 'start-by'
   | 'pref-drift'
   | 'delegate'
@@ -149,6 +237,10 @@ export type NudgeId =
 export type FiredKey =
   | NudgeId
   | 'sustenance'
+  | 'day-proposal'
+  /* task 221: a weekly review that came due inside quiet hours, held under
+     its week's key for the first tick after them that week */
+  | 'review-held'
   | `rescue:${string}`
   | `dayload:${string}`
   | `buffer:${string}`
@@ -164,6 +256,9 @@ export interface NudgeAction {
   id: string
   label: string
   kind: 'primary' | 'secondary'
+  /** what the tap would do to the week (domain/preview.ts), for an action that
+      changes it — the morning proposal's "use this day" carries one */
+  preview?: OptionPreview
 }
 
 /** A clickable option chip on a mew message (#254 · offer_choices). A pick
@@ -174,6 +269,31 @@ export interface ChatChoice {
   label: string
   reply: string
   picked?: boolean
+  /** the offer family a spent label belongs to, when its words need a next step */
+  family?: 'series' | 'rescue' | 'ack' | 'todo'
+  /** what the pick would do to the week (domain/preview.ts): every chip MEW
+      posts carries one, `ghosts: []` when the pick leaves the week as it is.
+      Optional on the type so chips stored before it rehydrate as they were. */
+  preview?: OptionPreview
+  /** the pick applies `preview` through the executor as one undo step, while
+      the preview still describes the live week (an alternative MEW offers
+      beside what it just did); otherwise, and without this, the pick speaks
+      `reply` */
+  appliesPreview?: boolean
+  /** a way back MEW keeps open (MEMORY S6b, the restore's "put it back" and
+      what follows it): live until it is picked or withdrawn, whatever is said
+      in between */
+  lasting?: boolean
+  /** SEC 3 (task 115): the change a turn that read the web offered instead of
+      making it: the tool call as the model sent it, and its line. The pick makes
+      exactly this call through the executor, with its receipt and undo. */
+  appliesTool?: { name: string; input: unknown; line: string }
+  /** SEC 3: a taken line whose change was not made says what happened instead of
+      ✓: 'asked' (the change asks first, below), 'unchanged' (it stays as it is) */
+  result?: 'asked' | 'unchanged'
+  /** a side chip beside a proposal's shapes (task 100: the day's start, an
+      anchor's nearest room): its tap leaves the message's other options live */
+  side?: boolean
 }
 
 /** A plan scenario as chat carries it (#293 · propose_scenarios): the engine's
@@ -184,6 +304,36 @@ export interface ChatChoice {
     of the engine shape, so persistence and the engine can never drift. */
 export interface StoredScenario extends Scenario {
   picked?: boolean
+  /** the scenario's places as ghosts (domain/preview.ts scenarioPreview) —
+      every scenario MEW posts carries one */
+  preview?: OptionPreview
+  /** task 102: the week ask this option answers. A stale pick works it out
+      again from the week as it stands, rather than re-quoting the places */
+  week?: WeekAsk
+}
+
+/** One thing a week ask names (task 102): "paperwork 4h", "gaming 3
+    sessions", "partner time long block", or a bare "fitness". */
+export interface WeekItem {
+  /** as the owner said it, without the amount or the scope words */
+  title: string
+  /** the minutes asked for the week */
+  minutes?: number
+  /** the sessions asked for the week */
+  sessions?: number
+  /** "long block": one longer block on the weekend */
+  long?: boolean
+  /** a session's or a single block's length, when no rule gives one (the
+      executor resolves it as a plan's length is resolved) */
+  lengthMin?: number
+}
+
+/** "plan my week: …" (`only` unset: the day rules and the budgets too) or
+    "plan X this week" (`only`: just the items). No items: what the budgets
+    still ask. */
+export interface WeekAsk {
+  items: WeekItem[]
+  only?: boolean
 }
 
 /** A tool card's lifecycle (#282). `running` is only ever live — hydration maps
@@ -225,6 +375,25 @@ export interface ChatMessage {
      user picks among. Chat-only data: proposing mutates nothing; the pick
      applies the stored places byte-exactly through the plan executor. */
   scenarios?: StoredScenario[]
+  /* mew messages: what the reply drew on (PLANNER 4) — the pages a web search
+     read, or the papers behind a keyless evidence answer. Data only; the row
+     under the reply is the VIEW lane's to style. */
+  sources?: SourceRef[]
+  /* mew messages of a turn that searched the web (SEC 3): every page that search
+     returned. A link in the message opens only to one of these; any other shows
+     as plain text with its address. Absent on a turn that did not search. */
+  linkable?: string[]
+  /** SEC 3: the body shows as written, with no Markdown read in it: an offer's line
+      quotes the model's words, and they show as plain text. */
+  plain?: boolean
+  /* mew messages: said while the profile was the untouched sample week
+     (task 108). It is no part of the owner's story: the brain's chat digest
+     leaves it out, and it stays in chat on this device. */
+  sample?: true
+  /* MEW's lines (SEC 5b, task 163): the words as the model reads them in a later
+     turn's thread, kept from when the line was saved, when they name outside text
+     (a calendar's title, a brain line). The screen reads `body`. */
+  modelBody?: string
   /* nudge messages */
   nudgeType?: NudgeId
   nudgeLabel?: string
@@ -234,16 +403,112 @@ export interface ChatMessage {
   payload?: Record<string, string | number> // action context (blockId, dayKey, …)
 }
 
-/** A standing rule the user stated, structured enough to apply later. */
-export type PrefKind = 'time-default' | 'duration-default' | 'flexibility' | 'ordering' | 'fact'
+/** One source a reply drew on (PLANNER 4): a web page a provider search read,
+    or a paper's DOI link from the evidence table. http(s) only. */
+export interface SourceRef {
+  url: string
+  title?: string
+}
+
+/** A standing rule the user stated, structured enough to apply later. The
+    last six are the planner's (PLANNER slice 2): what matters most, weekly
+    budgets, and the shapes of a day. */
+export type PrefKind =
+  | 'time-default'
+  | 'duration-default'
+  | 'flexibility'
+  | 'ordering'
+  | 'fact'
+  | 'priority'
+  | 'budget'
+  | 'anchor'
+  | 'flex'
+  | 'float'
+  | 'if-then'
+/* every PrefKind once, so a new kind fails tsc here by name */
+const PREF_KIND_SET: Record<PrefKind, true> = {
+  'time-default': true,
+  'duration-default': true,
+  flexibility: true,
+  ordering: true,
+  fact: true,
+  priority: true,
+  budget: true,
+  anchor: true,
+  flex: true,
+  float: true,
+  'if-then': true,
+}
+/** Every PrefKind, in declaration order: the remember tool's enum and the
+    readers that check a kind read this one list. */
+export const PREF_KINDS = Object.keys(PREF_KIND_SET) as PrefKind[]
+
+export type Dow = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun'
+
+/** The structured half of a planner rule (PLANNER slice 2, design 1.1): plain
+    JSON beside the words, so the brain's page carries it as-is. Clock values
+    are minutes from midnight. */
+export type PrefSpec =
+  /** 1 matters most; `tag` names the area when the match is a tag word */
+  | { t: 'priority'; rank: number; tag?: Tag }
+  /** a weekly budget, in minutes or in sessions ('count') */
+  | {
+      t: 'budget'
+      unit: 'min' | 'count'
+      floor?: number
+      target?: number
+      cap?: number
+      /** at least this much on each of `days` (or every weekday) */
+      dailyFloorMin?: number
+      days?: Dow[]
+    }
+  /** a fixed point of the day, kept within its tolerance */
+  | {
+      t: 'anchor'
+      atMin: number
+      durationMin?: number
+      toleranceMin: number
+      weekendToleranceMin?: number
+    }
+  /** a length range that starts anywhere in a window */
+  | {
+      t: 'flex'
+      minMin: number
+      maxMin: number
+      earliestStartMin: number
+      latestStartMin: number
+      skippable?: boolean
+    }
+  /** time held for one of several uses */
+  | {
+      t: 'float'
+      startMin: number
+      endMin: number
+      uses: string[]
+      useByDay?: Partial<Record<Dow, string>>
+    }
+  /** prose for the model: a preference it weighs, written as when → then */
+  | { t: 'if-then'; when: string; then: string }
+
 export interface PrefPayload {
   kind: PrefKind
   /** what the rule is about — "gym", "order lunch", "deep work" */
   match: string
-  /** the rule itself — "starts 07:00", "45m", "never moves" */
+  /** the rule itself — "starts 07:00", "45m", "stays where it is" (older
+      rules say "never moves"; both still read) */
   value: string
   /** the user's own words, kept verbatim */
   stated: string
+  /** the planner's structured rule (PLANNER slice 2); absent on the older kinds */
+  spec?: PrefSpec
+  /** told by the owner, or offered from what they do and confirmed */
+  source?: 'stated' | 'observed'
+  /** SEC 5b: the calendar whose event's words the match repeats (modelCopy.ts markOf),
+      set when it is remembered; the model reads that match quoted */
+  takenFrom?: string
+  /** SEC 5b: the match repeats a line the brain gave the model, set when it is
+      remembered; the model reads that match quoted as the brain's */
+  fromBrain?: true
 }
 
 export type MemoryKind =
@@ -252,6 +517,8 @@ export type MemoryKind =
   | 'drift'
   | 'interruption'
   | 'nudge_outcome'
+  /** task 94, B9: the owner quieted this nudge kind; undo drops the row */
+  | 'nudge_mute'
   | 'rest_kept'
   | 'rest_skipped'
   | 'preference' // a stated standing rule (the brain-off home for remember)
@@ -265,6 +532,11 @@ export interface MemoryEvent {
   ts: number
   kind: MemoryKind
   dayKey: string
+  /** the device the event was created on (MEMORY: the brain outbox stamps it,
+      migration stamps older rows); travels with the row everywhere */
+  by?: string
+  /** Last time a weekly summary folded in another night's events. */
+  foldedAt?: number
   tag?: Tag
   plannedMin?: number
   deep?: boolean
@@ -275,6 +547,9 @@ export interface MemoryEvent {
   /** whether the completed block held your focus or ran in the background —
       the fourth signal repetition-learning reads (#327). undefined ⇒ focus. */
   attention?: 'focus' | 'background'
+  /** task 78 (M12): the block a completion belongs to, so its un-complete
+      takes back its own (rows written before it match by their moment) */
+  blockId?: string
   nudgeType?: NudgeId
   outcome?: 'accepted' | 'declined' | 'ignored'
   /* preference payload (kind:'preference') */
@@ -282,6 +557,15 @@ export interface MemoryEvent {
   /* the confirmed/dismissed learned rule (kind:'learned_rule'|'dismissed_rule',
      #327). A dismissal carries only `match`; a confirmation the full rule. */
   rule?: LearnedRule
+  /** a dismissal MEW made because a delete in the brain let the rule go
+      (MEMORY S4), not the owner's own "not a rule". It travels with the row,
+      so a restore onto another machine still reads it as the brain's */
+  letGo?: true
+  /** task 185: a row of the sample history 2026.9.0's first-run seed wrote
+      (domain/sampleHistory). It stays on this device: on no brain page, kept
+      raw by the fold, and in every backup, until the owner sends it too. It
+      travels with the row, as `letGo` does. */
+  sample?: true
   /* weekly_summary payload */
   summary?: {
     completed: number
@@ -349,6 +633,12 @@ export interface Settings {
   /** `calId:eventId` of imported events the user deleted or took ownership of
       (moved/edited). A re-sync must not resurrect them. Optional — absent ⇒ []. */
   dismissedEvents?: string[]
+  /** Task 81: how far each recurring series is filled, by series id: the day
+      its rule counts from and the last day filled (domain/seriesFill.ts).
+      Machine state like dismissedEvents: a day at or before `through` is
+      never filled again, so an occurrence the owner deleted or moved stays
+      as they left it. Absent for a series ⇒ read from its blocks. */
+  seriesFill?: Record<string, import('./seriesFill').SeriesFill>
   /** Theme follows pet (PRD §3b): the pet swaps only the accent pair. */
   pet: PetId
   themeMode: 'carbon' | 'white'
@@ -379,9 +669,45 @@ export interface Settings {
       restart (the brief/wrap once-per-day law); hydrate seeds the engine from
       it. Absent ⇒ nothing has fired yet. */
   nudgeLastFired?: NudgeFiredMap
-  /** The standing day-scaffold (#299, v0.5 16b): each morning at the brief's
-      tick the day gains its missing meals + paced breathers, once, through
-      the executor. 'off' restores the un-scaffolded behavior byte-for-byte. */
+  /** DS-1: the print of the demo week this profile was seeded with
+      (state/seedPrint.ts), kept until the owner makes the profile theirs.
+      While the profile is still that untouched seed, a backup already on disk
+      stays as it is. Absent ⇒ not seeded here, or the owner's now. */
+  seedPrint?: string
+  /** Task 87: the demo week went here ("later — an empty week" ended
+      onboarding on it), so a later start that finds the week empty never
+      seeds it back. */
+  sampleLetGo?: true
+  /** DS-1: a seeded boot's restore offer holds the disk. 'offer': the offer
+      is open and the profile is still the untouched seed, so no backup is
+      written and the brain waits; 'keep': mew-backup.json is kept under a
+      dated name before the next backup is written (an offer declined, a
+      backup that did not open, or a profile that became the owner's while
+      the offer was open). Absent ⇒ backups are written as usual. */
+  backupHold?: 'offer' | 'keep'
+  /** DS-1: the file in Documents/MEW the restore offer brings back while it
+      is open or still owed: mew-backup.json, or the dated copy kept from it.
+      Absent ⇒ no offer is open. Machine state, like backupHold. */
+  backupOffer?: string
+  /** DS-1 (task 113): the dated copy kept of mew-backup.json after an
+      import answered the offer it was owed to, so a put-back of that import
+      offers the kept copy again. The next import lets it go. Machine state,
+      like backupHold. */
+  backupKept?: string
+  /** DS-1 ruling 7 (#291 round 2): the dated copy in Documents/MEW this
+      profile writes while mew-backup.json is held, by its file name (the day
+      is in it), so a start later that day rewrites that one. It goes with
+      the hold. Machine state, like backupHold. */
+  backupDated?: string
+  /** PERF 22: the local day this device last wrote its dated copy of a
+      backup (Documents/MEW/mew-backup-<day>.json). The day's first backup
+      writes one, the rest keep mew-backup.json current, and a start later
+      that day writes none. Machine state, like backupHold. */
+  backupDatedDay?: string
+  /** The standing day-scaffold (#299, v0.5 16b): each morning, after the
+      brief, the day's missing meals + paced breathers join the day proposal
+      (PLANNER slice 6) and land on the owner's tap, through the executor.
+      'off' leaves the meals out of the proposal. */
   sustenance: 'on' | 'off'
   /** Per-meal window/duration the scaffold places with (see ScaffoldMealPlan). */
   sustenanceMeals: Record<ScaffoldMealId, ScaffoldMealPlan>
@@ -421,6 +747,17 @@ export interface Settings {
   /** Recall scope: MEW's own pages only (default) or the whole shared brain
       — strictly opt-in; whole-brain in a calendar is noise until it isn't. */
   brainScope: 'mew' | 'all'
+  /** MEMORY S6: the brain is where MEW keeps its memory (every change saved
+      on this device first). Unset: on with the desktop's built-in brain;
+      with your own gbrain MEW asks once, since memory would then leave this
+      device. Off: the copy on this device is the record. */
+  brainRecords?: boolean
+  /** MEMORY S6: MEW has asked once whether your own gbrain keeps its memory */
+  brainRecordsAsked?: boolean
+  /** task 185: the owner tapped "send them too", so the sample history an
+      earlier MEW started this profile with goes to the brain as theirs, and
+      no later start marks it again. A profile key: it follows the memory. */
+  sampleSent?: true
   /** Backfill ledger (#249), machine state like dismissedEvents — not a
       preference. Per-brain watermark: the newest event ts that brain has
       already been OFFERED (live dispatch or replay), keyed by
@@ -428,6 +765,24 @@ export interface Settings {
       that missed it and never re-offers to one that saw it. Absent ⇒ that
       brain has been offered nothing yet. */
   brainBackfillAt?: Record<string, number>
+  /** The evening debrief pages a brain has yet to take (task 108), machine
+      state like brainBackfillAt: kept from the evening until a reachable
+      brain stack takes the page, keyed by effectiveBrainKey. */
+  brainDebriefOwed?: { key: string; day: string; body: string }[]
+  /** Block events a brain has yet to hear that memory keeps no row of, so
+      the backfill cannot offer them (task 88): a completion taken back while
+      the brain was away, and an undo's own line. Machine state like
+      brainDebriefOwed, keyed by effectiveBrainKey. */
+  brainEventsOwed?: {
+    key: string
+    kind: 'completed' | 'rolled' | 'interrupted' | 'reopened'
+    ts: number
+    title: string
+    tag: Tag
+    dayKey: string
+    startMin: number
+    endMin: number
+  }[]
   /** Quick-capture default (Cmd/Ctrl+Shift+C, #171): 'open' queues a capture
       with no when-where interrupt; 'auto-place' drops it in the first free
       30-min slot today, falling back to 'open' when the day is full. Default
@@ -470,6 +825,25 @@ export interface Settings {
       room?"). 'always' silently pre-sizes the plan-mode scenario picker. A
       duration stated in the ask is never touched, in any mode. */
   estimateAutosize: 'off' | 'ask' | 'always'
+  /* PLANNER 4: cited web research. 'on' (default) lets a keyed Anthropic or
+     OpenAI turn search the web, at most three searches a turn, and cite its
+     sources under the reply. The searches run at the user's provider, billed
+     to their key per search plus the tokens the results add. 'off' sends no
+     search tool. Local and keyless turns
+     answer from the built-in evidence table either way. On the Claude plan
+     (ACCESS 2) it decides whether the installed Claude Code gets its own
+     WebSearch tool; those searches count toward the owner's plan. */
+  webResearch: 'on' | 'off'
+  /** ACCESS: use the owner's provider key or their existing plan sign-in. */
+  modelAccess: 'key' | 'plan'
+  claudePlanModel: string
+  /** Task 195: the owner chose, in Settings, to run this device's Claude Code on the plan
+      with any ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN in MEW's environment set aside.
+      This device's own: a restore keeps it, and a backup carries none. Absent until chosen. */
+  claudeKeysAside?: true
+  chatgptPlanModel: string
+  /** The desktop loopback tool listener; no bearer is valid until MEW mints one. */
+  mcpServer: boolean
 }
 
 /* The Rive "PixieMachine" input contract — PRD §6. The placeholder SVG and the
@@ -481,14 +855,27 @@ export interface PixieInputs {
   attention: boolean // a nudge is waiting in chat
 }
 
-export type ClearScope = 'today' | 'tomorrow' | 'week' | 'upcoming'
+/* The scopes a clear reads: one list for the tool's schema, its dispatch and the
+   web gate, so a scope the tool clears is always one the gate offers (task 78, m8) */
+export const CLEAR_SCOPES = [
+  'today',
+  'tomorrow',
+  'week',
+  'upcoming',
+  'morning',
+  'afternoon',
+] as const
+export type ClearScope = (typeof CLEAR_SCOPES)[number]
 
 export interface ScheduleIntent {
   /** insights: read-only — surface what local memory computed (#287); no fields.
-      list: read-only — itemize the day/week's blocks (#333); carries `list`. */
+      list: read-only — itemize the day/week's blocks (#333); carries `list`.
+      rules: read-only — the standing rules, grouped (task 107); no fields.
+      why: read-only — what placed a block (task 107); carries `why`. */
   kind:
     | 'plan'
     | 'complete'
+    | 'uncomplete'
     | 'move'
     | 'capture'
     | 'undo'
@@ -499,13 +886,22 @@ export interface ScheduleIntent {
     | 'duplicate'
     | 'relmove'
     | 'split'
+    | 'swap'
+    | 'silence'
     | 'merge'
     | 'batch'
     | 'remember'
+    | 'forget'
+    | 'priorities'
+    | 'fit'
+    | 'budgets'
+    | 'proposeDay'
     | 'chat'
     | 'insights'
     | 'list'
     | 'giveRoom'
+    | 'rules'
+    | 'why'
   /** clear: which open MEW-placed blocks to remove (mews + calendar events never) */
   scope?: ClearScope
   /** edit: changes to apply to the matched block */
@@ -539,14 +935,56 @@ export interface ScheduleIntent {
         block per occurrence, all linked by recurringBlockId (#159). */
     rrule?: Rrule
     /** #117: "tonight" / "this evening" / "after dinner" with no clock time —
-        placed in the evening, from the classic day's end */
-    window?: 'evening'
+        placed in the evening, from the classic day's end; "add X this
+        afternoon" (task 93) inside the afternoon */
+    window?: TimeWindow
     /** #117: "after dinner" — the evening, and after that day's dinner too */
     afterDinner?: boolean
+    /** "next friday" said on a Friday: a week on, with today one tap away */
+    aWeekOn?: boolean
+    /** "add": a new block, even beside one of the same name that day */
+    fresh?: boolean
+    /** a bare "at 7", read as 19:00, with 7:00 one tap away */
+    halfDay?: boolean
+    /** task 161 (round 2): a series read from "every …" is offered before
+        it is made: the line, the chip that makes it ("repeat …"), and the
+        chip that holds its first day alone */
+    offer?: {
+      prompt: string
+      series: { label: string; reply: string; family?: 'series' }
+      once: { label: string; reply: string; family?: 'series' }
+    }
+    /** "every month": the words left the title, and the block is held once */
+    repeatOnce?: boolean
+    /** task 161 (round 5): a plain series, made as typed; the chip that keeps
+        its first day alone and takes the rest back */
+    oneDay?: { label: string; body: string }
+    /** task 86 (e): a weekly time said as a standing fact ("team sync tuesdays
+        10:00"): its receipt names the length, and one already standing on that
+        day and time makes nothing new */
+    standing?: true
+    /** the rest of a range past midnight: its bends are said on the first piece */
+    continues?: boolean
+    /** the day came from a date the owner said ("on the 3rd"): the receipt
+        names the date (task 144) */
+    dated?: boolean
   }[]
-  frees?: { dayKey: string; startMin: number; endMin: number; label: string }[]
+  /** `part`: the part of the day the line named ("free up tomorrow morning"),
+      for the receipt (task 93) */
+  frees?: { dayKey: string; startMin: number; endMin: number; label: string; part?: TimeWindow }[]
+  /** the keyless floor's plan: what the line said past the blocks it placed
+      (task 73), each as said, and the same ask again when it is a time, a
+      day or a length alone ("block focus 1-3") */
+  left?: { said: string; again?: string }[]
   /* complete / move / remove */
   query?: string
+  /** swap: two named blocks trade day and start, each keeping its own length */
+  swap?: {
+    first: string
+    second: string
+    firstAt?: string
+    secondAt?: string
+  }
   /** complete/move/edit: the TARGET block's start time ("19:45") pinning which
       of several same-named blocks to act on — name AND time together address
       exactly one (#334). Distinct from toStartMin (a move's new start) and from
@@ -558,10 +996,21 @@ export interface ScheduleIntent {
       <weekday>" — through the same reader, so one vocabulary addresses a block
       whichever verb is acting on it. Distinct from toDayKey, which is where the
       block is going. A weekday at the FRONT of a title ("the friday demo") is
-      the title's and never a day, on both verbs: #72's decision, pinned. */
+      the title's and never a day, on both verbs: #72's decision, pinned.
+      uncomplete (task 88, finding B): the done block's day, read inside this
+      week, past days included, so it may be negative; yesterday counts too. */
   fromDayOffset?: number
+  /** a keyless "put paperwork at 22:00": a move when a block answers to the
+      name, and these words go to the inbox when none does */
+  orCapture?: string
   toDayKey?: string
   toStartMin?: number
+  /** keyless move: the destination was a bare hour, so a start outside the
+      owner's hours asks before anything moves. */
+  bareHour?: boolean
+  /** keyless move: for a bare 1–7, its morning reading, offered when that time
+      sits inside the owner's hours. */
+  morningStartMin?: number
   /** move: a relative start shift in minutes (#320): "30 min earlier" (−30),
       "push it back an hour" (+60). The executor computes the absolute start
       from the referent's CURRENT start after resolution, on the same day —
@@ -578,11 +1027,59 @@ export interface ScheduleIntent {
   /* capture / chat */
   title?: string
   reply?: string
+  /** keyless help: working asks, each one a chip (task 94, B2) */
+  help?: true
+  /** the keep-a-rule chip shows the form without writing it */
+  helpRule?: true
+  /** a correction captures nothing: undo first, and a wrong day also offers
+      tomorrow and a day pick (task 94, B3) */
+  correction?: 'wrong' | 'day'
+  /** the day-pick chip's own ask */
+  pickDay?: true
   /* remember */
   pref?: PrefPayload
+  /** task 86 (d): more records the same words wrote ("fitness 3 times a
+      week, 40 min": the budget and the length), kept in the same step */
+  more?: PrefPayload[]
+  /** task 86: a rule said in plain talk; its receipt carries the way back */
+  plain?: true
+  /** task 86 (g): a sentence that reads as a standing rule and fits no kind,
+      kept in the owner's words with "make it a to-do" one tap away */
+  note?: true
+  /** forget (PLANNER slice 2): the standing rule to let go of, by its match
+      (every kind with that match when `kind` is absent) */
+  forget?: { kind?: PrefKind; match: string }
+  /** task 86: a capture in place of the rule its words were kept as ("make
+      it a to-do"): that record, as its line wrote it, goes, and what stood
+      under its name before that line stands again */
+  letGo?: PrefPayload
+  /** priorities (PLANNER slice 2): set the whole ranked list, show it, or move
+      one entry to a rank (1 = first; 'last' = the end). `named: false` marks
+      a move whose words name a rank alone ("put dinner last"): it moves an
+      entry already ranked, and offers to add anything else */
+  priorities?:
+    | { op: 'set'; order: string[] }
+    | { op: 'show' }
+    | { op: 'move'; match: string; to: number | 'last'; named?: boolean }
+  /** fit (PLANNER slice 3): does this day (0–13 days out) hold what the
+      owner's rules ask of it — read-only */
+  /** `week`: the week from today asked about as a week (task 101) */
+  fit?: { dayOffset: number; week?: boolean }
+  /** budgets (PLANNER slice 3): how the week stands against one budget (by
+      its match) or all of them — read-only */
+  budgets?: { about?: string }
+  /** why (task 107): the block a "why is X there?" asks about — read-only */
+  why?: WhyAsk
+  /** proposeDay (PLANNER slice 6): shape one day (0–6 days out); `apply`
+      sets it at once ("plan my day"), otherwise it is offered as chips
+      ("propose today") */
+  proposeDay?: { dayOffset: number; apply: boolean }
   /** list: which day(s) to itemize (a 0–13 day offset, or the whole week) and
-      an optional tag filter (#333) — read-only, mutates nothing. */
-  list?: { day: number | 'week'; tag?: Tag }
+      an optional tag filter (#333) — read-only, mutates nothing. `next` names
+      the block in progress or the next open one; `at` asks whether that minute
+      is free (task 94, B1). `progress` reads the day's done and open counts
+      (task 94, B8). */
+  list?: { day: number | 'week'; tag?: Tag; next?: true; at?: number; progress?: true }
   /** resize (#335): a duration-only change that keeps the block's start —
       durationMin sets an absolute length, relDurationMin a signed delta
       ("30 min longer" = +30). The executor keeps the start and moves only the
@@ -598,17 +1095,20 @@ export interface ScheduleIntent {
       one day on at the same clock, 'next_free' relocates to the soonest clear
       slot from now. The target is the `query` (+ `at`). */
   relmove?: { direction: 'earlier' | 'later' | 'next_day' | 'next_free'; amountMin?: number }
-  /** split (#73): split the `query` block (+ `at`/`seriesScope` like edit) into
-      two around a gap. The gap is a clock range (gapStartMin/gapEndMin) or
-      another block to split around (aroundQuery + aroundAt, e.g. "the 1pm
-      call"). dayOffset pins the day when the ask names one. The first piece
-      ends where the gap opens; the second picks up where it closes and keeps
-      the rest of the length. */
+  /** split (#73): split the `query` block (+ `at`/`seriesScope` like edit)
+      around a gap or into contiguous halves. The gap is a clock range
+      (gapStartMin/gapEndMin) or another block (aroundQuery + aroundAt). `into`
+      instead requests halves or a stated first-piece length. dayOffset pins
+      the day when the ask names one. */
   split?: {
     gapStartMin?: number
     gapEndMin?: number
     aroundQuery?: string
     aroundAt?: string
+    /** two contiguous pieces, evenly or with the first piece's stated length */
+    into?: 'halves' | { headMin: number }
+    /** the owner confirmed the stated first piece and the unequal remainder */
+    restApproved?: boolean
     dayOffset?: number
     /** the rescue chip's explicit length to keep after the gap ("keep 45m after"),
         carried when a split chip re-asks; absent ⇒ the rest of the block's length */
@@ -682,4 +1182,9 @@ export const DEFAULT_SETTINGS: Settings = {
   meetingBufferMin: 0,
   energyFit: 'on',
   estimateAutosize: 'off',
+  webResearch: 'on',
+  modelAccess: 'key',
+  claudePlanModel: 'sonnet',
+  chatgptPlanModel: 'gpt-5.4',
+  mcpServer: true,
 }

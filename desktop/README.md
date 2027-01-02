@@ -17,7 +17,9 @@ loopback; phase 4 the release CI + updater; phase 5 the built-in brain.
 
 The installer ships a bun-compiled `gbrain` binary as a Tauri sidecar — a
 user who has never heard of bun gets the full brain from one installer, no
-keys, no setup. The shell owns the whole lifecycle:
+keys, no setup. It is where MEW keeps its memory on desktop; the app plans
+from a complete copy on the device, so it works while the brain is starting or
+stopped (ARCHITECTURE.md §2.5). The shell owns the whole lifecycle:
 
 - **First run**: `gbrain init --pglite --non-interactive --no-embedding`
   against an app-managed brain at `app_data_dir()/brain` (PGLite, keyless —
@@ -29,7 +31,8 @@ keys, no setup. The shell owns the whole lifecycle:
   `brain_endpoint` command). Explicit Settings config outranks the sidecar —
   point MEW at your own `gbrain serve --http` and the shell's stays untouched.
 - **Lifecycle**: unexpected exit → respawn with fresh port+token (max 3,
-  then give up quietly — the keyless floor carries the week); app exit →
+  then give up quietly — MEW keeps working from its copy on the device, and
+  its changes wait for the next launch); app exit →
   the child is killed (gbrain's parent-watchdog backstops hard kills).
 - **Self-upgrade is inert by construction**: the sidecar's stdin is a pipe,
   never a TTY, and the upgrade prompt only triggers on remote-brain banners —
@@ -57,7 +60,10 @@ Releases self-update from GitHub Releases: tagging `v*` builds installers and
 in chat — *"v… is downloaded and ready — restart when you like"*. It never
 restarts on its own; install runs only when you accept.
 
-Updater artifacts must be signed. One-time, on a trusted machine:
+Updater artifacts must be signed. This is set up from 2026.12.1: the public key is committed
+and both secrets are set; what the key costs to lose or rotate is in
+[`.github/RELEASES.md`](../.github/RELEASES.md) ("The updater's signing key"). For a new pair
+(a rotation), on a trusted machine:
 
 ```sh
 cd desktop && pnpm install
@@ -65,8 +71,10 @@ pnpm tauri signer generate -w ~/.tauri/mew.key   # prompts for a password
 ```
 
 1. Paste the contents of `~/.tauri/mew.key.pub` into `plugins.updater.pubkey`
-   in `src-tauri/tauri.conf.json` (replacing the committed placeholder) — the
-   public half is meant to be committed.
+   in `src-tauri/tauri.conf.json` (replacing the committed key) — the
+   public half is meant to be committed. Paste it as the one line it is, with
+   no space or line break added: the updater reads it strictly, and so does
+   the release job's check.
 2. Add two repo **Actions secrets** (the names the workflow passes through):
    - `TAURI_SIGNING_PRIVATE_KEY` — contents of `~/.tauri/mew.key`
    - `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` — the password you chose

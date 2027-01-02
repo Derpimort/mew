@@ -101,6 +101,10 @@ they are not merge gates.
 A failing gate is a bug in your change, not the harness. Read the error, fix it,
 re-run. Never ship red.
 
+**Rehearse the move into the brain on a copy of a backup** (MEMORY S6; needs Docker): download a backup (Settings →
+Backup & restore), copy it, then `node app/scripts/rehearse-brain-move.mjs --backup <copy> --report <out.json>`. It
+only reads the copy, removes its throwaway brain and profile, and prints counts, kinds, dates and verdicts; exit 0: all six checks passed. CI runs it on the synthetic backup by dispatch: `gh workflow run 473806159 --ref <branch>` (§3, *Live brain tests*).
+
 ---
 
 ## 3. Branch flow & CI
@@ -127,6 +131,10 @@ So: open feature work against `develop` and iterate fast; open a `develop → ma
 PR when you're ready to ship and let the full suite vouch for it; tag from `main`
 to release. Same green-everywhere bar — just measured at the right moment.
 
+**Live brain tests (`brain-live.yml`).** It builds the pinned gbrain (`desktop/gbrain.version`), starts a fresh brain for each of the five `*-live.test.ts` files, and fails unless every live case runs and passes.
+It runs on PRs into `main` or a `v*-rc*` branch that touch the brain adapters, state's brain/sync modules, `state/store.ts`, `adapters/storage*.ts`, `domain/memory*.ts` or the pin.
+Run it by hand with `gh workflow run brain-live.yml --ref <branch>` (until the file is on `main` that name answers 404: use the id, `gh workflow run 473806159 --ref <branch>`); `-f control=no-brain` or `-f control=skipped` runs a negative control that must fail.
+
 ---
 
 ## 4. Bundle size budget
@@ -152,7 +160,7 @@ Two checks guard it:
 
 **Budgets** (uncompressed; the targets to keep):
 
-- **main (the eager app) < 440 KB** — first paint depends on it; keep it tightest.
+- **main (the eager app) < 520 KB** — first paint depends on it; keep it tightest.
   It's **one sum**: the entry chunk plus every chunk the entry statically imports
   outside the named families (`vendor`, `three`, `ai`). Rolldown hoists shared eager
   code out of the entry into sibling chunks (`Button`, `rules`, `rolldown-runtime` today),
@@ -160,10 +168,17 @@ Two checks guard it:
   are rated `main`, not `lazy` (#80). Re-set 340 → 440 KB for v2026.09: the gate
   used to cap only the entry file, so the eager app grew unmeasured from v0.6's 309 KB
   to ~381 KB on the RC and ~401 KB with the queue behind it. 440 keeps v0.6's ~10%
-  headroom. (History: 370 → 340 for v0.6 (#340), when onboarding, the plan-mode
-  picker and the Settings route went lazy.)
-- **vendor chunk < 460 KB** — react, react-dom, zustand, dexie, lucide + the motion family
-  (motion 12.41+ ships a non-dissolvable re-export shim, so framer-motion/motion-dom ride here).
+  headroom. Re-set 440 → 520 KB for v2026.12-rc2 (owner decision, 2026-12-29): the RC
+  adds the planner, memory flip, plan access and Focus view, and its 399.4 KB starting
+  main leaves too little room under 440 KB for four lanes. The next RC splits the planner
+  into a post-paint chunk and lowers the gate again. (History: 370 → 340 for v0.6 (#340),
+  when onboarding, the plan-mode picker and the Settings route went lazy.)
+- **vendor chunk < 460 KB** — react, react-dom, zustand, dexie, lucide + the part of the
+  motion family the first paint runs: the light `m` components, `LazyMotion`,
+  `AnimatePresence` and `useReducedMotion`. Since PERF 5 the animation features
+  (`domAnimation`) load after the first paint as their own chunk (`motionFeatures`,
+  `app/src/ui/motion/lazyFeatures.ts`); render `m.*` components, never `motion.*`
+  (`lazy-motion-guard.test.ts` fails on the full component).
 - **lazy chunks < 300 KB** by default. The known-heavy lazy families have their own
   larger ceilings (`ai`; `three` keeps one as a backstop, with no such chunk built
   today) — all the hard budgets live in the `BUDGETS` map at the top of
@@ -209,14 +224,27 @@ These are enforced in review and encoded in the types where possible. From
    counts. No streaks, no shame, no guilt mechanics. Care, not blame.
 2. **The executor is the only mutation path.** Tools are the only way the week
    changes; nothing edits the week around the store.
-3. **External calendar events are never moved.** They are not ours to move — MEW
-   schedules *around* fixed points, never over them.
+3. **MEW plans around fixed points; the owner's word lands.** MEW's own choices
+   go around fixed-time blocks, calendar events and protected time. A time the
+   owner names, typed or dragged, lands there with a note and a one-tap way back.
+   A calendar event the owner moves or edits becomes MEW's own copy, and the
+   source calendar stays as it was.
 4. **Keys never leave the device.** Keys and tokens stay on-device (and
    `exportJson` strips them from backups); they are sent only to the model
    endpoint you chose. This one has teeth — see §7.
-5. **Graceful keyless / brainless degradation.** Everything works with no API key
-   and no brain — `brainEnabled` off means zero network. Only free-form parsing
-   quality changes; nudges are fully templated and never need a model.
+5. **Works keyless, and works while the brain is away.** MEW keeps a complete copy
+   of its memory on this device and plans from it, so planning and placement are
+   the same, and its nudges keep coming, with no API key, on the web build, and
+   while the desktop brain is starting, stopped or unreachable. When the brain
+   answers, recall adds colour to chat answers and to some nudge lines, and two
+   nudges come from it alone: a heads-up before a meeting with someone, and the
+   idea of handing them a task you often do together. On desktop the brain is where
+   memory is kept: every change is saved on the device first and reaches the brain
+   as soon as it answers. The web build keeps its memory on the device; with your
+   own brain endpoint it also writes there once you say yes, and with no brain
+   endpoint configured it makes no brain call. With no API key, only free-form
+   parsing quality changes; nudges are fully templated and never need a model.
+   Where memory lives, with the data flow: [ARCHITECTURE.md §2.5](ARCHITECTURE.md#25-where-memory-lives).
 
 When in doubt, the review compass is
 **[code_review_framework.md](code_review_framework.md) — Dimension 2

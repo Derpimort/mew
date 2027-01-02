@@ -1,164 +1,65 @@
-/* Desktop (Tauri) adapter — the ONLY file in app/ that knows the shell
-   exists. The shell exposes its API on `window.__TAURI__` (withGlobalTauri),
-   so the web bundle carries zero @tauri-apps packages in its module graph:
-   in a plain browser every call here is a cheap no-op. Backup writes are
-   silent-but-logged — the backup must never block the week. */
+/* Desktop (Tauri) adapter — with desktopShell.ts, the ONLY files in app/ that
+   know the shell exists. This file is the eager half (PERF 6): the shell
+   check, the paths and ports the web shows too, and one entry per shell call.
+   Inside the shell each entry calls its function in desktopShell.ts, a chunk
+   that loads at boot (hydrate waits for it with its other boot chunks). In a
+   plain browser each entry answers as it always has (a cheap no-op, null, or
+   the error that says the call needs the desktop app) and the chunk is never
+   fetched. */
 
-import { logger } from './logger'
+import { firstUse, NOT_LOADED } from '../state/firstUse'
 
-const log = logger.withContext('desktop')
+export type {
+  AgentProbe,
+  BrainEndpoint,
+  ChatGptAccessToken,
+  ChatGptAccount,
+  ChatGptSignOutResult,
+  ClaudeExit,
+  ClaudeLine,
+  ClaudePlanRoute,
+  ClaudeSession,
+  LinkClick,
+  McpEndpoint,
+  TrayAction,
+  TrayDot,
+} from './desktopShell'
 
-interface TauriFs {
-  mkdir(path: string, opts: { baseDir: number; recursive?: boolean }): Promise<void>
-  writeTextFile(path: string, contents: string, opts: { baseDir: number }): Promise<void>
-  readTextFile(path: string, opts: { baseDir: number }): Promise<string>
-  readDir(path: string, opts: { baseDir: number }): Promise<{ name: string }[]>
-  remove(path: string, opts: { baseDir: number }): Promise<void>
-}
-
-interface TauriApi {
-  fs: TauriFs
-  path: {
-    BaseDirectory: { Document: number }
-    documentDir(): Promise<string>
-    join(...parts: string[]): Promise<string>
-  }
-  opener: { openPath(path: string): Promise<void>; openUrl(url: string): Promise<void> }
-  window: {
-    getCurrentWindow(): {
-      onCloseRequested(
-        cb: (e: { preventDefault(): void }) => void | Promise<void>
-      ): Promise<unknown>
-    }
-  }
-  core: { invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> }
-  event: { listen<T>(name: string, cb: (e: { payload: T }) => void): Promise<() => void> }
-}
-
-type ShellWindow = { __TAURI_INTERNALS__?: unknown; __TAURI__?: TauriApi }
-
-const shell = (): ShellWindow | null =>
-  typeof window === 'undefined' ? null : (window as unknown as ShellWindow)
+type ShellWindow = { __TAURI_INTERNALS__?: unknown }
 
 export function isTauri(): boolean {
-  const w = shell()
+  const w = typeof window === 'undefined' ? null : (window as unknown as ShellWindow)
   return !!w && '__TAURI_INTERNALS__' in w
 }
 
-const api = (): TauriApi | null => shell()?.__TAURI__ ?? null
-
-const DIR = 'MEW'
-const LATEST = `${DIR}/mew-backup.json`
-const KEEP = 14
-const DATED = /^mew-backup-(\d{4}-\d{2}-\d{2})\.json$/
-
-/* local calendar date — backups rotate on the user's day, not UTC's */
-const localDay = (): string => {
-  const d = new Date()
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+/** Where backups live, for display — real writes resolve via the shell.
+    With a file name, where that file in the folder is. */
+export function backupPath(file = 'mew-backup.json'): string {
+  return `Documents/MEW/${file}`
 }
 
-/** Where backups live, for display — real writes resolve via the shell. */
-export function backupPath(): string {
-  return 'Documents/MEW/mew-backup.json'
+/** Where the copy kept from before the brain move lives, for display. */
+export function safetyBackupPath(): string {
+  return 'Documents/MEW/mew-backup-before-brain.json'
 }
 
-/** Latest snapshot + a dated rotation, pruned to the newest KEEP days. */
-export async function writeBackup(json: string): Promise<void> {
-  const t = api()
-  if (!t) return
-  try {
-    const baseDir = t.path.BaseDirectory.Document
-    await t.fs.mkdir(DIR, { baseDir, recursive: true })
-    await t.fs.writeTextFile(LATEST, json, { baseDir })
-    await t.fs.writeTextFile(`${DIR}/mew-backup-${localDay()}.json`, json, { baseDir })
-    const entries = await t.fs.readDir(DIR, { baseDir })
-    const dated = entries
-      .map((e) => e.name)
-      .filter((n) => DATED.test(n))
-      .sort() // ISO dates sort chronologically
-    for (const stale of dated.slice(0, Math.max(0, dated.length - KEEP))) {
-      await t.fs.remove(`${DIR}/${stale}`, { baseDir })
-    }
-  } catch (err) {
-    log.warn('backup/write', { note: 'will retry on the next change' }, err)
-  }
+/** MEMORY S6b: the local copy as it was just before a restore, so one tap
+    puts it back, and the one just before a put-back, so what the put-back
+    sets aside stays within reach. Each is one undated file that the next of
+    its kind replaces, so the rotation never prunes it. Task 197: 'earlier'
+    is the copy from before an earlier restore whose way back was still
+    offered when a later restore came (store.ts keepEarlier). */
+export type Snapshot = 'restore' | 'put-back' | 'earlier'
+export const SNAPSHOT_FILE: Record<Snapshot, string> = {
+  restore: 'mew-backup-before-restore.json',
+  'put-back': 'mew-backup-before-put-back.json',
+  earlier: 'mew-backup-before-earlier-restore.json',
 }
 
-export async function readBackup(): Promise<string | null> {
-  const t = api()
-  if (!t) return null
-  try {
-    return await t.fs.readTextFile(LATEST, { baseDir: t.path.BaseDirectory.Document })
-  } catch {
-    return null
-  }
+/** Where that copy lives, for display. */
+export function restoreSnapshotPath(which: Snapshot = 'restore'): string {
+  return `Documents/MEW/${SNAPSHOT_FILE[which]}`
 }
-
-/** Date of the newest rotation — what "found a backup from <date>" says. */
-export async function latestBackupDate(): Promise<string | null> {
-  const t = api()
-  if (!t) return null
-  try {
-    const entries = await t.fs.readDir(DIR, { baseDir: t.path.BaseDirectory.Document })
-    const dates = entries
-      .map((e) => DATED.exec(e.name)?.[1])
-      .filter((d): d is string => !!d)
-      .sort()
-    return dates[dates.length - 1] ?? null
-  } catch {
-    return null
-  }
-}
-
-export async function openBackupFolder(): Promise<void> {
-  const t = api()
-  if (!t) return
-  try {
-    await t.opener.openPath(await t.path.join(await t.path.documentDir(), DIR))
-  } catch (err) {
-    log.warn('backup/open-folder', {}, err)
-  }
-}
-
-/** Close = hide-to-tray (#283): the shell intercepts CloseRequested and hides
-    the window, so the process (and this webview) lives on — quit is the tray
-    menu's job. The close is claimed FIRST, unconditionally: the guest wrapper
-    destroys the window whenever a handler returns unclaimed, which would tear
-    down what the shell just hid. Then a dirty backup flushes in the
-    background — the snapshot lands at the "I closed it" moment instead of
-    waiting out the 30s coalescer under a hidden window's throttled timers. */
-export function registerCloseFlush(isDirty: () => boolean, flush: () => Promise<void>): void {
-  const t = api()
-  if (!t) return
-  try {
-    const w = t.window.getCurrentWindow()
-    void w.onCloseRequested((e) => {
-      e.preventDefault()
-      if (!isDirty()) return
-      flush().catch((err) => log.warn('backup/close-time', {}, err))
-    })
-  } catch (err) {
-    log.warn('close-hook/unavailable', {}, err)
-  }
-}
-
-/** Raise the MEW window — show if hidden, unminimize, focus — for a
-    notification click that must land back on the week. The window ops live
-    behind one shell command (`focus_main_window`), so the webview needs no
-    core:window capability grants. Outside the shell, or if the shell
-    refuses, this quietly does nothing: the nudge still lives in chat. */
-export async function focusMainWindow(): Promise<void> {
-  const t = api()
-  if (!t) return
-  try {
-    await t.core.invoke('focus_main_window')
-  } catch (err) {
-    log.warn('focus/unavailable', {}, err)
-  }
-}
-
-/* ── OAuth loopback (Google blocks sign-in inside embedded webviews) ──── */
 
 /* Fixed candidate ports, not random: Google Web clients demand an EXACT
    redirect-URI match (and Desktop clients reject the implicit grant the
@@ -166,222 +67,204 @@ export async function focusMainWindow(): Promise<void> {
    matching http://localhost:<port> URIs are documented in desktop/README.md. */
 export const OAUTH_PORTS = [17893, 17894, 17895]
 
-/* Served by the loopback for every hit. The token arrives in the URL
-   FRAGMENT (implicit grant), which never reaches a server — this page
-   forwards it as a query string so the listener can see it. Everything is
-   inline (the one-shot listener serves no assets, and nothing on the key
-   path may load off-machine), so the carbon/default-pet terminal values are
-   frozen literals here. The script branches BEFORE claiming success: an
-   error= outcome must never read as connected — but its fragment is still
-   forwarded, so the app-side flow settles the same way a token does. */
-const OAUTH_RESPONSE_HTML = [
-  '<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="dark"><title>MEW</title></head>',
-  "<body style=\"margin:0;min-height:100vh;display:grid;place-items:center;background:#060708;color:#8f97a3;font-family:'JetBrains Mono',ui-monospace,'SF Mono',monospace;font-size:13px;line-height:1.9\">",
-  '<main>',
-  '<p style="margin:0"><span style="color:#e9b96b;font-weight:600">mew</span> <span style="color:#555c66">❯</span> <span id="m">finishing sign-in…</span></p>',
-  '<p id="p" style="margin:6px 0 0;padding-left:6ch;color:#555c66;display:none">the key went straight to MEW on this device — this tab holds nothing</p>',
-  '</main>',
-  '<script>',
-  'var h = location.hash.slice(1)',
-  "var r = h + '&' + location.search.slice(1)",
-  "var m = document.getElementById('m')",
-  'function done() {',
-  '  if (/(^|&)error=/.test(r)) {',
-  '    m.textContent = "that didn\'t go through — head back to MEW and try again"',
-  "    m.style.color = '#ecedef'",
-  '  } else if (/(^|&)(access_token|code)=/.test(r)) {',
-  "    m.textContent = '✓ connected — you can close this tab'",
-  "    m.style.color = '#d4c8a8'",
-  "    document.getElementById('p').style.display = 'block'",
-  '    setTimeout(() => window.close(), 400)',
-  '  }',
-  '}',
-  "if (h) fetch('/?' + h).finally(done)",
-  'else done()',
-  '</scr' + 'ipt></body></html>',
-].join('\n')
+/** Claude Code's own install page, the setup link on its Settings card. */
+export const CLAUDE_SETUP_URL = 'https://code.claude.com/docs/en/setup'
 
-/** Run an OAuth round-trip through the system browser: start the loopback,
-    open the auth URL built for the bound port, resolve with the redirect URL
-    that carries the response. Times out rather than hang the Settings flow. */
-export async function oauthLoopback(
-  buildAuthUrl: (port: number) => string,
-  timeoutMs = 120_000
-): Promise<string> {
-  const t = api()
-  if (!t) throw new Error('sign-in via the system browser needs the desktop shell')
-  const port = await t.core.invoke<number>('plugin:oauth|start', {
-    config: { ports: OAUTH_PORTS, response: OAUTH_RESPONSE_HTML },
+/* ── the shell's calls, loaded inside the shell only ──────────────────── */
+
+type Shell = typeof import('./desktopShell')
+
+const shellChunk = firstUse(() => import('./desktopShell'), 'writeBackup')
+
+/* listeners asked for while the chunk was not in: each is added when a
+   load brings it, whichever call's load that is (lost otherwise until a
+   reload, with every call working again) */
+const waiting = new Set<(m: Shell) => void>()
+
+function loadShell(): Promise<Shell | null> {
+  return shellChunk.load().then((m) => {
+    if (m) {
+      for (const add of [...waiting]) add(m)
+      waiting.clear()
+    }
+    return m
   })
-  const cleanups: Array<() => void> = []
-  try {
-    const redirect = new Promise<string>((resolve, reject) => {
-      void t.event
-        .listen<string>('oauth://url', (e) => {
-          const url = String(e.payload)
-          /* first hit is the bare redirect (fragment stayed in the browser);
-             only the re-posted, response-bearing URL settles the flow */
-          if (/[?&#](access_token|code|error)=/.test(url)) resolve(url)
-        })
-        .then((un) => cleanups.push(un))
-      void t.event
-        .listen('oauth://invalid-url', () =>
-          reject(new Error('the sign-in redirect was not understood'))
-        )
-        .then((un) => cleanups.push(un))
-    })
-    const timeout = new Promise<never>((_, reject) => {
-      const id = setTimeout(
-        () =>
-          reject(new Error('sign-in timed out after 120s — the browser tab may have been closed')),
-        timeoutMs
-      )
-      cleanups.push(() => clearTimeout(id))
-    })
-    void t.opener.openUrl(buildAuthUrl(port))
-    /* a settled redirect (token OR error) means the human is done in the
-       browser — raise MEW so the leftover tab isn't their problem. Never on
-       timeout: nobody came back. Best-effort per focusMainWindow's contract. */
-    return await Promise.race([
-      redirect.then(
-        (url) => {
-          void focusMainWindow()
-          return url
-        },
-        (err: unknown) => {
-          void focusMainWindow()
-          throw err
-        }
-      ),
-      timeout,
-    ])
-  } finally {
-    for (const c of cleanups) c()
-    void t.core.invoke('plugin:oauth|cancel', { port }).catch(() => {})
+}
+
+/** Whether the shell's calls are in: hydrate waits for this inside the shell,
+    so the tray, the close flush and the backups find them at boot. True in a
+    plain browser, which needs none of them. */
+export async function desktopShellReady(): Promise<boolean> {
+  return !isTauri() || (await loadShell()) !== null
+}
+
+/** The same, answered now: a tap that reads the disk asks this first, so it
+    never takes a chunk still on its way for a file that did not open. */
+export function desktopShellLoaded(): boolean {
+  return !isTauri() || shellChunk.ready() !== null
+}
+
+/** An answer that is an error: the call rejects with this message. */
+class Refusal {
+  message: string
+  constructor(message: string) {
+    this.message = message
   }
 }
 
-/* ── managed brain sidecar (the shell spawns gbrain; MEW just listens) ── */
+const RELOAD = new Refusal(NOT_LOADED.desktop)
 
-export interface BrainEndpoint {
-  url: string
-  token: string
+const answer = <R>(a: R | Refusal): Promise<R> =>
+  a instanceof Refusal ? Promise.reject(new Error(a.message)) : Promise.resolve(a)
+
+type Calls = {
+  [K in keyof Shell]: Shell[K] extends (...args: never[]) => Promise<unknown> ? K : never
+}[keyof Shell]
+type Answer<K extends keyof Shell> = Shell[K] extends (...args: never[]) => Promise<infer R>
+  ? R
+  : never
+
+/** One shell call. Inside the shell it is desktopShell.ts's own function,
+    called in the same turn once the chunk is in. In a plain browser it
+    answers `web` and fetches nothing. When the chunk did not arrive it
+    answers `missing`: what the call answers when the shell refuses it (a
+    backup that did not write, a folder that did not read), so each caller's
+    own fallback holds, and a call that passes the shell's error on rejects
+    with the reload line. The next call asks for the chunk again. */
+function call<K extends Calls>(
+  name: K,
+  web: Answer<K> | Refusal,
+  missing: Answer<K> | Refusal
+): Shell[K] {
+  type Fn = (...args: unknown[]) => Promise<Answer<K>>
+  return ((...args: unknown[]) => {
+    if (!isTauri()) return answer(web)
+    const ready = shellChunk.ready()
+    if (ready) return (ready[name] as Fn)(...args)
+    return loadShell().then((m) => (m ? (m[name] as Fn)(...args) : answer(missing)))
+  }) as Shell[K]
 }
 
-/** The sidecar's current endpoint — null in a browser, before the first
-    handshake completes, or after the shell gave up on restarts. */
-export async function brainEndpoint(): Promise<BrainEndpoint | null> {
-  const t = api()
-  if (!t) return null
-  try {
-    return (await t.core.invoke<BrainEndpoint | null>('brain_endpoint')) ?? null
-  } catch {
-    return null
-  }
+type Hooks =
+  | 'registerCloseFlush'
+  | 'onBrainEndpoint'
+  | 'onBrainStatus'
+  | 'onUpdateReady'
+  | 'onTrayAction'
+  | 'onShellTick'
+  | 'onMcpRequest'
+  | 'installLinkHook'
+  | 'onClaudeLine'
+  | 'onClaudeExit'
+
+/** One listener the shell calls back. Inside the shell it is added in the
+    same turn once the chunk is in, else when the chunk arrives: at boot, or
+    with any later call's load when boot's did not bring it. The removal a
+    hook returns holds either way. In a plain browser nothing is added. */
+function hook<K extends Hooks>(name: K): Shell[K] {
+  type Fn = (...args: unknown[]) => (() => void) | void
+  return ((...args: unknown[]) => {
+    if (!isTauri()) return () => {}
+    let off: (() => void) | void
+    let removed = false
+    const add = (m: Shell | null) => {
+      if (m && !removed) off = (m[name] as Fn)(...args)
+    }
+    const ready = shellChunk.ready()
+    if (ready) add(ready)
+    else {
+      waiting.add(add)
+      void loadShell()
+    }
+    return () => {
+      removed = true
+      waiting.delete(add)
+      off?.()
+    }
+  }) as Shell[K]
 }
 
-/** Fires on every (re)spawn handshake — a restart means a new port+token. */
-export function onBrainEndpoint(cb: (e: BrainEndpoint) => void): void {
-  const t = api()
-  if (!t) return
-  void t.event.listen<BrainEndpoint>('mew://brain-endpoint', (e) => cb(e.payload))
-}
+const CHATGPT = new Refusal('ChatGPT sign-in needs the desktop app')
+const CLAUDE = new Refusal('Claude Code needs the desktop app')
+const NO_CLAUDE = Object.freeze({
+  installed: false,
+  path: null,
+  version: null,
+  supported: false,
+  loggedIn: false,
+  authMethod: null,
+})
 
-/** Fires on the sidecar's lifecycle beats — "starting" on each spawn,
-    "retrying" after a death, "unavailable" once the shell gives up (#249).
-    Connected is not a beat: it arrives as the onBrainEndpoint handshake,
-    which alone carries credentials. Payload stays a plain string so the
-    webview needs no shared type with the shell. */
-export function onBrainStatus(cb: (status: string) => void): void {
-  const t = api()
-  if (!t) return
-  void t.event.listen<string>('mew://brain-status', (e) => cb(String(e.payload)))
-}
+/* backups: a missing chunk answers as a disk that did not answer — nothing
+   written, nothing read, and a backup that may be there (hasBackup: yes), so
+   a caller that keeps an existing backup keeps it. A read whose empty answer
+   means "there is none" rejects with the reload line instead, so no caller
+   lets go of what it holds (readRestoreSnapshot's null is "the way back is
+   gone", and a copy that is there and does not open rejects too, task 141;
+   readBackup's null is "did not open" beside hasBackup's yes) */
+/* #291: a backup that did not write answers false, so the next change tries
+   again (a dated write answers with the name it wrote) */
+export const writeBackup = call('writeBackup', null, false)
+export const writeSafetyBackup = call('writeSafetyBackup', null, false)
+export const writeRestoreSnapshot = call('writeRestoreSnapshot', null, false)
+export const readRestoreSnapshot = call('readRestoreSnapshot', null, RELOAD)
+export const keepBackup = call('keepBackup', null, null)
+export const hasBackup = call('hasBackup', false, true)
+export const readBackup = call('readBackup', null, null)
+/* task 109: the copy a reload's line keeps; a desktop side that is out
+   keeps none and lists none, and the next start lists them again */
+export const keepHeldCopy = call('keepHeldCopy', null, null)
+export const heldCopies = call('heldCopies', [], [])
+export const endHeldCopy = call('endHeldCopy', null, null)
+export const latestBackupDate = call('latestBackupDate', null, null)
+export const openBackupFolder = call('openBackupFolder', undefined, undefined)
+export const registerCloseFlush = hook('registerCloseFlush')
+export const focusMainWindow = call('focusMainWindow', undefined, undefined)
 
-/** The last beat the shell kept — pull side of onBrainStatus, for a webview
-    that mounted after "starting" fired (React boots slower than the manager
-    thread) or reloaded after the give-up, when no beat will ever re-fire.
-    Null in a browser or before the shell's first beat. */
-export async function brainStatus(): Promise<string | null> {
-  const t = api()
-  if (!t) return null
-  try {
-    return (await t.core.invoke<string>('brain_status')) || null
-  } catch {
-    return null
-  }
-}
+export const oauthLoopback = call(
+  'oauthLoopback',
+  new Refusal('sign-in via the system browser needs the desktop shell'),
+  RELOAD
+)
 
-/* ── self-update (the shell stages, the human decides) ────────────────── */
+export const brainEndpoint = call('brainEndpoint', null, null)
+export const onBrainEndpoint = hook('onBrainEndpoint')
+export const onBrainStatus = hook('onBrainStatus')
+export const brainStatus = call('brainStatus', null, null)
 
-/** Fires when the shell has an update downloaded and parked, with its version. */
-export function onUpdateReady(cb: (version: string) => void): void {
-  const t = api()
-  if (!t) return
-  void t.event.listen<string>('mew://update-ready', (e) => cb(String(e.payload)))
-}
+export const onUpdateReady = hook('onUpdateReady')
+export const applyUpdate = call(
+  'applyUpdate',
+  new Refusal('updates need the desktop shell'),
+  RELOAD
+)
 
-/** Hand the staged update to the installer — exits the app by design. */
-export async function applyUpdate(): Promise<void> {
-  const t = api()
-  if (!t) throw new Error('updates need the desktop shell')
-  await t.core.invoke('apply_update')
-}
+export const onTrayAction = hook('onTrayAction')
+export const onShellTick = hook('onShellTick')
+/* a missing chunk is not a binding the OS refused, so it raises no collision
+   flag; the reload line names it */
+export const setCaptureHotkey = call('setCaptureHotkey', true, true)
+export const updateTray = call('updateTray', undefined, undefined)
 
-/* ── system tray (#283: the app you never open — it's already there) ──── */
+export const onMcpRequest = hook('onMcpRequest')
+export const setMcpServerEnabled = call('setMcpServerEnabled', null, null)
+export const mcpRespond = call('mcpRespond', undefined, RELOAD)
 
-/** What the tray icon's dot says at a glance — decided webview-side
-    (domain/tray.ts) and pushed to the shell, never computed in Rust. */
-export type TrayDot = 'focus' | 'rest' | 'idle'
+export const chatGptStatus = call('chatGptStatus', null, RELOAD)
+export const chatGptBegin = call('chatGptBegin', CHATGPT, RELOAD)
+export const chatGptExchange = call('chatGptExchange', CHATGPT, RELOAD)
+export const chatGptAccessToken = call('chatGptAccessToken', null, RELOAD)
+export const chatGptSignOut = call('chatGptSignOut', null, RELOAD)
+export const openChatGptUsage = call('openChatGptUsage', undefined, RELOAD)
+export const openClaudeSetup = call('openClaudeSetup', undefined, RELOAD)
 
-/** Tray routes the shell can send. The webview owns every payload's
-    semantics; the shell only raises the window for open/quick-capture. */
-export type TrayAction = 'start-next' | 'done' | 'open' | 'quick-capture'
+/** The chat link hook (desktopShell.ts says which clicks it takes); in a
+    browser tab a link opens in a new tab as usual. Returns its removal. */
+export const installLinkHook = hook('installLinkHook')
 
-/** Fires on every tray remote-control: menu picks and the icon left-click
-    (which the shell sends as quick-capture). No-op off the shell. */
-export function onTrayAction(cb: (action: TrayAction) => void): void {
-  const t = api()
-  if (!t) return
-  void t.event.listen<string>('mew://tray', (e) => cb(String(e.payload) as TrayAction))
-}
-
-/** Fires on the shell's 60s metronome. Webview timers can be throttled while
-    the window is hidden/occluded (WebView2 especially), so anything that must
-    keep a cadence through hide-to-tray — the 5-min-gated syncNow, block
-    transitions — hangs off this, never off webview scheduler mercy. */
-export function onShellTick(cb: () => void): void {
-  const t = api()
-  if (!t) return
-  void t.event.listen('mew://tick', () => cb())
-}
-
-/** Register the OS-global quick-capture hotkey, or release it (null) — #284.
-    The shell validates by registering: false means the OS refused (the
-    binding is owned elsewhere, or the accelerator didn't parse) and the
-    previous binding kept working. Off the shell this resolves true without
-    doing anything — the in-app ⌘/Ctrl+Shift+C carries quick capture there. */
-export async function setCaptureHotkey(accel: string | null): Promise<boolean> {
-  const t = api()
-  if (!t) return true
-  try {
-    await t.core.invoke('set_capture_hotkey', { accel })
-    return true
-  } catch (err) {
-    log.warn('hotkey/refused', { accel }, err)
-    return false
-  }
-}
-
-/** Push the tray's dot + tooltip. Callers diff before invoking — the tray
-    repaints on change, not every tick. Best-effort past the seam too: tray
-    chrome the platform refuses must never surface as an error. */
-export async function updateTray(state: TrayDot, tooltip: string): Promise<void> {
-  const t = api()
-  if (!t) return
-  try {
-    await t.core.invoke('update_tray', { state, tooltip })
-  } catch (err) {
-    log.warn('tray/unavailable', {}, err)
-  }
-}
+export const claudeProbe = call('claudeProbe', NO_CLAUDE, RELOAD)
+export const claudeStart = call('claudeStart', CLAUDE, RELOAD)
+export const claudeSend = call('claudeSend', CLAUDE, RELOAD)
+export const claudeStop = call('claudeStop', undefined, RELOAD)
+export const onClaudeLine = hook('onClaudeLine')
+export const onClaudeExit = hook('onClaudeExit')

@@ -3,12 +3,12 @@ import type { Block } from '../types'
 import { overlaps } from '../week'
 import {
   candidateSlots,
-  driftCollisions,
   moveBlockedBy,
   PACING_REST_MIN,
   restInsertion,
   scoreSlots,
 } from '../scheduler'
+import { driftCollisions } from '../mover'
 
 const D = '2026-06-09' // Tuesday
 const NOW = 8 * 60 // 08:00 — the working-day start
@@ -401,6 +401,23 @@ describe('scheduler — driftCollisions (own-vs-own drift #324)', () => {
     expect(r.drifts).toEqual([])
     expect(r.fixed.map((b) => b.id)).toEqual([allDay.id]) // the conference stays put
     expect(r.stuck.map((b) => b.id)).toEqual([lunch.id]) // nowhere clean → offer, not overlap
+  })
+
+  it('a drag holds protected blocks where they are; unprotected own work still drifts (PLANNER 1b)', () => {
+    const walk = mk({ title: 'Walk', tag: 'private', startMin: 12 * 60, endMin: 12 * 60 + 30 })
+    const errand = mk({
+      title: 'groceries order',
+      tag: 'private',
+      protected: false,
+      startMin: 12 * 60 + 30,
+      endMin: 13 * 60,
+    })
+    const work = push()
+    const r = driftCollisions([walk, errand, work], work, D, NOW, [], true)
+    expect(r.drifts.map((d) => d.block.id)).toEqual([errand.id])
+    expect(r.stuck).toEqual([])
+    /* the same blocks without the drag: both drift, as #324 has it */
+    expect(driftCollisions([walk, errand, work], work, D, NOW).drifts).toHaveLength(2)
   })
 
   it('a background hold shares the clock, not the slot — it clears nothing', () => {

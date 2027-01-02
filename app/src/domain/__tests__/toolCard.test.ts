@@ -8,7 +8,7 @@
 import { describe, expect, it } from 'vitest'
 import { toolCardLabel } from '../toolCard'
 
-/** a Tuesday — offsets land on nameable weekdays (2 → thursday) */
+/** a Tuesday — offsets land on nameable weekdays (2 → Thursday) */
 const TODAY = '2026-06-09'
 
 describe('#282 — per-tool verbs and targets', () => {
@@ -19,7 +19,7 @@ describe('#282 — per-tool verbs and targets', () => {
         places: [{ title: 'deck', dayOffset: 2, startMin: 540, durationMin: 180 }],
         frees: [],
       })
-    ).toEqual({ verb: 'placing blocks', target: 'thursday 9:00–12:00' })
+    ).toEqual({ verb: 'placing blocks', target: 'Thursday 9:00–12:00' })
   })
 
   it("plan: duration defaults to the executor's own 60 for the range end", () => {
@@ -44,7 +44,7 @@ describe('#282 — per-tool verbs and targets', () => {
   it('plan: auto-placed (no startMin) degrades to the day alone', () => {
     expect(toolCardLabel('plan', { todayKey: TODAY, places: [{ dayOffset: 2 }] })).toEqual({
       verb: 'placing blocks',
-      target: 'thursday',
+      target: 'Thursday',
     })
   })
 
@@ -55,7 +55,7 @@ describe('#282 — per-tool verbs and targets', () => {
         places: [],
         frees: [{ dayOffset: 3, startMin: 780, endMin: 1020 }],
       })
-    ).toEqual({ verb: 'keeping time free', target: 'friday 13:00–17:00' })
+    ).toEqual({ verb: 'keeping time free', target: 'Friday 13:00–17:00' })
   })
 
   it('complete / edit / remove carry the block query as the target', () => {
@@ -83,7 +83,7 @@ describe('#282 — per-tool verbs and targets', () => {
   it('move: query → destination day and time', () => {
     expect(
       toolCardLabel('move', { todayKey: TODAY, query: 'deck', toDayOffset: 2, toStartMin: 840 })
-    ).toEqual({ verb: 'moving it', target: 'deck → thursday 14:00' })
+    ).toEqual({ verb: 'moving it', target: 'deck → Thursday 14:00' })
     // no destination given (auto-slot) — the query alone still names the act
     expect(toolCardLabel('move', { query: 'deck' })).toEqual({
       verb: 'moving it',
@@ -112,7 +112,7 @@ describe('#282 — per-tool verbs and targets', () => {
   it('analyze reads a day; findSlot restates the constraints', () => {
     expect(toolCardLabel('analyze', { todayKey: TODAY, dayOffset: 2 })).toEqual({
       verb: 'reading the day',
-      target: 'thursday',
+      target: 'Thursday',
     })
     expect(toolCardLabel('analyze', { todayKey: TODAY })).toEqual({
       verb: 'reading the day',
@@ -142,7 +142,9 @@ describe('#282 — per-tool verbs and targets', () => {
   })
 
   it('undoLast is verb-only — the card is the receipt of the reversal itself', () => {
-    expect(toolCardLabel('undoLast')).toEqual({ verb: 'putting it back' })
+    /* task 97 (N3): a restore's chip is "put it back"; the undo's card reads
+       otherwise */
+    expect(toolCardLabel('undoLast')).toEqual({ verb: 'taking that back' })
   })
 })
 
@@ -150,9 +152,19 @@ describe('#282 — day words stay pure', () => {
   it('0 is today, 1 is tomorrow, further offsets need todayKey for a weekday name', () => {
     expect(toolCardLabel('analyze', { dayOffset: 0 }).target).toBe('today')
     expect(toolCardLabel('analyze', { dayOffset: 1 }).target).toBe('tomorrow')
-    expect(toolCardLabel('analyze', { todayKey: TODAY, dayOffset: 3 }).target).toBe('friday')
+    expect(toolCardLabel('analyze', { todayKey: TODAY, dayOffset: 3 }).target).toBe('Friday')
     // no clock to fall back on — an offset without todayKey stays honest
     expect(toolCardLabel('analyze', { dayOffset: 3 }).target).toBe('in 3 days')
+  })
+
+  it('weekdays are written as receipts write them, and a day past this week says its date (round of #287)', () => {
+    expect(toolCardLabel('analyze', { todayKey: TODAY, dayOffset: 5 }).target).toBe('Sunday')
+    expect(toolCardLabel('analyze', { todayKey: TODAY, dayOffset: 9 }).target).toBe(
+      'Thursday 18 June'
+    )
+    expect(toolCardLabel('analyze', { todayKey: '2026-12-30', dayOffset: 200 }).target).toBe(
+      'Sunday 18 July 2027'
+    )
   })
 
   it('a malformed todayKey degrades the day word, never the call', () => {

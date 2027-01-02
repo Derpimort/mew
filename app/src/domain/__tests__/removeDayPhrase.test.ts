@@ -100,3 +100,32 @@ describe('remove — an unpinned day never widens a bulk remove (#72 review)', (
     expect(read('remove this friday demo')).toEqual({ kind: 'remove', query: 'this demo' })
   })
 })
+
+/* task 138: a which-block chip carries the day the owner named, and so does
+   the scope ask it leads to, so each pick reaches that day's block */
+describe("remove — the which-block chips' replies keep their day (task 138)", () => {
+  it.each([
+    ['remove stretch on friday at 7:00', { at: '7:00', dayOffset: 3 }, undefined],
+    /* today's weekday reads today, as the scope ask's chips read it (task 132) */
+    ['remove stretch on tuesday at 20:00', { at: '20:00', dayOffset: 0 }, undefined],
+    ['remove stretch on wednesday at 7:00', { at: '7:00', dayOffset: 1 }, undefined],
+    ['remove stretch on friday at 7:00 just this one', { at: '7:00', dayOffset: 3 }, 'this'],
+    [
+      'remove stretch on friday at 7:00 this and following',
+      { at: '7:00', dayOffset: 3 },
+      'following',
+    ],
+    [
+      'remove stretch on friday at 7:00 across the whole series',
+      { at: '7:00', dayOffset: 3 },
+      'series',
+    ],
+  ] as const)('"%s"', (text, remove, seriesScope) => {
+    expect(read(text)).toEqual({
+      kind: 'remove',
+      query: 'stretch',
+      remove,
+      ...(seriesScope ? { seriesScope } : {}),
+    })
+  })
+})

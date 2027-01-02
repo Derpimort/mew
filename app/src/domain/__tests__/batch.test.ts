@@ -81,9 +81,30 @@ describe('planBatch — what moves, and what stays put and why', () => {
     expect(plan.skipped).toEqual([])
   })
 
+  it('PLANNER 1c: a calendar event and a fixed-time block move as asked', () => {
+    const cal = block({ id: 'cal', title: 'Planning', external: { calId: 'c', eventId: 'e' } })
+    const call = block({
+      id: 'call',
+      title: 'Client call',
+      startMin: 17 * 60,
+      endMin: 17 * 60 + 30,
+    })
+    const plan = planBatch([cal, call], { dayKey: TODAY }, { kind: 'shift', deltaMin: 60 })
+    expect(plan.moves.map((m) => [m.block.id, m.startMin, m.endMin])).toEqual([
+      ['cal', 16 * 60, 17 * 60],
+      ['call', 18 * 60, 18 * 60 + 30],
+    ])
+    expect(plan.skipped).toEqual([])
+  })
+
+  it("a retag leaves a calendar event with the calendar's own tag: calendar", () => {
+    const cal = block({ id: 'cal', title: 'Planning', external: { calId: 'c', eventId: 'e' } })
+    const plan = planBatch([cal], { dayKey: TODAY }, { kind: 'setTag', tag: 'private' })
+    expect(plan.moves).toEqual([])
+    expect(plan.skipped).toEqual([{ block: cal, reason: 'calendar' }])
+  })
+
   it.each([
-    ['calendar', block({ id: 'x', title: 'Planning', external: { calId: 'c', eventId: 'e' } })],
-    ['fixed', block({ id: 'x', title: 'Client call' })],
     ['done', block({ id: 'x', status: 'done' })],
     [
       'repeating',
@@ -102,7 +123,7 @@ describe('planBatch — what moves, and what stays put and why', () => {
     ])
   })
 
-  it('a block whose new time would sit over a fixed or calendar block that stays put is not moved, and names it', () => {
+  it('PLANNER 1c: a move over a fixed or calendar block that stays where it is lands there, and `over` names it', () => {
     const deck = block({ id: 'deck' })
     const call = block({
       id: 'call',
@@ -115,8 +136,10 @@ describe('planBatch — what moves, and what stays put and why', () => {
       { dayKey: TODAY, titleQuery: 'deck' },
       { kind: 'shift', deltaMin: 60 }
     )
-    expect(plan.moves).toEqual([])
-    expect(plan.skipped).toEqual([{ block: deck, reason: 'lands-on', on: [call] }])
+    expect(plan.moves).toEqual([
+      { block: deck, dayKey: TODAY, startMin: 16 * 60, endMin: 17 * 60, over: [call] },
+    ])
+    expect(plan.skipped).toEqual([])
   })
 
   it('a shift that ends exactly at midnight still fits the day', () => {
@@ -154,7 +177,7 @@ describe('planBatch — what moves, and what stays put and why', () => {
     }
   })
 
-  it('moving to another day keeps each clock, and checks that day for fixed blocks', () => {
+  it('moving to another day keeps each clock, and names a fixed block it lands over there', () => {
     const a = block({ id: 'a' })
     const b = block({ id: 'b', startMin: 10 * 60, endMin: 11 * 60 })
     const wedCall = block({
@@ -169,8 +192,11 @@ describe('planBatch — what moves, and what stays put and why', () => {
       { dayKey: TODAY, tag: 'work' },
       { kind: 'moveToDay', toDayKey: WED }
     )
-    expect(plan.moves.map((m) => [m.block.id, m.dayKey, m.startMin])).toEqual([['a', WED, 15 * 60]])
-    expect(plan.skipped).toEqual([{ block: b, reason: 'lands-on', on: [wedCall] }])
+    expect(plan.moves.map((m) => [m.block.id, m.dayKey, m.startMin, m.over])).toEqual([
+      ['b', WED, 10 * 60, [wedCall]],
+      ['a', WED, 15 * 60, undefined],
+    ])
+    expect(plan.skipped).toEqual([])
   })
 })
 
@@ -233,7 +259,8 @@ describe('the keyless batch grammar', () => {
         confirmToken: 'k7f2',
       },
     ],
-    ['push everything back an hour', { op: 'shift', deltaMin: 60 }],
+    /* task 93: an empty selector shifts today from now on (9:00 here) */
+    ['push everything back an hour', { afterMin: 540, op: 'shift', deltaMin: 60 }],
     [
       `move all today's "work" to tomorrow — yes, all 2 · 1x9`,
       {

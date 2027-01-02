@@ -4,19 +4,18 @@
 
 import type { Block, ChatMessage } from '../../domain/types'
 import type { LearnedRule } from '../../domain/prefs'
+import { prefKey } from '../../domain/prefMerge'
 import { fmtTime } from '../../domain/time'
 import type { BrainPage, PrefPayload } from './types'
+import { letGoPref, prefFromBody, prefSlug, ruleDims, ruleSlug, slugify } from './records'
+import { explicitProjectFrom } from './senseNames'
 
-/** brain-safe slugs: lowercase alnum + hyphens, collapsed and trimmed */
-export function slugify(text: string): string {
-  return text
-    .toLowerCase()
-    .replace(/['’]/g, '')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 64)
-    .replace(/-+$/g, '')
-}
+/* Slugs and the fence reader live in records.ts, the one home of the page
+   format; the project names the store reads on first paint live in
+   senseNames.ts (PERF 2). Senses keeps their exports so every caller reads
+   the same. */
+export { slugify }
+export { explicitProjectFrom, knownProjectsFrom } from './senseNames'
 
 const STOP_NAMES = new Set(['the', 'a', 'an', 'team', 'everyone', 'all', 'me', 'us', 'them'])
 
@@ -55,33 +54,6 @@ export function taskSlug(title: string): string {
   return `task/${slugify(title.split('—')[0].trim())}`
 }
 
-/* Projects follow the people rule: deliberate patterns only. Explicit
-   naming ("for Kite London" — a proper-noun run after 'for') is how a
-   project enters the graph; once known, a title fragment is enough to
-   keep linking it. Lowercase "for deep work" stays a phrase, not a project. */
-const PROJECT_EXPLICIT =
-  /\bfor\s+((?:[A-Z][\w&'-]*|[0-9][\w&'-]*)(?:\s+(?:[A-Z][\w&'-]*|[0-9][\w&'-]*)){0,3})\s*$/
-
-/** The explicit project name a title declares, if any — slug form. */
-export function explicitProjectFrom(title: string): string | null {
-  const m = title.match(PROJECT_EXPLICIT)
-  return m ? slugify(m[1]) : null
-}
-
-/** Every project name the week's titles have declared, slug → first-seen
-    display name. The graph's "existing project pages", derivable locally. */
-export function knownProjectsFrom(titles: string[]): Map<string, string> {
-  const out = new Map<string, string>()
-  for (const t of titles) {
-    const m = t.match(PROJECT_EXPLICIT)
-    if (m) {
-      const slug = slugify(m[1])
-      if (slug && !out.has(slug)) out.set(slug, m[1])
-    }
-  }
-  return out
-}
-
 /** project/ links for a title: its explicit declaration, plus any known
     project whose name the title carries as a fragment. */
 export function projectsFrom(title: string, known: Iterable<string> = []): string[] {
@@ -95,7 +67,9 @@ export function projectsFrom(title: string, known: Iterable<string> = []): strin
   return [...out]
 }
 
-export type BlockEventKind = 'completed' | 'rolled' | 'interrupted'
+/* task 88: 'reopened' follows a 'completed' the owner took back: the day's
+   timeline keeps both, in order, so the page reads as the day went */
+export type BlockEventKind = 'completed' | 'rolled' | 'interrupted' | 'reopened'
 
 /** A block event becomes: the day's timeline entry + an upserted task page
     linked to the day and any people the title names. */
@@ -104,7 +78,11 @@ export function blockEventPage(
   kind: BlockEventKind,
   dayKey: string,
   atMin: number,
-  knownProjects: Iterable<string> = []
+  knownProjects: Iterable<string> = [],
+  /* the day it happened on (task 88 review Y3): named before the time when
+     it is another day than the page's, so Monday's page reads the Wednesday
+     it was checked off */
+  onDay: string = dayKey
 ): BrainPage {
   const title = b.title.split('—')[0].trim()
   const dur = b.endMin - b.startMin
@@ -112,9 +90,10 @@ export function blockEventPage(
   /* outcome words give recall substance: "ran over" is the fact a pre-meeting
      heads-up most wants back. ≥10m past the planned end counts; under that is
      calendar noise, not an outcome. */
-  const overMin = kind === 'completed' ? atMin - b.endMin : 0
+  const overMin = kind === 'completed' && onDay === dayKey ? atMin - b.endMin : 0
   const ranOver = overMin >= 10 ? ` · ran over +${overMin}m` : ''
-  const summary = `${fmtTime(atMin)} ${kind} — ${title} (${dur}m${deep ? ', deep' : ''})${ranOver}`
+  const when = `${onDay === dayKey ? '' : `${onDay} `}${fmtTime(atMin)}`
+  const summary = `${when} ${kind} — ${title} (${dur}m${deep ? ', deep' : ''})${ranOver}`
   const people = peopleFrom(b.title)
   const projects = projectsFrom(b.title, knownProjects)
   return {
@@ -132,7 +111,7 @@ export function blockEventPage(
     payload travels as fenced JSON; the human line keeps it readable. */
 export function prefPage(p: PrefPayload): BrainPage {
   return {
-    slug: `pref/${p.kind}-${slugify(p.match)}`,
+    slug: prefSlug(p),
     type: 'pref',
     tags: ['mew', 'preference', p.kind],
     body: `${p.match} → ${p.value}\n\nstated: "${p.stated.trim()}"\n\n\`\`\`json\n${JSON.stringify(p)}\n\`\`\`\n`,
@@ -144,11 +123,47 @@ export function prefPage(p: PrefPayload): BrainPage {
     returning it) and keeps a plain record that it was let go, in the positive voice. */
 export function forgottenPrefPage(p: Pick<PrefPayload, 'kind' | 'match'>): BrainPage {
   return {
-    slug: `pref/${p.kind}-${slugify(p.match)}`,
+    slug: prefSlug(p),
     type: 'pref',
     tags: ['mew', 'forgotten-preference', p.kind],
     body: `${p.match} — let go of this rule; MEW no longer applies it.\n`,
   }
+}
+
+/** The rule an older pref page at `slug` holds, by its key: the payload of a
+    live page, or the words of a "let go" page. Null for neither. */
+function olderPrefKey(slug: string, body: string): string | null {
+  const live = prefFromBody(body)
+  if (live) return prefKey(live)
+  const gone = letGoPref(slug, body)
+  return gone ? prefKey(gone) : null
+}
+
+/** Task 242: where an older rule page lands. A rule whose words' slug is cut
+    at 64 has a page of its own (prefSlug), but rc1 put it at the cut slug,
+    where a page an older MEW wrote may hold this same rule, live or let go:
+    then the page goes back there, so the rule keeps one page (no second copy,
+    none left behind). A page there that holds another rule, or no page
+    (null: the brain says it is absent), leaves it at its own slug. A read
+    that goes wrong (it does not answer, or answers with neither a page nor
+    page_not_found) says nothing about where the rule lives, so the page goes
+    nowhere: null, a page that did not go, which the next connect's replay
+    sends (review M1). Every other page is as built. `read` is the brain
+    port's page read. */
+export async function keptPage(
+  page: BrainPage,
+  read: (slug: string) => Promise<BrainPage | null>
+): Promise<BrainPage | null> {
+  const cut = /^(pref\/.+)--[0-9a-f]{6}$/.exec(page.slug)?.[1]
+  const mine = cut && page.body ? olderPrefKey(page.slug, page.body) : null
+  if (!cut || !mine) return page
+  let there: BrainPage | null
+  try {
+    there = await read(cut)
+  } catch {
+    return null
+  }
+  return there?.body && olderPrefKey(cut, there.body) === mine ? { ...page, slug: cut } : page
 }
 
 /** A rule confirmed from repetition (#327) becomes one page, so recall and
@@ -156,34 +171,32 @@ export function forgottenPrefPage(p: Pick<PrefPayload, 'kind' | 'match'>): Brain
     upserts. Local memory is the always-on floor; this only enriches when a
     brain is connected. */
 export function learnedRulePage(r: LearnedRule): BrainPage {
-  const dims = [
-    r.durationMin != null ? `${r.durationMin}m` : null,
-    r.tag ?? null,
-    r.window ?? null,
-    r.attention === 'background' ? 'background' : null,
-  ]
-    .filter(Boolean)
-    .join(' · ')
+  const dims = ruleDims(r)
   return {
-    slug: `rule/${slugify(r.match)}`,
+    slug: ruleSlug(r.match),
     type: 'pref',
     tags: ['mew', 'learned', 'rule'],
     body: `${r.match} → ${dims || 'confirmed'}\n\nlearned from what you repeatedly do, confirmed by you\n\n\`\`\`json\n${JSON.stringify(r)}\n\`\`\`\n`,
   }
 }
 
-/** Parse a pref page body back into its payload (null on anything off). */
-export function parsePrefBody(body: string): PrefPayload | null {
-  const m = body.match(/```json\s*\n([\s\S]*?)\n```/)
-  if (!m) return null
-  try {
-    const p = JSON.parse(m[1]) as PrefPayload
-    if (typeof p.match === 'string' && typeof p.value === 'string' && typeof p.kind === 'string')
-      return p
-    return null
-  } catch {
-    return null
+/** A learned rule let go (task 72, M11): the SAME slug as its
+    learnedRulePage, so the upsert replaces the brain's copy. It drops the
+    'learned' tag and keeps the line an older MEW writes on a rule it let go,
+    which the move reads as that rule let go. */
+export function forgottenRulePage(match: string): BrainPage {
+  return {
+    slug: ruleSlug(match),
+    type: 'pref',
+    tags: ['mew', 'forgotten-rule'],
+    body: `${match} — let go of this rule; MEW no longer applies it.\n`,
   }
+}
+
+/** Parse a pref page body back into its payload (null on anything off). Reads
+    the pages above and the v1 record pages alike; a retired v1 record is null. */
+export function parsePrefBody(body: string): PrefPayload | null {
+  return prefFromBody(body)
 }
 
 /** The evening debrief, landing on the day page's timeline — the same story
@@ -235,7 +248,9 @@ export function makeChatBatcher(
       /* a day rollover mid-batch flushes the old day first */
       if (pending.length && pendingDay !== dayKey) fire()
       pendingDay = dayKey
-      pending.push(turn)
+      const existing = pending.findIndex((t) => t.id === turn.id)
+      if (existing < 0) pending.push(turn)
+      else pending[existing] = turn
       if (!timer) timer = setTimeout(fire, delayMs)
     },
     flushNow() {

@@ -12,16 +12,20 @@ import { normTitle, type TaskDuration } from './insights'
     token boundaries in the normalized title (the base half, before any
     em-dash detail). Whole tokens only: "call" never hits "Recall budget". */
 export function matchesPref(title: string, match: string): boolean {
-  const norm = (t: string) =>
-    t
-      .toLowerCase()
-      .split('—')[0]
-      .replace(/[^a-z0-9 ]+/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim()
-  const t = norm(title)
-  const m = norm(match)
+  const t = prefMatchKey(title)
+  const m = prefMatchKey(match)
   return m.length > 0 && ` ${t} `.includes(` ${m} `)
+}
+
+/** The words matchesPref compares: lower case, the base half before any
+    em-dash, letters and digits only, single spaces. */
+export function prefMatchKey(text: string): string {
+  return text
+    .toLowerCase()
+    .split('—')[0]
+    .replace(/[^a-z0-9 ]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
 }
 
 /** "starts 07:00" → 420; tolerant of a bare "07:00" or "7am". */
@@ -195,7 +199,8 @@ function creditPhrase(spec: TaskSpec, rule: LearnedRule | null): string | null {
 export function flexOverride(title: string, prefs: PrefPayload[]): 'fixed' | 'flexible' | null {
   for (const p of prefs) {
     if (p.kind !== 'flexibility' || !matchesPref(title, p.match)) continue
-    if (/never moves|fixed|can'?t move/i.test(p.value)) return 'fixed'
+    /* "stays where it is" since PLANNER slice 2; older rules say "never moves" */
+    if (/stays (?:where it is|put)|never moves|fixed|can'?t move/i.test(p.value)) return 'fixed'
     if (/can (?:always )?move|flexible|movable/i.test(p.value)) return 'flexible'
   }
   return null

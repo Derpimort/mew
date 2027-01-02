@@ -12,6 +12,7 @@
 
 import { beforeAll, describe, expect, it } from 'vitest'
 import { build, type Rollup } from 'vite'
+import { motionOnDemand } from '../../vite.config'
 
 /** A chunk's file name matches three.js / @react-three (their code). */
 const isThreeChunk = (file: string) => /three|react-three|fiber/i.test(file)
@@ -43,6 +44,154 @@ describe('three.js stays out of the bundle entirely', () => {
   it('emits no three.js / @react-three chunk', () => {
     const threeChunks = chunks.filter((c) => isThreeChunk(c.fileName))
     expect(threeChunks).toEqual([])
+  })
+})
+
+describe('Motion 15 on-demand features', () => {
+  it('keeps projection, layout and drag modules out of vendor and the eager graph', () => {
+    const vendor = chunks.find((chunk) => chunk.name === 'vendor')
+    expect(vendor).toBeDefined()
+    expect(Object.keys(vendor!.modules).filter((id) => motionOnDemand(id))).toEqual([])
+
+    /* Since PERF 5 the app renders `m` components with domAnimation, which
+       has no layout or drag, so the build may hold none of these modules (the
+       one list that drags brings domMax itself, and nothing renders it yet).
+       Wherever they are, they stay out of the first load. */
+    const onDemand = chunks.filter((chunk) =>
+      Object.keys(chunk.modules).some((id) => motionOnDemand(id))
+    )
+    const eager = new Set<string>()
+    const visit = (file: string) => {
+      if (eager.has(file)) return
+      eager.add(file)
+      const chunk = chunks.find((candidate) => candidate.fileName === file)
+      chunk?.imports.forEach(visit)
+    }
+    visit(entry.fileName)
+    for (const chunk of onDemand) {
+      expect(eager.has(chunk.fileName), `${chunk.fileName} is statically imported`).toBe(false)
+    }
+  })
+})
+
+/* PERF 5: Motion's animation features (domAnimation: the renderer, the
+   animation engine and the gestures) load with import() after the first paint,
+   from src/ui/motion/motionFeatures.ts. The first load keeps the light `m`
+   components and LazyMotion, and none of these modules. */
+const ANIMATION_FEATURES =
+  /[\\/](?:framer-motion[\\/]dist[\\/]es[\\/](?:render[\\/]dom[\\/](?:features-animation|create-visual-element)|motion[\\/]features[\\/](?:animation[\\/]index|gestures))|motion-dom[\\/]dist[\\/]es[\\/]render[\\/](?:VisualElement|dom[\\/]DOMVisualElement|html[\\/]HTMLVisualElement|svg[\\/]SVGVisualElement|utils[\\/]animation-state))\.mjs$/
+const FEATURES_MODULE = /[\\/]src[\\/]ui[\\/]motion[\\/]motionFeatures\.ts$/
+const MOTION_MODULE = /[\\/]node_modules[\\/](?:motion|framer-motion|motion-dom|motion-utils)[\\/]/
+
+/** The entry's file and every file it reaches through static imports. */
+function firstLoad(): Set<string> {
+  const eager = new Set<string>()
+  const visit = (file: string) => {
+    if (eager.has(file)) return
+    eager.add(file)
+    chunks.find((candidate) => candidate.fileName === file)?.imports.forEach(visit)
+  }
+  visit(entry.fileName)
+  return eager
+}
+
+describe("PERF 5: Motion's animation features load after the first paint", () => {
+  it('the features module rides a lazy chunk', () => {
+    const features = chunks.find((chunk) =>
+      Object.keys(chunk.modules).some((id) => FEATURES_MODULE.test(id))
+    )
+    expect(features, 'no chunk holds src/ui/motion/motionFeatures.ts').toBeDefined()
+    expect(firstLoad().has(features!.fileName), `${features!.fileName} is in the first load`).toBe(
+      false
+    )
+  })
+
+  it('the first load holds none of the renderer, animation engine or gestures', () => {
+    const eager = firstLoad()
+    const inFirstLoad = chunks
+      .filter((chunk) => eager.has(chunk.fileName))
+      .flatMap((chunk) =>
+        Object.keys(chunk.modules)
+          .filter((id) => ANIMATION_FEATURES.test(id))
+          .map((id) => `${chunk.fileName}: ${id.replace(/^.*[\\/]node_modules[\\/]/, '')}`)
+      )
+    expect(inFirstLoad).toEqual([])
+    const lazy = chunks.filter(
+      (chunk) =>
+        !eager.has(chunk.fileName) &&
+        Object.keys(chunk.modules).some((id) => ANIMATION_FEATURES.test(id))
+    )
+    expect(
+      lazy.length,
+      'no lazy chunk holds them either, so the check reads nothing'
+    ).toBeGreaterThan(0)
+  })
+
+  it("Vite's preload helper rides vendor, as it did while Motion's own import() pulled it there", () => {
+    const vendor = chunks.find((chunk) => chunk.name === 'vendor')
+    const holders = chunks
+      .filter((chunk) => '\0vite/preload-helper.js' in chunk.modules)
+      .map((chunk) => chunk.fileName)
+    expect(holders).toEqual([vendor?.fileName])
+  })
+
+  it("Motion's first-paint part rides vendor, so main carries none of it", () => {
+    const eager = firstLoad()
+    const motion = chunks
+      .filter((chunk) => eager.has(chunk.fileName))
+      .flatMap((chunk) =>
+        Object.entries(chunk.modules)
+          .filter(([id]) => MOTION_MODULE.test(id))
+          .map(([id, module]) => ({
+            chunk: chunk.name,
+            id: id.replace(/^.*[\\/]node_modules[\\/]/, ''),
+            bytes: module.renderedLength,
+          }))
+      )
+    expect(
+      motion.length,
+      'the first load holds no Motion module, so the check reads nothing'
+    ).toBeGreaterThan(0)
+    const total = motion.reduce((sum, module) => sum + module.bytes, 0)
+    const listing = [...motion]
+      .sort((a, b) => b.bytes - a.bytes)
+      .map((module) => `${module.chunk} ${module.bytes} ${module.id}`)
+      .join('\n')
+    expect(
+      motion
+        .filter((module) => module.chunk !== 'vendor')
+        .map((module) => `${module.chunk}: ${module.id}`),
+      `Motion in the first load, ${motion.length} modules, ${total} B rendered:\n${listing}`
+    ).toEqual([])
+  })
+})
+
+/* PERF 26: the boot curtain moves in CSS, so nothing on the first screen
+   needs AnimatePresence, Motion's exit machinery. It rides the lazy chunks of
+   the surfaces that animate an exit. */
+const ANIMATE_PRESENCE =
+  /[\\/]framer-motion[\\/]dist[\\/]es[\\/]components[\\/]AnimatePresence[\\/]/
+
+describe('PERF 26: AnimatePresence is not in the first load', () => {
+  it('no first-load chunk holds a module of AnimatePresence', () => {
+    const eager = firstLoad()
+    const inFirstLoad = chunks
+      .filter((chunk) => eager.has(chunk.fileName))
+      .flatMap((chunk) =>
+        Object.keys(chunk.modules)
+          .filter((id) => ANIMATE_PRESENCE.test(id))
+          .map((id) => `${chunk.fileName}: ${id.replace(/^.*[\\/]node_modules[\\/]/, '')}`)
+      )
+    expect(inFirstLoad).toEqual([])
+    const lazy = chunks.filter(
+      (chunk) =>
+        !eager.has(chunk.fileName) &&
+        Object.keys(chunk.modules).some((id) => ANIMATE_PRESENCE.test(id))
+    )
+    expect(
+      lazy.length,
+      'no lazy chunk holds it either, so the check reads nothing'
+    ).toBeGreaterThan(0)
   })
 })
 

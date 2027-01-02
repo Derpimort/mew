@@ -231,12 +231,14 @@ describe('#22 AC1 — asked at 20:46, tonight has room', () => {
 
 /* ── AC3: never "held" when the air is merely out of bounds ───────── */
 
-describe('#22 AC3 — the no-slot reason is true', () => {
+/* PLANNER slice 1: when the asked span has no room, the read-only tools name
+   the best placement and the other option, each with what it costs */
+describe('#22 AC3 — the no-slot reason is true, and names a placement', () => {
   it('find_slot at 22:10 names the plannable hours and the real free air', async () => {
     await fresh([homeCall()], TUE(22, 10))
     const out = await viaTool((exec) => exec.findSlot({ durationMin: 60, dayOffset: 0 }))
     expect(out).toBe(
-      "No 60-min window today fits inside the hours I plan in (8:00–22:30). Open air today: 22:15–23:15, running past the hours I plan in (8:00–22:30) — name a time there and I'll hold it. Nearest clear options: tomorrow 9:00–10:00."
+      'The longest gap today from 22:15 inside your hours (8:00–22:30) is shorter than 60 min. Best place: tomorrow 8:00–9:00 (the nearest day with room). Other option: today 22:15–23:15 (runs 45 min past your usual 22:30).'
     )
   })
 
@@ -251,19 +253,20 @@ describe('#22 AC3 — the no-slot reason is true', () => {
       })
     )
     expect(out).toBe(
-      `No 60-min slot for "prod release" fits inside the hours I plan in (8:00–22:30) before its deadline today. Open air today: 22:10–23:15, running past the hours I plan in (8:00–22:30) — name a time there and I'll hold it.`
+      'The longest gap in your hours (8:00–22:30) before its deadline today is shorter than the 60 min "prod release" needs. Best place: today 22:15–23:15 (runs 45 min past your usual 22:30). Place it there unless the user names another time.'
     )
   })
 
-  it('a day that really is held keeps the held wording — it is true there', async () => {
+  it('a day that really is held names tomorrow, and sharing the hour with own work beside it', async () => {
     const wall = block({ id: 'wall', title: 'Offsite', startMin: 8 * 60, endMin: 24 * 60 })
     await fresh([wall], TUE(10, 0))
     const out = await viaTool((exec) => exec.findSlot({ durationMin: 60, dayOffset: 0 }))
-    expect(out).toMatch(/every gap is held by something fixed or committed/)
-    expect(out).toContain('tomorrow 9:00–10:00')
+    expect(out).toBe(
+      'The longest gap today from 10:05 inside your hours (8:00–22:30) is shorter than 60 min. Best place: tomorrow 8:00–9:00 (the nearest day with room). Other option: today 10:30–11:30 (shares 10:30–11:30 with Offsite).'
+    )
   })
 
-  it("a stated ceiling is the user's own limit and keeps its wording", async () => {
+  it("a stated ceiling is the user's own limit: both placements end by it", async () => {
     const afternoon = block({ id: 'pm', startMin: 12 * 60, endMin: 17 * 60 })
     await fresh([afternoon], TUE(12, 0))
     const out = await viaTool((exec) =>
@@ -274,8 +277,9 @@ describe('#22 AC3 — the no-slot reason is true', () => {
         notAfterMin: 17 * 60,
       })
     )
-    expect(out).toMatch(/^No clear 60-min window today before 17:00 — every gap is held/)
-    expect(out).toContain('later today 17:00–18:00')
+    expect(out).toBe(
+      'The longest gap today from 12:05 to 17:00 is shorter than 60 min. Best place: tomorrow 8:00–9:00 (the nearest day with room). Other option: today 12:30–13:30 (shares 12:30–13:30 with Deck).'
+    )
   })
 })
 
@@ -307,9 +311,7 @@ describe('#22 AC6 — plannable hours stand apart from quiet hours', () => {
       exec.suggestSlots({ title: 'walk', tag: 'private', durationMin: 60 })
     )
     expect(tonight).not.toMatch(/today \d/)
-    expect(tonight).toContain(
-      "Open air today: 19:30–23:15, running past the hours I plan in (7:00–20:00) — name a time there and I'll hold it."
-    )
+    expect(tonight).toContain('Tonight works too: 19:30–20:30 (runs 30 min past your usual 20:00).')
     const morning = await viaTool((exec) => exec.findSlot({ durationMin: 60, dayOffset: 1 }))
     expect(morning).toBe(
       'Clear window Wednesday: 7:00–8:00 (checked against every time-holding block).'

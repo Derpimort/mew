@@ -111,6 +111,56 @@ describe('expandRrule — window + bounds', () => {
   })
 })
 
+describe('expandRrule — a series years old (task 81)', () => {
+  const FAR = addDaysKey(MON, -900) // a Thursday, 900 days back
+
+  it('expandRrule from an anchor 900 days back still fills the window', () => {
+    const weekly: Rrule = { freq: 'WEEKLY', interval: 1, byday: ['MO', 'TH'] }
+    const week = expandRrule(weekly, FAR, 7 * 60, 60, MON, addDaysKey(MON, 13))
+    expect(week.map((o) => o.dayKey)).toEqual([
+      '2026-06-08',
+      '2026-06-11',
+      '2026-06-15',
+      '2026-06-18',
+    ])
+    const daily = expandRrule({ freq: 'DAILY', interval: 1 }, FAR, 7 * 60, 30, MON, MON)
+    expect(daily).toEqual([{ dayKey: MON, startMin: 7 * 60, endMin: 7 * 60 + 30 }])
+  })
+
+  it('keeps the phase it had at the anchor: every 2 weeks, every 3 days', () => {
+    /* FAR is a Thursday; 900 days = 128 weeks + 4 days, so the window's
+       Thursday 2026-06-11 sits in week 129 from FAR's week: an odd week */
+    const fortnightly: Rrule = { freq: 'WEEKLY', interval: 2 }
+    const got = expandRrule(fortnightly, FAR, 9 * 60, 60, MON, addDaysKey(MON, 27))
+    expect(got.map((o) => o.dayKey)).toEqual(['2026-06-18', '2026-07-02'])
+    /* every 3 days: day 900 from FAR is a hit (900 = 3 × 300) */
+    const third = expandRrule(
+      { freq: 'DAILY', interval: 3 },
+      FAR,
+      9 * 60,
+      60,
+      MON,
+      addDaysKey(MON, 6)
+    )
+    expect(third.map((o) => o.dayKey)).toEqual(['2026-06-08', '2026-06-11', '2026-06-14'])
+  })
+
+  it('a COUNT still counts from the anchor: one that ended long ago stays ended', () => {
+    const counted: Rrule = { freq: 'WEEKLY', interval: 1, count: 10 }
+    expect(expandRrule(counted, FAR, 9 * 60, 60, MON, addDaysKey(MON, 60))).toEqual([])
+    /* and one long enough still has its last occurrences ahead: 2026-06-11 is
+       FAR + 7 × 129, so occurrence 130, and 131 is the week after */
+    const long: Rrule = { freq: 'WEEKLY', interval: 1, count: 131 }
+    const got = expandRrule(long, FAR, 9 * 60, 60, MON, ALL)
+    expect(got.map((o) => o.dayKey)).toEqual(['2026-06-11', '2026-06-18'])
+  })
+
+  it('an end date still ends it', () => {
+    const until: Rrule = { freq: 'DAILY', interval: 1, until: addDaysKey(MON, 2) }
+    expect(expandRrule(until, FAR, 9 * 60, 60, MON, ALL)).toHaveLength(3)
+  })
+})
+
 describe('normalizeRrule', () => {
   it('accepts a clean DAILY/WEEKLY shape and clamps interval to 1+', () => {
     expect(normalizeRrule({ freq: 'WEEKLY', interval: 0, byday: ['MO', 'we'] })).toEqual({
@@ -156,9 +206,14 @@ describe('describeRrule', () => {
     expect(describeRrule({ freq: 'WEEKLY', interval: 1 }, MON)).toBe('Mon')
   })
 
-  it('spells out a weekly interval', () => {
+  /* task 161 (round 5): every two weeks reads as "every other", the words
+     the owner uses */
+  it('spells out a weekly interval: two weeks as every other', () => {
     expect(describeRrule({ freq: 'WEEKLY', interval: 2, byday: ['FR'] }, MON)).toBe(
-      'Fri every 2 weeks'
+      'every other Fri'
+    )
+    expect(describeRrule({ freq: 'WEEKLY', interval: 3, byday: ['FR'] }, MON)).toBe(
+      'Fri every 3 weeks'
     )
   })
 

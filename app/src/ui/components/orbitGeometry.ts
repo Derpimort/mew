@@ -268,6 +268,24 @@ export function labelBudget(x: number, right: boolean, fontPx: number, reservePx
   return Math.max(0, Math.floor(room / (fontPx * 0.58)))
 }
 
+/** The resting callout's exact character budget and whether both halves fit.
+    Font sizes are already in SVG units, including any readable-mode scale. */
+export function calloutFit(
+  x: number,
+  right: boolean,
+  title: string,
+  note: string,
+  titleFont: number,
+  timeFont: number
+): { titleChars: number; visible: boolean } {
+  const titleChars = labelBudget(x, right, titleFont, note.length * timeFont * 0.62 + 6)
+  const timeChars = labelBudget(x, right, timeFont, 6)
+  return {
+    titleChars,
+    visible: timeChars >= note.length && titleChars >= Math.min(title.length, 4),
+  }
+}
+
 /** Ellipsize a callout title into its budget — never let the svg clip it. */
 export function fitLabel(title: string, budget: number): string {
   if (title.length <= budget) return title
@@ -287,6 +305,27 @@ export function revealAnchorX(x: number, right: boolean, fontPx: number, minChar
   return right
     ? Math.min(x, -OG.ox + OG.w - EDGE_PAD - need)
     : Math.max(x, -OG.ox + EDGE_PAD + need)
+}
+
+/** The bezel's hour numerals and their clock angles. */
+export const DIAL_NUMERALS: ReadonlyArray<readonly [string, number]> = [
+  ['12', 0],
+  ['3', 90],
+  ['6', 180],
+  ['9', 270],
+]
+
+/** How far (SVG units) an upper-half reveal steps outward from its fitted
+    anchor, away from the 12. At the Focus view's default scale (0.62) the
+    Team standup reveal starts 2.1 px clear of the 12 with 4; with 3 it sat
+    1.5 px clear, under the 2 px the proof asks for. */
+export const REVEAL_NUMERAL_OFFSET = 4
+
+/** The reveal's text anchor: the fitted x, stepped outward in the upper half. */
+export function revealAnchor(x: number, y: number, right: boolean, fontPx: number): number {
+  const fitted = revealAnchorX(x, right, fontPx)
+  if (y >= OG.cy) return fitted
+  return fitted + (right ? REVEAL_NUMERAL_OFFSET : -REVEAL_NUMERAL_OFFSET)
 }
 
 /** Wrap a callout title into whole-word lines of ≤ budget chars. Hover/focus

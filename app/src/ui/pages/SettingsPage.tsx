@@ -2,10 +2,24 @@
    the whole page; the routing matrix, connect flow, sync status, quiet hours
    and model settings keep their full behavior, re-skinned. */
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react'
+import {
+  aggregatesOf,
   brainIsOn,
+  insightsOf,
+  livedMemory,
   mewBrain,
+  mewBrainMissed,
+  RESTORE_WAITS,
   standingRulebook,
   useMew,
   type SidecarStatus,
@@ -18,35 +32,81 @@ import {
   type VisibleTag,
 } from '../../domain/types'
 import { project } from '../../domain/project'
-import { dayKey, fmtTime, minOfDay } from '../../domain/time'
-import { aggregates } from '../../domain/memory'
-import { computeInsights, insightsCard } from '../../domain/insights'
+import { dayKey, fmtTime, fromDayKey, minOfDay } from '../../domain/time'
+import { insightsCard } from '../../domain/insights'
 import { energyProfile } from '../../domain/energy'
 import { Button, Segc, Tgl } from '../primitives'
+import { SwitchLabelContext } from '../primitives/switchLabel'
 import { PETS, petById } from '../primitives/pets'
 import { backupPath, isTauri, openBackupFolder } from '../../adapters/desktop'
+import { backupDownloadName, downloadJson } from '../../adapters/download'
 import { usePetPalette } from '../components/petPalette'
 import { NoticedCard } from '../components/NoticedCard'
-import { MemoryConsole } from '../components/MemoryConsole'
+import { FitInPlace, MemoryConsole } from '../components/MemoryConsole'
+import {
+  keptRules,
+  ownDismissals,
+  recordsView,
+  type KeptRuleRows,
+} from '../components/memoryRecords'
+import { brainRecordsStatus, brainRecordsWanted, onBrainRecordsStatus } from '../../state/brainSync'
+import { NOT_LOADED } from '../../state/firstUse'
+import { keyProvider } from '../../adapters/keyProvider'
+import { reloadMew } from '../../state/reloadMew'
+import { writesSettled } from '../../state/pendingWrites'
 import { memoryConsole } from '../../domain/console'
+import { MEAL_LENGTHS, taughtMeal, taughtMealNext, taughtMealText } from '../../domain/mealRule'
 import { ApiKeySetupFlow } from '../components/ApiKeySetupFlow'
+import { OfferedKeySetup, OfferedServeKey } from '../components/KeyOfferFields'
+import { BRAIN_KEY_WAITS, settleKeyOffer } from '../components/keyOffer'
 import { keySetupView } from '../components/apiKeySetup'
 import SimpleGraph from '../react-bits/simple-graph'
 import { PlannableHoursField } from '../components/PlannableHoursField'
 import { plannableOf } from '../../domain/plannable'
+import {
+  REMOTE_OFFERS,
+  REMOTE_ORIGIN,
+  reasoningNote,
+  webResearchNote,
+} from '../../adapters/model/contract'
+import { searchRefusalsVersion, subscribeSearchRefusals } from '../../adapters/model/searchRefusals'
+import { ChatGptPlanAccess } from '../components/PlanAccess'
+import { ClaudePlanAccess } from '../components/ClaudePlanAccess'
+import { useLayer } from '../layers'
+import { desktopBrainAllowed } from './brainPolicy'
 
 const TAGS: VisibleTag[] = ['work', 'private', 'health']
 const VIS_CLASS = { details: 'det', busy: 'busy', hidden: 'hid' } as const
 const VIS_LABEL = { details: 'details', busy: 'busy', hidden: 'hidden' } as const
 
-function SetRow({ t, s, children }: { t: string; s?: string; children: ReactNode }) {
+/** One settings row: its title and line, and its controls. `under` sits
+    beneath the line, in the line's own column, so a button there leaves the
+    line its width (#293). */
+function SetRow({
+  t,
+  s,
+  under,
+  children,
+}: {
+  t: string
+  s?: string
+  under?: ReactNode
+  children: ReactNode
+}) {
+  const titleId = useId()
   return (
-    <div className="set-row">
-      <div style={{ minWidth: 0 }}>
-        <div className="rt">{t}</div>
+    <div className="set-row fit">
+      <div className="rx">
+        <div className="rt" id={titleId}>
+          {t}
+        </div>
         {s && <div className="rs">{s}</div>}
+        {under && <div className="ru">{under}</div>}
       </div>
-      <div className="rc">{children}</div>
+      <div className="rc">
+        {/* a switch in this row is named by the row's title */}
+        <SwitchLabelContext.Provider value={titleId}>{children}</SwitchLabelContext.Provider>
+      </div>
     </div>
   )
 }
@@ -80,6 +140,8 @@ function ModelPicker({
 }) {
   const known = models.some((m) => m.id === value)
   const [custom, setCustom] = useState(!known)
+  /* task 92: named by its Settings row's title, as a switch is */
+  const labelledBy = useContext(SwitchLabelContext)
   return (
     <span
       style={{
@@ -92,6 +154,8 @@ function ModelPicker({
     >
       <select
         className="modelsel"
+        aria-labelledby={labelledBy}
+        aria-label={labelledBy ? undefined : 'Model'}
         value={custom ? '__custom__' : value}
         onChange={(e) => {
           const v = e.target.value
@@ -112,6 +176,7 @@ function ModelPicker({
       {custom && (
         <span className="keyfield">
           <input
+            aria-label="custom model id"
             placeholder="exact model id"
             defaultValue={known ? '' : value}
             onBlur={(e) => {
@@ -130,23 +195,46 @@ function ModelPicker({
 
 export function SettingsPage() {
   const setPage = useMew((s) => s.setPage)
+  /* Settings is a page and a layer (task 91): opening it lands focus on its
+     heading; Escape (when no editor or dialog inside it is open) goes back to
+     the week, as "back to your week" does, and focus lands on the "settings"
+     link that opened it */
+  const rootRef = useRef<HTMLDivElement>(null)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  useLayer(true, {
+    root: () => rootRef.current,
+    scope: 'page',
+    close: () => setPage('week'),
+    initial: () => headingRef.current,
+    returnTo: () => document.querySelector('.navlink[data-nav="settings"]'),
+  })
+  /* task 106 (review M2): a count shown in place goes with the page */
+  const pickRuleFitHere = useMew((s) => s.pickRuleFitHere)
+  useEffect(() => () => pickRuleFitHere('keep'), [pickRuleFitHere])
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
+    <div
+      ref={rootRef}
+      style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}
+    >
       <div
         style={{
           display: 'flex',
           alignItems: 'center',
           gap: 16,
           padding: '18px 28px',
-          borderBottom: '1px solid var(--line2)',
           position: 'relative',
           flex: 'none',
         }}
       >
         <span className="disp brand">MEW</span>
-        <span className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>
+        <h1
+          ref={headingRef}
+          tabIndex={-1}
+          className="mono"
+          style={{ fontSize: 11, fontWeight: 400, color: 'var(--muted)', margin: 0 }}
+        >
           settings
-        </span>
+        </h1>
         <button
           type="button"
           className="navlink gold"
@@ -180,13 +268,11 @@ export function SettingsPage() {
    MEW's own insight lines underneath. Appears only once the memory has
    something honest to show. */
 function PatternsCard() {
-  const memory = useMew((s) => s.memory)
-  const nowMs = useMew((s) => s.nowMs)
+  const memory = useMew(livedMemory) // task 103: the history read through the rules
+  /* PERF 10: the insights read the day, not each tick's clock */
+  const todayKey = useMew((s) => dayKey(new Date(s.nowMs)))
   const pal = usePetPalette()
-  const insights = useMemo(() => {
-    const now = new Date(nowMs)
-    return computeInsights(memory, aggregates(memory, now), now)
-  }, [memory, nowMs])
+  const insights = useMemo(() => insightsOf(memory, fromDayKey(todayKey)), [memory, todayKey])
 
   const load = insights.weekdayLoad.filter((w) => w.avgPlannedH > 0)
   if (load.length < 3) return null
@@ -224,12 +310,12 @@ function PatternsCard() {
    (#287), placed by the memory/brain section. The skin itself (NoticedCard)
    is pure and headless-testable; this only feeds it the presenter output. */
 function NoticedFromStore() {
-  const memory = useMew((s) => s.memory)
-  const nowMs = useMew((s) => s.nowMs)
-  const card = useMemo(() => {
-    const now = new Date(nowMs)
-    return insightsCard(computeInsights(memory, aggregates(memory, now), now))
-  }, [memory, nowMs])
+  const memory = useMew(livedMemory) // task 103: the history read through the rules
+  const todayKey = useMew((s) => dayKey(new Date(s.nowMs)))
+  const card = useMemo(
+    () => insightsCard(insightsOf(memory, fromDayKey(todayKey))),
+    [memory, todayKey]
+  )
   return <NoticedCard card={card} />
 }
 
@@ -240,6 +326,7 @@ function NoticedFromStore() {
    presenter, and passes the tools-only edit/forget actions down. The console skin (MemoryConsole) stays headless-testable. */
 function MemoryConsoleFromStore() {
   const memory = useMew((s) => s.memory)
+  const lived = useMew(livedMemory) // task 103: insights and energy read through the rules
   const nowMs = useMew((s) => s.nowMs)
   /* #71: the applied rulebook — brain-only rules join (marked) once a brain answers */
   const settings = useMew((s) => s.settings)
@@ -249,26 +336,94 @@ function MemoryConsoleFromStore() {
   const reEnableRule = useMew((s) => s.reEnableRule)
   const saveStandingPref = useMew((s) => s.saveStandingPref)
   const forgetStandingPref = useMew((s) => s.forgetStandingPref)
+  /* task 106 (review M2): a rule saved here counts the blocks outside it here */
+  const ruleFitHere = useMew((s) => s.ruleFitHere)
+  const pickRuleFitHere = useMew((s) => s.pickRuleFitHere)
+  /* PERF 25 (task 204): a save or a bring-back made while the executors'
+     chunk stayed out says so here, where the tap was, with the chip */
+  const consoleReload = useMew((s) => s.consoleReload)
+  /* MEMORY S6: where memory is kept, and the one switch */
+  const updateSettings = useMew((s) => s.updateSettings)
+  const brainOn = useMew((s) => brainIsOn(s.settings))
+  const status = useSyncExternalStore(onBrainRecordsStatus, brainRecordsStatus)
+  const recordsOn = brainRecordsWanted(settings, isTauri())
+  const records =
+    recordsOn || brainOn
+      ? {
+          ...recordsView(recordsOn, brainOn, status),
+          onToggle: () => updateSettings({ brainRecords: !recordsOn }),
+        }
+      : undefined
+  /* PERF 10: the console's numbers read the day, not each tick's clock */
+  const todayKey = dayKey(new Date(nowMs))
   const data = useMemo(() => {
-    const now = new Date(nowMs)
-    const agg = aggregates(memory, now)
-    const insights = computeInsights(memory, agg, now)
+    const now = fromDayKey(todayKey)
+    const agg = aggregatesOf(lived, now)
     return memoryConsole({
       events: memory,
       ...standingRulebook({ memory, settings, brainPrefs }),
-      insights,
-      energy: energyProfile(memory, agg, now), // #15: the band × task-type rows
+      insights: insightsOf(lived, now),
+      energy: energyProfile(lived, agg, now), // #15: the band × task-type rows
     })
-  }, [memory, nowMs, settings, brainPrefs])
+  }, [memory, lived, todayKey, settings, brainPrefs])
+  /* MEMORY S6: rules a delete in the brain let go in the last 30 days,
+     offered back; read again whenever memory changes (a sync can add one) */
+  const loadKept = useMew((s) => s.keptRules)
+  const bringBackRule = useMew((s) => s.bringBackRule)
+  const [keptRows, setKeptRows] = useState<KeptRuleRows[]>([])
+  useEffect(() => {
+    let live = true
+    void loadKept().then((k) => live && setKeptRows(k))
+    return () => {
+      live = false
+    }
+  }, [loadKept, memory, recordsOn])
+  const kept = useMemo(() => keptRules(keptRows, memory, nowMs), [keptRows, memory, nowMs])
+  /* a rule a delete in the brain let go is listed once, under "let go";
+     "not learning" is the owner's own call */
+  const shown = useMemo(
+    () => ({ ...data, dismissed: ownDismissals(data.dismissed, keptRows, memory) }),
+    [data, keptRows, memory]
+  )
+  /* one child of the column, so the empty live region adds no gap */
   return (
-    <MemoryConsole
-      data={data}
-      onConfirm={confirmTaskRule}
-      onForget={forgetRule}
-      onReEnable={reEnableRule}
-      onSavePref={saveStandingPref}
-      onForgetPref={forgetStandingPref}
-    />
+    <div>
+      {/* the live region stays mounted, so a line that arrives in it is read */}
+      <div role="status">
+        {consoleReload && (
+          <div
+            data-console-reload
+            style={{
+              marginBottom: 12,
+              display: 'flex',
+              gap: 10,
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              fontSize: 12.5,
+              color: 'var(--ice)',
+            }}
+          >
+            <span style={{ flex: '1 1 260px' }}>{consoleReload}</span>
+            <Button variant="ghost" size="md" onClick={() => void reloadMew(writesSettled)}>
+              reload MEW
+            </Button>
+          </div>
+        )}
+      </div>
+      <MemoryConsole
+        data={shown}
+        records={records}
+        kept={kept}
+        onBringBack={bringBackRule}
+        onConfirm={confirmTaskRule}
+        onForget={forgetRule}
+        onReEnable={reEnableRule}
+        onSavePref={saveStandingPref}
+        onForgetPref={forgetStandingPref}
+        fitHere={ruleFitHere?.place === 'console' ? ruleFitHere : null}
+        onFitHere={pickRuleFitHere}
+      />
+    </div>
   )
 }
 
@@ -362,8 +517,9 @@ function CompanionCard() {
                   font: 'inherit',
                   fontWeight: 700,
                   border: 0,
-                  borderBottom: '1px solid var(--line)',
-                  background: 'transparent',
+                  borderRadius: 6,
+                  background: 'var(--bg)',
+                  padding: '1px 6px',
                   outline: 'none',
                   width: 120,
                 }}
@@ -443,8 +599,25 @@ function CalendarsCard() {
   const syncing = useMew((s) => s.syncing)
   const lastSyncAt = useMew((s) => s.lastSyncAt)
   const syncError = useMew((s) => s.syncError)
+  const calendarReload = useMew((s) => s.calendarReload)
+  /* a tap waiting for the calendar chunk: the chunk's controls wait with
+     it, so a second tap starts nothing (PERF 7 round 3). aria-disabled and a
+     click that does nothing, where `disabled` would send keyboard focus from
+     the pressed control to the page (review round 3, Y1) */
+  const landing = useMew((s) => s.calendarLanding)
+  const warmCalendar = useMew((s) => s.warmCalendar)
   const [editing, setEditing] = useState<string | null>(null)
   const [askClientId, setAskClientId] = useState(false)
+
+  /* PERF 7: the card's taps run in the calendar chunk; opening the card is
+     their first use, so it asks for the chunk now */
+  useEffect(() => {
+    void warmCalendar()
+  }, [warmCalendar])
+  /* a tap, a connect or a sync that found the chunk cut off says so here,
+     whole, with the chip; a sync's own hiccup stays on the status line */
+  const reloadLine = calendarReload ?? (syncError === NOT_LOADED.calendarSync ? syncError : null)
+  const hiccup = syncError === NOT_LOADED.calendarSync ? null : syncError
 
   const todayKey = dayKey(new Date(nowMs))
   const hasLive = settings.calendars.some((c) => c.kind === 'live')
@@ -480,11 +653,8 @@ function CalendarsCard() {
         ))}
         <span />
 
-        {/* hairline under the header, full width */}
-        <span
-          style={{ gridColumn: '1 / -1', height: 1, background: 'var(--line2)', margin: '-4px 0' }}
-        />
-
+        {/* the rows are set apart by the grid's spacing, with no line between them
+            (task 74) */}
         <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--gold)' }}>MEW</span>
         {TAGS.map((t) => (
           <span key={t} className="vis-chip all">
@@ -497,14 +667,6 @@ function CalendarsCard() {
           const row = settings.matrix[c.id]
           return (
             <FragmentRow key={c.id}>
-              <span
-                style={{
-                  gridColumn: '1 / -1',
-                  height: 1,
-                  background: 'var(--line2)',
-                  opacity: 0.5,
-                }}
-              />
               <span style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
                 <span
                   style={{
@@ -540,8 +702,10 @@ function CalendarsCard() {
                     key={t}
                     type="button"
                     className={'vis-chip ' + VIS_CLASS[v]}
-                    onClick={() => cycleVisibility(c.id, t)}
-                    title="click to cycle details → busy → hidden"
+                    onClick={() => !landing && cycleVisibility(c.id, t)}
+                    aria-disabled={landing || undefined}
+                    aria-busy={landing || undefined}
+                    title="cycles details → busy → hidden"
                   >
                     {VIS_LABEL[v]}
                   </button>
@@ -636,7 +800,9 @@ function CalendarsCard() {
               <button
                 type="button"
                 className="vis-chip det"
-                onClick={() => cycleDefaultTag(editing)}
+                onClick={() => !landing && cycleDefaultTag(editing)}
+                aria-disabled={landing || undefined}
+                aria-busy={landing || undefined}
               >
                 {editingCal.defaultTag ?? 'work'}
               </button>
@@ -659,9 +825,12 @@ function CalendarsCard() {
                 type="button"
                 className="vis-chip hid"
                 onClick={() => {
+                  if (landing) return
                   disconnectCalendar(editing)
                   setEditing(null)
                 }}
+                aria-disabled={landing || undefined}
+                aria-busy={landing || undefined}
               >
                 {editingCal.kind === 'import' ? 'remove import' : 'disconnect'}
               </button>
@@ -700,10 +869,10 @@ function CalendarsCard() {
                 font: 'inherit',
                 width: '100%',
                 border: 0,
-                borderBottom: '1px solid var(--line)',
-                background: 'transparent',
+                borderRadius: 6,
+                background: 'var(--bg)',
                 outline: 'none',
-                padding: '4px 0',
+                padding: '4px 8px',
               }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
@@ -732,7 +901,9 @@ function CalendarsCard() {
               key={c.id}
               type="button"
               className="vis-chip det"
-              onClick={() => addGoogleCalendar(c)}
+              onClick={() => !landing && addGoogleCalendar(c)}
+              aria-disabled={landing || undefined}
+              aria-busy={landing || undefined}
             >
               + {c.summary}
               {c.readOnly ? ' (ro)' : ''}
@@ -778,7 +949,7 @@ function CalendarsCard() {
           onChange={async (e) => {
             const files = [...(e.target.files ?? [])]
             e.target.value = ''
-            for (const f of files) importIcs(f.name, await f.text())
+            for (const f of files) await importIcs(f.name, await f.text())
             setPageToWeek()
           }}
         />
@@ -789,15 +960,15 @@ function CalendarsCard() {
           <span
             style={{
               marginLeft: 'auto',
-              color: needsReconnect || syncError ? 'var(--ice)' : 'var(--faint)',
+              color: needsReconnect || hiccup ? 'var(--ice)' : 'var(--faint)',
             }}
           >
             {syncing
               ? 'syncing…'
               : needsReconnect
                 ? 'sync paused — google needs a fresh sign-in'
-                : syncError
-                  ? `sync hiccup: ${syncError.slice(0, 40)}`
+                : hiccup
+                  ? `sync hiccup: ${hiccup.slice(0, 40)}`
                   : lastSyncAt
                     ? `synced ${fmtTime(minOfDay(new Date(lastSyncAt)))}`
                     : 'sync pending…'}
@@ -812,6 +983,28 @@ function CalendarsCard() {
           >
             {connecting ? 'opening google sign-in…' : 'reconnect'}
           </Button>
+        )}
+      </div>
+      {/* the live region stays mounted, so a line that arrives in it is read */}
+      <div role="status">
+        {reloadLine && (
+          <div
+            data-calendar-reload
+            style={{
+              marginTop: 12,
+              display: 'flex',
+              gap: 10,
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              fontSize: 12.5,
+              color: 'var(--ice)',
+            }}
+          >
+            <span style={{ flex: '1 1 260px' }}>{reloadLine}</span>
+            <Button variant="ghost" size="md" onClick={() => void reloadMew(writesSettled)}>
+              reload MEW
+            </Button>
+          </div>
         )}
       </div>
     </div>
@@ -924,7 +1117,7 @@ function TimeCycle({
       <button
         type="button"
         className="on"
-        title="click to cycle times"
+        title="cycles the times"
         onClick={() => onChange(presets[(idx + 1) % presets.length])}
       >
         {fmtPreset(value)}
@@ -951,15 +1144,14 @@ const MEAL_WINDOW_PRESETS: Record<ScaffoldMealId, { startMin: number; endMin: nu
     { startMin: 19 * 60, endMin: 21 * 60 },
   ],
 }
-const MEAL_DURATION_PRESETS: Record<ScaffoldMealId, number[]> = {
-  lunch: [30, 45, 60],
-  dinner: [45, 60, 90],
-}
+const MEAL_DURATION_PRESETS: Record<ScaffoldMealId, number[]> = MEAL_LENGTHS
 
 /** One meal's scaffold row: window cycles its preset pairs, duration its
     minutes. Unlisted stored values (a future migration, a hand-edited
-    backup) cycle back into the list at the first click — index -1 + 1 = 0. */
-function MealCycle({ meal }: { meal: ScaffoldMealId }) {
+    backup) cycle back into the list at the first click — index -1 + 1 = 0.
+    `lengthOnly` (task 255): a taught time holds the start, so the row keeps
+    only its own length. */
+function MealCycle({ meal, lengthOnly = false }: { meal: ScaffoldMealId; lengthOnly?: boolean }) {
   const settings = useMew((s) => s.settings)
   const updateSettings = useMew((s) => s.updateSettings)
   const plan = settings.sustenanceMeals[meal]
@@ -973,30 +1165,105 @@ function MealCycle({ meal }: { meal: ScaffoldMealId }) {
     })
   return (
     <>
+      {!lengthOnly && (
+        <span className="segc">
+          <button
+            type="button"
+            className="on"
+            title="cycles the window"
+            onClick={() => {
+              const next = wins[(wIdx + 1) % wins.length]
+              patch({ startMin: next.startMin, endMin: next.endMin })
+            }}
+          >
+            {fmtPreset(plan.startMin)} – {fmtPreset(plan.endMin)}
+          </button>
+        </span>
+      )}
       <span className="segc">
         <button
           type="button"
           className="on"
-          title="click to cycle the window"
-          onClick={() => {
-            const next = wins[(wIdx + 1) % wins.length]
-            patch({ startMin: next.startMin, endMin: next.endMin })
-          }}
-        >
-          {fmtPreset(plan.startMin)} – {fmtPreset(plan.endMin)}
-        </button>
-      </span>
-      <span className="segc">
-        <button
-          type="button"
-          className="on"
-          title="click to cycle the duration"
+          title="cycles the duration"
           onClick={() => patch({ durationMin: durs[(dIdx + 1) % durs.length] })}
         >
           {plan.durationMin} min
         </button>
       </span>
     </>
+  )
+}
+
+/* Task 106 (item 2, from task 90 item 5): a meal the owner taught is read
+   from that rule, the one the day planner places the meal by: when it starts
+   and how long it holds, said as the owner's, and a tap writes the same rule
+   again (its kind and name kept, so the chat and the planner read the edit).
+   Elsewhere the row's own knobs hold. */
+function MealRow({ meal, t, s }: { meal: ScaffoldMealId; t: string; s: string }) {
+  const memory = useMew((x) => x.memory)
+  const settings = useMew((x) => x.settings)
+  const brainPrefs = useMew((x) => x.brainPrefs)
+  const saveStandingPref = useMew((x) => x.saveStandingPref)
+  const here = useMew((x) => x.ruleFitHere)
+  const pick = useMew((x) => x.pickRuleFitHere)
+  const taught = useMemo(
+    () => taughtMeal(standingRulebook({ memory, settings, brainPrefs }).prefs, meal),
+    [memory, settings, brainPrefs, meal]
+  )
+  if (!taught)
+    return (
+      <SetRow t={t} s={s}>
+        <MealCycle meal={meal} />
+      </SetRow>
+    )
+  const words = taughtMealText(taught)
+  /* the key door's held line is dropped here: the text this tap writes is the
+     taught rule's own name, which went past a door when it was taught, and
+     MEW's own words for its times, so the door has nothing new to read */
+  const tap = (which: 'starts' | 'length') =>
+    void saveStandingPref(taughtMealNext(taught, meal, which), 'meal')
+  return (
+    <SetRow
+      t={t}
+      s={
+        words.length
+          ? 'When it starts and how long it holds, as you told me. A tap here changes that rule.'
+          : 'When it starts, as you told me, and how long it holds. A tap on the time changes that rule.'
+      }
+      /* review M2: the count of the blocks outside the changed rule, here */
+      under={
+        <FitInPlace
+          fit={here?.place === 'meal' && here.match === taught.match ? here : null}
+          onPick={pick}
+        />
+      }
+    >
+      <span className="segc">
+        <button
+          type="button"
+          className="on"
+          title="click to cycle when it starts"
+          onClick={() => tap('starts')}
+        >
+          {words.starts}
+        </button>
+      </span>
+      {words.length ? (
+        <span className="segc">
+          <button
+            type="button"
+            className="on"
+            title="click to cycle the length"
+            onClick={() => tap('length')}
+          >
+            {words.length}
+          </button>
+        </span>
+      ) : (
+        /* task 255: a said time holds no length; the row's own holds it */
+        <MealCycle meal={meal} lengthOnly />
+      )}
+    </SetRow>
   )
 }
 
@@ -1016,7 +1283,7 @@ function BufferCycle() {
       <button
         type="button"
         className="on"
-        title="click to cycle the buffer"
+        title="cycles the buffer"
         onClick={() =>
           updateSettings({ meetingBufferMin: BUFFER_PRESETS[(idx + 1) % BUFFER_PRESETS.length] })
         }
@@ -1057,7 +1324,7 @@ function NudgesCard() {
           <button
             type="button"
             className="on"
-            title="click to cycle presets"
+            title="cycles the presets"
             onClick={() => {
               const next = QUIET_PRESETS[(quietIdx + 1) % QUIET_PRESETS.length]
               updateSettings({ quietHours: { startMin: next.startMin, endMin: next.endMin } })
@@ -1106,7 +1373,7 @@ function NudgesCard() {
       </SetRow>
       <SetRow
         t="Fed and paced"
-        s="Each morning the day gains its missing meals and a breather, placed around what's there."
+        s="Each morning the day's missing meals and a breather join MEW's proposal for the day, placed around what's there; your tap sets them."
       >
         <Tgl
           on={settings.sustenance !== 'off'}
@@ -1117,15 +1384,12 @@ function NudgesCard() {
       </SetRow>
       {settings.sustenance !== 'off' && (
         <>
-          <SetRow t="Lunch" s="The window it may land in, and how long it holds.">
-            <MealCycle meal="lunch" />
-          </SetRow>
-          <SetRow
+          <MealRow meal="lunch" t="Lunch" s="The window it may land in, and how long it holds." />
+          <MealRow
+            meal="dinner"
             t="Dinner"
             s="Same knobs — a time you say once (“dinner at 19:00”) outranks them."
-          >
-            <MealCycle meal="dinner" />
-          </SetRow>
+          />
         </>
       )}
       <SetRow
@@ -1216,6 +1480,7 @@ function NudgesCard() {
 function HotkeyRow() {
   const accel = useMew((s) => s.settings.globalCaptureHotkey)
   const collision = useMew((s) => s.hotkeyCollision)
+  const held = useMew((s) => s.hotkeyHeld)
   const applyCaptureHotkey = useMew((s) => s.applyCaptureHotkey)
   if (!isTauri()) return null
   return (
@@ -1224,7 +1489,9 @@ function HotkeyRow() {
       s={
         collision
           ? "that key's taken elsewhere — pick another and it's yours"
-          : 'The same key, system-wide — even while MEW rests in the tray. In-app it always works.'
+          : held
+            ? `The OS kept ${accel ?? 'this key'} with MEW. Tap the switch to release it again.`
+            : 'The same key, system-wide — even while MEW rests in the tray. In-app it always works.'
       }
     >
       <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
@@ -1290,15 +1557,45 @@ const SIDECAR_STATE: Record<
   },
 }
 
-function PrivacyModelCard() {
+export function PrivacyModelCard() {
   const settings = useMew((s) => s.settings)
   const updateSettings = useMew((s) => s.updateSettings)
+  /* SEC (task 194): a key held from the chat box, offered for the provider its
+     shape names. Its field opens with it, and the owner tests and saves it */
+  const keyOffer = useMew((s) => s.keyOffer)
+  const offeredTo = keyOffer ? keyProvider(keyOffer) : null
+  const brainOffer = offeredTo === 'brain' ? keyOffer : null
+  const serveRow = settings.brainEnabled && settings.brainMode !== 'sidecar'
+  const waitsRef = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    if (brainOffer) waitsRef.current?.scrollIntoView?.({ block: 'center' })
+  }, [brainOffer])
+  /* task 91, joined with the keys law: the offered serve key's field is a layer,
+     as a rule's editor is. Escape settles the offer ahead of Settings' own
+     Escape, and focus goes back to the row's stored key */
+  const serveCellRef = useRef<HTMLSpanElement>(null)
+  useLayer(serveRow && !!brainOffer, {
+    root: () => serveCellRef.current,
+    close: settleKeyOffer,
+    initial: () => serveCellRef.current?.querySelector('input') ?? null,
+    returnTo: () => serveCellRef.current?.querySelector('button.keyfield') ?? null,
+  })
   const exportData = useMew((s) => s.exportData)
-  const importData = useMew((s) => s.importData)
+  const restoreFile = useMew((s) => s.restoreFile)
+  /* DATA-SAFETY m2: what the restore picker said, shown where the tap was */
+  const [restoreNote, setRestoreNote] = useState<string | null>(null)
+  /* PERF 6 G1: a restore that waits for its way back says so on its row */
+  const restoreWait = useMew((s) => s.restoreWait)
+  const storageKept = useMew((s) => s.storageKept)
   const brainSidecar = useMew((s) => s.brainSidecar)
   /* the EFFECTIVE brain (Settings opt-in OR live sidecar) drives the health
      row — the bare toggle lies on desktop, where a sidecar runs with it off */
   const effectiveOn = useMew((s) => brainIsOn(s.settings))
+  const webBrainBlocked = settings.brainEnabled && !effectiveOn
+  const desktopBrain = webBrainBlocked && desktopBrainAllowed(settings.brainUrl)
+  /* a provider that turns web search away mid-session changes the research
+     line: re-render when the session's record changes */
+  useSyncExternalStore(subscribeSearchRefusals, searchRefusalsVersion, searchRefusalsVersion)
   const [editingKey, setEditingKey] = useState(false)
   const [editingBrainToken, setEditingBrainToken] = useState(false)
   const [setupOpen, setSetupOpen] = useState(false)
@@ -1307,6 +1604,8 @@ function PrivacyModelCard() {
   /* brain health: probed while ANY brain is live (sidecar included), re-probed
      on edits and on each sidecar beat — a reconnect means a new port */
   const [brainUp, setBrainUp] = useState<boolean | null>(null)
+  /* PERF 2: the probe answered "no" because the brain's chunk did not arrive */
+  const [brainMissed, setBrainMissed] = useState(false)
   useEffect(() => {
     if (!effectiveOn) {
       // Clearing the probe result when the row goes inert syncs UI state with an
@@ -1318,7 +1617,9 @@ function PrivacyModelCard() {
     }
     let alive = true
     void mewBrain.health().then((ok) => {
-      if (alive) setBrainUp(ok)
+      if (!alive) return
+      setBrainUp(ok)
+      setBrainMissed(!ok && mewBrainMissed())
     })
     return () => {
       alive = false
@@ -1326,19 +1627,15 @@ function PrivacyModelCard() {
   }, [effectiveOn, settings.brainUrl, settings.brainToken, brainSidecar])
 
   const downloadBackup = async () => {
-    const json = await exportData()
-    const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }))
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `mew-backup-${new Date().toISOString().slice(0, 10)}.json`
-    a.click()
-    URL.revokeObjectURL(url)
+    downloadJson(await exportData(), backupDownloadName(new Date()))
   }
 
   const provider = settings.remoteProvider
   const activeKey = provider === 'openai' ? settings.openaiKey : settings.anthropicKey
   const masked = activeKey ? `sk-••••••••••${activeKey.slice(-4)}` : 'no key yet'
   const activeModel = provider === 'openai' ? settings.openaiModel : settings.anthropicModel
+  const planSelected = settings.modelAccess === 'plan'
+  const chatGptPlanSelected = provider === 'openai' && planSelected
 
   return (
     <div className="set-card">
@@ -1352,6 +1649,17 @@ function PrivacyModelCard() {
           title="Always on. Your week stays on this device. Nothing to switch off, nothing to leak."
         />
       </SetRow>
+      {isTauri() && (
+        <SetRow
+          t="Local tool server"
+          s="Lets apps you connect later plan with MEW on this computer, only with your permission."
+        >
+          <Tgl
+            on={settings.mcpServer}
+            onToggle={() => updateSettings({ mcpServer: !settings.mcpServer })}
+          />
+        </SetRow>
+      )}
       <SetRow t="Where the model runs" s="Fully local keeps every word on your machine (Ollama).">
         <Segc
           options={[
@@ -1365,10 +1673,7 @@ function PrivacyModelCard() {
       {settings.modelLocation === 'remote' && (
         <SetRow t="Remote brain" s="Either way the key is yours and stays on-device.">
           <Segc
-            options={[
-              { id: 'anthropic', label: 'Anthropic' },
-              { id: 'openai', label: 'OpenAI' },
-            ]}
+            options={REMOTE_OFFERS.map(({ id, label }) => ({ id, label }))}
             value={provider}
             onChange={(id) => {
               updateSettings({ remoteProvider: id as 'anthropic' | 'openai' })
@@ -1378,6 +1683,29 @@ function PrivacyModelCard() {
         </SetRow>
       )}
       {settings.modelLocation === 'remote' && (
+        <SetRow
+          t="Model access"
+          s={
+            provider === 'openai'
+              ? 'Use your own API key, or sign in to use your ChatGPT plan.'
+              : 'Use your own API key, or run your installed Claude Code, signed in by you.'
+          }
+        >
+          <Segc
+            options={[
+              { id: 'key', label: 'My key' },
+              { id: 'plan', label: 'My plan' },
+            ]}
+            value={settings.modelAccess}
+            onChange={(id) => updateSettings({ modelAccess: id as 'key' | 'plan' })}
+          />
+        </SetRow>
+      )}
+      {settings.modelLocation === 'remote' && chatGptPlanSelected && <ChatGptPlanAccess />}
+      {settings.modelLocation === 'remote' && provider === 'anthropic' && planSelected && (
+        <ClaudePlanAccess />
+      )}
+      {settings.modelLocation === 'remote' && !planSelected && (
         <SetRow
           t="Model"
           s={
@@ -1399,85 +1727,133 @@ function PrivacyModelCard() {
       {/* pre-tool reasoning snapshot (#166) — Anthropic-only, where the SDK
           surfaces a thinking stream. Off keeps every turn exactly as before. */}
       {settings.modelLocation === 'remote' && provider === 'anthropic' && (
-        <SetRow
-          t="Show the plan first"
-          s="Claude thinks before it acts; see that plan, collapsed under each reply. A little slower, costs a touch more on your key."
-        >
+        <SetRow t="Show the plan first" s={reasoningNote(settings)}>
           <Tgl
             on={settings.showReasoning}
             onToggle={() => updateSettings({ showReasoning: !settings.showReasoning })}
           />
         </SetRow>
       )}
-      <SetRow
-        t="Bring your own key"
-        s={`Sent only to ${provider === 'openai' ? 'api.openai.com' : 'api.anthropic.com'}.`}
-      >
-        {keySetupView(activeKey, editingKey) === 'edit' ? (
-          <span className="keyfield">
-            <input
-              autoFocus
-              type="password"
-              placeholder={provider === 'openai' ? 'sk-…' : 'sk-ant-…'}
-              defaultValue={activeKey}
-              onBlur={(e) => {
-                const v = e.target.value.trim()
-                updateSettings(provider === 'openai' ? { openaiKey: v } : { anthropicKey: v })
-                setEditingKey(false)
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
-              }}
-            />
-          </span>
-        ) : keySetupView(activeKey, editingKey) === 'masked' ? (
-          /* key already set — the normal masked field to edit/swap it */
-          <button type="button" className="keyfield" onClick={() => setEditingKey(true)}>
-            {masked}
-          </button>
-        ) : (
-          /* first run: the guided flow replaces the dense field (#161). A small
+      {/* cited web research (PLANNER 4): on by default; the line says what
+          answers research questions now, and who pays for the searches */}
+      <SetRow t="Web research" s={webResearchNote(settings, isTauri())}>
+        <Tgl
+          title="web research on/off"
+          on={settings.webResearch !== 'off'}
+          onToggle={() =>
+            updateSettings({ webResearch: settings.webResearch === 'off' ? 'on' : 'off' })
+          }
+        />
+      </SetRow>
+      {!planSelected && (
+        <SetRow t="Bring your own key" s={`Sent only to ${new URL(REMOTE_ORIGIN[provider]).host}.`}>
+          {keySetupView(activeKey, editingKey) === 'edit' ? (
+            <span className="keyfield">
+              <input
+                autoFocus
+                type="password"
+                placeholder={provider === 'openai' ? 'sk-…' : 'sk-ant-…'}
+                defaultValue={activeKey}
+                onBlur={(e) => {
+                  const v = e.target.value.trim()
+                  updateSettings(provider === 'openai' ? { openaiKey: v } : { anthropicKey: v })
+                  setEditingKey(false)
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
+                }}
+              />
+            </span>
+          ) : keySetupView(activeKey, editingKey) === 'masked' ? (
+            /* key already set — the normal masked field to edit/swap it */
+            <button type="button" className="keyfield" onClick={() => setEditingKey(true)}>
+              {masked}
+            </button>
+          ) : (
+            /* first run: the guided flow replaces the dense field (#161). A small
              escape hatch keeps the raw paste for power users — the dense form is
              one click away, never lost. */
-          <span
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-              flexWrap: 'wrap',
-              justifyContent: 'flex-end',
-            }}
-          >
-            <Button variant="primary" size="sm" onClick={() => setSetupOpen(true)}>
-              Set up AI
-            </Button>
-            <button
-              type="button"
-              className="navlink mono"
-              style={{ fontSize: 10 }}
-              onClick={() => setEditingKey(true)}
+            <span
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                flexWrap: 'wrap',
+                justifyContent: 'flex-end',
+              }}
             >
-              paste a key
-            </button>
-          </span>
-        )}
-      </SetRow>
+              <Button variant="primary" size="sm" onClick={() => setSetupOpen(true)}>
+                Set up AI
+              </Button>
+              <button
+                type="button"
+                className="navlink mono"
+                style={{ fontSize: 10 }}
+                onClick={() => setEditingKey(true)}
+              >
+                paste a key
+              </button>
+            </span>
+          )}
+        </SetRow>
+      )}
       <SetRow
         t="Brain"
         s={
-          /* honest, always-positive: an ON brain that isn't answering reads as
-             on-device (still helpful), never broken; an OFF brain says the
-             on-device floor still learns and applies (#329) */
-          effectiveOn && brainUp === false
-            ? 'Not answering right now — MEW is running on your on-device memory; nothing is lost.'
-            : settings.brainEnabled
-              ? `Enriching your on-device memory with cross-session recall — gbrain at ${settings.brainUrl}.`
-              : brainSidecar !== 'off'
-                ? 'A built-in brain runs on this machine (status below), enriching your on-device memory. Toggle on to point MEW at your own gbrain instead.'
-                : 'MEW learns and applies on this device. A gbrain adds cross-session recall on top — off means nothing leaves this tab.'
+          /* honest, always-positive: a web address outside connect-src names
+             the desktop route only when the desktop reaches it too; an ON
+             brain that isn't answering reads as on-device (still helpful),
+             never broken; an OFF brain says the on-device floor still learns
+             and applies (#329) */
+          webBrainBlocked
+            ? desktopBrain
+              ? 'The desktop app reaches your gbrain; here MEW uses on-device memory.'
+              : "Here MEW uses on-device memory. This gbrain address is outside this build's connection policy."
+            : effectiveOn && brainUp === false
+              ? brainMissed
+                ? NOT_LOADED.brainRow
+                : 'Not answering right now — MEW is running on your on-device memory; nothing is lost.'
+              : settings.brainEnabled
+                ? `Enriching your on-device memory with cross-session recall — gbrain at ${settings.brainUrl}.`
+                : brainSidecar !== 'off'
+                  ? 'A built-in brain runs on this machine (status below), enriching your on-device memory. Toggle on to point MEW at your own gbrain instead.'
+                  : 'MEW learns and applies on this device. A gbrain adds cross-session recall on top — off means nothing leaves this tab.'
+        }
+        under={
+          webBrainBlocked && desktopBrain ? (
+            <a
+              href="https://github.com/Derpimort/mew/releases/latest"
+              target="_blank"
+              rel="noreferrer"
+            >
+              Get the desktop app
+            </a>
+          ) : (
+            /* PERF 2: the brain's chunk did not arrive; a reload brings it
+               (lazy-load rule 7), once the pending writes are saved. It sits
+               under the line, so the line keeps its width (#293). */
+            effectiveOn &&
+            brainUp === false &&
+            brainMissed && (
+              <Button variant="primary" size="sm" onClick={() => void reloadMew(writesSettled)}>
+                reload MEW
+              </Button>
+            )
+          )
         }
       >
-        <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        {/* the controls wrap onto further lines, right-aligned, when the card is
+            narrower than all of them (brain on, 'My gbrain' with its URL field) */}
+        <span
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            justifyContent: 'flex-end',
+            alignItems: 'center',
+            gap: 8,
+            minWidth: 0,
+          }}
+        >
           {/* the dot + word follow the EFFECTIVE brain — a live sidecar shows
               health here even with the toggle off; a dead one honestly shows
               nothing. The word states the mode so it's seen, not only hovered:
@@ -1545,6 +1921,11 @@ function PrivacyModelCard() {
           />
         </span>
       </SetRow>
+      {brainOffer && !serveRow && (
+        <SetRow t="Serve key" s={BRAIN_KEY_WAITS}>
+          <span ref={waitsRef} />
+        </SetRow>
+      )}
       {/* the built-in brain's live state — connected / starting / restarting /
           unavailable ("on device only"). Rendered whenever the shell has
           reported a beat and the user hasn't opted into their own endpoint, so
@@ -1571,34 +1952,38 @@ function PrivacyModelCard() {
           />
         </SetRow>
       )}
-      {settings.brainEnabled && settings.brainMode !== 'sidecar' && (
+      {serveRow && (
         <SetRow
           t="Serve key"
           s="Sent only to your gbrain serve (Authorization: Bearer). Stays on this device — backups never carry it. Blank is fine for a local, unauthed serve."
         >
-          {editingBrainToken ? (
-            <span className="keyfield">
-              <input
-                autoFocus
-                type="password"
-                placeholder="serve API key"
-                defaultValue={settings.brainToken}
-                onBlur={(e) => {
-                  updateSettings({ brainToken: e.target.value.trim() })
-                  setEditingBrainToken(false)
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
-                }}
-              />
-            </span>
-          ) : (
-            <button type="button" className="keyfield" onClick={() => setEditingBrainToken(true)}>
-              {settings.brainToken
-                ? `••••••••${settings.brainToken.slice(-4)}`
-                : 'no key (local serve)'}
-            </button>
-          )}
+          <span ref={serveCellRef} style={{ display: 'contents' }}>
+            {brainOffer ? (
+              <OfferedServeKey offered={brainOffer} />
+            ) : editingBrainToken ? (
+              <span className="keyfield">
+                <input
+                  autoFocus
+                  type="password"
+                  placeholder="serve API key"
+                  defaultValue={settings.brainToken}
+                  onBlur={(e) => {
+                    updateSettings({ brainToken: e.target.value.trim() })
+                    setEditingBrainToken(false)
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
+                  }}
+                />
+              </span>
+            ) : (
+              <button type="button" className="keyfield" onClick={() => setEditingBrainToken(true)}>
+                {settings.brainToken
+                  ? `••••••••${settings.brainToken.slice(-4)}`
+                  : 'no key (local serve)'}
+              </button>
+            )}
+          </span>
         </SetRow>
       )}
       {settings.brainEnabled && settings.brainMode === 'supabase' && (
@@ -1646,11 +2031,51 @@ function PrivacyModelCard() {
             onChange={async (e) => {
               const f = e.target.files?.[0]
               e.target.value = ''
-              if (f) await importData(await f.text())
+              if (!f) return
+              setRestoreNote(null)
+              setRestoreNote(await restoreFile(await f.text().catch(() => null)))
             }}
           />
         </span>
       </SetRow>
+      {!isTauri() && storageKept === false && (
+        /* task 117 (2): this browser may clear MEW's copy when its disk runs
+           short */
+        <div className="set-row fit" data-storage-kept="false">
+          <div className="rx">
+            <div className="rs">
+              This browser keeps MEW's copy as space allows. A copy you download keeps your week,
+              memory, and chat safe either way.
+            </div>
+          </div>
+          <div className="rc">
+            <Button variant="ghost" size="sm" onClick={() => void downloadBackup()}>
+              download a copy
+            </Button>
+          </div>
+        </div>
+      )}
+      {restoreNote && (
+        <p className="restore-note" role="status">
+          {restoreNote}
+        </p>
+      )}
+      {restoreWait && (
+        <div className="set-row fit" role="status" data-restore-wait={restoreWait}>
+          <div className="rx">
+            <div className="rs">
+              {restoreWait === 'needs-reload' ? NOT_LOADED.desktop : RESTORE_WAITS}
+            </div>
+          </div>
+          {restoreWait === 'needs-reload' && (
+            <div className="rc">
+              <Button variant="ghost" size="sm" onClick={() => void reloadMew(writesSettled)}>
+                reload MEW
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
       {isTauri() && (
         <SetRow
           t="Desktop auto-backup"
@@ -1672,6 +2097,7 @@ function PrivacyModelCard() {
           }}
         />
       )}
+      {keyOffer && <OfferedKeySetup offer={keyOffer} settings={settings} />}
     </div>
   )
 }

@@ -8,6 +8,7 @@ import path from 'node:path'
 import { findChromium } from './lib/chromium.mjs'
 import { PROBING, SHOOT_DATE, clockUrl, shootDay } from './lib/shootClock.mjs'
 import { shotsRelDir } from './lib/shotsPath.mjs'
+import { configure, whenHydrated } from './lib/configure.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5199'
 /* unpinned chromium (shared resolver, PW_CHROMIUM seam) — this script gates
@@ -64,7 +65,7 @@ page.on('pageerror', (e) => console.log('PAGE ERROR:', e.message))
    returning user already has, so these canonical shots capture the app itself */
 const skipOnboarding = async () => {
   await page.waitForSelector('.nx-stage', { timeout: 10000 })
-  await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+  await configure(page, { hasSeenOnboarding: true })
   await page.waitForSelector('.ob-scrim', { state: 'detached', timeout: 5000 }).catch(() => {})
 }
 
@@ -334,7 +335,18 @@ phase = 'day-load'
   const word = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'][
     (shootDay().getDay() + 4) % 7
   ]
-  const chipsCount = () => page.$$eval('.chip-choices', (els) => els.length)
+  /* the meter's own chips: a placement that moves blocks also offers the way
+     back in chips of its own (task 105), so the meter is counted by its chip */
+  const chipsCount = () =>
+    page.$$eval(
+      '.chip-choices',
+      (els) =>
+        els.filter((e) =>
+          [...e.querySelectorAll('button')].some(
+            (b) => b.textContent?.trim() === 'keep it as planned'
+          )
+        ).length
+    )
   const before = await chipsCount()
   /* 5h + 2h clears the seeded line on every weekday (the throughput median
      peaks ~345m when the run lands on a Monday); the 2h piece is the trim
@@ -345,12 +357,24 @@ phase = 'day-load'
   )
   await page.press(composer, 'Enter')
   await page.waitForFunction(
-    (n) => document.querySelectorAll('.chip-choices').length === n + 1,
+    (n) =>
+      [...document.querySelectorAll('.chip-choices')].filter((e) =>
+        [...e.querySelectorAll('button')].some(
+          (b) => b.textContent?.trim() === 'keep it as planned'
+        )
+      ).length ===
+      n + 1,
     before,
     { timeout: 8000 }
   )
   const meter = await page.evaluate(() => {
-    const group = [...document.querySelectorAll('.chip-choices')].pop()
+    const group = [...document.querySelectorAll('.chip-choices')]
+      .filter((e) =>
+        [...e.querySelectorAll('button')].some(
+          (b) => b.textContent?.trim() === 'keep it as planned'
+        )
+      )
+      .pop()
     const buttons = [...group.querySelectorAll('button')]
     return {
       text: group.parentElement?.textContent ?? '',
@@ -366,7 +390,7 @@ phase = 'day-load'
   assert(
     meter.chips.length === 2 &&
       meter.chips[0] === 'keep it as planned' &&
-      meter.chips[1] === 'trim to my usual',
+      meter.chips[1] === 'move board notes to monday 8:00',
     `meter chips wrong: ${JSON.stringify(meter.chips)}`
   )
   assert(meter.live, 'the meter chips are not tappable while the offer is live')
@@ -378,7 +402,14 @@ phase = 'day-load'
     'voice law violated: a banned word reached the session'
   )
   await page.evaluate(() =>
-    [...document.querySelectorAll('.chip-choices')].pop()?.scrollIntoView({ block: 'center' })
+    [...document.querySelectorAll('.chip-choices')]
+      .filter((e) =>
+        [...e.querySelectorAll('button')].some(
+          (b) => b.textContent?.trim() === 'keep it as planned'
+        )
+      )
+      .pop()
+      ?.scrollIntoView({ block: 'center' })
   )
   await page.waitForTimeout(300)
   await page.screenshot({ path: `${outDir}/11-day-load.png` }) // gitignored — proof, not canon
@@ -811,6 +842,190 @@ phase = 'drag-reschedule'
   )
   await page.screenshot({ path: `${outDir}/13-drag-move.png` }) // gitignored — proof, not canon
   console.log('drag-reschedule: resize + move committed via the executor')
+
+  /* LANDS WITH A NOTE (PLANNER slice 1b): held mid-flight over a fixed-time
+     call, the ghost and the call wear the calm 'noted' cue, the ghost says it
+     lands with a note, and nothing paints the retired red; released, the drop
+     lands beside the call and the reply names it. Today's evening is clear
+     once the demo block has moved off it. */
+  await page.fill(composer, 'block 45m for team call today at 9pm')
+  await page.press(composer, 'Enter')
+  const callSel = '.nxb-blk[aria-label*="team call" i]'
+  await page.waitForSelector(callSel, { timeout: 6000 })
+  /* the same kind of call tomorrow, in a narrow (unselected) day column */
+  await page.fill(composer, 'block 45m for review call tomorrow at 9pm')
+  await page.press(composer, 'Enter')
+  const narrowSel = '.nxb-blk[aria-label*="review call" i]'
+  await page.waitForSelector(narrowSel, { timeout: 6000 })
+  await page.fill(composer, 'block 90m for noted demo today at 7:30pm')
+  await page.press(composer, 'Enter')
+  const ownSel = '.nxb-blk[aria-label*="noted demo" i]'
+  await page.waitForSelector(ownSel, { timeout: 6000 })
+  const ob = await (await page.$(ownSel)).boundingBox()
+  const cb = await (await page.$(callSel)).boundingBox()
+  const nb = await (await page.$(narrowSel)).boundingBox()
+  /* the 'with a note' chip reads whole inside its column, and the neighbour's
+     outline draws above the ghost (its ::after over the ghost's layer) */
+  const chipCheck = () =>
+    page.evaluate(() => {
+      const chip = document.querySelector('.wk-ghost-chip')
+      const ghost = document.querySelector('.wk-ghost')
+      const noted = document.querySelector('.nxb-blk.noted')
+      if (!chip || !ghost) return null
+      const r = chip.getBoundingClientRect()
+      const g = ghost.getBoundingClientRect()
+      const col = [...document.querySelectorAll('.wk-grid [data-daykey]')]
+        .map((e) => e.getBoundingClientRect())
+        .find((c) => g.left + g.width / 2 >= c.left && g.left + g.width / 2 < c.right)
+      const after = noted ? getComputedStyle(noted, '::after') : null
+      const n = noted?.getBoundingClientRect()
+      return {
+        text: chip.textContent,
+        whole: chip.scrollWidth <= chip.clientWidth,
+        inColumn: !!col && r.left >= col.left && r.right <= col.right,
+        chipW: Math.round(r.width),
+        colW: col ? Math.round(col.width) : null,
+        outline: after ? [after.borderTopStyle, after.zIndex] : null,
+        outlineColor: after?.borderTopColor ?? null,
+        overlap: n
+          ? {
+              left: Math.max(n.left, g.left + 4),
+              top: Math.max(n.top, g.top + 4),
+              right: Math.min(n.right, g.right - 4),
+              bottom: Math.min(n.bottom, g.bottom - 4),
+            }
+          : null,
+        ghostZ: getComputedStyle(ghost).zIndex,
+      }
+    })
+  const [fromX, fromY] = [ob.x + ob.width / 2, ob.y + ob.height / 2]
+  const [toX, toY] = [cb.x + cb.width / 2, cb.y + cb.height / 2]
+  await page.mouse.move(fromX, fromY)
+  await page.mouse.down()
+  await page.mouse.move(fromX, fromY + 6) // arm past the 4px threshold
+  for (let i = 1; i <= 12; i++) {
+    await page.mouse.move(
+      fromX + ((toX - fromX) * i) / 12,
+      fromY + 6 + ((toY - fromY - 6) * i) / 12
+    )
+    await page.waitForTimeout(40)
+  }
+  await page.waitForSelector('.wk-ghost.noted', { timeout: 3000 }).catch(() => {})
+  /* first, held over tomorrow's call in the narrow column: the chip fits */
+  for (let i = 1; i <= 8; i++) {
+    await page.mouse.move(
+      toX + ((nb.x + nb.width / 2 - toX) * i) / 8,
+      toY + ((nb.y + nb.height / 2 - toY) * i) / 8
+    )
+    await page.waitForTimeout(40)
+  }
+  await page.waitForTimeout(120)
+  const narrow = await chipCheck()
+  console.log('drag noted (narrow column):', JSON.stringify(narrow))
+  assert(narrow, 'held over the narrow column, the noted ghost shows no chip')
+  assert(
+    narrow.text === 'with a note' && narrow.whole && narrow.inColumn,
+    `the chip is cut or spills out of the ${narrow.colW}px column: ${JSON.stringify(narrow)}`
+  )
+  await page.screenshot({ path: `${outDir}/16-drag-noted-narrow.png` }) // gitignored — proof, not canon
+  /* then back over today's call, where it is released */
+  for (let i = 1; i <= 8; i++) {
+    await page.mouse.move(
+      nb.x + nb.width / 2 + ((toX - nb.x - nb.width / 2) * i) / 8,
+      nb.y + nb.height / 2 + ((toY - nb.y - nb.height / 2) * i) / 8
+    )
+    await page.waitForTimeout(40)
+  }
+  await page.waitForTimeout(120)
+  const wide = await chipCheck()
+  console.log('drag noted (chip, today):', JSON.stringify(wide))
+  assert(
+    wide && wide.text === 'with a note' && wide.whole && wide.inColumn,
+    `the chip is cut in today's column: ${JSON.stringify(wide)}`
+  )
+  assert(
+    wide.outline && wide.outline[0] === 'dashed' && Number(wide.outline[1]) > Number(wide.ghostZ),
+    `the neighbour's outline does not draw above the ghost: ${JSON.stringify(wide)}`
+  )
+  const mid = await page.evaluate(() => ({
+    ghosts: document.querySelectorAll('.wk-ghost.noted').length,
+    ghostText: document.querySelector('.wk-ghost')?.getAttribute('aria-label') ?? '',
+    noted: [...document.querySelectorAll('.nxb-blk.noted')].map(
+      (e) => e.getAttribute('aria-label') ?? ''
+    ),
+    red: document.querySelectorAll('.clash, .bounced').length,
+    /* where the ghost paints, for the log when a shot reads oddly */
+    ghostAt: (() => {
+      const g = document.querySelector('.wk-ghost')
+      if (!g) return null
+      const r = g.getBoundingClientRect()
+      const cs = getComputedStyle(g)
+      return [
+        Math.round(r.x),
+        Math.round(r.y),
+        Math.round(r.width),
+        Math.round(r.height),
+        cs.opacity,
+      ]
+    })(),
+  }))
+  console.log('drag noted (mid-flight):', JSON.stringify(mid))
+  assert(mid.ghosts === 1, 'a drag held over a fixed call shows no noted ghost')
+  assert(
+    /lands with a note/i.test(mid.ghostText),
+    'the noted ghost does not say it lands with a note'
+  )
+  assert(
+    mid.noted.length === 1 && /team call/i.test(mid.noted[0]),
+    `the noted cue is on ${JSON.stringify(mid.noted)}, expected the team call alone`
+  )
+  assert(mid.red === 0, 'a drag over held time painted the retired red or bounce')
+  const notedShot = await page.screenshot({ path: `${outDir}/16-drag-noted.png` }) // gitignored — proof, not canon
+  /* z-index alone misses a stacking context. Read the shot itself: the noted
+     neighbour's dashed gold border must reach pixels shared with the ghost. */
+  const outlinePixels = await page.evaluate(
+    async ({ data, probe }) => {
+      const image = new Image()
+      image.src = `data:image/png;base64,${data}`
+      await image.decode()
+      const canvas = document.createElement('canvas')
+      canvas.width = image.width
+      canvas.height = image.height
+      const context = canvas.getContext('2d')
+      if (!context) return -1
+      context.drawImage(image, 0, 0)
+      const gold = probe.outlineColor?.match(/[\d.]+/g)?.map(Number)
+      const area = probe.overlap
+      if (!gold || gold.length < 3 || !area) return -1
+      const left = Math.max(0, Math.floor(area.left))
+      const top = Math.max(0, Math.floor(area.top))
+      const right = Math.min(image.width, Math.ceil(area.right))
+      const bottom = Math.min(image.height, Math.ceil(area.bottom))
+      if (right <= left || bottom <= top) return -1
+      const pixels = context.getImageData(left, top, right - left, bottom - top).data
+      let found = 0
+      for (let i = 0; i < pixels.length; i += 4) {
+        if (
+          pixels[i + 3] > 200 &&
+          Math.abs(pixels[i] - gold[0]) <= 12 &&
+          Math.abs(pixels[i + 1] - gold[1]) <= 12 &&
+          Math.abs(pixels[i + 2] - gold[2]) <= 12
+        )
+          found++
+      }
+      return found
+    },
+    { data: notedShot.toString('base64'), probe: wide }
+  )
+  console.log('drag noted (outline pixels over ghost):', outlinePixels)
+  assert(outlinePixels > 0, 'the noted neighbour’s dashed outline is under the ghost in the pixels')
+  await page.mouse.up()
+  await sessionSettled('team call')
+  assert(
+    /noted demo[^]*team call/i.test(await sessionText()),
+    'the drop over the call did not land with a reply naming the call'
+  )
+  console.log('drag-reschedule: a drop over a fixed call lands, noted')
 }
 
 /* 4c · the quick-capture inbox (#348) — capture an intent that holds no time,
@@ -841,8 +1056,11 @@ await page.screenshot({ path: `${outDir}/6-settings.png` })
    never open on its own, so the exit is a click that lives right here. */
 {
   phase = 'sync-paused'
+  /* the live calendar and the pause go in one evaluate, as before, so no sync
+     starts between them */
+  await whenHydrated(page)
   await page.evaluate(() => {
-    window.__mewConfigure?.({
+    window.__mewConfigure({
       googleClientId: 'shoot-cid',
       calendars: [
         {
@@ -879,9 +1097,7 @@ await page.screenshot({ path: `${outDir}/6-settings.png` })
   // put settings back the way the canon shots expect them; the flag itself
   // may linger, but every consumer gates on a live calendar existing, so
   // with none connected the pause is invisible everywhere by construction
-  await page.evaluate(() => {
-    window.__mewConfigure?.({ googleClientId: '', calendars: [], matrix: {} })
-  })
+  await configure(page, { googleClientId: '', calendars: [], matrix: {} })
   await page.waitForTimeout(200)
 }
 phase = 'settings'
@@ -991,6 +1207,88 @@ phase = 'memory-console-empty'
   await page.waitForTimeout(300)
   await page.screenshot({ path: `${outDir}/12-memory-console-empty.png` }) // gitignored — proof
   console.log('memory console: populated rows asserted; empty state honest')
+}
+
+/* 7 · cited web research (PLANNER 4, #260), keyless: the Settings row under
+   Privacy & model (on by default; with no key its line points to the
+   evidence table), then a research question the evidence table answers, with
+   its strength in words and a sources row under the reply. Last, so the chat
+   it adds reaches no canon shot. */
+phase = 'web-research'
+{
+  const row = page.locator('.set-row', {
+    has: page.locator('.rt', { hasText: /^Web research$/ }),
+  })
+  await row.scrollIntoViewIfNeeded()
+  assert(
+    /MEW's built-in evidence table/.test((await row.textContent()) ?? ''),
+    'keyless, the Web research row must point to the evidence table'
+  )
+  assert(
+    (await row.locator('[role="switch"]').getAttribute('aria-checked')) === 'true',
+    'web research must ship on by default'
+  )
+  await row.screenshot({ path: `${outDir}/17-web-research-row.png` }) // gitignored — proof
+  await page.click('button.navlink.gold:has-text("back to your week")')
+  await page.waitForSelector('.seg2')
+  await page.fill(composer, 'is a 90-minute focus block better?')
+  await page.press(composer, 'Enter')
+  const sources = page.locator('.cm.sources').last()
+  await sources.waitFor({ timeout: 4000 })
+  assert(
+    /# sources:.*Leroy, 2009/.test((await sources.textContent()) ?? ''),
+    'the evidence answer must pin its paper in a sources row'
+  )
+  const reply = (await page.$$eval('.log', (els) => els.map((e) => e.textContent).join('\n')))
+    .split("Here's what the research supports")
+    .at(-1)
+  assert(
+    reply && /How strong: [^.]*\(Leroy, 2009\)/.test(reply),
+    'the reply must answer from the evidence table, its strength in words'
+  )
+  assert(
+    (await sources.locator('a.md-link').first().getAttribute('target')) === '_blank',
+    'a source opens outside the MEW window'
+  )
+  await sources.scrollIntoViewIfNeeded()
+  await page.waitForTimeout(300)
+  await page.screenshot({ path: `${outDir}/17-sources-row.png` }) // gitignored — proof
+  console.log('web research: the Settings row and a keyless sources row asserted')
+}
+
+/* task 117 (2): a browser that keeps MEW's copy only as space allows (its
+   answer to navigator.storage.persist is no): the Backup & restore row says so
+   in one line, with a copy to download. Its own context, so every shot above
+   keeps the browser's own answer. */
+{
+  phase = 'storage-kept'
+  const keepCtx = await browser.newContext({ viewport: { width: 1280, height: 840 } })
+  const keep = await keepCtx.newPage()
+  await keep.addInitScript(() => {
+    Object.defineProperty(navigator.storage, 'persist', { value: () => Promise.resolve(false) })
+  })
+  await keep.goto(clockUrl(base, '9:40'))
+  await keep.waitForSelector('.nx-stage', { timeout: 10000 })
+  await configure(keep, { hasSeenOnboarding: true })
+  await keep.waitForSelector('.ob-scrim', { state: 'detached', timeout: 5000 }).catch(() => {})
+  await keep.click('text=settings')
+  const keptRow = keep.locator('[data-storage-kept="false"]')
+  await keptRow.waitFor({ timeout: 4000 })
+  assert(
+    ((await keptRow.textContent()) ?? '').includes(
+      "This browser keeps MEW's copy as space allows. A copy you download keeps your week, memory, and chat safe either way."
+    ),
+    'a browser that may clear MEW’s copy: the Backup & restore row says so'
+  )
+  assert(
+    (await keptRow.locator('button', { hasText: 'download a copy' }).count()) === 1,
+    'the line offers its copy, "download a copy"'
+  )
+  await keptRow.scrollIntoViewIfNeeded()
+  await keep.waitForTimeout(300)
+  await keep.screenshot({ path: `${outDir}/18-storage-kept-row.png` }) // gitignored — proof
+  await keepCtx.close()
+  console.log('storage kept: the Backup & restore line and its chip asserted')
 }
 
 await browser.close()

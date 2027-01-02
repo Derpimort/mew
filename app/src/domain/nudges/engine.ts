@@ -12,6 +12,8 @@ import {
   prefContradictions,
   prefKey,
   weekReview,
+  type Insights,
+  type PrefContradiction,
 } from '../insights'
 import {
   blocksForDay,
@@ -30,6 +32,7 @@ import { addDaysKey, fromDayKey, weekKey, weekKeys } from '../time'
 import { buildWrapDebrief, composeEveningWrap, composeMorningBrief } from './brief'
 import { composeWeeklyRitual } from './weekly'
 import { NUDGES, type NudgeCtx, type NudgeInstance } from './library'
+import { starterSlot } from './morning'
 
 /* FiredKey (a NudgeId or a `rescue:` landing slot, #286) lives in types.ts
    beside NudgeFiredMap so the persisted map and the engine agree on one key
@@ -77,6 +80,12 @@ export interface TickInputs {
   /** Pre-meeting recall, keyed by block id — fetched ahead by the store (the
       engine stays pure); a block with lines here has a person the brain knows. */
   personRecall?: Record<string, string[]>
+  /** PERF 10: the insights of `events` for this day, when the caller holds
+      them already (the store folds them once a day); absent ⇒ read here */
+  insights?: Insights
+  /** PERF 10: which of `prefs` the last two weeks contradict, when the
+      caller holds them already; absent ⇒ read here */
+  drifts?: PrefContradiction[]
 }
 
 /** Heaviest day in the next 3 days whose planned deep work exceeds 1.2× realistic best. */
@@ -197,26 +206,37 @@ function findHeadsUp(
   return null
 }
 
+/** The minute the owner's day ends: the working day's end, but never inside
+    quiet hours. Close-the-loop must say "let it go for tonight" *tonight*, so
+    it fires in the half hour of wind-down before quiet hours begin. The
+    engine's context and a carry-over tap both read it. */
+export function dayEndOf(blocks: Block[], todayKey: string, quietStartMin?: number): number {
+  const end = dayEndMin(blocks, todayKey)
+  return quietStartMin != null && quietStartMin > 12 * 60 ? Math.min(end, quietStartMin - 30) : end
+}
+
 export function buildCtx(
   t: TickInputs,
   engine: EngineState,
   event?: {
     justCompleted?: Block
     newCapture?: Capture
+    /** task 254: the Inbox's offer for the new capture, when a rule the owner
+        set speaks for it; the card offers it in place of the first free slot */
+    captureAt?: NonNullable<NudgeCtx['captureProposal']>
     justCleared?: { scope: string; count: number }
   }
 ): NudgeCtx {
   const live: LiveNow = liveNow(t.blocks, t.todayKey, t.nowMin)
-  const tomorrow = addDaysKey(t.todayKey, 1)
   const events = t.events ?? []
-  const insights = computeInsights(events, t.agg, new Date(t.nowMs))
+  const insights = t.insights ?? computeInsights(events, t.agg, new Date(t.nowMs))
   const dowMon0 = (fromDayKey(t.todayKey).getDay() + 6) % 7
 
   /* drift candidates: a kept-but-still-contradicting rule sits in its
      stretched cooldown — it must not starve the drifted rules behind it.
      Surface the first candidate that isn't the cooling key; fire() then
      applies the per-key cooldown exactly as it does for start-by. */
-  const drifts = prefContradictions(t.prefs ?? [], events, new Date(t.nowMs))
+  const drifts = t.drifts ?? prefContradictions(t.prefs ?? [], events, new Date(t.nowMs))
   const coolingPrefKey = engine.lastFired['pref-drift']?.key
   const restAsked = (rest: Block) => engine.lastFired[restFiredKey(rest)] != null
   const restTonight =
@@ -235,15 +255,11 @@ export function buildCtx(
         b.title.split('—')[0].trim().toLowerCase() === roller.title
     )
     if (open) {
-      const todaySlot = findFreeSlot(t.blocks, t.todayKey, 25, Math.max(t.nowMin + 15, 8 * 60))
-      const slot = todaySlot ?? findFreeSlot(t.blocks, tomorrow, 25, 9 * 60)
       stalled = {
         title: roller.title,
         rolls: roller.rolls,
         blockId: open.id,
-        proposal: slot
-          ? { dayKey: todaySlot ? t.todayKey : tomorrow, startMin: slot.startMin }
-          : null,
+        proposal: starterSlot(t.blocks, t.todayKey, t.nowMin),
       }
     }
   }
@@ -258,13 +274,7 @@ export function buildCtx(
     else if (e.outcome === 'declined') slot.declined++
   }
 
-  /* The day "ends" at the working day's end — but never inside quiet hours:
-     close-the-loop must say "let it go for tonight" *tonight*, so it fires in
-     the half hour of wind-down before quiet hours begin. */
-  let eodMin = dayEndMin(t.blocks, t.todayKey)
-  if (t.quietStartMin != null && t.quietStartMin > 12 * 60) {
-    eodMin = Math.min(eodMin, t.quietStartMin - 30)
-  }
+  const eodMin = dayEndOf(t.blocks, t.todayKey, t.quietStartMin)
   const pastDayEnd = t.nowMin >= eodMin
   /* never propose rolling an external event — someone else's meeting isn't ours to move */
   const eodOpen = openItems(t.blocks, t.todayKey).find((b) => !b.external) ?? null
@@ -281,7 +291,8 @@ export function buildCtx(
     : null
 
   const captureProposal = event?.newCapture
-    ? proposeCaptureSlot(t.blocks, t.todayKey, t.nowMin)
+    ? (event.captureAt ??
+      proposeCaptureSlot(t.blocks, t.todayKey, t.nowMin, event.newCapture.durationMin))
     : null
 
   /* a big fixed event that wrapped in the last 12 minutes, with the user not
@@ -323,6 +334,7 @@ export function buildCtx(
     interruptionsLastHour: t.interruptionsLastHour,
     guardUntilMin: t.guardUntilMin,
     heavyDay: findHeavyDay(t.blocks, t.todayKey, t.agg.realisticBestH),
+    eodMin,
     pastDayEnd,
     eodOpen,
     eodProposal,

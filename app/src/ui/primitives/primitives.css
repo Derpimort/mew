@@ -8,7 +8,8 @@
   border: 1px solid var(--line);
   border-radius: 10px;
   padding: 3px;
-  gap: 2px;
+  /* room for a segment's focus ring between two pills (see :focus-visible) */
+  gap: 4px;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
 }
 .seg2 button {
@@ -21,19 +22,6 @@
   user-select: none;
   white-space: nowrap;
   transition: all 0.18s ease;
-}
-.seg2 button.on {
-  background: var(--ice-soft);
-  color: var(--ice);
-  box-shadow: inset 0 0 0 1px var(--ice-bd);
-}
-/* a pill sits inside a 3px-padded track — an outset ring would spill past the
-   track edge, so the segmented controls take the ring INSET (it hugs the pill's
-   own radius). Same --focus-ring color; only the offset differs. */
-.seg2 button:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: -2px;
-  border-radius: 7px;
 }
 
 /* agent status line */
@@ -112,7 +100,7 @@
 }
 .lockcap {
   font-family: 'JetBrains Mono', monospace;
-  font-size: 8.5px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.1em;
   text-transform: uppercase;
@@ -127,7 +115,7 @@
   border: 1px solid var(--line);
   border-radius: 9px;
   padding: 3px;
-  gap: 2px;
+  gap: 4px;
 }
 .segc button,
 .segc span {
@@ -140,16 +128,27 @@
   white-space: nowrap;
   transition: all 0.18s ease;
 }
+/* the pressed choice of a segmented control (the Segc primitive, both looks): the
+   fill and a solid accent ring all round, so it reads by its outline as well as its
+   colour (a 50% ring on a 14% fill read by colour alone, 1.3:1). One rule for every
+   control, so none differs by colour alone. */
+.seg2 .on,
 .segc .on {
   background: var(--ice-soft);
   color: var(--ice);
-  box-shadow: inset 0 0 0 1px var(--ice-bd);
+  box-shadow: inset 0 0 0 1.5px var(--ice);
 }
-/* same inset ring as .seg2 — the pill lives inside a 3px-padded track */
+/* Focus on a segment is the app's ring OUTSIDE the pill: 2 px clear of it and
+   2 px wide, so it reaches the track's own edge (3 px padding, 1 px border) and
+   ends where the next pill starts (a 4 px gap). Inside the pill is the pressed
+   ring's place, so the two never share a pixel: a focused pressed segment shows
+   both, and an inset ring always means chosen. (An inset focus ring sat on the
+   pressed ring and changed 158-185 px, so a pressed segment looked the same
+   focused or not.) */
+.seg2 button:focus-visible,
 .segc button:focus-visible {
   outline: var(--focus-ring);
-  outline-offset: -2px;
-  border-radius: 6px;
+  outline-offset: 2px;
 }
 
 /* pet picker */
@@ -234,6 +233,12 @@
   background: var(--teal);
   color: var(--on-acc);
 }
+/* a calendar tap waiting for its chunk (PERF 7): the card's chunk controls
+   read as held until it acts */
+.vis-chip[aria-busy='true'] {
+  cursor: progress;
+  opacity: 0.6;
+}
 
 .keyfield {
   font-family: 'JetBrains Mono', monospace;
@@ -301,9 +306,11 @@
   font-family: 'JetBrains Mono', monospace;
   font-size: 11px;
   color: var(--muted);
-  background: linear-gradient(180deg, var(--panel2), var(--panel));
-  border-bottom: 1px solid var(--line);
-  border-top: 1px solid var(--line);
+  /* a tinted rounded bar, set in from the column's edges, in place of a rule
+     above and below: the stage, the bar and the log read as three surfaces */
+  background: var(--panel2);
+  border-radius: 10px;
+  margin: 6px 10px;
   flex: none;
 }
 .trm-bar .dots {
@@ -332,6 +339,11 @@
 }
 .log .cm {
   color: var(--faint);
+}
+/* the sources label is text to read, so it takes the readable secondary
+   colour (≥4.5:1 on the log in both themes), not the comment colour */
+.log .cm.sources {
+  color: var(--muted);
 }
 .log .ok {
   color: var(--teal);
@@ -440,8 +452,10 @@
 }
 .md-quote {
   margin: 4px 0 0 34px;
-  padding-left: 10px;
-  border-left: 2px solid var(--line);
+  padding: 4px 10px;
+  /* a tinted rounded block, in place of a rule down its left edge */
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+  border-radius: 8px;
   color: var(--faint);
 }
 
@@ -467,8 +481,10 @@
   gap: 8px;
   margin-top: 10px;
 }
+/* the science line under a nudge: the same readable tier as the nudge's own
+   text (4.5:1 or more), set apart by its leading '#' */
 .tui-nudge .research {
-  color: var(--faint);
+  color: var(--muted);
 }
 /* option chips under a mew question (#254 · offer_choices) — same row rhythm
    as the nudge actions, indented to the log's 34px text gutter so the chips
@@ -480,27 +496,53 @@
   gap: 8px;
   margin: 8px 0 2px 34px;
 }
-.tui-btn {
-  display: inline-block;
-  border: 1px solid var(--line);
+/* SEC 3: a searched turn's offered changes, one numbered line each with its
+   own chip, above the chips for all of them */
+.chip-choices .offer-lines {
+  flex-basis: 100%;
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-left: 1.4em;
+}
+/* a nudge's action chips. Scoped under .tui-acts so they outrank the app's
+   `.stl button` reset (0,1,1), which used to strip the bare .tui-btn of its
+   padding, edge and fill: the secondary chip read as plain text and both were
+   18.7 px tall. Every chip is a tinted, rounded target 24 px tall or more; the
+   primary is the solid accent, the secondary a quieter accent tint. */
+.tui-acts .tui-btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  font: inherit;
+  line-height: 18px;
+  border: 0;
   border-radius: 8px;
-  padding: 5px 13px;
-  line-height: 1.4;
+  padding: 3px 12px;
   color: var(--ink);
   cursor: pointer;
-  background: var(--panel2);
-  box-shadow:
-    0 1px 0 rgba(255, 255, 255, 0.04),
-    0 1px 2px rgba(0, 0, 0, 0.3);
-  font: inherit;
+  background: var(--gold-soft);
   transition: all 0.18s ease;
 }
-.tui-btn.pri {
+.tui-acts .tui-btn:hover {
+  /* a step stronger of the chip's own tint, in its own hue */
+  background: color-mix(in srgb, var(--gold) 26%, transparent);
+}
+.tui-acts .tui-btn.pri {
   background: var(--ice);
-  border-color: var(--ice);
   box-shadow: 0 2px 10px -2px var(--glowc);
   color: var(--on-acc);
   font-weight: 600;
+}
+.tui-acts .tui-btn.pri:hover {
+  filter: brightness(1.07);
+}
+/* a card a newer card asks again (task 92): its chips stay, inert, as the
+   option chips of a passed question do (.btn:disabled) */
+.tui-acts .tui-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+  pointer-events: none;
 }
 
 .prompt-card {
@@ -515,18 +557,27 @@
     border-color 0.25s ease,
     box-shadow 0.25s ease;
 }
-/* focus reads through the caret (caret-color, set on the textarea below) plus
-   a border brighten — no ring box. WCAG 2.4.7 asks for a VISIBLE focus
-   indicator, not specifically a ring: for a text field the blinking caret is
-   an accepted primary indicator (the card is only focusable via its field —
-   :focus-within can't fire without the caret being live), and the border lift
-   20%→45% ice mix is the secondary cue. Verified in both themes in the PR
-   shots — against light --line #e7dfcd the 45% mix reads as a clearly defined
-   accent edge (--ice is pet-tinted, so its hue follows the palette). The
+/* Focus on the composer: the card's edge turns the ring's colour and doubles
+   to 2 px (its border plus a 1 px ring hugging it, no offset). Task 92: the
+   keyboard walk measured the old cue, a border lift from a 20% to a 45% ice
+   mix, at 1.82:1 focused against unfocused in carbon and 1.37:1 in white,
+   under the 3:1 a focus indicator needs. --ice is the app ring's colour
+   (9.2-11.2:1 carbon, 4.5-5.0:1 white), so both edge pixels change by more
+   than that. It stays an edge, not the 2 px ring at a 4 px offset the app
+   draws elsewhere, which read as a thick ring around a field being typed in.
+   The caret (caret-color, below) still marks where the text goes. The
    composer is the .keyfield precedent again: the WRAPPER carries the focus
    indication, the inner field stays quiet (below). */
 .prompt-card:focus-within {
-  border-color: color-mix(in srgb, var(--ice) 45%, var(--line));
+  border-color: var(--ice);
+  box-shadow:
+    inset 0 1.5px 4px rgba(0, 0, 0, 0.35),
+    0 0 0 1px var(--ice);
+}
+.sys--light .prompt-card:focus-within {
+  box-shadow:
+    inset 0 1.5px 4px rgba(80, 60, 20, 0.08),
+    0 0 0 1px var(--ice);
 }
 /* Suppress the app-wide ring ON THE TEXTAREA ONLY. The global `.stl
    :focus-visible` (tokens.css) out-specifics the plain `outline: none` in
@@ -606,7 +657,6 @@
   align-items: center;
   gap: 14px;
   padding: 5px 14px 9px;
-  border-top: 1px dashed color-mix(in srgb, var(--ice) 14%, var(--line));
   font-family: 'JetBrains Mono', monospace;
   font-size: 10px;
   color: var(--faint);
@@ -684,7 +734,7 @@
 .nx-card .ctag {
   display: inline-block;
   font-family: 'JetBrains Mono', monospace;
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.12em;
   text-transform: uppercase;
@@ -772,18 +822,20 @@
 .stl .btn-ghost:hover:not(:disabled) {
   border-color: var(--ice-bd);
 }
-/* chip: a compact row-action button. A faint --line border on a panel2 box is
-   invisible (panel2-on-panel2), so the chip carries an accent-tinted edge to
-   read as a button; hover fills it like the click-card primary. */
+/* chip: a compact button (the choices under a mew question, a plan option's
+   pick, stop and cancel). One family with a nudge's chips (task 74): a tinted,
+   rounded target with no outline, the secondary nudge chip's tint, and on hover
+   a step stronger of the same tint. Its edge stays, transparent, so the size is
+   what it was. */
 .stl .btn-chip {
-  background: var(--panel2);
+  background: var(--gold-soft);
   color: var(--ink);
-  border-color: var(--ice-bd);
+  border-color: transparent;
+  /* a chip is a tap target: 24 px or more (the small size drew 23.6) */
+  min-height: 24px;
 }
 .stl .btn-chip:hover:not(:disabled) {
-  color: var(--on-acc);
-  background: var(--ice);
-  border-color: var(--ice);
+  background: color-mix(in srgb, var(--gold) 26%, transparent);
 }
 .stl .btn-danger {
   background: transparent;
@@ -800,6 +852,8 @@
   right: 10px;
   font-size: 16px;
   line-height: 1;
+  min-width: 24px;
+  min-height: 24px;
   padding: 4px 6px;
   color: var(--muted);
   background: none;
@@ -810,6 +864,11 @@
 .nx-card .cx:hover {
   color: var(--ink);
   background: var(--panel2);
+}
+.nx-card.dock .cx {
+  position: static;
+  grid-area: close;
+  justify-self: end;
 }
 
 /* docked variants — details render in reserved space, never over other blocks */
@@ -827,15 +886,24 @@
   position: relative;
   width: auto;
   flex: 1;
-  display: flex;
+  /* a flex item is as wide as its longest line unless told otherwise: without
+     this, a line that names two long calendar names (#80) grew the card past
+     the week and over the chat. With it, the line ends in its ellipsis. */
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 24px;
+  grid-template-areas:
+    'body steps close'
+    'acts acts acts';
   align-items: center;
-  gap: 18px;
+  gap: 8px 18px;
   padding: 12px 18px;
   box-shadow: none;
   border-color: var(--line);
   border-radius: 14px;
 }
 .nx-card.dock .cbody {
+  grid-area: body;
   min-width: 0;
 }
 .nx-card.dock .ct {
@@ -854,9 +922,47 @@
   margin-top: 7px;
 }
 .nx-card.dock .cacts {
+  grid-area: acts;
   margin-top: 0;
-  margin-left: auto;
-  flex-wrap: nowrap;
+  margin-left: 0;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+/* task 89: the dock's 'longer' and 'shorter', the pointer's other way to resize
+   where an hour is about 23 px tall: tinted rounded chips, 24 px targets or
+   more, no border on any one edge. The title, chips and close each have their
+   own first-row cell; the actions take the second row. */
+.nx-card .csteps {
+  grid-area: steps;
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  gap: 4px;
+}
+.nx-card .ca.step {
+  min-height: 24px;
+  padding: 4px 12px;
+  border: none;
+  border-radius: 999px;
+  /* ink on the accent's tint clears 4.5:1 in every theme and pet (the memory
+     card's kept rows read the same pair, colorContrast.test.ts) */
+  color: var(--ink);
+  background: var(--ice-soft);
+}
+.nx-card .ca.step:hover {
+  box-shadow: inset 0 0 0 1px var(--ice-bd);
+}
+/* why a step held, in the tag's place and at the tag's height */
+.nx-card .cwhy {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  line-height: 13px;
+  padding: 3px 0;
+  margin-top: 7px;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .wk-dock {
@@ -872,7 +978,7 @@
   justify-content: center;
   border: 1px dashed var(--line);
   border-radius: 14px;
-  color: var(--faint);
+  color: var(--muted);
   font-family: 'JetBrains Mono', monospace;
   font-size: 10.5px;
   letter-spacing: 0.05em;
@@ -881,12 +987,24 @@
 /* ── settings cards ───────────────────────────────────────────── */
 .set-grid {
   display: grid;
-  grid-template-columns: 1.18fr 1fr;
+  /* minmax(0, …): a card's widest row can never push its column (and the page)
+     past the window. A row too narrow for its text and its controls puts the
+     controls on their own line (.set-row.fit below), and the overlap proof
+     (shoot-overlap.mjs, 961 to 1440 px, web and desktop) checks they stay
+     inside the card */
+  grid-template-columns: minmax(0, 1.18fr) minmax(0, 1fr);
   gap: 18px;
   padding: 22px 28px 26px;
   overflow-y: auto;
   min-height: 0;
   align-content: start;
+}
+/* a narrow window stacks the two columns, so every card is whole across and the
+   grid scrolls to each one */
+@media (max-width: 960px) {
+  .set-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .set-card {
   background: linear-gradient(180deg, var(--panel2), var(--panel));
@@ -909,11 +1027,9 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 10px 0;
-  border-top: 1px solid var(--line2);
-}
-.set-row:first-of-type {
-  border-top: none;
+  /* rows are told apart by spacing, never a divider line (the owner's rule:
+     no single-edge borders, no lines between rows) */
+  padding: 11px 0;
 }
 .set-row .rt {
   font-size: 13.5px;
@@ -923,10 +1039,44 @@
   font-size: 11.5px;
   color: var(--muted);
   margin-top: 1px;
+  /* a long address in a description (the brain's URL) breaks inside the card */
+  overflow-wrap: anywhere;
+}
+/* a Settings row (SetRow, .fit): its text keeps a readable measure, 24
+   characters a line or more, and controls that do not fit beside it take
+   their own line inside the card, right-aligned. A set of controls wider than
+   the card wraps itself (max-width), so nothing reaches past the card and the
+   page never scrolls sideways. shoot-overlap.mjs measures both. */
+.set-row.fit {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+.set-row .rx {
+  flex: 1 1 24ch;
+  min-width: min(24ch, 100%);
+}
+.set-row .ru {
+  margin-top: 8px;
+}
+/* a live region under a row stands empty until it speaks, and takes no room
+   while it is empty (task 106: the count in place under a meal row) */
+.set-row .ru:has(> [role='status']:empty) {
+  margin-top: 0;
 }
 .set-row .rc {
   margin-left: auto;
   flex: none;
   display: flex;
   align-items: center;
+  max-width: 100%;
+}
+/* DATA-SAFETY m2: what the restore picker said, in a tinted chip under its row */
+.restore-note {
+  margin: 0 0 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--gold) 10%, transparent);
 }

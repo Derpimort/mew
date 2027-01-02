@@ -213,6 +213,11 @@ const lastMew = () =>
   chat()
     .filter((m) => m.role === 'mew')
     .at(-1)!.body
+/** the plan's own reply (a one-tap alternative chip may post after it) */
+const lastDone = () =>
+  chat()
+    .filter((m) => m.role === 'mew' && m.body.startsWith('Done — '))
+    .at(-1)!.body
 const deck = () =>
   block({ id: 'deck', title: 'Deck', startMin: 17 * 60, endMin: 18 * 60, protected: false })
 const walk = (startMin = 18 * 60, endMin = 18 * 60 + 45) =>
@@ -260,8 +265,15 @@ describe('a clash with a protected rest is named as rest, never "flexible"', () 
     await settle()
     await say('block 30 min for the report at 18:00')
     await settle()
-    expect(lastMew()).toMatch(/ — note: it overlaps Evening walk 18:00–18:45 \(fixed[^)]*\)\.?$/)
-    expect(lastMew()).not.toContain('runs over your')
+    expect(lastDone()).toMatch(
+      / — note: it overlaps Evening walk 18:00–18:45 \(fixed[^)]*\); the other option is one tap away on screen\.$/
+    )
+    expect(
+      chat()
+        .filter((m) => m.choices?.some((c) => c.id === 'alt'))
+        .at(-1)!.body
+    ).toMatch(/, and today 17:30–18:00 is the other option/)
+    expect(lastDone()).not.toContain('runs over your')
   })
 
   it('a truly flexible block keeps its note', async () => {

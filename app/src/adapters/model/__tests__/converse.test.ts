@@ -31,6 +31,10 @@ function mockExec(): ToolExecutor & { calls: string[] } {
       calls.push('complete')
       return `Marked ${args.query} done.`
     }),
+    uncomplete: vi.fn((args: { query: string }) => {
+      calls.push('uncomplete')
+      return `Reopened ${args.query}.`
+    }),
     /* move takes one named object since #165, so this stand-in reads the field
        rather than the first position — the string it returns is unchanged */
     move: vi.fn((args: { query: string }) => {
@@ -77,6 +81,38 @@ function mockExec(): ToolExecutor & { calls: string[] } {
     remember: vi.fn((pref: { match: string; value: string }) => {
       calls.push('remember')
       return `Remembered — ${pref.match} ${pref.value}.`
+    }),
+    ruleToTodo: vi.fn((args: { title: string }) => {
+      calls.push('ruleToTodo')
+      return `Captured "${args.title}".`
+    }),
+    rememberAll: vi.fn((args: { prefs: readonly { match: string; value: string }[] }) => {
+      calls.push('rememberAll')
+      return `Remembered — ${args.prefs.map((p) => `${p.match} ${p.value}`).join(', ')}.`
+    }),
+    forget: vi.fn((args: { match: string }) => {
+      calls.push('forget')
+      return `Let go — ${args.match}.`
+    }),
+    reorderPriorities: vi.fn((args: { order: string[] }) => {
+      calls.push('reorderPriorities')
+      return `Priorities set — ${args.order.join(' · ')}.`
+    }),
+    planningContext: vi.fn((args: { reply?: string }) => {
+      calls.push('planningContext')
+      return args.reply === 'fit'
+        ? 'Today has room for your maximums: 1 hour free around your blocks.'
+        : 'Priorities, in order: 1 fitness'
+    }),
+    proposeDay: vi.fn(async (args: { dayOffset?: number; apply?: boolean }) => {
+      calls.push(`proposeDay:${args.dayOffset ?? 0}:${args.apply ? 'apply' : 'offer'}`)
+      return args.apply ? 'Today is set: lunch 12:00–12:45.' : 'CHOICES_POSTED: proposal'
+    }),
+    proposeWeek: vi.fn(async (args: { items: { title: string }[]; only?: boolean }) => {
+      calls.push(
+        `proposeWeek:${args.items.map((i) => i.title).join(',')}${args.only ? ':only' : ''}`
+      )
+      return `${CHOICES_POSTED}: the week laid out. Say nothing more and END your turn.`
     }),
     queryBrain: vi.fn(async (q: string) => {
       calls.push('queryBrain')
@@ -126,6 +162,14 @@ function mockExec(): ToolExecutor & { calls: string[] } {
     split: vi.fn((args: { query: string }) => {
       calls.push('split')
       return `Split ${args.query}.`
+    }),
+    swap: vi.fn((args: { first: string; second: string }) => {
+      calls.push('swap')
+      return `Swapped ${args.first} and ${args.second}.`
+    }),
+    silence: vi.fn(() => {
+      calls.push('silence')
+      return 'Morning brief stays quiet.'
     }),
   }
 }
@@ -257,7 +301,8 @@ describe('rules adapter — plan mode route (#293)', () => {
       'inbox sweep',
     ])
     // inferTag rode along from the parse — a braindump still classifies
-    expect(tasks.find((t: { title: string }) => t.title === 'gym session')!.tag).toBe('private')
+    // (fitness words are health, task 103)
+    expect(tasks.find((t: { title: string }) => t.title === 'gym session')!.tag).toBe('health')
     expect(reply).toBe('') // CHOICES_POSTED result → the floor yields nothing
   })
 
@@ -426,14 +471,22 @@ describe('tool dispatch — runTool (every provider rides this)', () => {
       'Slot 45m day 0 [-,1020].'
     )
     expect(await runTool('clear_blocks', { scope: 'week' }, exec)).toBe('Cleared week.')
-    expect(await runTool('clear_blocks', { scope: 'junk' }, exec)).toBe('Cleared upcoming.')
+    /* task 78 (m7): a scope it cannot read clears nothing and asks which */
+    expect(await runTool('clear_blocks', { scope: 'junk' }, exec)).toBe(
+      'Say which to clear: today, tomorrow, the rest of this week or everything upcoming.'
+    )
+    expect(exec.clear).toHaveBeenCalledTimes(1)
     expect(await runTool('nope', {}, exec)).toMatch(/unknown tool/)
     expect(
       await runTool('query_brain', { question: 'how much has spicanova eaten' }, exec)
     ).toContain('Spicanova this week')
     expect(exec.calls).toContain('queryBrain')
-    expect(await runTool('query_brain', { question: '  ' }, exec)).toMatch(/nothing to look up/)
-    expect(await runTool('plan_blocks', {}, exec)).toMatch(/nothing to place/)
+    expect(await runTool('query_brain', { question: '  ' }, exec)).toMatch(
+      /to look up, the call needs a question/
+    )
+    expect(await runTool('plan_blocks', {}, exec)).toMatch(
+      /to place, the call needs at least one entry/
+    )
   })
 })
 
@@ -460,7 +513,7 @@ describe('remember rides the tool registry', () => {
     await runTool('remember', { kind: 'sneaky', match: 'gym', value: 'x', stated: 's' }, exec)
     expect((exec.remember as ReturnType<typeof vi.fn>).mock.calls[0][0].kind).toBe('fact')
     expect(await runTool('remember', { match: ' ', value: '' }, exec)).toMatch(
-      /nothing to remember/
+      /to remember, the rule needs a subject and a value/
     )
   })
 })
@@ -517,10 +570,10 @@ describe('offer_choices rides the tool registry (#254)', () => {
   it('refuses an empty call without reaching the executor', async () => {
     const exec = mockExec()
     expect(await runTool('offer_choices', { prompt: '  ', options: [] }, exec)).toMatch(
-      /nothing to offer/
+      /to offer, the call needs a prompt/
     )
     expect(await runTool('offer_choices', { options: [{ label: 'x' }] }, exec)).toMatch(
-      /nothing to offer/
+      /to offer, the call needs a prompt/
     )
     expect(exec.offerChoices).not.toHaveBeenCalled()
   })

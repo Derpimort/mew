@@ -1,10 +1,12 @@
-/* Sustenance scaffold proof (#299): the canonical 9:40 morning against the
-   REAL seeded week — the standing scaffold fed the day on the boot tick
-   (dinner + a breather around the seeded lunch), said its one line, and the
-   morning brief composed AFTER it on the same tick, so its shape already
-   counts the meals. Fails loudly on any miss: build identity, the exact
-   line exactly once, the executor's receipt card, once-per-day over
-   re-ticks, and the meal blocks standing on the week view.
+/* Sustenance scaffold proof (#299), offered through the morning day
+   proposal (PLANNER slice 6): the canonical 9:40 morning against the REAL
+   seeded week. The boot tick posts the brief, then one proposal for the day
+   (dinner + a breather around the seeded lunch) with its chips, and the week
+   stays as it is. The tap on "use this day" lands exactly those through the
+   executor, with its receipt card and one line. Fails loudly on any miss:
+   build identity, the exact proposal exactly once, the week untouched until
+   the tap, once-per-day over re-ticks, the receipt and line after the tap,
+   and the meal blocks standing on the week view.
    Usage: node scripts/shoot-sustenance.mjs [baseUrl] */
 
 import { chromium } from 'playwright-core'
@@ -12,6 +14,8 @@ import { mkdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { findChromium } from './lib/chromium.mjs'
 import { clockUrl } from './lib/shootClock.mjs'
+import { PROPOSAL_CHIPS, useTheDay } from './lib/dayProposal.mjs'
+import { configure } from './lib/configure.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5199'
 const exe = findChromium()
@@ -65,31 +69,42 @@ assert(
 )
 console.log('build identity:', wantSrc)
 
-/* 1 · the 9:40 boot tick already ran the pass: one line, exact voice */
-phase = 'scaffold-line'
+/* 1 · the 9:40 boot tick posted the proposal: once, exact voice, after the brief */
+phase = 'proposal'
 await page.waitForSelector('.nx-stage', { timeout: 15000 })
-await page.evaluate(() => window.__mewConfigure?.({ hasSeenOnboarding: true }))
+await configure(page, { hasSeenOnboarding: true })
 await page.waitForSelector('.ob-scrim', { state: 'detached', timeout: 5000 }).catch(() => {})
-const LINE = 'fed and paced: dinner 19:00, a breather at 12:00 — say the word to reshape'
-const lineCount = () =>
+const PROPOSAL =
+  'Today has room: 6 hours free around your blocks. A shape for today: breather 12:00–12:15 · dinner 19:00–20:00. Pick one and it lands; the day stays as it is until then.'
+const LINE =
+  'Today is set: breather 12:00–12:15 · dinner 19:00–20:00. "undo that" takes it back in one step.'
+const count = (want) =>
   page.$$eval(
     '.log',
-    (els, want) => els.filter((e) => (e.textContent ?? '').includes(want)).length,
-    LINE
+    (els, w) => els.filter((e) => (e.textContent ?? '').replace(/\s+/g, ' ').includes(w)).length,
+    want
   )
+await page.waitForSelector(PROPOSAL_CHIPS, { timeout: 5000 })
 assert(
-  (await lineCount()) === 1,
-  `expected the exact scaffold line once, found ${await lineCount()}`
+  (await count(PROPOSAL)) === 1,
+  `expected the exact proposal once, found ${await count(PROPOSAL)}`
 )
-/* the apply's receipt: the executor plan card is on the log (#282/#294) */
-const cards = await page.$$eval('.tool-card', (els) =>
-  els.map((e) => e.getAttribute('aria-label') ?? '')
+const chipLabels = await page.$$eval(`${PROPOSAL_CHIPS} button`, (els) =>
+  els.map((e) => (e.textContent ?? '').trim())
 )
 assert(
-  cards.some((l) => /placing blocks/.test(l) && /done/.test(l)),
-  `no settled "placing blocks" receipt among ${JSON.stringify(cards)}`
+  chipLabels.length === 2 &&
+    chipLabels[0].includes('use this day') &&
+    chipLabels[1].includes('keep the day as it is'),
+  `proposal chips: ${JSON.stringify(chipLabels)}`
 )
-/* the shared tick, ordered: the brief's shape line counts the fed day */
+/* nothing changes until the tap: no plan receipt on the log yet */
+const receipts = () =>
+  page.$$eval('.tool-card', (els) =>
+    els.map((e) => e.getAttribute('aria-label') ?? '').filter((l) => /placing blocks/.test(l))
+  )
+assert((await receipts()).length === 0, `a plan receipt before the tap: ${await receipts()}`)
+/* the shared tick, ordered: the brief composes first, over the day as it stands */
 const briefText = await page.$$eval(
   '.tui-nudge',
   (els) =>
@@ -97,10 +112,11 @@ const briefText = await page.$$eval(
       .find((e) => e.querySelector('.h')?.textContent?.includes('nudge/morning-brief'))
       ?.textContent?.replace(/\s+/g, ' ') ?? ''
 )
-assert(
-  /today: 8 blocks, 9:00–20:00/.test(briefText),
-  `brief does not count the meals: ${briefText}`
-)
+console.log('brief:', briefText)
+assert(/today: 6 blocks, 9:00–19:00/.test(briefText), `brief shape: ${briefText}`)
+
+/* the proposal at the live edge of the log, its chips under it */
+await page.screenshot({ path: `${outDir}/9-sustenance-proposal.png` })
 
 /* 2 · once per day: three more real engine ticks add nothing */
 phase = 'once-per-day'
@@ -108,7 +124,22 @@ for (let i = 0; i < 3; i++) {
   await page.evaluate(() => window.__mewSetIdle?.(0))
   await page.waitForTimeout(120)
 }
-assert((await lineCount()) === 1, 'once-per-day broken: the line multiplied under re-ticks')
+assert((await count(PROPOSAL)) === 1, 'once-per-day broken: the proposal multiplied under re-ticks')
+
+/* 2b · the tap: the executor's receipt card (#282/#294), then one line */
+phase = 'tap'
+await useTheDay(page)
+const settled = await page.$$eval('.tool-card', (els) =>
+  els.map((e) => e.getAttribute('aria-label') ?? '')
+)
+assert(
+  settled.some((l) => /placing blocks/.test(l) && /done/.test(l)),
+  `no settled "placing blocks" receipt among ${JSON.stringify(settled)}`
+)
+assert(
+  (await count(LINE)) === 1,
+  `expected the exact set-day line once, found ${await count(LINE)}`
+)
 
 /* 3 · the meals stand on the week — Dinner and the Breather as real tiles */
 phase = 'week'
@@ -127,25 +158,19 @@ assert(
 )
 console.log('week tiles:', JSON.stringify(tiles.filter((l) => /dinner|breather|lunch/i.test(l))))
 
-/* 4 · the canonical morning shot: the scaffold line centered in the log
-   beside the week that holds its meals (later nudges outrank the live edge) */
+/* 4 · the canonical morning shot: the log at its live edge (the proposal,
+   the receipt card and the set-day line) beside the week that holds the
+   meals after the tap */
 phase = 'shot'
-await page.evaluate((want) => {
-  const row = [...document.querySelectorAll('.log')].find((e) =>
-    (e.textContent ?? '').includes(want)
-  )
+await page.evaluate(() => {
   const scroll = document.querySelector('.session-scroll')
-  if (row && scroll) {
-    /* place the line ~a card below the log's header, receipt card above it */
-    scroll.scrollTop =
-      row.getBoundingClientRect().top - scroll.getBoundingClientRect().top + scroll.scrollTop - 160
-  }
-}, LINE)
+  if (scroll) scroll.scrollTop = scroll.scrollHeight
+})
 await page.waitForTimeout(400)
 await page.screenshot({ path: `${outDir}/9-sustenance-morning.png` })
 
 await browser.close()
 console.log(
-  'scaffold proof: line ×1 · receipt card · brief counts 8 blocks · dinner+breather on week'
+  'scaffold proof: proposal ×1 · week untouched until the tap · receipt card · line ×1 · dinner+breather on week'
 )
 console.log('done →', `${outDir}/9-sustenance-morning.png`)

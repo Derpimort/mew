@@ -10,7 +10,7 @@
    from an optional `todayKey` the CALLER puts in args (no Date.now), and
    nothing here imports the store. */
 
-import { addDaysKey, fmtDowLong, fmtTime } from './time'
+import { addDaysKey, dayInWords, fmtTime } from './time'
 
 export interface ToolCardLabel {
   verb: string
@@ -65,7 +65,8 @@ function dayWord(offset: unknown, todayKey: unknown): string | undefined {
   if (n === 0) return 'today'
   if (n === 1) return 'tomorrow'
   const key = typeof todayKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(todayKey) ? todayKey : null
-  if (key) return fmtDowLong(addDaysKey(key, n)).toLowerCase()
+  /* weekdays and dates as the receipts write them (round of #287) */
+  if (key) return dayInWords(addDaysKey(key, n), key)
   return n > 1 ? `in ${n} days` : `${-n} days back`
 }
 
@@ -96,6 +97,7 @@ const CLEAR_SCOPE: Record<string, string> = {
 const BASE_VERB: Record<string, string> = {
   plan: 'placing blocks',
   complete: 'marking it done',
+  uncomplete: 'opening it again', // task 88
   move: 'moving it',
   capture: 'jotting it down',
   clear: 'clearing the time',
@@ -107,7 +109,11 @@ const BASE_VERB: Record<string, string> = {
   suggestSlots: 'finding a slot',
   queryBrain: 'checking what I know',
   remember: 'remembering that',
-  undoLast: 'putting it back',
+  forget: 'letting it go', // PLANNER slice 2
+  reorderPriorities: 'ranking your priorities', // PLANNER slice 2
+  planningContext: 'reading your plan', // PLANNER slice 3
+  proposeDay: 'shaping the day', // PLANNER slice 6
+  undoLast: 'taking that back', // task 97: a restore's chip is "put it back"
   resize: 'resizing it',
   duplicate: 'duplicating it',
   merge: 'merging them',
@@ -133,6 +139,7 @@ const FORMATTERS: Record<string, (a: Record<string, unknown>) => ToolCardLabel> 
     return { verb: BASE_VERB.plan, target: where ? `${where}${more}` : undefined }
   },
   complete: (a) => ({ verb: BASE_VERB.complete, target: namedTarget(a.query) }),
+  uncomplete: (a) => ({ verb: BASE_VERB.uncomplete, target: namedTarget(a.query) }),
   move: (a) => {
     const what = namedTarget(a.query)
     const day = dayWord(a.toDayOffset, a.todayKey)
@@ -172,6 +179,19 @@ const FORMATTERS: Record<string, (a: Record<string, unknown>) => ToolCardLabel> 
       target: match && value ? clip(`${match} ${value}`) : (match ?? value),
     }
   },
+  forget: (a) => ({ verb: BASE_VERB.forget, target: str(a.match) }),
+  reorderPriorities: (a) => ({ verb: BASE_VERB.reorderPriorities, target: str(a.order) }),
+  planningContext: (a) => {
+    const span = int(a.span) ?? 1
+    return {
+      verb: BASE_VERB.planningContext,
+      target: span > 1 ? `${span} days` : dayWord(a.dayOffset ?? 0, a.todayKey),
+    }
+  },
+  proposeDay: (a) => ({
+    verb: BASE_VERB.proposeDay,
+    target: dayWord(a.dayOffset ?? 0, a.todayKey),
+  }),
   undoLast: () => ({ verb: BASE_VERB.undoLast }),
   resize: (a) => ({ verb: BASE_VERB.resize, target: namedTarget(a.query) }),
   duplicate: (a) => {

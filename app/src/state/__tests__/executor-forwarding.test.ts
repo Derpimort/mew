@@ -40,6 +40,9 @@ import { describe, expect, it } from 'vitest'
 
 const TYPES = fileURLToPath(new URL('../../adapters/model/types.ts', import.meta.url))
 const STORE = fileURLToPath(new URL('../store.ts', import.meta.url))
+/* PERF 25 (task 204): the exec* functions moved, verbatim, to the executors'
+   chunk; the wrappers stay in store.ts and reach them as `ex().execX(…)` */
+const EXECUTORS = fileURLToPath(new URL('../executors.ts', import.meta.url))
 
 const parse = (path: string) =>
   ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true)
@@ -108,7 +111,8 @@ function declaredArities(): {
    reads a diff for; the third is the parser's problem, not the executor's. */
 interface Wrapper {
   params: string[]
-  /** the arguments of every `exec*(…)` call in the body, as written */
+  /** the arguments of every `exec*(…)` call in the body (bare, or through the
+      executors' chunk as `ex().exec*(…)`), as written */
   execArgs: string[][]
   /** a `...rest` forwards whatever it is given, so arity stops being the question */
   rest: boolean
@@ -117,7 +121,24 @@ interface Wrapper {
 }
 
 /** the `const exec: ToolExecutor = { … }` literal in store.ts, one entry per
-    property. `properties` comes back for the same reason `members` does above. */
+    property. `properties` comes back for the same reason `members` does above.
+    The literal lives inside the factory `executorFor` calls (PLANNER slice 0;
+    PERF 25 put makeExecutor's wait in front of it); the walk finds it at any
+    depth, and the last describe below pins that there is exactly one and that
+    every caller reaches it through that one door. */
+/** the name an exec* call reaches: `execX(…)` in executors.ts, or
+    `ex().execX(…)` where the store's wrappers reach the chunk (PERF 25) */
+function execCallee(e: ts.Expression): string | null {
+  if (ts.isIdentifier(e)) return e.text
+  if (
+    ts.isPropertyAccessExpression(e) &&
+    ts.isCallExpression(e.expression) &&
+    e.expression.getText() === 'ex()'
+  )
+    return e.name.text
+  return null
+}
+
 function wrapperShapes(): { wrappers: Map<string, Wrapper>; properties: number } {
   const wrappers = new Map<string, Wrapper>()
   let properties = 0
@@ -165,11 +186,7 @@ function wrapperShapes(): { wrappers: Map<string, Wrapper>; properties: number }
         collect(fn.body)
         const execArgs: string[][] = []
         const calls = (x: ts.Node): void => {
-          if (
-            ts.isCallExpression(x) &&
-            ts.isIdentifier(x.expression) &&
-            /^exec[A-Z]/.test(x.expression.text)
-          )
+          if (ts.isCallExpression(x) && /^exec[A-Z]/.test(execCallee(x.expression) ?? ''))
             execArgs.push(x.arguments.map((a) => a.getText()))
           x.forEachChild(calls)
         }
@@ -227,7 +244,8 @@ interface ArgsConsumer {
   whole: boolean
 }
 
-/** every `function exec*(args: SomeArgs)` in store.ts, with the fields it reads.
+/** every `function exec*(args: SomeArgs)` in store.ts and executors.ts (their
+ *  home since PERF 25), with the fields it reads.
  *
  *  FOLLOWING ALIASES IS WHAT MAKES THIS SOUND, and it is not a refinement — it is
  *  the difference between a pin and a false alarm. Three functions here take the
@@ -331,6 +349,7 @@ function argsConsumers(): Map<string, ArgsConsumer> {
     n.forEachChild(walk)
   }
   walk(parse(STORE))
+  walk(parse(EXECUTORS))
   return consumers
 }
 
@@ -413,6 +432,13 @@ describe('#165 part 1 — every executor wrapper forwards every argument it decl
     const zeroParam = [...arities].filter(([, n]) => n === 0).length
     expect(objectArg.size + zeroParam).toBe(members)
 
+    /* SEC 3 and SEC 5b (#302, met in PERF 25's landing merge): two members
+       reach no executor by design. `offer` posts the offer line a tap acts
+       on, and `forModel` reads a reply's copy for the model. Each is named
+       here, each must still exist, and each must still call no exec*, so a
+       name on this list cannot hide a dropped field */
+    const REACHES_NO_EXEC = new Set(['forModel', 'offer'])
+    expect([...REACHES_NO_EXEC].filter((n) => !objectArg.has(n))).toEqual([])
     const rebuilt: string[] = []
     for (const name of objectArg) {
       const w = wrappers.get(name)
@@ -420,6 +446,14 @@ describe('#165 part 1 — every executor wrapper forwards every argument it decl
         rebuilt.push(`${name}: takes a named object but has no wrapper in the exec literal`)
         continue
       }
+      if (REACHES_NO_EXEC.has(name)) {
+        if (w.execArgs.length) rebuilt.push(`${name}: named as reaching no executor, yet calls one`)
+        continue
+      }
+      /* PERF 25: the calls now read `ex().execX(…)`. A reader that stopped
+         seeing them would make the loop below pass on nothing, so each watched
+         wrapper must show the reader at least one exec* call */
+      if (!w.execArgs.length) rebuilt.push(`${name}: the reader finds no exec* call in its wrapper`)
       const [param] = w.params
       for (const args of w.execArgs) {
         if (args.length !== 1 || args[0] !== param)
@@ -479,7 +513,10 @@ describe('#165 part 1 — every executor wrapper forwards every argument it decl
        cannot do this: it shares the predicate with the thing it is checking. */
     const unknown = [...consumers]
       .filter(([, c]) => !fields.has(c.type))
-      .map(([n, c]) => `${n}: ${c.type} is annotated in store.ts but not found in types.ts`)
+      .map(
+        ([n, c]) =>
+          `${n}: ${c.type} is annotated in store.ts or executors.ts but not found in types.ts`
+      )
     expect(unknown).toEqual([])
 
     const consumed = new Set([...consumers.values()].map((c) => c.type))
@@ -498,5 +535,138 @@ describe('#165 part 1 — every executor wrapper forwards every argument it decl
         if (!c.read.has(f)) unread.push(`${name}: ${c.type}.${f} is never read in the body`)
     }
     expect(unread).toEqual([])
+  })
+})
+
+/* PLANNER slice 0 MOVED THE LITERAL, so the pin moves with it. The executor used
+   to be built inline in speak(); it now sits in the factory the exported
+   `makeExecutor` calls, so a second caller (the ACCESS lane's MCP bridge) gets
+   the SAME wrappers rather than a copy that could drift from them. The clauses
+   above read the literal wherever it is. This one pins the shape that makes them
+   mean "every caller": exactly ONE `exec` object literal in store.ts, built
+   inside the arrow assigned to `executorFactory`; `makeExecutor` is exported and
+   calls that factory; and speak() takes its executor from `makeExecutor(…)`, not
+   from a literal of its own. A second literal (a hand-built executor for some
+   new caller) would fail the first count, by name of the walk, before any
+   forwarding question is asked about it.
+   PERF 25 (task 204) put one step in that door: the executors are in their own
+   chunk, so `makeExecutor` is async and waits for it, then calls `executorFor`,
+   the one function that calls the factory. speak() waits for the chunk at the
+   top of its turn and builds through `executorFor` directly, so its turn keeps
+   its timing. The pin follows: one function calls the factory, makeExecutor
+   reaches it after its wait, and speak() builds through it. */
+describe('PLANNER slice 0 — one executor, and makeExecutor is its door', () => {
+  it('one exec literal (by name and by its ToolExecutor type), inside the factory executorFor calls; makeExecutor waits and then calls executorFor; speak() builds its executor through executorFor', () => {
+    const sf = parse(STORE)
+    const literals: ts.VariableDeclaration[] = []
+    /* the slice 0 review's nit: a second executor need not be named `exec`.
+       Every object literal the file TYPES as a ToolExecutor is counted, by its
+       annotation (`const x: ToolExecutor = {…}`), an assertion (`{…} as
+       ToolExecutor`, `satisfies ToolExecutor`), or a function declared to
+       return one (`(): ToolExecutor => ({…})`, `return {…}`). */
+    const typed: ts.ObjectLiteralExpression[] = []
+    const isExecutorType = (t: ts.TypeNode | undefined) =>
+      !!t && t.getText().replace(/\s+/g, '') === 'ToolExecutor'
+    const unwrap = (e: ts.Expression): ts.Expression =>
+      ts.isParenthesizedExpression(e) ? unwrap(e.expression) : e
+    const returnsExecutor = (n: ts.Node): boolean => {
+      for (let p: ts.Node | undefined = n.parent; p; p = p.parent)
+        if (ts.isFunctionLike(p)) return isExecutorType(p.type)
+      return false
+    }
+    let exported = false
+    let isAsync = false
+    let makeCalls: string[] = []
+    const factoryCallers: string[] = []
+    const speakExec: string[] = []
+    const walk = (n: ts.Node): void => {
+      if (
+        ts.isVariableDeclaration(n) &&
+        n.name.getText() === 'exec' &&
+        n.initializer &&
+        ts.isObjectLiteralExpression(n.initializer)
+      )
+        literals.push(n)
+      if (
+        ts.isVariableDeclaration(n) &&
+        isExecutorType(n.type) &&
+        n.initializer &&
+        ts.isObjectLiteralExpression(unwrap(n.initializer))
+      )
+        typed.push(unwrap(n.initializer) as ts.ObjectLiteralExpression)
+      if (
+        (ts.isAsExpression(n) || ts.isSatisfiesExpression(n)) &&
+        isExecutorType(n.type) &&
+        ts.isObjectLiteralExpression(unwrap(n.expression))
+      )
+        typed.push(unwrap(n.expression) as ts.ObjectLiteralExpression)
+      if (
+        ts.isReturnStatement(n) &&
+        n.expression &&
+        ts.isObjectLiteralExpression(unwrap(n.expression)) &&
+        returnsExecutor(n)
+      )
+        typed.push(unwrap(n.expression) as ts.ObjectLiteralExpression)
+      if (
+        ts.isArrowFunction(n) &&
+        isExecutorType(n.type) &&
+        ts.isObjectLiteralExpression(unwrap(n.body as ts.Expression))
+      )
+        typed.push(unwrap(n.body as ts.Expression) as ts.ObjectLiteralExpression)
+      if (ts.isFunctionDeclaration(n) && n.name?.text === 'makeExecutor') {
+        exported = !!n.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)
+        isAsync = !!n.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword)
+        const calls = (x: ts.Node): void => {
+          if (ts.isCallExpression(x)) makeCalls.push(x.expression.getText())
+          x.forEachChild(calls)
+        }
+        if (n.body) calls(n.body)
+        makeCalls = [...new Set(makeCalls)]
+      }
+      if (ts.isCallExpression(n) && n.expression.getText() === 'executorFactory') {
+        let at: ts.Node | undefined = n.parent
+        while (at && !ts.isFunctionDeclaration(at)) at = at.parent
+        factoryCallers.push(
+          at && ts.isFunctionDeclaration(at) ? (at.name?.text ?? '?') : '(module)'
+        )
+      }
+      if (ts.isMethodDeclaration(n) && n.name.getText() === 'speak' && n.body) {
+        const find = (x: ts.Node): void => {
+          if (ts.isVariableDeclaration(x) && x.name.getText() === 'exec' && x.initializer)
+            speakExec.push(
+              ts.isCallExpression(x.initializer)
+                ? `call:${x.initializer.expression.getText()}`
+                : 'literal'
+            )
+          x.forEachChild(find)
+        }
+        find(n.body)
+      }
+      n.forEachChild(walk)
+    }
+    walk(sf)
+
+    expect(literals).toHaveLength(1)
+    /* one object literal typed ToolExecutor in the whole file, and it is that one */
+    expect(typed).toHaveLength(1)
+    expect(typed[0]).toBe(literals[0].initializer)
+    /* the literal's enclosing function is the arrow assigned to executorFactory */
+    let fn: ts.Node | undefined = literals[0].parent
+    while (fn && !ts.isArrowFunction(fn) && !ts.isFunctionLike(fn)) fn = fn.parent
+    expect(fn && ts.isArrowFunction(fn)).toBe(true)
+    const assign = fn!.parent
+    expect(
+      ts.isBinaryExpression(assign) &&
+        assign.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+        assign.left.getText() === 'executorFactory'
+    ).toBe(true)
+
+    expect(exported).toBe(true)
+    /* the one call of the factory is executorFor's */
+    expect(factoryCallers).toEqual(['executorFor'])
+    /* makeExecutor is async, waits for the executors' chunk, then takes that door */
+    expect(isAsync).toBe(true)
+    expect(makeCalls).toEqual(['executorsChunk.load', 'executorFor'])
+    expect(speakExec).toEqual(['call:executorFor'])
   })
 })

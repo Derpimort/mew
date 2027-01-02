@@ -241,8 +241,8 @@ const driftWeek = (): Block[] => [
     startMin: 15.5 * 60,
     endMin: 22.5 * 60,
   }),
-  /* tomorrow is full too, so the offer is the drift choices rather than "how
-     about tomorrow?" — the ask under test only exists when nothing else fits */
+  /* tomorrow leaves one free hour at 9:00, so the offer is the drift choices */
+  block({ id: 'wed-early', title: 'Offsite', dayKey: WED, startMin: 8 * 60, endMin: 9 * 60 }),
   block({
     id: 'wed-wall',
     title: 'Workshop',
@@ -281,6 +281,20 @@ describe('#139 slice 2 — the drift choices answer to their own labels', () => 
     expect(lastUser()).toBe('remove the Groceries today at 14:00')
     expect(lastBody()).toBe('Removed — Groceries (today 14:00).')
     expect(rows().some((r) => r[0] === 'Groceries')).toBe(false)
+    expect(captures()).toEqual([])
+  })
+  it('after "drop Groceries" is tapped, "keep both" names the answered offer', async () => {
+    await fresh(driftWeek(), [], { sustenance: 'off' })
+    await say('block 1h for the release review today at 14')
+    await settle()
+    const offer = chipMsgs().at(-1)!
+    await useMew.getState().pickChoice(offer.id, 'drop-groceries')
+    await settle()
+    await say('keep both')
+    await settle()
+    expect(lastBody()).toBe(
+      '"keep both" was for an offer already answered. The week shows that answer. "undo that" takes back the newest change.'
+    )
     expect(captures()).toEqual([])
   })
 })

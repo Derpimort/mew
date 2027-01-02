@@ -4,9 +4,10 @@
    for writing" landed at 8:00 that morning, with a breather tucked in after it.
    (v0.7.0 did the same from 18:30 on: pre-existing, and rarer since #51's
    plannable hours.) Now today's first-fit looks from now, a day already gone
-   has no slot to find, and a lone ask that can't fit is named honestly, with
-   tomorrow's opening offered as a chip. The breather pass never tucks a rest
-   into time already gone. Keyless and keyed; adapters faked at their seams
+   has no slot to find, and (PLANNER slice 1) an ask that cannot fit inside the
+   hours lands at the best place still ahead — tonight past the usual end — with
+   tomorrow one tap away. The breather pass never tucks a rest into time
+   already gone. Keyless and keyed; adapters faked at their seams
    (the batch-blocks harness); no jsdom. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -218,32 +219,32 @@ const week = () => [
 ]
 
 describe('#116 — a placement MEW times never starts in the past', () => {
-  it('at 20:46 "block 2h for writing": nothing lands this morning; the reply names why and offers tomorrow', async () => {
+  it('at 20:46 "block 2h for writing": nothing lands this morning; it lands tomorrow, tonight one tap away', async () => {
     await fresh(week())
     clock(20, 46)
     const before = onToday().map((b) => b.id)
     await say('block 2h for writing')
     await settle()
-    expect(titled('writing')).toEqual([])
-    expect(onToday().map((b) => b.id)).toEqual(before) // no breather tucked into the morning
-    const offer = chipMsgs().at(-1)!
-    expect(offer.body).toBe(
-      'No 120-min window is left today for "writing" inside the hours I plan in (8:00–22:30). Open air today: 20:46–0:00, running past the hours I plan in (8:00–22:30) — name a time there and I\'ll hold it. Tomorrow 10:00–12:00 is open.'
-    )
-    expect(offer.choices!.map((c) => [c.label, c.reply])).toEqual([
-      ['tomorrow 10:00', 'block 2h for writing tomorrow at 10:00'],
-      ['not now', 'ok, not now'],
+    /* task 101: tonight holds no 2 h inside the hours, so the nearest day
+       with room takes it, and tonight past the usual 22:30 is the one tap;
+       never this morning */
+    expect(titled('writing').map((b) => [b.dayKey, b.startMin, b.endMin])).toEqual([
+      [WED, 10 * 60 + 30, 12 * 60 + 30],
     ])
-    /* keyless: the chips ARE the reply, so no line meant for a model is shown */
-    expect(chat().some((m) => /The options are on screen/.test(m.body))).toBe(false)
+    const writing = titled('writing')[0]
+    expect(onToday().map((b) => b.id)).toEqual(before)
+    expect(chat().some((m) => /runs 30 min past your usual 22:30/.test(m.body))).toBe(true)
+    const offer = chipMsgs().at(-1)!
+    expect(offer.choices!.map((c) => c.label)).toEqual(['today 21:00 instead', 'keep 10:30'])
     await useMew.getState().pickChoice(offer.id, offer.choices![0].id)
     await settle()
-    expect(titled('writing').map((b) => [b.dayKey, b.startMin, b.endMin])).toEqual([
-      [WED, 10 * 60, 12 * 60],
+    /* the same block moves, still ahead of the clock */
+    expect(titled('writing').map((b) => [b.id, b.dayKey, b.startMin, b.endMin])).toEqual([
+      [writing.id, TODAY, 21 * 60, 23 * 60],
     ])
   })
 
-  it('"not now" places nothing', async () => {
+  it('"keep" leaves it where it landed', async () => {
     await fresh(week())
     clock(20, 46)
     await say('block 2h for writing')
@@ -251,7 +252,7 @@ describe('#116 — a placement MEW times never starts in the past', () => {
     const offer = chipMsgs().at(-1)!
     await useMew.getState().pickChoice(offer.id, offer.choices![1].id)
     await settle()
-    expect(titled('writing')).toEqual([])
+    expect(titled('writing').map((b) => [b.dayKey, b.startMin])).toEqual([[WED, 10 * 60 + 30]])
   })
 
   it('"tonight" too', async () => {
@@ -282,9 +283,12 @@ describe('#116 — a placement MEW times never starts in the past', () => {
     clock(9, 40)
     await say('block 1h for reading')
     await settle()
+    /* never in the hour already gone: it lands on the nearest day with room,
+       and tonight after the deck is the one tap (task 101) */
     expect(titled('reading').filter((b) => b.dayKey === TODAY)).toEqual([])
+    expect(titled('reading').map((b) => b.dayKey)).toEqual([WED])
     expect(chipMsgs().at(-1)!.body).toMatch(
-      /^No 60-min window is left today for "reading" inside the hours I plan in \(8:00–22:30\)\./
+      /^reading is held tomorrow [0-9:]+–[0-9:]+ \(the nearest day with room\), and today 22:30–23:30 is the other option \(past your usual 22:30\)\.$/
     )
   })
 
@@ -295,7 +299,11 @@ describe('#116 — a placement MEW times never starts in the past', () => {
     useMew.setState({ nowMs: TUE(6, 30).getTime(), lastActivityMs: TUE(6, 30).getTime() })
     await say('block 1h for reading')
     await settle()
+    /* nothing before the plannable start: the nearest day with room, and
+       the first free air past the deck is the one tap (task 101) */
     expect(titled('reading').filter((b) => b.dayKey === TODAY)).toEqual([])
+    expect(titled('reading')[0].startMin).toBeGreaterThanOrEqual(8 * 60)
+    expect(chipMsgs().at(-1)!.body).toMatch(/and today 22:30–23:30 is the other option/)
   })
 
   it('keyed: work logged on a day already gone gets no breather there', async () => {
@@ -337,7 +345,7 @@ describe('#116 — a placement MEW times never starts in the past', () => {
     expect(lastMew()).not.toMatch(/breather/)
   })
 
-  it('keyed: a place with no time on a day already gone lands nowhere and says so', async () => {
+  it('keyed: a place with no time on a day already gone lands today and says so', async () => {
     await fresh(week(), [], 'local')
     clock(14, 0)
     let reply = ''
@@ -349,10 +357,11 @@ describe('#116 — a placement MEW times never starts in the past', () => {
     }
     await say('block an hour for notes yesterday')
     await settle()
-    expect(titled('notes')).toEqual([])
-    expect(reply).toMatch(/^The options are on screen as clickable chips/)
-    expect(chipMsgs().at(-1)!.body).toBe(
-      'Monday has already gone by, so "notes" needs a day ahead. Tomorrow 10:00–11:00 is open.'
+    const notes = titled('notes')
+    expect(notes.map((b) => b.dayKey)).toEqual([TODAY])
+    expect(notes[0].startMin).toBeGreaterThanOrEqual(14 * 60) // still ahead of the clock
+    expect(reply).toMatch(
+      /is held for notes — Monday has already gone by; the other option is one tap away on screen/
     )
   })
 })

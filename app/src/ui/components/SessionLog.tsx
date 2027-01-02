@@ -20,16 +20,31 @@ import {
   useRef,
   useState,
 } from 'react'
-import { motion, useReducedMotion } from 'motion/react'
-import { useMew, useLive, clockNow } from '../../state/store'
+import { m, useReducedMotion } from 'motion/react'
+import { useMotionCold } from '../motion/lazyFeatures'
+import { useMew, useLive, clockNow, takesSeat, wayBackHere, wayBackWords } from '../../state/store'
+import { isTauri } from '../../adapters/desktop'
 import { Button } from '../primitives/Button'
 import { Markdown } from './Markdown'
-import type { ChatMessage } from '../../domain/types'
-import { choicePicked, lastUserIndex } from '../../domain/choices'
+import type { ChatChoice, ChatMessage } from '../../domain/types'
+import { choicePicked, choicesLast, lastUserIndex, nudgesAskedAgain } from '../../domain/choices'
+import {
+  clearOptionPreview,
+  optionKey,
+  optionPreviewHandlers,
+  subscribeOptionPreview,
+  useClearSpentPreviews,
+} from '../focus/optionPreview'
+import { createLogFollow, followStore, STICK_THRESHOLD, type LogFollow } from './logFollow'
 import { dayKey, fmtDowLong, fmtTime, minOfDay } from '../../domain/time'
 import { TOOL_ERROR_NOTE, TOOL_INTERRUPTED_NOTE } from '../../domain/toolCard'
 import { blocksForDay } from '../../domain/week'
+import { safeHref } from './markdownParser'
 import { streamAnnouncement } from './sessionAnnounce'
+import { cardCase } from './cardCase'
+import { nudgeSubject } from './nudgeSubject'
+import { CHAT_INPUT_ID } from './chatInputId'
+import { focusAfterTap } from './focusAfterTap'
 import {
   PAGE,
   historyCount,
@@ -40,14 +55,9 @@ import {
 } from './sessionWindow'
 import { collapseToolRuns } from './toolSteps'
 
-/** How close to the bottom (px) still counts as "stuck to the bottom" — within
-    this band new output auto-scrolls; scroll up past it and MEW stops yanking. */
-const STICK_THRESHOLD = 80
-
 /** id the prompt's aria-describedby points at, so a screen reader reads the
     ⌘K / shift+↵ hint line after the textarea's own label. */
 const PROMPT_HINTS_ID = 'prompt-hints'
-
 /* The plan-mode scenario picker is lazy (#340): its cards + strip geometry only
    render when a mew message carries `scenarios` (plan mode), so they stay off
    the entry chunk and out of every keyless/no-plan session. Mounted only inside
@@ -68,6 +78,24 @@ export function SessionLog() {
      the live value without re-subscribing. */
   const [atBottom, setAtBottom] = useState(true)
   const atBottomRef = useRef(true)
+  /* SEC 3, B2: a jump to one message (an unanswered offer, a nudge opened from
+     elsewhere) holds the view on it. Rows that land after it, such as a nudge
+     flushed in the same tick, grow the log below it without taking the scroll,
+     and the "↓ new" pill says they are there. The hold ends at the owner's own
+     touch: a scroll, a tap or a key in the log or the compose box, or the pill;
+     from there the log follows only if the view is at its end. */
+  const holdRef = useRef(false)
+  const holdView = useCallback(() => {
+    holdRef.current = true
+    atBottomRef.current = false
+  }, [])
+  const releaseHold = useCallback(() => {
+    holdRef.current = false
+  }, [])
+  /* task 220: pinned to the end, the log follows its growth, except under an
+     option's preview while MEW posts by itself (logFollow.ts) */
+  const followRef = useRef<LogFollow | null>(null)
+  followRef.current ??= createLogFollow(() => scrollRef.current, followStore())
 
   const isNearBottom = (el: HTMLDivElement) =>
     el.scrollHeight - el.scrollTop - el.clientHeight <= STICK_THRESHOLD
@@ -75,6 +103,7 @@ export function SessionLog() {
   const stickToBottom = useCallback((behavior: ScrollBehavior = 'auto') => {
     const el = scrollRef.current
     if (!el) return
+    holdRef.current = false
     el.scrollTo({ top: el.scrollHeight, behavior })
     atBottomRef.current = true
     setAtBottom(true)
@@ -83,7 +112,7 @@ export function SessionLog() {
   const onScroll = useCallback(() => {
     const el = scrollRef.current
     if (!el) return
-    const near = isNearBottom(el)
+    const near = followRef.current?.scrolled(atBottomRef.current) ?? isNearBottom(el)
     atBottomRef.current = near
     setAtBottom(near)
   }, [])
@@ -104,23 +133,30 @@ export function SessionLog() {
     const logEl = el.querySelector('[role="log"]')
     if (!logEl) return
     const ro = new ResizeObserver(() => {
-      if (atBottomRef.current) el.scrollTop = el.scrollHeight
+      /* held on a message: the view stays, and the pill shows what landed below */
+      if (holdRef.current) {
+        const near = isNearBottom(el)
+        atBottomRef.current = near
+        setAtBottom(near)
+      } else if (atBottomRef.current) followRef.current?.grew()
     })
     ro.observe(logEl)
     return () => ro.disconnect()
   }, [])
 
-  /* ⌘K / Ctrl+K focuses the prompt */
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault()
-        inputRef.current?.focus()
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  /* the preview the log held for went: the view takes the log's end then, if
+     it still follows (task 220) */
+  useEffect(
+    () =>
+      subscribeOptionPreview(() =>
+        followRef.current?.previewChanged(atBottomRef.current && !holdRef.current)
+      ),
+    []
+  )
+
+  /* ⌘K / Ctrl+K is the command palette's (task 91): one handler owns the key.
+     This one used to focus the prompt first, so the palette's Escape "restored"
+     focus to the chat input instead of to where the owner was. */
 
   return (
     <>
@@ -136,25 +172,33 @@ export function SessionLog() {
         </span>
       </div>
       <div className="session-wrap">
-        <div className="session-scroll" ref={scrollRef} onScroll={onScroll}>
+        <div
+          className="session-scroll"
+          ref={scrollRef}
+          onScroll={onScroll}
+          onWheel={releaseHold}
+          onTouchStart={releaseHold}
+          onPointerDown={releaseHold}
+          onKeyDown={releaseHold}
+        >
           <DayHeader />
-          <LogList />
+          <LogList onJump={holdView} />
         </div>
         <TurnAnnouncer />
+        {/* a button that says what it does (task 92): the log itself reads each
+            new line as it lands, so the pill is no status of its own */}
         {!atBottom && (
           <button
             type="button"
             className="scroll-new"
-            role="status"
-            aria-live="polite"
-            aria-label="new messages available"
+            aria-label="show the new messages"
             onClick={() => stickToBottom('smooth')}
           >
             ↓ new
           </button>
         )}
       </div>
-      <div className="session-compose">
+      <div className="session-compose" onKeyDown={releaseHold} onPointerDown={releaseHold}>
         <Prompt inputRef={inputRef} />
       </div>
     </>
@@ -191,7 +235,7 @@ function TurnAnnouncer() {
    sentinel scrolls into view, and widens the window when a jump (scrollToMsgId)
    targets a row above it. Subscribes to chat through the memoizing window
    selector, so per-chunk stream updates never reach it (sessionWindow.ts). */
-const LogList = memo(function LogList() {
+const LogList = memo(function LogList({ onJump }: { onJump: () => void }) {
   const chat = useMew(useMemo(() => makeWindowSourceSelector(), []))
   const thinking = useMew((s) => s.thinking)
   const scrollToMsgId = useMew((s) => s.scrollToMsgId)
@@ -320,11 +364,15 @@ const LogList = memo(function LogList() {
       const raf = requestAnimationFrame(() => setPages(Math.ceil((boundary - idx) / PAGE)))
       return () => cancelAnimationFrame(raf)
     }
-    logRef.current
-      ?.querySelector(`[data-msg="${scrollToMsgId}"]`)
-      ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    /* a row taller than the view shows from its first line (SEC 3, B2); the view
+       holds there first, so rows landing below it in the same tick keep it */
+    const row = logRef.current?.querySelector<HTMLElement>(`[data-msg="${scrollToMsgId}"]`)
+    const view = logRef.current?.closest<HTMLElement>('.session-scroll')
+    if (row) onJump()
+    if (row && view) view.scrollTo({ top: jumpTop(row, view), behavior: 'smooth' })
+    else row?.scrollIntoView({ behavior: 'smooth', block: 'center' })
     clearScroll()
-  }, [scrollToMsgId, chat, start, boundary, clearScroll])
+  }, [scrollToMsgId, chat, start, boundary, clearScroll, onJump])
 
   return (
     <SessionWindow
@@ -382,7 +430,13 @@ export function SessionWindow({
   const lastUser = lastUserIndex(chat)
   const hasChoices = (m: ChatMessage) =>
     (m.choices?.length ?? 0) > 0 || (m.scenarios?.length ?? 0) > 0
-  const supersededAt = (m: ChatMessage, globalIdx: number) => hasChoices(m) && globalIdx < lastUser
+  /* task 92: a nudge card a newer card asks again; its actions go inert */
+  const askedAgain = useMemo(() => nudgesAskedAgain(chat), [chat])
+  /* a way back that lasts (MEMORY S6b) stays live through newer messages */
+  const supersededAt = (m: ChatMessage, globalIdx: number) =>
+    m.role === 'nudge'
+      ? askedAgain.has(m.id)
+      : hasChoices(m) && globalIdx < lastUser && !choicesLast(m)
   /* the chat thread as a live log: new lines are announced politely and
      one at a time (aria-atomic=false), each row is its own article so a
      reader can step message-to-message; aria-busy parks those announcements
@@ -488,24 +542,27 @@ const SessionRow = memo(function SessionRow({
   thinking?: boolean
 }) {
   const live = useMew((s) => liveTail(s.chat, msg.id))
-  const m = live ?? msg
-  if (!animate) {
+  const row = live ?? msg
+  /* PERF 5: a row that lands before Motion's animation features do renders
+     plain, in its final state, rather than wait invisible for them */
+  const cold = useMotionCold()
+  if (!animate || cold) {
     /* history and paged-in rows: plain div — no motion instance for rows whose
        entrance moment is long past */
     return (
       <div>
-        <LogLine msg={m} superseded={superseded} thinking={thinking} />
+        <LogLine msg={row} superseded={superseded} thinking={thinking} />
       </div>
     )
   }
   return (
-    <motion.div
+    <m.div
       initial={{ opacity: 0, y: 6, filter: 'blur(3px)' }}
       animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
       transition={{ duration: 0.25, ease: 'easeOut' }}
     >
-      <LogLine msg={m} superseded={superseded} thinking={thinking} />
-    </motion.div>
+      <LogLine msg={row} superseded={superseded} thinking={thinking} />
+    </m.div>
   )
 })
 
@@ -589,12 +646,35 @@ const ROLE_WORD: Record<ChatMessage['role'], string> = {
   tool: 'mew',
 }
 
+/* Task 77 (H8): a row with a way back, as this tab shows it (wayBackHere):
+   on the web, a chip shows only in the tab that holds its copy, and other
+   tabs read where the copy is. The row in storage stays as it is. */
+function useWayBackHere(msg: ChatMessage): ChatMessage {
+  const restore = useMew((s) => s.restoreSnapshot?.id ?? null)
+  /* task 197: an earlier restore's copy, held beside the last */
+  const earlier = useMew((s) => s.restoreEarlier?.id)
+  const putBack = useMew((s) => s.putBackSnapshot?.id ?? null)
+  /* the words for a way back held elsewhere ride the backup chunk: a row
+     that needs them asks, and reads them once they are in */
+  const [wordsIn, setWordsIn] = useState(false)
+  const shown = useMemo(
+    () => wayBackHere(msg, { web: !isTauri(), restore, earlier, putBack }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- wordsIn: the chunk landed
+    [msg, restore, earlier, putBack, wordsIn]
+  )
+  const asks = shown !== msg && !wordsIn
+  useEffect(() => {
+    if (asks) void wayBackWords().then(setWordsIn)
+  }, [asks])
+  return shown
+}
+
 /* Memoized (see SessionRow's note): messages are append-only and replaced
    immutably, never mutated — so `msg` reference equality is a sound bail-out
    and a list re-render touches O(changed) rows, not O(history). The #254 flag
    below rides the same default shallow comparison, so it stays significant. */
 export const LogLine = memo(function LogLine({
-  msg,
+  msg: stored,
   superseded = false,
   thinking = false,
 }: {
@@ -602,16 +682,25 @@ export const LogLine = memo(function LogLine({
   /** List-level context from the window (#254): a newer user message landed
       after this row, so any option chips on it are inert. Rendering stays a
       pure function of props — the store's pickChoice re-derives the same law
-      from the live chat, so a stale click can never act. */
+      from the live chat, so a stale click can never act. On a nudge card
+      (task 92): a newer card asks the same, and nudgeAction refuses this one. */
   superseded?: boolean
   /** Turn-level context from the window (#254): a turn is mewing, so chips
       park — what looks clickable must be clickable. Same pure-props seam as
       `superseded`. */
   thinking?: boolean
 }) {
+  const msg = useWayBackHere(stored)
   const showScience = useMew((s) => s.settings.showScience)
   const showReasoning = useMew((s) => s.settings.showReasoning)
   const nudgeAction = useMew((s) => s.nudgeAction)
+  /* task 92: what a nudge card is about, for its actions' names. A string, so
+     a store change re-renders the row only when the subject changes */
+  const subject = useMew((s) =>
+    msg.role === 'nudge' && (msg.actions?.length ?? 0) > 0
+      ? nudgeSubject(msg, s.blocks, s.captures, dayKey(new Date(s.nowMs)))
+      : ''
+  )
 
   /* every line is its own article so a reader can walk message-to-message; the
      label carries who said it and when, which the terminal `you ❯` / timestamps
@@ -676,7 +765,7 @@ export const LogLine = memo(function LogLine({
         <span className="p-mew">mew</span> <span className="p-arr">❯</span>{' '}
         {isMew && <span className="mw">★ </span>}
         {isOk && <span className="ok">✓ </span>}
-        <Markdown source={msg.body} />
+        <Markdown source={msg.body} linkable={msg.linkable} plain={msg.plain} />
         {/* the pre-tool reasoning snapshot — collapsed by default so the reply
             stays clean; open it to see what the model planned before it acted
             (#166). Native <details>: real DOM, React-escaped, no markup smuggled. */}
@@ -689,6 +778,30 @@ export const LogLine = memo(function LogLine({
         {msg.observation && (
           <div className="cm" style={{ paddingLeft: 34 }}>
             # {msg.observation}
+          </div>
+        )}
+        {/* the pages or papers the reply drew on (PLANNER 4): a minimal row of
+            links; the VIEW lane owns its final look */}
+        {(msg.sources?.length ?? 0) > 0 && (
+          <div className="cm sources" style={{ paddingLeft: 34 }}>
+            # sources:{' '}
+            {msg.sources!.map((src, i) => {
+              /* SEC 2: a link only for a web address (a restored chat can carry any) */
+              const href = safeHref(src.url)
+              const label = src.title || sourceHost(src.url)
+              return (
+                <span key={src.url}>
+                  {i > 0 && ' · '}
+                  {href ? (
+                    <a className="md-link" href={href} target="_blank" rel="noopener noreferrer">
+                      {label}
+                    </a>
+                  ) : (
+                    label
+                  )}
+                </span>
+              )
+            })}
           </div>
         )}
         {(msg.choices?.length ?? 0) > 0 && (
@@ -715,28 +828,89 @@ export const LogLine = memo(function LogLine({
       <div className="h">
         ▸ nudge/{msg.nudgeType} — {time}
       </div>
-      <Markdown source={msg.body.toLowerCase()} />
+      <Markdown source={cardCase(msg.body)} />
+      {/* the science line is for the eye (task 92): the log would read it with
+          every nudge it announces */}
       {showScience && msg.footnote && (
-        <div className="research"># {msg.footnote.toLowerCase()}</div>
-      )}
-      {(msg.actions?.length ?? 0) > 0 && !msg.resolved && (
-        <div className="tui-acts">
-          {msg.actions!.map((a) => (
-            <button
-              key={a.id}
-              type="button"
-              className={'tui-btn' + (a.kind === 'primary' ? ' pri' : '')}
-              onClick={() => nudgeAction(msg.id, a.id)}
-            >
-              {a.label.toLowerCase()}
-            </button>
-          ))}
+        <div className="research" aria-hidden="true">
+          # {cardCase(msg.footnote)}
         </div>
       )}
-      {msg.resolved && <div className="ok">✓ {msg.resolved.toLowerCase()}</div>}
+      {(msg.actions?.length ?? 0) > 0 && !msg.resolved && (
+        <NudgeActions
+          msg={msg}
+          subject={subject}
+          superseded={superseded}
+          onAction={(id) => nudgeAction(msg.id, id)}
+        />
+      )}
+      {msg.resolved && <div className="ok">✓ {cardCase(msg.resolved)}</div>}
     </div>
   )
 })
+
+/* A nudge's actions. VIEW 5: hover or focus on one shows the day it would
+   make, while the nudge is unresolved (a resolved one renders none). Task 92:
+   each name carries the card's subject, and a card a newer card asks again
+   keeps its words with its actions inert, so it shows no day either. */
+function NudgeActions({
+  msg,
+  subject,
+  superseded,
+  onAction,
+}: {
+  msg: ChatMessage
+  subject: string
+  superseded: boolean
+  onAction: (id: string) => void
+}) {
+  const live = !msg.resolved && !superseded
+  useClearSpentPreviews(
+    msg.actions!.map((a) => optionKey(msg.id, a.id)),
+    live
+  )
+  return (
+    <div className="tui-acts">
+      {msg.actions!.map((a) => (
+        <button
+          key={a.id}
+          type="button"
+          className={'tui-btn' + (a.kind === 'primary' ? ' pri' : '')}
+          aria-label={`${cardCase(a.label)}: ${subject}${superseded ? ', asked again below' : ''}`}
+          disabled={superseded}
+          {...optionPreviewHandlers(optionKey(msg.id, a.id), live ? a.preview : undefined)}
+          onClick={(e) => {
+            const tapped = e.currentTarget
+            clearOptionPreview(optionKey(msg.id, a.id))
+            onAction(a.id)
+            /* the answered card drops its taps: focus goes to the input */
+            focusAfterTap(tapped)
+          }}
+        >
+          {cardCase(a.label)}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/** Where a jump puts the view: a row that fits sits in the middle, a taller one
+    shows from its first line. Measured from the row's place in the log, not from
+    where it is drawn: a row that has just landed still enters 6 px low, and a
+    jump read from that would leave its first line 6 px above the view (SEC 3, B2). */
+function jumpTop(row: HTMLElement, view: HTMLElement): number {
+  let entering = 0
+  for (let n: HTMLElement | null = row; n && n !== view; n = n.parentElement) {
+    const t = getComputedStyle(n).transform
+    if (t && t !== 'none') entering += new DOMMatrixReadOnly(t).m42
+  }
+  const box = row.getBoundingClientRect()
+  const top = view.scrollTop + box.top - view.getBoundingClientRect().top - entering
+  return box.height > view.clientHeight ? top : top - (view.clientHeight - box.height) / 2
+}
+
+/* SEC 3 (T1): what a taken offer line shows when its change was not made */
+const OFFER_RESULT = { asked: 'asked below', unchanged: 'stays as it is' } as const
 
 /* Clickable option chips under a mew question or offer (#254 · offer_choices).
    The shared chip primitive (#68) keeps them real, keyboard-focusable buttons
@@ -748,7 +922,8 @@ export const LogLine = memo(function LogLine({
    by contrast, never locks: #280 queues a mid-turn send instead). Rendering is
    a pure function of props (the SSR-testable seam the window suite uses),
    while the store's pickChoice re-derives the same liveness from the live
-   chat, so a stale click can never act. The picked chip keeps a ✓. */
+   chat, so a stale click can never act. The picked chip keeps a ✓, except an
+   offer line whose change was not made, which says what happened (SEC 3, T1). */
 function ChoiceChips({
   msg,
   superseded,
@@ -760,23 +935,124 @@ function ChoiceChips({
 }) {
   const pickChoice = useMew((s) => s.pickChoice)
   const active = !superseded && !thinking && !choicePicked(msg)
+  /* VIEW 5: hover or focus shows the day the pick would make */
+  useClearSpentPreviews(
+    msg.choices!.map((c) => optionKey(msg.id, c.id)),
+    active
+  )
+  /* SEC 3 (B2): the changes a searched turn offers, each on its own line with
+     its own "do it"; the line is plain text, so a link in it stays words */
+  const lines = msg.choices!.filter((c) => c.side && c.appliesTool)
+  const chip = (c: ChatChoice) => {
+    const said = c.side && c.appliesTool ? `${c.label}: ${c.appliesTool.line}` : c.label
+    /* T1: a taken line whose change was not made says what happened, not ✓ */
+    const result = c.picked && c.result ? OFFER_RESULT[c.result] : null
+    return (
+      <Button
+        key={c.id}
+        variant="chip"
+        size="sm"
+        disabled={!active || (!!c.appliesTool && !!c.picked)}
+        aria-label={
+          result ? `${said} — ${result}` : c.picked ? `${said} — picked` : `choose ${said}`
+        }
+        {...optionPreviewHandlers(optionKey(msg.id, c.id), active ? c.preview : undefined)}
+        /* a following tab lets a way back's tap through (task 77) */
+        data-takes-seat={takesSeat(c.id) || undefined}
+        onClick={() => {
+          clearOptionPreview(optionKey(msg.id, c.id))
+          const picked = pickChoice(msg.id, c.id)
+          if (c.appliesTool || c.id.startsWith('offer-')) void picked.then(focusAfterOffer)
+          else if (c.lasting) void picked.then(focusAfterWayBack)
+          else focusIfLost()
+        }}
+      >
+        {result ?? (
+          <>
+            {c.picked && <span className="ok">✓ </span>}
+            {c.label.toLowerCase()}
+          </>
+        )}
+      </Button>
+    )
+  }
   return (
     <div className="chip-choices" role="group" aria-label="choices">
-      {msg.choices!.map((c) => (
-        <Button
-          key={c.id}
-          variant="chip"
-          size="sm"
-          disabled={!active}
-          aria-label={c.picked ? `${c.label} — picked` : `choose ${c.label}`}
-          onClick={() => void pickChoice(msg.id, c.id)}
-        >
-          {c.picked && <span className="ok">✓ </span>}
-          {c.label.toLowerCase()}
-        </Button>
-      ))}
+      {lines.length > 0 && (
+        <ol className="offer-lines">
+          {lines.map((c) => (
+            <li key={c.id}>
+              <span>{c.appliesTool!.line}</span> {chip(c)}
+            </li>
+          ))}
+        </ol>
+      )}
+      {msg.choices!.filter((c) => !lines.includes(c)).map(chip)}
     </div>
   )
+}
+
+/** SEC 3 (B5, B7): after an offer's tap, by mouse or Enter, focus returns to
+    the chat input. A tap the reload line answered (the newest of MEW's lines
+    and that line, other nudges aside) goes to its reload button, which keeps
+    that line in view. */
+function focusAfterOffer() {
+  if (typeof document === 'undefined') return
+  requestAnimationFrame(() => {
+    const said = useMew
+      .getState()
+      .chat.findLast((m) => m.role === 'mew' || m.nudgeType === 'reload')
+    const reload =
+      said?.nudgeType === 'reload'
+        ? document.querySelector<HTMLButtonElement>(
+            `[data-msg="${CSS.escape(said.id)}"] .tui-acts button`
+          )
+        : null
+    ;(reload ?? document.querySelector<HTMLTextAreaElement>('.prompt-card textarea'))?.focus()
+  })
+}
+
+/** MEMORY S6b: after a way back acts, focus goes to what MEW offers next:
+    the newest line's chip, or the composer when that line offers none. The
+    chip that was tapped may be gone with the chat it lived in, and focus
+    never falls to the page itself. */
+function focusAfterWayBack() {
+  if (typeof document === 'undefined') return
+  requestAnimationFrame(focusNext)
+}
+
+/** Task 105 round 1: a tapped chip goes inert with its whole row, which
+    drops focus to the page (the way-back chip, "just today", "put it
+    back", by mouse or by Enter). Once the tap has landed, focus that fell
+    goes where a way back sends it; focus the owner has moved on is left
+    where it is. */
+function focusIfLost() {
+  if (typeof document === 'undefined') return
+  requestAnimationFrame(() => {
+    const at = document.activeElement
+    const lost = !at || at === document.body || (at instanceof HTMLButtonElement && at.disabled)
+    if (lost) focusNext()
+  })
+}
+
+/** The newest line's chip, or the composer when that line offers none. */
+function focusNext() {
+  const last = useMew.getState().chat.at(-1)
+  const chip = last?.choices?.length
+    ? document.querySelector<HTMLButtonElement>(
+        `[data-msg="${CSS.escape(last.id)}"] .chip-choices button:not([disabled])`
+      )
+    : null
+  ;(chip ?? document.querySelector<HTMLTextAreaElement>('.prompt-card textarea'))?.focus()
+}
+
+/** A source's site name, for a link the provider sent without a title. */
+function sourceHost(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '') || url
+  } catch {
+    return url
+  }
 }
 
 /** Middle-ellipsis for the queued row: both the head and the tail of a long
@@ -834,12 +1110,14 @@ function Prompt({ inputRef }: { inputRef: React.RefObject<HTMLTextAreaElement | 
 
   /* auto-grow: the box follows the content up to ~6 comfortable rows, then
      scrolls internally — multi-line asks (and pastes) stop fighting a
-     single-line slit. Runs after every value change, paste included. */
+     single-line slit. Runs after every value change, paste included. A
+     composer mounted folded (the chat column below 860 px) measures nothing:
+     it keeps its one-row height instead of a 0 px slit. */
   useLayoutEffect(() => {
     const el = inputRef.current
     if (!el) return
     el.style.height = 'auto'
-    el.style.height = `${Math.min(el.scrollHeight, 150)}px`
+    if (el.scrollHeight) el.style.height = `${Math.min(el.scrollHeight, 150)}px`
   }, [text, inputRef])
 
   const submit = () => {
@@ -886,6 +1164,7 @@ function Prompt({ inputRef }: { inputRef: React.RefObject<HTMLTextAreaElement | 
               stopSpeaking()
             }
           }}
+          id={CHAT_INPUT_ID}
           aria-label="compose message to MEW"
           aria-describedby={PROMPT_HINTS_ID}
           placeholder="talk to MEW…"

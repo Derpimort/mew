@@ -1,10 +1,11 @@
 /* The week model — pure operations on blocks. The live week is the single
    source of truth; everything here is synchronous and side-effect free. */
 
-import type { Block, Capture, PrefPayload, Tag } from './types'
+import type { Block, Capture, ClearScope, PrefPayload, Tag } from './types'
 import { DEFAULT_PLANNABLE_HOURS, type PlannableHours } from './types'
+import { markOf } from './modelCopy'
 import { flexOverride, parseTimeValue } from './prefs'
-import { addDaysKey, fmtTime, snapStart, uid } from './time'
+import { addDaysKey, fmtTime, fromDayKey, snapStart, uid, windowOf } from './time'
 
 /** Background holds the clock, not the user — a different axis from
     optional (which holds no time at all). Undefined ⇒ focus. */
@@ -38,6 +39,17 @@ export function allDayOn(blocks: Block[], dayKey: string): Block[] {
    it. Placement reads the plannable hours instead (#22) — the evening exists. */
 export const DAY_START = 8 * 60
 export const DAY_END = 18 * 60 + 30
+/** task 93: the span a place said with a part of the day lands inside ("add
+    paperwork this afternoon"): the morning until 12:00, the afternoon 13:00
+    to 17:00, as "block this afternoon" holds it. The evening starts where
+    the owner's day says (#117). The parser's parts of the day (parse.ts
+    PARTS) read the afternoon and the morning's end from here; its morning
+    starts at 9:00, where a block said for "the morning" is laid, and this
+    one at 0:00, since a placement inside the morning may start earlier. */
+export const PART_SPAN = {
+  morning: { from: 0, until: 12 * 60 },
+  afternoon: { from: 13 * 60, until: 17 * 60 },
+}
 export const LOAD_SCALE_MIN = 10 * 60 // week-rail bars are % of a 10h day
 
 export function blocksForDay(blocks: Block[], dayKey: string): Block[] {
@@ -124,11 +136,17 @@ const PREP_WORDS =
   /\b(prep|prepare|preparation|practice|practise|debrief|notes|research|draft|write[- ]?up)\b/i
 export function isFixedTime(b: Block, prefs: PrefPayload[] = []): boolean {
   if (b.external) return true
+  return isFixedTitle(b.title, prefs)
+}
+
+/** isFixedTime by the title alone: what a finished block's history can say
+    (a memory row keeps the title, not where the block came from). */
+export function isFixedTitle(title: string, prefs: PrefPayload[] = []): boolean {
   /* the user's own rule outranks the word heuristic ("my syncs are movable") */
-  const override = flexOverride(b.title, prefs)
+  const override = flexOverride(title, prefs)
   if (override) return override === 'fixed'
-  if (PREP_WORDS.test(b.title)) return false
-  return FIXED_WORDS.test(b.title)
+  if (PREP_WORDS.test(title)) return false
+  return FIXED_WORDS.test(title)
 }
 
 /** Open, time-holding blocks overlapping [startMin,endMin) that day. Optional
@@ -159,8 +177,9 @@ export function conflictsWith(
     meetings inflate by bufferMin on both sides so MEW's own placements keep a
     prep/decompress margin around them; everything else (fixed non-external,
     tasks) stays exact. bufferMin 0 ⇒ the exact span, byte-identical. One home
-    for the inflation rule, shared by findFreeSlot and freeWindows. */
-function busySpan(b: Block, bufferMin: number): { startMin: number; endMin: number } {
+    for the inflation rule, shared by findFreeSlot, freeWindows and the line
+    where an order gives way (plannerTerms' orderGivesWayNote). */
+export function busySpan(b: Block, bufferMin: number): { startMin: number; endMin: number } {
   return bufferMin > 0 && b.external
     ? { startMin: b.startMin - bufferMin, endMin: b.endMin + bufferMin }
     : { startMin: b.startMin, endMin: b.endMin }
@@ -252,12 +271,14 @@ export function contextMarkers(b: Block): string {
 export function proposeCaptureSlot(
   blocks: Block[],
   todayKey: string,
-  nowMin: number
+  nowMin: number,
+  /** the capture's stated length; the offer's slot holds all of it */
+  durationMin = 30
 ): { dayKey: string; startMin: number } | null {
   for (let i = 0; i <= 6; i++) {
     const key = addDaysKey(todayKey, i)
     const windowStart = i === 0 ? Math.max(nowMin + 15, 9 * 60) : 9 * 60
-    const slot = findFreeSlot(blocks, key, 30, windowStart)
+    const slot = findFreeSlot(blocks, key, durationMin, windowStart)
     if (slot) return { dayKey: key, startMin: slot.startMin }
   }
   return null
@@ -276,6 +297,14 @@ export function overlappingFocus(blocks: Block[], target: Block): Block[] {
       !isAllDay(b) &&
       overlaps(b.startMin, b.endMin, target.startMin, target.endMin)
   )
+}
+
+/** Whether a block holds its time when MEW looks for room (freeWindows):
+    an open block, unless it is optional and not fixed in time, a background
+    block or an all-day one. A line that says the hours are full reads the
+    same (tasks 83 and 237, plannerTerms' orderGivesWayNote). */
+export function holdsTime(b: Block): boolean {
+  return b.status === 'open' && (!b.optional || isFixedTime(b)) && !isBackground(b) && !isAllDay(b)
 }
 
 /** Every clear window within [fromMin, toMin) on the day — air that holds
@@ -299,10 +328,7 @@ export function freeWindows(
   bufferMin = 0
 ): { startMin: number; endMin: number }[] {
   const busy = blocksForDay(blocks, dayKey)
-    .filter(
-      (b) =>
-        b.status === 'open' && (!b.optional || isFixedTime(b)) && !isBackground(b) && !isAllDay(b)
-    )
+    .filter(holdsTime)
     .map((b) => busySpan(b, bufferMin))
     .sort((a, b) => a.startMin - b.startMin)
   const out: { startMin: number; endMin: number }[] = []
@@ -337,6 +363,10 @@ export function tightMeetingJunction(
   return null
 }
 
+/** The first start a next-day search may take: the owner's hours, shared by
+    the mover and the shift chip. */
+export const nextDayStartMin = (hours: PlannableHours) => hours.startMin
+
 /** Where a block moves when it has to give way: the next free slot at or
     after BOTH its original start and `fromMin` — never earlier in the day
     (an evening block must not teleport to 8:00 am), else tomorrow morning. */
@@ -356,7 +386,7 @@ export function nextSlotAfter(
   )
   if (today) return { dayKey: b.dayKey, startMin: today.startMin }
   const tomorrow = addDaysKey(b.dayKey, 1)
-  const slot = findFreeSlot(blocks, tomorrow, duration(b), 9 * 60, hours.endMin)
+  const slot = findFreeSlot(blocks, tomorrow, duration(b), nextDayStartMin(hours), hours.endMin)
   return slot ? { dayKey: tomorrow, startMin: slot.startMin } : null
 }
 
@@ -376,6 +406,12 @@ export interface PlaceSpec {
   rrule?: Block['rrule']
   /** MEW's own scaffolding (#123) */
   placedBy?: Block['placedBy']
+  /** SEC 5b: a piece or a copy of a calendar's event keeps where its words came from */
+  takenFrom?: string
+  /** SEC 5d: a piece or a copy of a block whose title repeats an invite keeps that mark
+      (outsideText.ts's keptMarks, wordsMark). Without one, place reads the title against
+      the week. */
+  titleFrom?: string
 }
 
 /** Place a block; when no explicit time, the first free slot wins. Returns null if the day is full. */
@@ -394,6 +430,11 @@ export function place(
     endMin = slot.endMin
   }
   if (endMin == null) endMin = startMin + dur
+  /* SEC 5d (task 222): a new block whose title repeats an invite in the week keeps
+     that invite's mark, whoever chose the words (the model, the owner, a chip), so
+     the model reads them quoted for as long as the block stands */
+  const titleFrom =
+    spec.takenFrom == null ? (spec.titleFrom ?? markOf(spec.title, blocks)) : undefined
   return {
     id: uid(),
     title: spec.title,
@@ -410,6 +451,8 @@ export function place(
     ...(spec.recurringBlockId != null ? { recurringBlockId: spec.recurringBlockId } : {}),
     ...(spec.rrule != null ? { rrule: spec.rrule } : {}),
     ...(spec.placedBy ? { placedBy: spec.placedBy } : {}),
+    ...(spec.takenFrom != null ? { takenFrom: spec.takenFrom } : {}),
+    ...(titleFrom != null ? { titleFrom } : {}),
   }
 }
 
@@ -425,6 +468,16 @@ export function uncomplete(blocks: Block[], id: string): Block[] {
   })
 }
 
+/** The block as it stands on `toDayKey`. A shape's mark means a shape laid
+    the piece on that day (task 245), so a block that changes day leaves the
+    mark behind: on its new day it is the owner's. A move inside the day
+    keeps it. */
+export function onDay(b: Block, toDayKey: string): Block {
+  if (!b.setBy || b.dayKey === toDayKey) return b
+  const { setBy: _laid, ...kept } = b
+  return kept
+}
+
 /** Graceful roll: original is kept (status 'rolled', linked), a fresh open block lands tomorrow. */
 export function roll(
   blocks: Block[],
@@ -435,7 +488,7 @@ export function roll(
   const src = blocks.find((b) => b.id === id)
   if (!src) return { blocks, rolled: null }
   const next: Block = {
-    ...src,
+    ...onDay(src, toDayKey),
     id: uid(),
     dayKey: toDayKey,
     startMin: toStartMin,
@@ -461,7 +514,7 @@ export function move(
   return blocks.map((b) =>
     b.id === id
       ? {
-          ...b,
+          ...onDay(b, toDayKey),
           dayKey: toDayKey,
           startMin: toStartMin,
           endMin: toStartMin + (durationMin ?? duration(b)),
@@ -645,7 +698,7 @@ export type TargetResolution =
     title → prefix → substring, NO fuzzy. Precise addressing must never widen to
     a fuzzy guess (that is how the transcript's rename hit the wrong block); the
     tiers mirror findByQuery so the two agree on what "matches". */
-function titleMatches(blocks: Block[], query: string): Block[] {
+export function titleMatches(blocks: Block[], query: string): Block[] {
   const q = query.toLowerCase().trim()
   if (!q) return []
   const hits = blocks
@@ -760,13 +813,98 @@ export function resolveRemoval(
   return { remove: [], candidates: matches }
 }
 
+/* ── one reading for the executor and the option preview ────────────────
+   Where a placement lands is decided here, once, so the preview of an option
+   and the executor that carries it out read the week the same way. */
+
+/** #89: the block a plan place re-plans (moves) instead of twinning: an open,
+    owned, foreground block already on that day with the place's exact base
+    title (before any "—" qualifier, so "lunch" never collapses "order lunch").
+    Generic pacing rests repeat freely, and a background hold claims no slot. */
+export function replanTarget(
+  blocks: Block[],
+  place: { title: string; tag: Tag; background?: boolean },
+  dayKey: string
+): Block | undefined {
+  if (place.background || place.tag === 'rest') return undefined
+  const base = place.title.split('—')[0].trim().toLowerCase()
+  return blocks.find(
+    (b) =>
+      b.dayKey === dayKey &&
+      b.status === 'open' &&
+      !isBackground(b) &&
+      !b.external &&
+      b.title.split('—')[0].trim().toLowerCase() === base
+  )
+}
+
+/** Where a copy with no time lands on its own day (execDuplicate): the first
+    free stretch inside the owner's hours, from a quarter hour past the clock
+    today or from the owner's start on another day. */
+export function copySlot(
+  blocks: Block[],
+  dayKey: string,
+  durationMin: number,
+  at: { todayKey: string; nowMin: number; hours: PlannableHours; bufferMin: number }
+): { startMin: number; endMin: number } | null {
+  const from = dayKey === at.todayKey ? at.nowMin + 15 : at.hours.startMin
+  return findFreeSlot(blocks, dayKey, durationMin, from, at.hours.endMin, at.bufferMin)
+}
+
+/** Where "the next free slot" starts looking (a relative move's next_free):
+    the clock rounded up to five minutes, plus a quarter hour. */
+export function nextFreeStartMin(nowMin: number): number {
+  return Math.ceil(nowMin / 5) * 5 + 15
+}
+
+/* ── clear: the broom's reach ─────────────────────────────────────────────
+   One rule for what "clear today / tomorrow / this week / everything" sweeps,
+   shared by the executor (execClear) and the option preview, so the picture of
+   a clear chip and the clear itself read the week one way. */
+
+/** Whether `b` sits on a day the clear scope covers, counted from `todayKey`:
+    today, tomorrow, the rest of this week (to Sunday), or today on. Open or
+    done is decided on top of this. */
+export function inClearDays(
+  b: Pick<Block, 'dayKey' | 'startMin'>,
+  scope: ClearScope | undefined,
+  todayKey: string
+): boolean {
+  switch (scope) {
+    case 'morning':
+    case 'afternoon':
+      return b.dayKey === todayKey && windowOf(b.startMin) === scope
+    case 'today':
+      return b.dayKey === todayKey
+    case 'tomorrow':
+      return b.dayKey === addDaysKey(todayKey, 1)
+    case 'week': {
+      const weekEnd = addDaysKey(todayKey, 6 - ((fromDayKey(todayKey).getDay() + 6) % 7))
+      return b.dayKey >= todayKey && b.dayKey <= weekEnd
+    }
+    default:
+      return b.dayKey >= todayKey
+  }
+}
+
+/** The blocks a clear removes: open, MEW's own (a synced calendar event stays),
+    on the scope's days. Done blocks stay; the executor offers them separately. */
+export function clearSweep(
+  blocks: Block[],
+  scope: ClearScope | undefined,
+  todayKey: string
+): Block[] {
+  return blocks.filter((b) => b.status === 'open' && !b.external && inClearDays(b, scope, todayKey))
+}
+
 /* ── merge (#74): adjacent same-tag blocks become one ───────────────────
    "merge my two deck blocks" names blocks by title; the parts are the matches
    on ONE day (never across days). The run keeps its first block — its id grows
-   to span every part — and the rest go. A merge only ever joins the owner's
-   own open, one-off blocks of one tag, and only across free air: anything else
-   in the span (a fixed call, a calendar event, another block, a done one) stays
-   exactly where it is and the merge doesn't happen. */
+   to span every part — and the rest go. A merge joins open, one-off parts of
+   one block and one tag, as the owner asked (PLANNER 1c): a calendar part
+   joins as MEW's own copy, and anything else in the span (a fixed call, a
+   calendar event, another block, a done one) stays exactly where it is while
+   the merged block runs over it, named. */
 
 /** A block's own name for merging: its title before any "—" qualifier,
     lowercased, with the " (part N)" a split adds (#73) read as the same block
@@ -840,38 +978,37 @@ export type MergeRun =
       endMin: number
       /** the kept block as it becomes: the span, holding its time as firmly as
           its firmest part — protected if any part was, background only if every
-          part was, and the earliest due */
+          part was, and the earliest due. MEW's own block: a calendar part
+          joins as MEW's own copy (PLANNER 1c) */
       merged: Block
+      /** what holds time inside the span and stays where it is (PLANNER 1c:
+          the owner's merge lands over it, and the reply names it) */
+      over: Block[]
     }
   | {
       ok: false
-      /** what stops it, in the order checked; `blockers` for 'blocked', the
-          offending parts for the rest */
-      reason: 'few' | 'days' | 'external' | 'done' | 'series' | 'titles' | 'tags' | 'blocked'
+      /** what stops it, in the order checked: the offending parts */
+      reason: 'few' | 'days' | 'done' | 'series' | 'titles' | 'tags'
       parts: Block[]
-      blockers: Block[]
     }
 
 /** Can these blocks become one? Pure. The span runs from the earliest start to
-    the latest end; the kept block is the earliest. */
+    the latest end; the kept block is the earliest. The owner's merge lands as
+    asked (PLANNER 1c, "land it, note it"): a calendar part joins as MEW's own
+    copy, and whatever holds time between the parts stays where it is, named
+    in `over`. Parts on other days, done or repeating parts, and parts of two
+    different blocks or tags stay apart, and the reason says which. */
 export function mergeRun(blocks: Block[], ids: string[]): MergeRun {
   const parts = blocks
     .filter((b) => ids.includes(b.id))
     .sort((a, b) => a.startMin - b.startMin || a.endMin - b.endMin)
-  const no = (
-    reason: Exclude<MergeRun, { ok: true }>['reason'],
-    offending: Block[],
-    blockers: Block[] = []
-  ): MergeRun => ({
+  const no = (reason: Exclude<MergeRun, { ok: true }>['reason'], offending: Block[]): MergeRun => ({
     ok: false,
     reason,
     parts: offending,
-    blockers,
   })
   if (parts.length < 2) return no('few', parts)
   if (new Set(parts.map((b) => b.dayKey)).size > 1) return no('days', parts)
-  const external = parts.filter((b) => b.external)
-  if (external.length) return no('external', external)
   const done = parts.filter((b) => b.status !== 'open')
   if (done.length) return no('done', done)
   const series = parts.filter((b) => b.recurringBlockId)
@@ -883,11 +1020,11 @@ export function mergeRun(blocks: Block[], ids: string[]): MergeRun {
   if (new Set(parts.map((b) => b.tag)).size > 1) return no('tags', parts)
   const startMin = parts[0].startMin
   const endMin = Math.max(...parts.map((b) => b.endMin))
-  /* only free air may sit between the parts: every other block that holds time
-     in the span stays put and stops the merge — done blocks included, all-day
-     labels and background blocks aside (they hold no slot) */
+  /* every other block that holds time in the span stays where it is, and the
+     merged block lands over it: done blocks included, all-day labels and
+     background blocks aside (they hold no slot) */
   const partIds = new Set(parts.map((b) => b.id))
-  const blockers = blocksForDay(blocks, parts[0].dayKey).filter(
+  const over = blocksForDay(blocks, parts[0].dayKey).filter(
     (b) =>
       !partIds.has(b.id) &&
       !isAllDay(b) &&
@@ -895,10 +1032,15 @@ export function mergeRun(blocks: Block[], ids: string[]): MergeRun {
       b.startMin < endMin &&
       b.endMin > startMin
   )
-  if (blockers.length) return no('blocked', parts, blockers)
   const keep = parts[0]
   const dues = parts.map((b) => b.due).filter((d): d is number => d != null)
-  const { attention: _attention, due: _due, optional: _optional, ...rest } = keep
+  const {
+    attention: _attention,
+    due: _due,
+    optional: _optional,
+    external: _external,
+    ...rest
+  } = keep
   const merged: Block = {
     ...rest,
     startMin,
@@ -912,6 +1054,8 @@ export function mergeRun(blocks: Block[], ids: string[]): MergeRun {
     ...(dues.length ? { due: Math.min(...dues) } : {}),
     /* tentative only if every part was: one firm part holds the whole span */
     ...(parts.every((b) => b.optional) ? { optional: true } : {}),
+    /* SEC 5b: a calendar's event merged as the owner's copy keeps where its words came from */
+    ...(keep.external ? { takenFrom: keep.external.calId } : {}),
   }
   return {
     ok: true,
@@ -920,6 +1064,7 @@ export function mergeRun(blocks: Block[], ids: string[]): MergeRun {
     startMin,
     endMin,
     merged,
+    over,
   }
 }
 

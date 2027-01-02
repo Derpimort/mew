@@ -6,6 +6,7 @@ import {
   MIN_RESIZE_MIN,
   SNAP_MIN,
   dayFromX,
+  dropNoted,
   dropTarget,
   ghostConflicts,
   isMoved,
@@ -233,4 +234,103 @@ describe('resizeTo — one edge follows the cursor, the other stays anchored', (
     const r = resizeTo(startResize(block(), 'bottom'), yFor(662), 0, H) // 662 → 660
     expect(r.durationMin).toBe(60) // end 660, start 600
   })
+  it('subtracts the press offset from either grabbed edge before snapping', () => {
+    const bottom = startResize(block(), 'bottom', 15)
+    expect(resizeTo(bottom, yFor(720) + 15, 0, H)).toEqual({
+      toStartMin: 600,
+      durationMin: 120,
+    })
+    expect(resizeTo(bottom, yFor(780) + 15, 0, H).durationMin).toBe(180)
+    const top = startResize(block(), 'top', -15)
+    expect(resizeTo(top, yFor(540) - 15, 0, H)).toEqual({
+      toStartMin: 540,
+      durationMin: 180,
+    })
+  })
+})
+
+/* PLANNER slice 1b (owner answers Q1-Q3, manager's ruling on #249): every
+   drop lands, so a drop beside fixed, calendar or protected time shows the calm
+   'lands with a note' cue where it will land, and nothing paints it red. */
+describe('dropNoted — what a drop lands beside, with a note', () => {
+  const day = 'tue'
+  const fixed = block({
+    id: 'call',
+    title: 'Client call',
+    dayKey: day,
+    startMin: 660,
+    endMin: 720,
+    protected: false,
+  })
+  const calendar = block({
+    id: 'cal',
+    title: 'Team review',
+    dayKey: day,
+    startMin: 780,
+    endMin: 840,
+    protected: false,
+    external: { calId: 'work', eventId: 'r1' },
+  })
+  const held = block({
+    id: 'rest',
+    title: 'Quiet hour',
+    tag: 'rest',
+    dayKey: day,
+    startMin: 900,
+    endMin: 960,
+  })
+  const own = block({
+    id: 'read',
+    title: 'Reading',
+    tag: 'private',
+    dayKey: day,
+    startMin: 1020,
+    endMin: 1080,
+    protected: false,
+  })
+  const jot = block({
+    id: 'jot',
+    title: 'Journal',
+    tag: 'private',
+    dayKey: day,
+    startMin: 960,
+    endMin: 990,
+    protected: false,
+  })
+  const week = [fixed, calendar, held, own, jot]
+  const dragged = block({
+    id: 'paper',
+    title: 'Paperwork',
+    tag: 'private',
+    startMin: 600,
+    endMin: 630, // 30 min
+    protected: false,
+  })
+  const moveTo = (startMin: number): DragState => ({
+    ...startDrag(dragged, 0),
+    toDayKey: day,
+    toStartMin: startMin,
+  })
+
+  it('a drag over fixed, calendar and protected time is noted', () => {
+    expect(dropNoted(week, moveTo(690)).map((b) => b.id)).toEqual(['call'])
+    expect(dropNoted(week, moveTo(800)).map((b) => b.id)).toEqual(['cal'])
+    expect(dropNoted(week, moveTo(930)).map((b) => b.id)).toEqual(['rest'])
+  })
+
+  it('own flexible work a move drifts clear stays unmarked; a resize notes every overlap', () => {
+    expect(dropNoted(week, moveTo(1040))).toEqual([])
+    expect(dropNoted(week, moveTo(965))).toEqual([])
+    /* Reading grown up to 15:45: the protected hour and Journal, both noted */
+    const grow: DragState = {
+      ...startResize(own, 'top'),
+      toDayKey: day,
+      toStartMin: 945,
+      durationMin: 135,
+    }
+    expect(dropNoted(week, grow).map((b) => b.id)).toEqual(['rest', 'jot'])
+  })
+
+  /* the cue on screen (the ghost and the held block wear 'noted', nothing
+     paints red) is proven mid-drag in scripts/shoot.mjs, 16-drag-noted.png */
 })

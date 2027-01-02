@@ -1,0 +1,718 @@
+.focus-view {
+  --dial-s: 0.62;
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 10px;
+  padding: 54px 18px 12px;
+  overflow: hidden;
+}
+.focus-mode-switch {
+  position: absolute;
+  top: 70px;
+  left: 18px;
+  z-index: 12;
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--panel2);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+/* a stage too narrow for the links row and the switch side by side (a narrow
+   window with the chat open beside it): the switch drops below the links */
+.focus-view {
+  container: focus-view / inline-size;
+}
+@container focus-view (max-width: 440px) {
+  .focus-mode-switch {
+    top: 96px;
+  }
+  .focus-mode-switch + * {
+    margin-top: 34px;
+  }
+}
+.focus-view .focus-mode-switch button {
+  padding: 4px 8px;
+  border-radius: 999px;
+  color: var(--muted);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+}
+.focus-view .focus-mode-switch button[aria-pressed='true'] {
+  background: var(--ice-soft);
+  color: var(--ink);
+}
+.focus-view .focus-mode-switch button:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 1px;
+}
+.focus-dial {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.focus-dial .nx-stage {
+  flex: none;
+}
+.focus-day {
+  width: min(100%, 680px);
+  min-width: 0;
+  min-height: 0;
+  justify-self: center;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 10px;
+}
+.focus-view[data-arrangement='side'] {
+  grid-template-columns: minmax(0, 1fr) minmax(310px, 370px);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 18px;
+  padding-top: 100px;
+}
+.focus-view[data-arrangement='side'] .focus-day {
+  width: 100%;
+}
+.focus-view[data-mode='list'],
+.focus-view[data-mode='panel'] {
+  grid-template-rows: minmax(0, 1fr);
+  padding-top: 90px;
+}
+.focus-view[data-mode='list'] .focus-day,
+.focus-view[data-mode='panel'] .focus-day {
+  width: min(100%, 720px);
+  grid-template-rows: auto auto minmax(0, 1fr);
+}
+.focus-view[data-mode='panel'] .focus-day {
+  display: grid;
+}
+.focus-view[data-minimised='true'] .focus-now {
+  padding: 10px 14px;
+  border-radius: 14px;
+}
+.focus-view[data-minimised='true'] .focus-now-open {
+  max-width: 100%;
+  overflow: hidden;
+  padding: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.focus-view .focus-now-open:hover {
+  color: var(--gold);
+}
+/* .focus-view outranks the global `.stl button` reset (tokens.css) */
+.focus-view .focus-now-resume {
+  display: block;
+  margin-top: 6px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--ice-soft);
+  color: var(--ink);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+}
+.focus-view .focus-now-resume:hover {
+  background: var(--panel2);
+  box-shadow: inset 0 0 0 1px var(--ice-bd);
+}
+.focus-view .focus-now-demote {
+  margin-left: 4px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--panel2);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--muted);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+}
+.focus-view .focus-now-demote:hover {
+  background: var(--ice-soft);
+  color: var(--ink);
+}
+/* the minimised strip keeps the next line and the all-day chips; a window too
+   short for them drops the chips first, then the next line (by height only) */
+@media (max-height: 300px) {
+  .focus-view[data-minimised='true'] .focus-allday {
+    display: none;
+  }
+}
+@media (max-height: 240px) {
+  .focus-view[data-minimised='true'] .focus-now-next {
+    display: none;
+  }
+}
+.focus-list-head {
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+}
+/* the day's all-day labels, where the dial's badges would be */
+.focus-allday {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+}
+.focus-view .focus-allday-chip {
+  max-width: 200px;
+  overflow: hidden;
+  padding: 3px 10px;
+  border-radius: 999px;
+  /* tinted by tag as the rows are (tagTint.ts: --chip-soft, --chip-ring) */
+  background: var(--chip-soft, var(--ice-soft));
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.focus-view .focus-allday-chip.done {
+  color: var(--muted);
+}
+.focus-view .focus-allday-chip:hover {
+  box-shadow: inset 0 0 0 1px var(--chip-ring, var(--ice-bd));
+}
+.focus-view .focus-allday-chip:focus-visible,
+.focus-view .focus-now-resume:focus-visible,
+.focus-view .focus-now-demote:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+.focus-view .focus-now-open:focus-visible {
+  outline: none;
+}
+.focus-view .focus-now-title:has(.focus-now-open:focus-visible) {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+.focus-list-day {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 28px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  color: var(--gold);
+}
+.focus-list-day button {
+  padding: 3px 7px;
+  border-radius: 7px;
+  color: var(--muted);
+}
+.focus-list-day button:hover {
+  color: var(--ink);
+  background: var(--ice-soft);
+}
+.focus-list-day button:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+/* the date opens the dial's day picker, anchored under it */
+.focus-list-date {
+  position: relative;
+}
+.focus-view .focus-list-day .focus-list-pick {
+  color: var(--gold);
+}
+.focus-list-dp {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  z-index: 14;
+}
+.focus-list-day .focus-list-today {
+  margin-left: 6px;
+  font-size: 10px;
+}
+.focus-now {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 15px 18px 14px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: linear-gradient(135deg, var(--panel2), var(--panel));
+  box-shadow: 0 14px 36px -28px rgba(0, 0, 0, 0.75);
+}
+.focus-now-eyebrow {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  color: var(--gold);
+}
+.focus-now-title {
+  margin: 5px 0 4px;
+  overflow: hidden;
+  font-family: 'Space Grotesk', sans-serif;
+  font-size: 26px;
+  font-weight: 650;
+  line-height: 1.12;
+  letter-spacing: -0.025em;
+  color: var(--ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.focus-now-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 7px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  color: var(--muted);
+}
+.focus-now-left {
+  color: var(--ink);
+}
+.focus-now-next {
+  margin-top: 6px;
+  overflow: hidden;
+  font-size: 11.5px;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.focus-day-list {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-color: var(--line) transparent;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.focus-day-list[data-faded='true'] {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 15px,
+    #000 calc(100% - 15px),
+    transparent
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 15px,
+    #000 calc(100% - 15px),
+    transparent
+  );
+}
+.focus-day-track {
+  position: relative;
+  min-width: 0;
+}
+.focus-row {
+  position: absolute;
+  inset: 0 0 auto;
+  box-sizing: border-box;
+  height: calc(var(--row-h) - 6px);
+  border-radius: 13px;
+  background: linear-gradient(90deg, var(--row-soft), transparent 82%);
+  transition:
+    transform 0.22s ease,
+    opacity 0.18s ease;
+}
+/* the pressable part fills the row (beats the .stl button reset) */
+.focus-view .focus-row-hit {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) max-content;
+  align-items: center;
+  gap: 12px;
+  padding: 5px 10px 5px 7px;
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.focus-row.current {
+  background: linear-gradient(90deg, var(--row-soft), var(--panel2));
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.focus-row.past {
+  /* a past row stays quieter than a coming one by colour and fill, never by
+     fading it: at 0.42 its time read 2.39 / 1.61:1 and its title 3.43 / 2.60:1.
+     Its title and time are the readable --muted (4.5:1 or more), the row loses
+     its tint, and the ink is kept for what is coming. The chip keeps its fill,
+     which tells a fixed time from a range or a float */
+  background: transparent;
+}
+.focus-row.past .focus-row-title {
+  color: var(--muted);
+  font-weight: 600;
+}
+.focus-row.past .focus-row-chip {
+  color: var(--muted);
+}
+/* Pet White: each pet's light accent is set at 4.5:1 on the bare surface, and the
+   chip's own 10% tint takes it to 4.0-4.5:1 (--muted to 4.1-4.5:1). Some of the
+   ink brings a coming time to 5.6:1 or more and a past one to 5.0:1 or more, for
+   every pet, and the past one stays the quieter (task 89) */
+.nx.sys.sys--light .focus-row-chip {
+  color: color-mix(in srgb, var(--row-accent) 75%, var(--ink));
+}
+.nx.sys.sys--light .focus-row.past .focus-row-chip {
+  color: color-mix(in srgb, var(--muted) 85%, var(--ink));
+}
+.focus-row-chip {
+  padding: 5px 9px;
+  border-radius: 9px;
+  background: var(--row-soft);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--row-accent);
+}
+.focus-row-chip.chip-range {
+  background: repeating-linear-gradient(135deg, var(--row-soft) 0 4px, transparent 4px 8px);
+}
+.focus-row-chip.chip-float {
+  background: transparent;
+  border: 1px dashed var(--row-accent);
+}
+.focus-row-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.focus-row-title,
+.focus-row-note {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.focus-row-title {
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.15;
+  color: var(--ink);
+}
+.focus-row-note {
+  font-size: 10.5px;
+  line-height: 1.2;
+  color: var(--muted);
+}
+.focus-now-pill {
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--ice);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--on-acc);
+}
+.focus-next-pill {
+  padding: 2px 6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+.focus-view .focus-row-hit:focus-visible {
+  outline: var(--focus-ring-strong);
+  outline-offset: -3px;
+}
+.focus-day-empty {
+  margin: 12px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.focus-view[data-density='compact'] .focus-now {
+  padding: 10px 14px;
+  border-radius: 16px;
+}
+.focus-view[data-density='compact'] .focus-now-title {
+  margin-top: 3px;
+  font-size: 21px;
+}
+.focus-view[data-density='compact'] .focus-now-next {
+  margin-top: 4px;
+  font-size: 10.5px;
+}
+.focus-view[data-density='compact'] .focus-row {
+  border-radius: 11px;
+}
+.focus-view[data-density='compact'] .focus-row-hit {
+  gap: 9px;
+}
+.focus-view[data-density='compact'] .focus-row-title {
+  font-size: 12px;
+}
+.focus-view[data-density='compact'] .focus-row-note {
+  font-size: 10px;
+}
+.focus-view[data-dial-text='readable'] .nx-num {
+  font-size: calc(max(10px, 12px * var(--dial-s, 1)) / var(--dial-s, 1));
+}
+.focus-view[data-dial-text='readable'] .nx-meta {
+  font-size: calc(max(10px, 10px * var(--dial-s, 1)) / var(--dial-s, 1));
+}
+.focus-view[data-dial-text='readable'] .pri-demote {
+  padding: calc(4px / var(--dial-s, 1)) calc(11px / var(--dial-s, 1));
+  font-size: calc(max(11px, 9.5px * var(--dial-s, 1)) / var(--dial-s, 1));
+}
+.focus-view[data-dial-text='none'] .clk-center,
+.focus-view[data-dial-text='none'] .pri-readout {
+  opacity: 0 !important;
+}
+.focus-view[data-dial-text='none'] .clk-center:focus-within {
+  opacity: 1 !important;
+}
+.focus-readout-item {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: max-content;
+  max-width: 440px;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.focus-row.lit {
+  background: linear-gradient(90deg, var(--row-soft), var(--panel2));
+  box-shadow: inset 0 0 0 1px var(--ice-bd);
+}
+.nx-stage .pri-readout {
+  z-index: 4;
+  opacity: 0;
+}
+.nx-stage[data-dial-hover='true'] .dial-reveal {
+  opacity: var(--dial-hover-opacity, 0.85);
+}
+.nx-stage[data-dial-hover='true'] .pri-lbl {
+  opacity: var(--dial-rest-opacity, 0.6);
+  pointer-events: auto;
+}
+/* while a reveal chip shows, from an arc or a row, the other callouts step back,
+   so no fragment peeks out beside the chip: over the dial every callout (a
+   pointer there brings them all up), from a row the ones showing at rest (the
+   others stay hidden). DialOverlay sets the stage's data-reveal-lit; the lit
+   block's own callout hides through revealSheet.ts */
+.nx-stage[data-dial-hover='true'][data-reveal-lit='true'] .pri-lbl,
+.nx-stage[data-reveal-lit='true'] .pri-lbl:not([opacity='0']) {
+  opacity: 0.22 !important;
+}
+/* the readout's idle hint shows and hides on every lit change. A layer of its own
+   for good keeps that a repaint: an opacity going 1 to 0 on a box with no layer
+   adds one, and that lays the page out again (task 36, A5) */
+.nx-stage .pri-idle {
+  will-change: opacity;
+}
+.nx-stage[data-dial-hover='true'] .pri-demote {
+  opacity: 1 !important;
+}
+.focus-dial-overlay,
+.focus-dial-reveal {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 3;
+  pointer-events: none;
+}
+.focus-dial-reveal {
+  z-index: 4;
+}
+/* a hover or keyboard reveal: an opaque chip tinted with the block's colour,
+   so nothing under it (a resting callout, a neighbour) shows through.
+   revealPlacement.ts mirrors the type sizes and padding below. */
+.focus-dial-reveal-label {
+  position: absolute;
+  box-sizing: border-box;
+  padding: 3px 6px;
+  border-radius: 8px;
+  background: linear-gradient(var(--reveal-soft), var(--reveal-soft)), var(--bg);
+  box-shadow: 0 6px 16px -10px rgba(0, 0, 0, 0.7);
+  color: var(--ink);
+  font-family: 'Hanken Grotesk', sans-serif;
+  font-size: 11px;
+  font-weight: 760;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+.focus-reveal-line {
+  display: block;
+}
+.focus-reveal-time {
+  /* a step darker than --muted (lighter in carbon): the 10 px line sat right on
+     4.5:1 over the white theme's tinted chip. Where color-mix is missing the
+     line inherits the chip's ink, which only raises it */
+  color: color-mix(in srgb, var(--muted) 80%, var(--ink));
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  line-height: 1.5;
+}
+.main-page {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 452px;
+  height: 100%;
+  min-height: 0;
+}
+.main-page .main-chat-toggle {
+  display: none;
+}
+/* under 860 px the chat column folds behind a toggle in the top links row; the
+   open column keeps its own flex column (components.css .right-col), so the
+   composer stays pinned at the bottom and the log scrolls */
+@media (max-width: 860px) {
+  .main-page {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .main-page:not(.chat-open) .right-col {
+    display: none;
+  }
+  .main-page.chat-open {
+    grid-template-columns: minmax(0, 1fr) minmax(300px, 452px);
+  }
+  .main-page .main-chat-toggle {
+    display: inline;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .focus-row {
+    transition: none;
+  }
+}
+/* the loose-threads rail in the list head, for list and panel mode (the dial
+   keeps its own in its top bar); its box opens below, over the list */
+.focus-threads {
+  position: relative;
+  z-index: 13;
+  display: flex;
+  justify-content: center;
+}
+.focus-threads:empty {
+  display: none;
+}
+
+/* ── VIEW 5: ghost previews ──────────────────────────────────────────────
+   The day an option would make, while it is pointed at. A ghost reads as "not
+   yet": a dashed outline or a dashed arc in its block's colour, on a lighter
+   tint. Text in a ghost keeps the theme's own ink (4.5:1 or better); only the
+   tint and the dashes say "not yet". Opacity animates, nothing else. */
+@keyframes focus-ghost-in {
+  from {
+    opacity: 0;
+  }
+}
+.focus-dial-ghosts {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+.focus-dial-ghosts svg {
+  display: block;
+  overflow: visible;
+}
+.focus-ghost-arc {
+  fill: none;
+  stroke-width: 7;
+  stroke-linecap: round;
+  stroke-dasharray: 10 7;
+  opacity: 0.7;
+  animation: focus-ghost-in 0.16s ease;
+}
+.focus-ghost-arc.work {
+  stroke: var(--ice);
+}
+.focus-ghost-arc.life {
+  stroke: var(--teal);
+}
+/* a window: a wide tinted band over the hours MEW picks from at the tap */
+.focus-ghost-arc.range {
+  stroke-width: 11;
+  stroke-dasharray: none;
+  opacity: 0.3;
+}
+.focus-ghost-arc.from,
+.focus-ghost-arc.remove {
+  stroke-dasharray: 3 7;
+  opacity: 0.34;
+}
+.focus-ghost-arc.touch {
+  stroke-width: 13;
+  stroke-dasharray: none;
+  opacity: 0.3;
+}
+.focus-ghost-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-weight: 600;
+  fill: var(--ink);
+  paint-order: stroke;
+  stroke: var(--panel);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+  animation: focus-ghost-in 0.16s ease;
+}
+.focus-row.ghost {
+  background: linear-gradient(90deg, var(--row-soft), transparent 70%);
+  outline: 1px dashed var(--row-accent);
+  outline-offset: -1px;
+  animation: focus-ghost-in 0.16s ease;
+}
+.focus-row.ghost-remove .focus-row-title {
+  text-decoration: line-through;
+}
+.focus-row.touched {
+  box-shadow: inset 0 0 0 1px var(--row-accent);
+}
+.focus-row.touched .focus-row-hit {
+  grid-template-columns: max-content minmax(0, 1fr) max-content max-content;
+}
+.focus-row-touch {
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px dashed var(--row-accent);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--ink);
+}
+.focus-preview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+  animation: focus-ghost-in 0.16s ease;
+}
+.focus-preview-item {
+  padding: 3px 8px;
+  border-radius: 9px;
+  border: 1px dashed var(--line2);
+  font-size: 12px;
+  color: var(--ink);
+}

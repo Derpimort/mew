@@ -10,16 +10,13 @@ import type { Block, ChatChoice } from './types'
 import { addDaysKey, dayWord, fmtShortDate, fmtTime } from './time'
 import { conflictsWith, dayEndMin, duration, findFreeSlot, isAllDay, isFixedTime } from './week'
 import { DEFAULT_PLANNABLE_HOURS, type PlannableHours } from './types'
+import { linkKeys } from './calendarLinks'
 
 export interface RescueConflict {
   /** The inbound/updated external event — someone else's meeting, never moved. */
   meeting: Block
   /** MEW's own displaced work block — every option re-plans THIS one. */
   block: Block
-}
-
-function extKey(b: Block): string {
-  return `${b.external!.calId}:${b.external!.eventId}`
 }
 
 /** Dedupe key for one landing of one event. The startMin (and day) are part
@@ -48,11 +45,16 @@ export function detectRescues(
   nextBlocks: Block[],
   todayKey: string
 ): RescueConflict[] {
-  const prev = new Map(prevBlocks.filter((b) => b.external).map((b) => [extKey(b), b]))
+  /* a meeting on several calendars is found again by any of its copies (#80),
+     so a block that starts following another copy is the same landing */
+  const prev = new Map<string, Block>()
+  for (const b of prevBlocks) for (const k of linkKeys(b.external)) prev.set(k, b)
   const out: RescueConflict[] = []
   for (const ev of nextBlocks) {
     if (!ev.external || isAllDay(ev) || ev.dayKey < todayKey) continue
-    const was = prev.get(extKey(ev))
+    const was = linkKeys(ev.external)
+      .map((k) => prev.get(k))
+      .find((b) => b != null)
     const changed =
       !was ||
       was.title !== ev.title ||
@@ -133,6 +135,7 @@ export function rescueOptions(
   if (slot) {
     out.push({
       id: 'shift',
+      family: 'rescue',
       label: `shift to ${fmtTime(slot.startMin)}`,
       reply: `move the ${q} to ${day} at ${fmtTime(slot.startMin)}`,
     })
@@ -148,6 +151,7 @@ export function rescueOptions(
   ) {
     out.push({
       id: 'split',
+      family: 'rescue',
       label: 'split around it',
       reply: splitReply(q, meeting.startMin, meeting.endMin, tail, day),
     })
@@ -158,6 +162,7 @@ export function rescueOptions(
   if (rollDay && findFreeSlot(blocks, rollKey, dur, 9 * 60, hours.endMin)) {
     out.push({
       id: 'roll',
+      family: 'rescue',
       label: `roll to ${rollDay}`,
       reply: `move the ${q} to ${rollDay}`,
     })

@@ -8,10 +8,10 @@
    NAMED in the scenario's line, never silently dropped. Scenarios are data —
    this module mutates nothing; 15b applies a picked scenario byte-exactly
    through the executor. Deterministic: ids come from the injected factory. */
-import type { Block, PrefPayload, Tag } from './types'
+import type { Block, PlanMode, PlannableHours, PrefPayload, ScheduleIntent, Tag } from './types'
 import { addDaysKey } from './time'
 import { conflictsWith } from './week'
-import { CLASSIC_DAY } from './plannable'
+import { CLASSIC_DAY, ownPassDay } from './plannable'
 import type { ScoreWeights, SlotCandidate, TimeWindow } from './scheduler'
 import { scoreSlots, windowOf } from './scheduler'
 import { mealClassOf, mealWindowFor, type MealWindow } from './sustenance'
@@ -48,6 +48,9 @@ export interface ScenarioPlace {
       byte-identical; the apply hands it to execPlan, where the estimate guard
       never offers on — and pad never touches — a stated length. */
   durationStated?: boolean
+  /** task 102: a week ask's piece is a new block even beside one of its name
+      that day (the plan executor's PlaceSpec.fresh). Present only when true */
+  fresh?: boolean
 }
 
 export interface Scenario {
@@ -76,6 +79,9 @@ export interface ScenarioOpts {
   /** #302: MEW's meeting buffer, inherited through the same scoreSlots seam so
       every scenario places shy of external meetings' edges; absent ⇒ 0 (off) */
   bufferMin?: number
+  /** the owner's plannable hours: the picker shapes their own-pass day
+      (plannable.ts ownPassDay); absent ⇒ the classic day */
+  hours?: PlannableHours
   /** #321: the learned (band × task-type) rhythm. Present ⇒ the "energy-fit"
       profile joins the set, placing deep work where the user DEMONSTRABLY
       finishes it (spread when the profile is flat, leaned when it peaks) and
@@ -310,7 +316,7 @@ function buildDraft(
         opts.horizonDays,
         undefined, // mealBase: scenarios keep the circadian default (#298)
         opts.bufferMin ?? 0, // #302: inherit the meeting buffer through the seam
-        CLASSIC_DAY // #22: the weekly ritual shapes the classic working day
+        ownPassDay(opts.hours ?? CLASSIC_DAY) // #22: the weekly ritual shapes the owner's working day
       ),
       t,
       profile.bias,
@@ -423,7 +429,7 @@ function buildEnergyFit(
         opts.horizonDays,
         undefined,
         opts.bufferMin ?? 0,
-        CLASSIC_DAY // #22
+        ownPassDay(opts.hours ?? CLASSIC_DAY) // #22
       ),
       win ? { ...t, window: win } : t,
       undefined,
@@ -473,7 +479,7 @@ function buildEnergyFit(
       opts.horizonDays,
       undefined,
       opts.bufferMin ?? 0,
-      CLASSIC_DAY // #22
+      ownPassDay(opts.hours ?? CLASSIC_DAY) // #22
     )
     const slot = run[0]
     if (slot) {
@@ -580,5 +586,36 @@ export function validateScenario(blocks: Block[], s: Scenario): boolean {
         p.startMin,
         p.startMin + p.durationMin
       ).length === 0
+  )
+}
+
+/** Plan mode's keyless gear (#293): whether a plan ask goes through the
+    scenario picker instead of the one-pass place. A braindump of separate,
+    un-pinned items does. Un-pinned means the owner decided nothing the picker
+    would discard: no stated time, day, recurrence, background hold or
+    "tonight". A single pinned item, or any kept-free window, keeps the whole
+    ask on the one-pass path, so a stated time is never re-derived. The floor
+    is the one the model reads in its tool description: three items on 'auto',
+    two on 'always', never on 'off'. The rules floor routes by it, and the
+    option preview reads it. */
+export function planGoesToPicker(
+  places: Pick<
+    NonNullable<ScheduleIntent['places']>[number],
+    'startMin' | 'dayOffset' | 'rrule' | 'attention' | 'window'
+  >[],
+  freeCount: number,
+  planMode: PlanMode = 'auto'
+): boolean {
+  const unpinned = (p: (typeof places)[number]) =>
+    p.startMin == null &&
+    p.dayOffset == null &&
+    !p.rrule &&
+    p.attention !== 'background' &&
+    p.window == null // #117: "tonight" is the owner's own word on when
+  return (
+    planMode !== 'off' &&
+    !freeCount &&
+    places.length >= (planMode === 'always' ? 2 : 3) &&
+    places.every(unpinned)
   )
 }

@@ -6,7 +6,7 @@
    all-day entries (#27); monthly/yearly rules are skipped (counted, reported). */
 
 import { addDaysKey, dayKey, fromDayKey, minOfDay } from '../../domain/time'
-import { allDaySpan, midnightSpan } from './allDay'
+import { allDaySpan, midnightSpan, MORNING_PIECE, timedDays } from './allDay'
 import type { RemoteEvent } from './types'
 
 /* ── line unfolding + property parsing ───────────────────────────── */
@@ -384,7 +384,14 @@ export function icsToRemoteEvents(
     if (ev.cancelled || ev.declined) return
     const s = new Date(startMs)
     const sKey = dayKey(s)
-    const head = { eventId: `${ev.uid}${idSuffix}`, calId, title: ev.summary }
+    /* task 99: the UID is the meeting's identity across calendars, as a
+       Google event's iCalUID is (the merge's same-meeting rule reads it) */
+    const head = {
+      eventId: `${ev.uid}${idSuffix}`,
+      calId,
+      title: ev.summary,
+      ...(ev.uid ? { iCalUID: ev.uid } : {}),
+    }
     const tail = ev.optional ? { optional: true } : {}
     if (ev.dateOnly) {
       /* whole dates: the covered days come from keys, never from a ms duration
@@ -406,13 +413,27 @@ export function icsToRemoteEvents(
       out.push({ ...head, ...allDaySpan(midnight.firstKey, midnight.lastKey), ...tail })
       return
     }
-    out.push({
-      ...head,
-      dayKey: sKey,
-      startMin: minOfDay(s),
-      endMin: dayKey(e) === sKey ? Math.max(minOfDay(e), minOfDay(s) + 5) : 23 * 60 + 59,
-      ...tail,
-    })
+    if (dayKey(e) === sKey) {
+      out.push({
+        ...head,
+        dayKey: sKey,
+        startMin: minOfDay(s),
+        endMin: Math.max(minOfDay(e), minOfDay(s) + 5),
+        ...tail,
+      })
+      return
+    }
+    /* overnight: its evening and the next morning; longer: its first day */
+    for (const { morning, ...span } of timedDays(
+      { dayKey: sKey, min: minOfDay(s) },
+      { dayKey: dayKey(e), min: minOfDay(e) }
+    ))
+      out.push({
+        ...head,
+        ...(morning ? { eventId: `${head.eventId}${MORNING_PIECE}` } : {}),
+        ...span,
+        ...tail,
+      })
   }
 
   for (const ev of parsed.events) {

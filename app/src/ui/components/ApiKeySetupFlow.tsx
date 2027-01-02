@@ -10,11 +10,13 @@
    reads the active provider and points Step 2 at the right keys page. Tokens +
    primitives only (Button, .keyfield, the same vars the cards use). */
 
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Button } from '../primitives'
+import { useLayer } from '../layers'
 import { KeyProbeField } from './KeyProbeField'
-import { consoleUrl, validateKey, type RemoteProvider } from '../../adapters/model'
+import type { RemoteProvider } from '../../adapters/model'
+import { consoleUrl, validateKey } from '../../adapters/model/validate'
 
 type Step = 0 | 1 | 2
 const STEPS = ['Why?', 'Get a key', 'Paste & test'] as const
@@ -30,9 +32,12 @@ export interface ApiKeySetupFlowProps {
   onClose: () => void
   /** Injected only by tests; production uses the global fetch. */
   validate?: typeof validateKey
-  /** Which step to open on. Production always starts at the beginning (0); a
-      test renders a later step directly (the headless env can't click through). */
+  /** Which step to open on: the beginning (0), or "Paste & test" (2) for a
+      key held from the chat box (task 194); a test renders any step directly
+      (the headless env can't click through). */
   initialStep?: Step
+  /** The key "Paste & test" opens with, for the owner to test (task 194). */
+  initialKey?: string
 }
 
 const HOST_LABEL: Record<RemoteProvider, string> = { anthropic: 'Anthropic', openai: 'OpenAI' }
@@ -60,29 +65,22 @@ export function ApiKeySetupFlow({
   onClose,
   validate = validateKey,
   initialStep = 0,
+  initialKey,
 }: ApiKeySetupFlowProps) {
   const [step, setStep] = useState<Step>(initialStep)
   const [copied, setCopied] = useState(false)
   const dialogRef = useRef<HTMLDivElement>(null)
   const host = HOST_LABEL[provider]
 
-  /* Esc closes; focus moves into the dialog on open (WCAG 2.1 — keyboard + focus
-     management). Restore focus to whatever had it when we close. */
-  useEffect(() => {
-    const prev = document.activeElement as HTMLElement | null
-    dialogRef.current?.focus()
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation()
-        onClose()
-      }
-    }
-    document.addEventListener('keydown', onKey, true)
-    return () => {
-      document.removeEventListener('keydown', onKey, true)
-      prev?.focus?.()
-    }
-  }, [onClose])
+  /* a dialog on the app's layers (task 91; WCAG 2.1 keyboard + focus): focus
+     moves into it on open, Tab stays inside, the page behind is inert, Esc
+     closes it, and focus goes back to whatever had it */
+  useLayer(true, {
+    root: () => dialogRef.current,
+    modal: true,
+    close: onClose,
+    initial: () => dialogRef.current,
+  })
 
   const copyInstructions = async () => {
     try {
@@ -194,6 +192,7 @@ export function ApiKeySetupFlow({
                   model={model}
                   onValidated={onDone}
                   validate={validate}
+                  initialKey={initialKey}
                 />
               </div>
             )}

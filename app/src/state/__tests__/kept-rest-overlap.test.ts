@@ -152,7 +152,8 @@ function block(over: Partial<Block>): Block {
 async function fresh(
   blocks: Block[],
   memory: MemoryEvent[] = [],
-  location: 'remote' | 'local' = 'remote'
+  location: 'remote' | 'local' = 'remote',
+  settings: Partial<Settings> = {}
 ) {
   fakeDb.reset()
   blocks.forEach((b) => fakeDb.blocks.set(b.id, b))
@@ -166,6 +167,7 @@ async function fresh(
     calendars: [
       { id: 'c', name: 'Work', who: 'me', provider: 'google', kind: 'import', readOnly: true },
     ],
+    ...settings,
   }
   vi.setSystemTime(TUE(8, 30))
   useMew.setState(
@@ -201,6 +203,11 @@ const lastMew = () =>
   chat()
     .filter((m) => m.role === 'mew')
     .at(-1)!.body
+/** the plan's own reply (a one-tap alternative chip may post after it) */
+const lastDone = () =>
+  chat()
+    .filter((m) => m.role === 'mew' && m.body.startsWith('Done — '))
+    .at(-1)!.body
 const restAsks = () => chat().filter((m) => / is set to run over your /.test(m.body))
 const walk = () =>
   block({ id: 'walk', title: 'Evening walk', tag: 'rest', startMin: 18 * 60, endMin: 18 * 60 + 45 })
@@ -230,8 +237,9 @@ describe('#122 — a new placement over a kept rest still names the overlap', ()
 
     await say('block 30 min for the report at 18:00')
     await settle()
-    expect(lastMew()).toBe(
-      'Done — today 18:00–18:30 is held for report — it runs over your evening walk 18:00–18:45.'
+    /* PLANNER slice 1b: the named time stands; the nearest clean half hour waits one tap away */
+    expect(lastDone()).toBe(
+      'Done — today 18:00–18:30 is held for report — it runs over your evening walk 18:00–18:45; the other option is one tap away on screen.'
     )
     /* the walk stays exactly where the owner kept it */
     expect(blocks().find((b) => b.id === 'walk')).toMatchObject({
@@ -250,8 +258,8 @@ describe('#122 — a new placement over a kept rest still names the overlap', ()
     await fresh([walk()])
     await say('block 30 min for the report at 18:15')
     await settle()
-    expect(lastMew()).toBe(
-      'Done — today 18:15–18:45 is held for report — it runs over your evening walk 18:00–18:45.'
+    expect(lastDone()).toBe(
+      'Done — today 18:15–18:45 is held for report — it runs over your evening walk 18:00–18:45; the other option is one tap away on screen.'
     )
   })
 
@@ -260,5 +268,37 @@ describe('#122 — a new placement over a kept rest still names the overlap', ()
     await say('block 30 min for the report at 17:00')
     await settle()
     expect(lastMew()).toBe('Done — today 17:00–17:30 is held for report.')
+  })
+})
+
+describe('#131 — keep-rest opens the next day at the owner’s hours', () => {
+  it('hours from 10:00 and no room today: the intruder and its receipt move to 10:00 tomorrow', async () => {
+    await fresh(
+      [
+        walk(),
+        deck(),
+        block({
+          id: 'tomorrow-wall',
+          title: 'Offsite',
+          dayKey: '2026-06-10',
+          startMin: 11 * 60,
+          endMin: 17 * 60 + 30,
+        }),
+      ],
+      [],
+      'remote',
+      { plannableHours: { startMin: 10 * 60, endMin: 17 * 60 + 30 } }
+    )
+    tickAt(17, 0)
+    await settle()
+    const ask = restAsks().at(-1)!
+    useMew.getState().nudgeAction(ask.id, 'keeprest')
+    await settle()
+    expect(blocks().find((b) => b.id === 'deck')).toMatchObject({
+      dayKey: '2026-06-10',
+      startMin: 10 * 60,
+      endMin: 11 * 60,
+    })
+    expect(lastMew()).toBe('Kept. Deck moved tomorrow to 10:00 — the rest stays yours.')
   })
 })

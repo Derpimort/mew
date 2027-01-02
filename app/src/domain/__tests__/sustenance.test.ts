@@ -14,8 +14,8 @@ import {
   mealAdjacencyPenalty,
   mealClassOf,
   mealWindowFor,
+  mealWindowNote,
   scaffoldDay,
-  scaffoldLine,
   validateMealPlacement,
   type MealWindow,
   type ScaffoldPlacement,
@@ -188,6 +188,34 @@ describe('sustenance — MEAL_WINDOWS & mealWindowFor (defaults, pref recenter)'
       stated: 'order lunch at 11',
     }
     expect(mealWindowFor('lunch', [errand])).toEqual(MEAL_WINDOWS.lunch)
+  })
+})
+
+describe('sustenance — mealWindowNote (PLANNER 1b: a moved meal names its window)', () => {
+  it('names the nearest window a meal sits outside, and stays quiet inside one', () => {
+    expect(mealWindowNote('Lunch', 16 * 60 + 5, 16 * 60 + 50)).toEqual({
+      kind: 'window',
+      text: "sits outside lunch's usual window, 12:00–14:00",
+    })
+    expect(mealWindowNote('Lunch with Sam', 12 * 60 + 30, 13 * 60 + 15)).toBeNull()
+    expect(mealWindowNote('Paperwork', 2 * 60, 3 * 60)).toBeNull()
+    /* snack has two windows: the afternoon one is nearer to 17:00 */
+    expect(mealWindowNote('Snack', 17 * 60, 17 * 60 + 15)!.text).toBe(
+      "sits outside snack's usual window, 15:00–16:30"
+    )
+  })
+
+  it("follows the rulebook's time for the meal", () => {
+    const later: PrefPayload = {
+      kind: 'time-default',
+      match: 'lunch',
+      value: 'starts 15:00',
+      stated: 'lunch is at 3pm',
+    }
+    expect(mealWindowNote('Lunch', 15 * 60, 15 * 60 + 45, [later])).toBeNull()
+    expect(mealWindowNote('Lunch', 12 * 60, 12 * 60 + 45, [later])!.text).toBe(
+      "sits outside lunch's usual window, 14:00–16:00"
+    )
   })
 })
 
@@ -618,39 +646,6 @@ describe('sustenance — scaffoldDay (the standing day-scaffold, #299)', () => {
       expect(p.tag === 'private' || p.tag === 'rest').toBe(true)
       expect(p.dayOffset).toBe(0)
     }
-  })
-})
-
-describe('sustenance — scaffoldLine (the one line it says)', () => {
-  const P = (title: string, tag: 'private' | 'rest', startMin: number): ScaffoldPlacement => ({
-    title,
-    tag,
-    dayOffset: 0,
-    startMin,
-    durationMin: tag === 'rest' ? 15 : 45,
-    protected: false,
-  })
-
-  it('speaks the canonical line — meals by start time, the breather at the tail', () => {
-    expect(
-      scaffoldLine([
-        P('Lunch', 'private', 12 * 60 + 30),
-        P('Dinner', 'private', 19 * 60),
-        P('Breather', 'rest', 15 * 60),
-      ])
-    ).toBe(
-      'fed and paced: lunch 12:30, dinner 19:00, a breather at 15:00 — say the word to reshape'
-    )
-  })
-
-  it('names only what landed; plural breathers join naturally; a fed day says nothing', () => {
-    expect(scaffoldLine([P('Dinner', 'private', 19 * 60)])).toBe(
-      'fed and paced: dinner 19:00 — say the word to reshape'
-    )
-    expect(
-      scaffoldLine([P('Breather', 'rest', 10 * 60 + 30), P('Breather', 'rest', 15 * 60)])
-    ).toBe('fed and paced: breathers at 10:30 and 15:00 — say the word to reshape')
-    expect(scaffoldLine([])).toBe('')
   })
 })
 

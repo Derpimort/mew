@@ -160,6 +160,15 @@ function standupSeries(): Block[] {
   )
 }
 
+/* the series here are short on purpose: each is marked as filled far ahead,
+   so the fill pass at a start (task 81) leaves it as it is */
+const farAhead = (blocks: Block[]) =>
+  Object.fromEntries(
+    blocks.flatMap((b) =>
+      b.recurringBlockId ? [[b.recurringBlockId, { from: b.dayKey, through: '2099-12-31' }]] : []
+    )
+  )
+
 async function fresh(
   blocks: Block[],
   memory: MemoryEvent[] = [],
@@ -168,7 +177,11 @@ async function fresh(
   fakeDb.reset()
   blocks.forEach((b) => fakeDb.blocks.set(b.id, b))
   memory.forEach((e) => fakeDb.memory.set(e.id, e))
-  fakeDb.settings = { ...pristine.settings, modelLocation: location }
+  fakeDb.settings = {
+    ...pristine.settings,
+    modelLocation: location,
+    seriesFill: farAhead(blocks),
+  }
   vi.setSystemTime(TUE(16, 0))
   useMew.setState(
     {
@@ -188,7 +201,9 @@ const memory = () => useMew.getState().memory
 const standups = () => blocks().filter((b) => b.title === 'Standup')
 const byId = (id: string) => blocks().find((b) => b.id === id)
 const nudge = (type: string) => chat().find((m) => m.role === 'nudge' && m.nudgeType === type)
-const choicesMsg = () => chat().findLast((m) => (m.choices?.length ?? 0) > 0)
+/* the morning day proposal (PLANNER slice 6) is the tick's own message, not this test's */
+const isDayProposal = (m: ChatMessage) => !!m.choices?.some((c) => c.id === 'day-use')
+const choicesMsg = () => chat().findLast((m) => (m.choices?.length ?? 0) > 0 && !isDayProposal(m))
 const say = (text: string) => useMew.getState().speak(text)
 const settle = async () => {
   await Promise.resolve()
@@ -225,7 +240,7 @@ describe('an ambiguous edit/delete on a series block offers three chips once (AC
     expect(labels).toMatch(/after|following/)
     expect(labels).toMatch(/whole series/)
     // exactly one offer, and nothing removed yet — the chips ARE the reply
-    expect(chat().filter((m) => (m.choices?.length ?? 0) > 0)).toHaveLength(1)
+    expect(chat().filter((m) => (m.choices?.length ?? 0) > 0 && !isDayProposal(m))).toHaveLength(1)
     expect(standups()).toHaveLength(4)
   })
 

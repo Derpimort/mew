@@ -52,8 +52,12 @@ export function fold(s: string): string {
     revisited" for the bare query "deck" (a gentle length nudge, never enough
     to cross a tier). */
 export function scoreText(haystack: string, foldedQuery: string): number {
+  return scoreFolded(fold(haystack), foldedQuery)
+}
+
+/** scoreText for a haystack already folded (SearchIndex holds them). */
+function scoreFolded(h: string, foldedQuery: string): number {
   if (!foldedQuery) return 0
-  const h = fold(haystack)
   if (!h) return 0
   if (h === foldedQuery) return TIER_EXACT + lengthNudge(h)
   if (h.startsWith(foldedQuery)) return TIER_PREFIX + lengthNudge(h)
@@ -101,13 +105,48 @@ function recencyBoost(ts: number, nowMs: number): number {
   return Math.round(RECENCY_MAX * (1 - age / RECENCY_WINDOW_MS))
 }
 
+/** What search matches against, folded once (PERF 13): the palette's
+    keystrokes then fold only their query. Build it again when the blocks,
+    captures or chat change (the store keeps one per their identities). */
+export interface SearchIndex {
+  blocks: readonly { b: Block; base: string; h: string }[]
+  captures: readonly { c: Capture; h: string }[]
+  chat: readonly { m: ChatMessage; body: string; h: string }[]
+}
+
+export function searchIndex(
+  blocks: readonly Block[],
+  captures: readonly Capture[],
+  chat: readonly ChatMessage[]
+): SearchIndex {
+  return {
+    blocks: blocks.map((b) => {
+      const base = baseTitle(b.title)
+      return { b, base, h: fold(base) }
+    }),
+    captures: captures.map((c) => ({ c, h: fold(c.title) })),
+    chat: chat.flatMap((m) => {
+      const body = m.body.trim()
+      return body ? [{ m, body, h: fold(body) }] : []
+    }),
+  }
+}
+
 /** Search blocks, captures, and chat in one pass and return hits grouped by
     kind, each group sorted best-first. Empty/blank query → empty groups (the
     palette shows its command list instead). Rolled blocks and placed/done
     captures are still findable — "did I already plan X?" is exactly the
     question this answers — but live items rank above settled ones. */
 export function search(input: SearchInput): Record<SearchKind, SearchHit[]> {
-  const { blocks, captures, chat, weekKeys, nowMs } = input
+  return searchIndexed(searchIndex(input.blocks, input.captures, input.chat), input)
+}
+
+/** search over an index built beforehand: the same hits, in the same order. */
+export function searchIndexed(
+  index: SearchIndex,
+  input: Pick<SearchInput, 'query' | 'weekKeys' | 'nowMs' | 'limitPerKind'>
+): Record<SearchKind, SearchHit[]> {
+  const { weekKeys, nowMs } = input
   const limit = input.limitPerKind ?? 8
   const q = fold(input.query)
   const out: Record<SearchKind, SearchHit[]> = { block: [], capture: [], chat: [] }
@@ -115,9 +154,8 @@ export function search(input: SearchInput): Record<SearchKind, SearchHit[]> {
 
   const inWeek = new Set(weekKeys)
 
-  for (const b of blocks) {
-    const base = baseTitle(b.title)
-    const s = scoreText(base, q)
+  for (const { b, base, h } of index.blocks) {
+    const s = scoreFolded(h, q)
     if (!s) continue
     const weekBonus = inWeek.has(b.dayKey) ? WEEK_BOOST : 0
     // an open block outranks a settled (done/rolled) one of the same match
@@ -132,8 +170,8 @@ export function search(input: SearchInput): Record<SearchKind, SearchHit[]> {
     })
   }
 
-  for (const c of captures) {
-    const s = scoreText(c.title, q)
+  for (const { c, h } of index.captures) {
+    const s = scoreFolded(h, q)
     if (!s) continue
     // open (unplaced) captures first — they're the ones still asking for a home
     const openBonus = c.status === 'open' ? 40 : 0
@@ -147,10 +185,8 @@ export function search(input: SearchInput): Record<SearchKind, SearchHit[]> {
     })
   }
 
-  for (const m of chat) {
-    const body = m.body.trim()
-    if (!body) continue
-    const s = scoreText(body, q)
+  for (const { m, body, h } of index.chat) {
+    const s = scoreFolded(h, q)
     if (!s) continue
     out.chat.push({
       kind: 'chat',

@@ -8,10 +8,19 @@
    and a packed day may still force an off-window meal — the scorer only
    makes that a named last resort, never a silent preference. */
 
-import type { Block, PrefPayload, ScaffoldMealId, ScaffoldMealPlan, Tag } from './types'
+import type {
+  Block,
+  PlannableHours,
+  PrefPayload,
+  PrefSpec,
+  ScaffoldMealId,
+  ScaffoldMealPlan,
+  Tag,
+} from './types'
+import type { PlacementNote } from './preview'
 import { parseTimeValue, resolveTaskSpec, type LearnedRule } from './prefs'
 import { fmtTime } from './time'
-import { blocksForDay } from './week'
+import { blocksForDay, isAllDay } from './week'
 import { CLASSIC_DAY } from './plannable'
 /* scheduler.ts also imports this module (the meal facts feed its scoring
    seam). The cycle is deliberate and safe: both directions are consumed only
@@ -72,27 +81,96 @@ function distTo(w: MealWindow, min: number): number {
   return 0
 }
 
-/** The class's windows with the standing rulebook applied: a `time-default`
-    pref whose match itself names the class ("lunch" → "starts 13:00")
-    recenters the window nearest the stated time — same width, kept inside
-    the day; the other windows (snack's second) stay. No matching rule, or
-    no parseable time in it, means the base — the circadian defaults, or the
-    caller's own (#299: the scaffold hands its Settings-tuned window, and a
-    pref still recenters it). A window the user stated in the ask never
+type FlexSpec = Extract<PrefSpec, { t: 'flex' }>
+type AnchorSpec = Extract<PrefSpec, { t: 'anchor' }>
+
+/** Task 255: a meal's taught rule as it was stored, in one of three shapes:
+    a window (a flex rule: "lunch between 11:00 and 11:45 for 45 min"), an
+    anchor with a length (the model writes one, and Settings' meal row writes
+    it again), or a time (a time-default: "lunch is always at 11am"). */
+export type TaughtMealRule =
+  | { t: 'window'; rule: PrefPayload; spec: FlexSpec }
+  | { t: 'anchor'; rule: PrefPayload; spec: AnchorSpec & { durationMin: number } }
+  | { t: 'time'; rule: PrefPayload; atMin: number }
+
+/** Task 255: the one reader of a meal's taught rule. The newest rule whose
+    match starts with the meal's word holds, whichever its shape (the
+    rulebook comes newest first); null when none teaches the meal. Every
+    meal placer reads it: the window below (the scorer's meal seam, so the
+    typed ask, the scenarios and the morning pass; drift's own starts; the
+    meal checks and notes), the scaffold's said time, the meal-room note,
+    and Settings' meal row (taughtMeal). */
+export function taughtMealRule(
+  prefs: readonly PrefPayload[],
+  cls: MealClass
+): TaughtMealRule | null {
+  for (const p of prefs) {
+    if (mealClassOf(p.match) !== cls) continue
+    const s = p.spec
+    if (s?.t === 'flex') return { t: 'window', rule: p, spec: s }
+    if (s?.t === 'anchor' && s.durationMin != null)
+      return { t: 'anchor', rule: p, spec: { ...s, durationMin: s.durationMin } }
+    const at = p.kind === 'time-default' ? parseTimeValue(p.value) : null
+    if (at != null) return { t: 'time', rule: p, atMin: at }
+  }
+  return null
+}
+
+/** Task 255 (review F1): a meal's rule older than its taught rule. Rules
+    are kept per kind and name, so a window and a later time for lunch both
+    stay in the rulebook; the planner terms and the day proposal's pieces
+    leave the older one out, so it steers no placer and the one reader is the
+    only reader (so do the fit check's parts and an ask's held times). Only
+    an anchor or a window is ever older: a rule of another kind, a rule that
+    names no meal, the taught rule itself, and a newer rule the reader does
+    not read (an anchor with no length) are not. */
+export function olderMealRule(p: PrefPayload, prefs: readonly PrefPayload[]): boolean {
+  if (p.spec?.t !== 'anchor' && p.spec?.t !== 'flex') return false
+  const cls = mealClassOf(p.match)
+  const taught = cls ? taughtMealRule(prefs, cls) : null
+  return !!taught && taught.rule !== p && prefs.indexOf(p) > prefs.indexOf(taught.rule)
+}
+
+/** The class's windows with the standing rulebook applied (task 255: the
+    meal's taught rule, `taughtMealRule`, in any of its shapes). The taught
+    rule takes the place of the window nearest it; the other windows
+    (snack's second) stay. A time recenters that window on itself, same
+    width, kept inside the day. A window is its starts, with the meal at its
+    shortest after the last start, so no length the rule allows starts past
+    it. An anchor is its time with its room either side, and its length. No
+    taught rule means the base — the circadian defaults, or the caller's own
+    (#299: the scaffold hands its Settings-tuned window, and a taught rule
+    still takes its place). A window the user stated in the ask never
     reaches here — the scorer skips meal anchoring entirely when `q.window`
     is present (stated intent wins). */
 export function mealWindowFor(
   cls: MealClass,
-  prefs: PrefPayload[] = [],
+  prefs: readonly PrefPayload[] = [],
   base: readonly MealWindow[] = MEAL_WINDOWS[cls]
 ): readonly MealWindow[] {
-  const rule = prefs.find((p) => p.kind === 'time-default' && mealClassOf(p.match) === cls)
-  const at = rule ? parseTimeValue(rule.value) : null
-  if (at == null) return base
+  const taught = taughtMealRule(prefs, cls)
+  if (!taught) return base
+  const at =
+    taught.t === 'time'
+      ? taught.atMin
+      : taught.t === 'anchor'
+        ? taught.spec.atMin
+        : taught.spec.earliestStartMin
   const nearest = base.reduce((a, b) => (distTo(b, at) < distTo(a, at) ? b : a))
-  const width = nearest.endMin - nearest.startMin
-  const startMin = Math.max(0, Math.min(at - width / 2, 24 * 60 - width))
-  return base.map((w) => (w === nearest ? { startMin, endMin: startMin + width } : w))
+  let win: MealWindow
+  if (taught.t === 'time') {
+    const width = nearest.endMin - nearest.startMin
+    const startMin = Math.max(0, Math.min(at - width / 2, 24 * 60 - width))
+    win = { startMin, endMin: startMin + width }
+  } else if (taught.t === 'window') {
+    const s = taught.spec
+    win = { startMin: s.earliestStartMin, endMin: s.latestStartMin + (s.minMin || s.maxMin) }
+  } else {
+    const s = taught.spec
+    win = { startMin: s.atMin - s.toleranceMin, endMin: s.atMin + s.toleranceMin + s.durationMin }
+  }
+  const kept = { startMin: Math.max(0, win.startMin), endMin: Math.min(24 * 60, win.endMin) }
+  return base.map((w) => (w === nearest ? kept : w))
 }
 
 /* the spacing that keeps meals distinct: dinner earns its name a real
@@ -167,6 +245,29 @@ export function validateMealPlacement(
   return { cls, inWindow, spaced, ok: inWindow && spaced }
 }
 
+/** PLANNER 1b (browser check 4d): a meal the owner moves, by drag or by a
+    named time, lands where they put it. When that sits outside the meal's
+    usual window, this names the window (the nearest one, with the rulebook
+    applied) as a note for the reply and the put-back offer; null inside a
+    window, or for a title that names no meal. */
+export function mealWindowNote(
+  title: string,
+  startMin: number,
+  endMin: number,
+  prefs: PrefPayload[] = [],
+  base?: readonly MealWindow[]
+): PlacementNote | null {
+  const cls = mealClassOf(title)
+  if (!cls) return null
+  const wins = mealWindowFor(cls, prefs, base)
+  if (wins.some((w) => startMin >= w.startMin && endMin <= w.endMin)) return null
+  const near = wins.reduce((a, b) => (distTo(b, startMin) < distTo(a, startMin) ? b : a))
+  return {
+    kind: 'window',
+    text: `sits outside ${cls}'s usual window, ${fmtTime(near.startMin)}–${fmtTime(near.endMin)}`,
+  }
+}
+
 /** What to do with a meal placed at an EXPLICIT time. `ok` — already sane (or
     not a meal). `shift` — a MODEL-derived time out of window or too close to
     another meal, moved to the nearest in-window, gap-respecting slot the
@@ -176,7 +277,16 @@ export function validateMealPlacement(
     honest, never overridden and never blamed. */
 export type MealCorrection =
   | { kind: 'ok' }
-  | { kind: 'shift'; startMin: number; endMin: number; reason: string }
+  | {
+      kind: 'shift'
+      startMin: number
+      endMin: number
+      reason: string
+      /** PLANNER slice 1b (owner answer Q5): the time stays as asked, and this
+          names the window it sits outside; startMin/endMin become the one-tap
+          in-window alternative */
+      note: string
+    }
   | { kind: 'warn'; reason: string }
 
 export function correctMeal(
@@ -219,6 +329,7 @@ export function correctMeal(
       startMin: sane.startMin,
       endMin: sane.endMin,
       reason: shiftNote(cls, check),
+      note: keptNote(cls, check),
     }
   return { kind: 'ok' } // packed day, no sane slot — leave it as placed
 }
@@ -228,6 +339,11 @@ function shiftNote(cls: MealClass, check: MealCheck): string {
   return check.spaced
     ? `settled ${cls} back into its usual window`
     : `gave ${cls} real room after your other meals`
+}
+function keptNote(cls: MealClass, check: MealCheck): string {
+  return check.spaced
+    ? `${cls} sits outside its usual window`
+    : `${cls} lands close on your other meals`
 }
 function statedNote(cls: MealClass, check: MealCheck): string {
   return check.spaced
@@ -259,6 +375,21 @@ export interface ScaffoldPlacement {
 
 const SCAFFOLD_ORDER: readonly ScaffoldMealId[] = ['lunch', 'dinner'] // dinner scored after lunch, so adjacency sees it
 const SCAFFOLD_TITLE: Record<ScaffoldMealId, string> = { lunch: 'Lunch', dinner: 'Dinner' }
+
+/** The length the morning pass gives a meal (#328): a taught or learned
+    length, else the owner's Settings plan's. The meal-room note sizes a said
+    time by it too (task 255, review M1). */
+export function mealLengthFor(
+  meal: ScaffoldMealId,
+  prefs: readonly PrefPayload[],
+  meals: Record<ScaffoldMealId, ScaffoldMealPlan>,
+  learned?: LearnedRule[]
+): number {
+  return (
+    resolveTaskSpec(SCAFFOLD_TITLE[meal], {}, [...prefs], undefined, learned).spec.durationMin ??
+    meals[meal].durationMin
+  )
+}
 
 /** the placements as a working block — so the next meal (and the breather
     pass) score against the day as it will be, not as it was */
@@ -296,6 +427,9 @@ export function scaffoldDay(
     learned?: LearnedRule[]
     meals: Record<ScaffoldMealId, ScaffoldMealPlan>
     nowMin: number
+    /** the owner's own day, where a said meal time looks for room past its
+        window (round 2 of #298); the classic day when absent */
+    hours?: PlannableHours
   }
 ): ScaffoldPlacement[] {
   const prefs = opts.prefs ?? []
@@ -314,28 +448,58 @@ export function scaffoldDay(
     /* #328: the scaffold inherits the resolver — a confirmed duration rule (or
        a stated one) sizes the meal; the circadian window stays firm via the
        meal seam below. No rule ⇒ the plan default, byte-identical. */
-    const durationMin =
-      resolveTaskSpec(SCAFFOLD_TITLE[meal], {}, prefs, undefined, opts.learned).spec.durationMin ??
-      plan.durationMin
+    const durationMin = mealLengthFor(meal, prefs, opts.meals, opts.learned)
     const q: SlotQuery = {
       title: SCAFFOLD_TITLE[meal],
       tag: 'private',
       durationMin,
     }
     /* #22: the autonomous morning pass keeps the classic span — nobody asked
-       it for the evening, so a packed day still yields honest silence */
-    const best = scoreSlots(
-      working,
-      q,
-      todayKey,
-      opts.nowMin,
-      prefs,
-      undefined,
-      0,
-      [{ startMin: plan.startMin, endMin: plan.endMin }],
-      undefined,
-      CLASSIC_DAY
-    )[0]
+       it for the evening, so a packed day still yields honest silence. Task
+       100: a meal time said once ("dinner starts 18:45") is tried first, at
+       exactly that time; the Settings window holds the rest. Task 255: the
+       meal's taught rule (taughtMealRule) gives it */
+    const taught = taughtMealRule(prefs, meal)
+    /* task 255: an anchor's time is a said time too; a window is the
+       scorer's, through the meal seam (mealWindowFor) */
+    const at =
+      taught?.t === 'time' ? taught.atMin : taught?.t === 'anchor' ? taught.spec.atMin : null
+    const day = opts.hours ?? CLASSIC_DAY
+    const held = blocksForDay(working, todayKey).filter(
+      (b) => b.status !== 'rolled' && !isAllDay(b)
+    )
+    const free = (s: number) =>
+      s >= opts.nowMin && !held.some((b) => b.startMin < s + durationMin && b.endMin > s)
+    /* when something holds the said time, the nearest room on either side of
+       it, inside the meal's window first, then over the owner's own day, both
+       sides (round of #298, check 5, and its second round) */
+    const nearest = (lo: number, hi: number) => {
+      let pick: number | null = null
+      for (let s = Math.ceil(lo / 5) * 5; s + durationMin <= hi; s += 5)
+        if (free(s) && (pick == null || Math.abs(s - at!) < Math.abs(pick - at!))) pick = s
+      return pick
+    }
+    const near =
+      at == null
+        ? null
+        : free(at)
+          ? at
+          : (nearest(plan.startMin, plan.endMin) ?? nearest(day.startMin, day.endMin))
+    const best =
+      near != null
+        ? { startMin: near }
+        : scoreSlots(
+            working,
+            q,
+            todayKey,
+            opts.nowMin,
+            prefs,
+            undefined,
+            0,
+            [{ startMin: plan.startMin, endMin: plan.endMin }],
+            undefined,
+            CLASSIC_DAY
+          )[0]
     if (!best) continue // no air for this one — the day stays as it is
     const placed: ScaffoldPlacement = {
       title: SCAFFOLD_TITLE[meal],
@@ -369,16 +533,4 @@ export function scaffoldDay(
     if (r.startMin >= opts.nowMin) out.push(breather)
   }
   return out
-}
-
-/** The one line the scaffold says — meals by name and start time, breathers
-    at the tail; empty placements ⇒ '' (a fed day says nothing). */
-export function scaffoldLine(placed: ScaffoldPlacement[]): string {
-  const parts = placed
-    .filter((p) => p.tag !== 'rest')
-    .map((p) => `${p.title.toLowerCase()} ${fmtTime(p.startMin)}`)
-  const rests = placed.filter((p) => p.tag === 'rest').map((p) => fmtTime(p.startMin))
-  if (rests.length === 1) parts.push(`a breather at ${rests[0]}`)
-  else if (rests.length > 1) parts.push(`breathers at ${rests.join(' and ')}`)
-  return parts.length ? `fed and paced: ${parts.join(', ')} — say the word to reshape` : ''
 }

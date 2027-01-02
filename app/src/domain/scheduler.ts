@@ -10,23 +10,24 @@
    slice 2 — see the ADR's impl plan. */
 import type { Block, PrefPayload, Tag, TimeWindow } from './types'
 import { DEFAULT_PLANNABLE_HOURS, type PlannableHours } from './types'
-import { addDaysKey, roundness, snapStart, START_GRID_MIN } from './time'
+import { addDaysKey, fmtTime, roundness, snapStart, START_GRID_MIN, windowOf } from './time'
+import type { PlacementNote } from './preview'
+import { spanText } from './ledger'
+import { anchorTerm, budgetTerm, flexTerm, followOrder, plannerTermsFor } from './plannerTerms'
 import { mealAdjacencyPenalty, mealClassOf, mealWindowFor, type MealWindow } from './sustenance'
 import {
   blocksForDay,
   conflictsWith,
   DAY_END,
   DAY_START,
-  duration,
   freeWindows,
   isAllDay,
   isBackground,
   isFixedTime,
-  move,
-  nextSlotAfter,
 } from './week'
 
 export type { TimeWindow }
+export { windowOf } from './time'
 
 export interface SlotQuery {
   title: string
@@ -51,6 +52,17 @@ export interface SlotCandidate {
   score: number
   /** human-readable reason, for the model to reason over and for transparency */
   why: string
+  /** PLANNER 5: what a planner rule says about this slot (off the anchor's
+      tolerance, outside the flex window, past the work stop, past a weekly
+      cap); present only when one does */
+  notes?: PlacementNote[]
+  /** PLANNER 8: the block this slot follows by the owner's "X after Y" rule,
+      on the one slot that keeps that order (the first after Y ends) */
+  after?: string
+  /** task 83: the block this slot comes before by the owner's "X before Y"
+      rule, on the one slot that keeps that order (the last that ends as Y
+      starts) */
+  before?: string
 }
 
 export interface ScoreWeights {
@@ -59,19 +71,10 @@ export interface ScoreWeights {
   preference: number
 }
 
-const DEFAULT_WEIGHTS: ScoreWeights = { timeOfDay: 0.4, rest: 0.35, preference: 0.25 }
+export const DEFAULT_WEIGHTS: ScoreWeights = { timeOfDay: 0.4, rest: 0.35, preference: 0.25 }
 /** continuous-work minutes beyond which a back-to-back placement is penalised (#79) */
 const REST_RUN_CAP = 90
 const STEP = 30
-const MORNING_END = 12 * 60
-const AFTERNOON_END = 17 * 60
-
-/** exported for the scenario engine's stated-window rule (#292) — one home for the band edges */
-export function windowOf(startMin: number): TimeWindow {
-  if (startMin < MORNING_END) return 'morning'
-  if (startMin < AFTERNOON_END) return 'afternoon'
-  return 'evening'
-}
 /** the query's preferred window, or a tag default (deep work → mornings) */
 function preferredWindow(q: SlotQuery): TimeWindow | null {
   return q.window ?? (q.tag === 'work' ? 'morning' : null)
@@ -84,6 +87,13 @@ function preferredWindow(q: SlotQuery): TimeWindow | null {
     a `due` deadline (must END by) confines candidates to today. `freeWindows`
     already excludes fixed, external, optional and background blocks, so a
     candidate can never overlap. */
+/** The earliest start the slot oracle offers on a day: today from the clock
+    (never before the owner's start), any other day from the owner's start.
+    The option preview draws a slot-picked landing from here too. */
+export function oracleFloorMin(isToday: boolean, nowMin: number, dayStartMin: number): number {
+  return isToday ? Math.max(dayStartMin, nowMin) : dayStartMin
+}
+
 export function candidateSlots(
   blocks: Block[],
   q: SlotQuery,
@@ -103,7 +113,7 @@ export function candidateSlots(
   const lastDay = q.due != null ? 0 : horizonDays // a same-day due confines to today
   for (let d = 0; d <= lastDay; d++) {
     const day = addDaysKey(todayKey, d)
-    const from = d === 0 ? Math.max(dayStartMin, nowMin) : dayStartMin
+    const from = oracleFloorMin(d === 0, nowMin, dayStartMin)
     for (const w of freeWindows(blocks, day, from, dayEndMin, bufferMin)) {
       const starts = new Set<number>()
       /* tight pack, at a human start (#22): a quarter-hour stays put; a ragged
@@ -125,12 +135,13 @@ export function candidateSlots(
 
 /** spacing factor [0,1]: 1 = breathing room; lower when the slot sits
     back-to-back with adjacent work, worse when it extends a continuous run past
-    the rest cap (#79). Rest blocks don't count as work to space around. */
-function restScore(
-  blocks: Block[],
+    the rest cap (#79). Rest blocks don't count as work to space around.
+    `day` is the candidate's day, as blocksForDay reads it. */
+export function restScore(
+  day: readonly Block[],
   cand: { dayKey: string; startMin: number; endMin: number }
 ): number {
-  const work = blocksForDay(blocks, cand.dayKey).filter(
+  const work = day.filter(
     (b) => b.status === 'open' && !isBackground(b) && b.tag !== 'rest' && !isAllDay(b)
   )
   const before = work
@@ -241,52 +252,125 @@ export function scoreSlots(
      firm window sets q.window — so at most one collapse applies to a candidate. */
   const firmWindow = q.window != null && q.windowFirm === true
   const dayEnd = mealWins ? Math.max(hours.endMin, ...mealWins.map((w) => w.endMin)) : hours.endMin
-  return candidateSlots(blocks, q, todayKey, nowMin, horizonDays, dayEnd, bufferMin, hours.startMin)
-    .map((c) => {
-      const inWin = mealWins ? inMealWindow(mealWins, c) : false
-      const tod = mealWins
-        ? inWin
-          ? 1
-          : mealTimeScore(mealWins, c.startMin)
+  /* PLANNER 5: the owner's planner rules for this item (anchor, flex window,
+     weekly budget, the work stop). Null when none speaks for it, and then every
+     line below scores exactly as before the slice. */
+  const terms = plannerTermsFor(q, prefs)
+  /* the budget weighs a whole day the same, so each day reads its ledger once */
+  const budgetByDay = new Map<string, ReturnType<typeof budgetTerm>>()
+  const budgetOn = (dayKey: string) => {
+    if (!terms?.budget) return null
+    if (!budgetByDay.has(dayKey))
+      budgetByDay.set(dayKey, budgetTerm(terms.budget, blocks, dayKey, q.durationMin))
+    return budgetByDay.get(dayKey)!
+  }
+  /* PERF 10: each day's blocks are read once per call. Read per candidate,
+     every slot of a week filtered the whole history again */
+  const days = new Map<string, Block[]>()
+  const dayOf = (dayKey: string) => {
+    let day = days.get(dayKey)
+    if (!day) days.set(dayKey, (day = blocksForDay(blocks, dayKey)))
+    return day
+  }
+  const scored = candidateSlots(
+    blocks,
+    q,
+    todayKey,
+    nowMin,
+    horizonDays,
+    dayEnd,
+    bufferMin,
+    hours.startMin
+  ).map((c): SlotCandidate => {
+    const inWin = mealWins ? inMealWindow(mealWins, c) : false
+    /* a flex window holds the start when no meal or firm window speaks (a
+       meal's own flex rule is its meal window, through mealWindowFor: task 255) */
+    const flex = terms?.flex && !mealWins && !firmWindow ? flexTerm(terms.flex, c.startMin) : null
+    const tod = mealWins
+      ? inWin
+        ? 1
+        : mealTimeScore(mealWins, c.startMin)
+      : flex?.inside
+        ? 1
         : timeOfDayScore(q, c.startMin)
-      const rest = restScore(blocks, c)
-      const pref = prefScore(q, c.startMin, prefs)
-      let score = weights.timeOfDay * tod + weights.rest * rest + weights.preference * pref
-      const reasons: string[] = []
-      if (meal && mealWins) {
-        const adj = mealAdjacencyPenalty(meal, c.startMin, blocksForDay(blocks, c.dayKey))
-        if (!inWin) score *= OFF_WINDOW
-        score *= adj
-        reasons.push(inWin ? `${meal} window fit` : `outside the usual ${meal} window`)
-        if (adj < 1) reasons.push('close to another meal')
-      } else if (firmWindow) {
-        const hit = windowOf(c.startMin) === q.window
-        if (!hit) score *= OFF_WINDOW
-        reasons.push(hit ? `your usual ${q.window}` : `outside your usual ${q.window}`)
-      } else if (tod >= 1) {
-        reasons.push(`${preferredWindow(q)} fit`)
+    const rest = restScore(dayOf(c.dayKey), c)
+    const notes: PlacementNote[] = []
+    /* an anchor generalises the time-default rule: full inside its
+         tolerance, fading over two hours past it */
+    const anchor = terms?.anchor ? anchorTerm(terms.anchor, c.dayKey, c.startMin) : null
+    if (anchor?.note) notes.push(anchor.note)
+    const pref = anchor ? anchor.score : prefScore(q, c.startMin, prefs)
+    let score = weights.timeOfDay * tod + weights.rest * rest + weights.preference * pref
+    const reasons: string[] = []
+    if (meal && mealWins) {
+      const adj = mealAdjacencyPenalty(meal, c.startMin, dayOf(c.dayKey))
+      if (!inWin) score *= OFF_WINDOW
+      score *= adj
+      reasons.push(inWin ? `${meal} window fit` : `outside the usual ${meal} window`)
+      if (adj < 1) reasons.push('close to another meal')
+    } else if (firmWindow) {
+      const hit = windowOf(c.startMin) === q.window
+      if (!hit) score *= OFF_WINDOW
+      reasons.push(hit ? `your usual ${q.window}` : `outside your usual ${q.window}`)
+    } else if (flex) {
+      if (flex.note) {
+        score *= OFF_WINDOW
+        notes.push(flex.note)
       }
-      if (!mealWins && c.endMin > DAY_END && q.window !== 'evening' && pref <= 0.5)
-        score *= LATE_DAMP
-      if (pref >= 1) reasons.push('matches your rule')
-      if (rest >= 1) reasons.push('breathing room')
-      else if (rest < 0.6) reasons.push('back-to-back')
-      return {
-        dayKey: c.dayKey,
-        startMin: c.startMin,
-        endMin: c.endMin,
-        score: Number(score.toFixed(3)),
-        why: reasons.length ? reasons.join(', ') : 'fits a free gap',
-      }
-    })
-    .sort(
-      (a, b) =>
-        b.score - a.score ||
-        a.dayKey.localeCompare(b.dayKey) ||
-        halfHourOf(a.startMin) - halfHourOf(b.startMin) ||
-        roundness(a.startMin) - roundness(b.startMin) ||
-        a.startMin - b.startMin
-    )
+      reasons.push(flex.inside ? 'inside your window' : 'outside your window')
+    } else if (tod >= 1) {
+      reasons.push(`${preferredWindow(q)} fit`)
+    }
+    /* the evening ranks low past the work stop the owner set (work only),
+         else past the classic day's end; a flex window there holds its own */
+    const lateAt = terms?.workStopMin ?? DAY_END
+    if (!mealWins && !flex?.inside && c.endMin > lateAt && q.window !== 'evening' && pref <= 0.5)
+      score *= LATE_DAMP
+    if (terms?.workStopMin != null && c.endMin > terms.workStopMin)
+      notes.push({
+        kind: 'past-hours',
+        text: `runs ${spanText(c.endMin - terms.workStopMin)} past your ${fmtTime(terms.workStopMin)} stop`,
+        minutes: c.endMin - terms.workStopMin,
+      })
+    /* a weekly budget: past the cap scores down, a day behind its floor up */
+    const budget = budgetOn(c.dayKey)
+    if (budget) {
+      score = Math.min(1, score * budget.factor)
+      if (budget.note) notes.push(budget.note)
+    }
+    if (pref >= 1) reasons.push('matches your rule')
+    if (rest >= 1) reasons.push('breathing room')
+    else if (rest < 0.6) reasons.push('back-to-back')
+    return {
+      dayKey: c.dayKey,
+      startMin: c.startMin,
+      endMin: c.endMin,
+      score: Number(score.toFixed(3)),
+      why: reasons.length ? reasons.join(', ') : 'fits a free gap',
+      ...(notes.length ? { notes } : {}),
+    }
+  })
+  /* PLANNER 8: on a day that holds what the owner does first, the item goes
+     into the first slot after it */
+  return (
+    terms?.order
+      ? followOrder(scored, blocks, terms.order, {
+          dayKey: todayKey,
+          nowMin,
+          dayStartMin: hours.startMin,
+          dayEndMin: hours.endMin,
+          bufferMin,
+          ...(q.due != null ? { due: q.due } : {}),
+        })
+      : scored
+  ).sort(
+    (a, b) =>
+      b.score - a.score ||
+      a.dayKey.localeCompare(b.dayKey) ||
+      halfHourOf(a.startMin) - halfHourOf(b.startMin) ||
+      roundness(a.startMin) - roundness(b.startMin) ||
+      a.startMin - b.startMin
+  )
 }
 
 /* #22 tie-break: among equal scores the earlier half-hour still wins, and
@@ -381,7 +465,10 @@ export function restInsertion(
   dayKey: string,
   /** #116: the earliest a breather may start (today: now), so a pass never
       tucks a rest into time already gone; 0 for a day still ahead */
-  fromMin = 0
+  fromMin = 0,
+  /** the span this MEW-initiated pass seeks seams in: the owner's own-pass day
+      (plannable.ts ownPassDay); absent ⇒ the classic day */
+  day: PlannableHours = { startMin: DAY_START, endMin: DAY_END }
 ): RestInsertion | null {
   const work = committedWork(blocks, dayKey)
   if (!work.length) return null
@@ -407,10 +494,11 @@ export function restInsertion(
      first, so an internal split wins over the gap right after the stretch; a
      sliver only counts if it clears the floor. The run being continuous means
      internal gaps are <RUN_GAP, so the usual seam is the air just after it. */
-  /* #22: a MEW-initiated pass — it seeks seams in the classic day only, so a
-     wall-to-wall 8:00–18:30 stretch is still OFFERED a breather, never handed
-     one in the evening unasked (placement on request reads plannable hours) */
-  const fits = freeWindows(blocks, dayKey, DAY_START, DAY_END)
+  /* #22: a MEW-initiated pass — it seeks seams in the owner's own-pass day
+     only (the classic day by default), so a wall-to-wall 8:00–18:30 stretch is
+     still OFFERED a breather, never handed one in the evening unasked
+     (placement on request reads plannable hours) */
+  const fits = freeWindows(blocks, dayKey, day.startMin, day.endMin)
     .map((w) => ({ startMin: gridUp(w.startMin), endMin: w.endMin }))
     .filter((w) => w.startMin >= run.startMin && w.startMin <= runEnd && w.startMin >= fromMin)
     .filter((w) => w.endMin - w.startMin >= PACING_REST_FLOOR)
@@ -439,131 +527,8 @@ export function restInsertion(
     startMin: run.startMin,
     endMin: run.endMin,
     kind: 'suggest',
-    why: 'a long unbroken stretch with no room for a break',
+    why: 'a long unbroken stretch that needs a break',
   }
-}
-
-/* ── own-vs-own collision drift (#324) ─────────────────────────────────
-   When the user lands new explicit-time work over their OWN FLEXIBLE blocks
-   (meals, errands, unpinned work), those blocks are MEW's to move — so they
-   drift clear in the SAME pass the work lands, and the reply names what moved.
-   This is the placement-time sibling of #345's edit-time drift-offer: same
-   principle (an explicit time is the user's judgment; the flexible side
-   yields), resolved now instead of asked-after (the #102 place-then-offer).
-
-   Never moved: EXTERNAL/FIXED blocks (a meeting is a fact — surfaced as an
-   honest overlap note, not a drift) and PROTECTED `rest` blocks (the dedicated
-   protect-rest flow owns sacred rest, with the opposite default — keep the
-   rest, move the work; an unprotected pacing breather is absorbable and drifts
-   like any flexible block). A meal re-anchors through the circadian scorer
-   (#298/#323): a drifted lunch lands back inside its window, gap-respecting.
-   Every other flexible block takes the nearest LATER gap (nextSlotAfter — the
-   same give-way primitive rescue #286 already uses, so evening work never
-   teleports to the morning). A flexible block with nowhere clean to go is
-   returned as `stuck` — the offer_choices fallback, never a silent overlap.
-   Pure: the plan is computed here; the executor applies it. */
-
-export interface FlexDrift {
-  /** the own-flexible block that yields to the new work */
-  block: Block
-  toDayKey: string
-  toStartMin: number
-  toEndMin: number
-  /** re-anchored through the circadian scorer (a meal) vs the nearest gap */
-  viaScorer: boolean
-}
-
-export interface CollisionDrift {
-  /** flexible blocks relocated to a clean slot — apply these, name them */
-  drifts: FlexDrift[]
-  /** external/fixed collisions — never moved, an honest overlap note */
-  fixed: Block[]
-  /** own-flexible blocks with no clean slot — the offer_choices fallback */
-  stuck: Block[]
-  /** #122: protected rest the placement runs over — never moved here (the
-      protect-rest flow owns sacred rest), but named in the reply */
-  rests: Block[]
-}
-
-/** The nearest conflict-free home for one flexible block yielding to `placed`.
-    A meal re-anchors through the circadian scorer (same day — today's lunch is
-    today's), landing at the best in-window slot clear of the new work; every
-    other flexible block takes the nearest later gap. Null = nowhere clean. */
-function driftSlot(
-  blocks: Block[],
-  flex: Block,
-  placed: Block,
-  todayKey: string,
-  nowMin: number,
-  prefs: PrefPayload[]
-): { dayKey: string; startMin: number; viaScorer: boolean } | null {
-  if (mealClassOf(flex.title)) {
-    const q: SlotQuery = { title: flex.title, tag: flex.tag, durationMin: duration(flex) }
-    // free the meal's own slot, keep `placed` so candidates avoid the new work
-    const best = scoreSlots(
-      blocks.filter((b) => b.id !== flex.id),
-      q,
-      todayKey,
-      nowMin,
-      prefs
-    ).find((c) => c.dayKey === placed.dayKey)
-    return best ? { dayKey: best.dayKey, startMin: best.startMin, viaScorer: true } : null
-  }
-  const next = nextSlotAfter(blocks, flex, placed.endMin)
-  return next ? { dayKey: next.dayKey, startMin: next.startMin, viaScorer: false } : null
-}
-
-/** Resolve the collisions a newly-landed explicit block creates against the
-    user's own flexible blocks (see the section note). `blocks` MUST already
-    include `placed`. Deterministic; drifts chain in start order so each later
-    move sees the earlier one's new slot (no re-collision between drifted
-    blocks). A background hold shares the clock, not the slot — it clears
-    nothing. */
-export function driftCollisions(
-  blocks: Block[],
-  placed: Block,
-  todayKey: string,
-  nowMin: number,
-  prefs: PrefPayload[] = []
-): CollisionDrift {
-  const drifts: FlexDrift[] = []
-  const fixed: Block[] = []
-  const stuck: Block[] = []
-  const rests: Block[] = []
-  if (isBackground(placed)) return { drifts, fixed, stuck, rests }
-  const clash = conflictsWith(
-    blocks,
-    placed.dayKey,
-    placed.startMin,
-    placed.endMin,
-    placed.id,
-    prefs
-  )
-  let working = blocks
-  for (const c of [...clash].sort((a, b) => a.startMin - b.startMin)) {
-    if (isFixedTime(c, prefs)) {
-      fixed.push(c) // external/fixed: a fact to schedule around, never moved
-      continue
-    }
-    if (c.tag === 'rest' && c.protected) {
-      rests.push(c) // sacred rest → protect-rest's to move, never here; named (#122)
-      continue
-    }
-    const slot = driftSlot(working, c, placed, todayKey, nowMin, prefs)
-    if (!slot) {
-      stuck.push(c)
-      continue
-    }
-    drifts.push({
-      block: c,
-      toDayKey: slot.dayKey,
-      toStartMin: slot.startMin,
-      toEndMin: slot.startMin + duration(c),
-      viaScorer: slot.viaScorer,
-    })
-    working = move(working, c.id, slot.dayKey, slot.startMin)
-  }
-  return { drifts, fixed, stuck, rests }
 }
 
 /* ── direct-manipulation drop validity (#347) ──────────────────────────

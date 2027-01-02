@@ -3,8 +3,8 @@
    other days are shapes. ‹ › pages week by week; the summary line carries the
    pending-nudge teaser. */
 
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { useMew, useLive } from '../../state/store'
+import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { aggregatesOf, livedMemory, useMew, useLive } from '../../state/store'
 import type { Block } from '../../domain/types'
 import {
   dayKey,
@@ -12,12 +12,13 @@ import {
   fmtDowLong,
   fmtShortDate,
   fmtTime,
+  fromDayKey,
   minOfDay,
   weekKeys,
   addDaysKey,
 } from '../../domain/time'
-import { blocksForDay, duration, isAllDay } from '../../domain/week'
-import { aggregates } from '../../domain/memory'
+import { duration, isAllDay } from '../../domain/week'
+import { blocksByDay } from '../../domain/blocksByDay'
 import {
   dayLoadAria,
   dayLoadAssessment,
@@ -30,8 +31,20 @@ import { sidePlacement, type Rect } from './hoverPreview'
 import { layoutLanes } from './lanes'
 import { useGridDrag } from './useGridDrag'
 import { rovingFocusId } from './orbitGeometry'
-import { applyWeekKey, blockAriaLabel, weekFocusOrder, weekKeyIntent } from './weekKeys'
+import {
+  applyWeekKey,
+  blockAriaLabel,
+  commitAnnouncement,
+  dockAnnouncement,
+  dockStep,
+  weekFocusOrder,
+  weekKeyIntent,
+  type DockAct,
+} from './weekKeys'
 import { BlockCard } from './BlockCard'
+import { neighbourOf, useLayer } from '../layers'
+import { WEEK_W } from './weekWidth'
+import { WeekGhosts } from '../focus/WeekGhosts'
 import {
   LANE_LINE_PX,
   laneBoxPx,
@@ -40,6 +53,9 @@ import {
   viewAllDay,
   type AllDayLaneView,
 } from './allDayLane'
+
+/** the 'with a note' chip's height, as .wk-ghost-chip draws it */
+const GHOST_CHIP_H = 14
 
 /* the week body's height: the time-true grid, less whatever the all-day lane takes */
 const WEEK_H = 560
@@ -52,12 +68,52 @@ const PREVIEW_H = 92
    SVG coords — the block's single arc rides one ring at its real clock angle. */
 const MC = { size: 52, cx: 26, cy: 26, r: 19, band: 5 }
 
+/** a day with no timed blocks */
+const NO_BLOCKS: readonly Block[] = []
+
+type Preview = { block: Block; rect: Rect }
+
+/** The hover preview, held outside React state (PERF 13): hovering a block
+    re-renders the card alone, never the grid under it. */
+function previewSlot() {
+  let value: Preview | null = null
+  const listeners = new Set<() => void>()
+  return {
+    get: (): Preview | null => value,
+    set(next: Preview | null) {
+      if (next === value) return
+      value = next
+      for (const fn of listeners) fn()
+    },
+    subscribe(fn: () => void) {
+      listeners.add(fn)
+      return () => {
+        listeners.delete(fn)
+      }
+    },
+  }
+}
+type PreviewSlot = ReturnType<typeof previewSlot>
+
+/* task 89: a grip is one 24 px target straddling its edge. GRIP_IN_PX of it lie
+   inside the tile (.nxb-resize, above the body) and GRIP_OUT_PX beyond it
+   (.nxb-grip-out, under every tile, so it reaches only free space). Neighbours
+   split a shared band at its midpoint. A tile shorter than GRIP_TILE_MIN keeps
+   its whole body for the carry and the click, and resizes by Alt+arrows */
+const GRIP_IN_PX = 6
+const GRIP_OUT_PX = 24 - GRIP_IN_PX
+const GRIP_TILE_MIN = 3 * GRIP_IN_PX
+
+/** keys that only modify the next one: they claim nothing on a block */
+const CHORD_MODIFIERS = new Set(['Shift', 'Alt', 'Control', 'Meta', 'AltGraph'])
+
 export function WeekColumns() {
   const allBlocks = useMew((s) => s.blocks)
   /* all-day entries are day labels, not time (#27): the timed grid — its
      lanes, totals and tiles — never sees one; the all-day lane draws them */
   const blocks = useMemo(() => allBlocks.filter((b) => !isAllDay(b)), [allBlocks])
-  const memory = useMew((s) => s.memory)
+  /* task 103: the history read through the owner's rules (the usual, the best) */
+  const memory = useMew(livedMemory)
   const noteReferent = useMew((s) => s.noteReferent)
   const nowMs = useMew((s) => s.nowMs)
   const focusedDayKey = useMew((s) => s.focusedDayKey)
@@ -72,7 +128,10 @@ export function WeekColumns() {
   const nowH = minOfDay(now) / 60
   const anchor = new Date(nowMs)
   anchor.setDate(anchor.getDate() + weekOffset * 7)
-  const keys = weekKeys(anchor)
+  /* PERF 13: the week's days change with the anchor's day, not with each
+     tick or pointer move, so everything keyed on them holds between */
+  const anchorKey = dayKey(anchor)
+  const keys = useMemo(() => weekKeys(fromDayKey(anchorKey)), [anchorKey])
   /* selection: explicit pick if it's in this week; else today; else Monday */
   const selectedKey =
     focusedDayKey && keys.includes(focusedDayKey)
@@ -81,7 +140,8 @@ export function WeekColumns() {
         ? todayKey
         : keys[0]
 
-  const agg = useMemo(() => aggregates(memory, now), [memory, nowMs]) // eslint-disable-line react-hooks/exhaustive-deps
+  /* PERF 10: the day's one fold, read again on a new day or a new history */
+  const agg = useMemo(() => aggregatesOf(memory, fromDayKey(todayKey)), [memory, todayKey])
   const heavy = useMemo(
     () => findHeavyDay(blocks, todayKey, agg.realisticBestH),
     [blocks, todayKey, agg.realisticBestH]
@@ -117,6 +177,32 @@ export function WeekColumns() {
   )
   const H = WEEK_H - laneSpacePx(lane.lines)
 
+  /* PERF 13: each day's timed blocks and their lanes, worked out once per
+     change of the blocks, the week or the grid's height, not in every render.
+     A block is laid out by what its tile draws (task 89): a tile is never
+     shorter than its 10 px line, or the half hour less 1 px the CSS keeps
+     (.nxb-blk.thin), and leaves 1 px clear after it, so a block shorter than
+     that takes that much of its day, and the block right after it sits beside
+     it, never under its tile. */
+  const byDay = useMemo(() => blocksByDay(blocks), [blocks])
+  const drawnMin = Math.ceil(((Math.max(10, Math.min(12, H / 48 - 1)) + 1) * 24 * 60) / H - 1e-9)
+  const dayLanes = useMemo(
+    () =>
+      new Map(
+        keys.map((k) => {
+          const day = byDay.get(k) ?? []
+          const slots = layoutLanes(
+            day,
+            (b) => b.startMin,
+            (b) => Math.max(b.endMin, b.startMin + drawnMin),
+            (b) => b.id
+          )
+          return [k, { day, slots }] as const
+        })
+      ),
+    [byDay, keys, drawnMin]
+  )
+
   /* Clicking a block pins its interactive details in the footer dock — reserved
      space, so the pinned card never sits on top of other blocks. */
   const [card, setCard] = useState<Block | null>(null)
@@ -125,7 +211,7 @@ export function WeekColumns() {
      name+time inline). It's pointer-events:none and floats above the grid, so it
      never steals hover from the blocks underneath. Swaps only after a short dwell
      (crossing blocks en route won't churn it); a pin freezes hover. */
-  const [preview, setPreview] = useState<{ block: Block; rect: Rect } | null>(null)
+  const [slot] = useState(previewSlot)
   const dwellTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const hoverPreview = (b: Block, el: HTMLElement) => {
     if (pinnedId) return
@@ -141,43 +227,66 @@ export function WeekColumns() {
       height: br.height,
     }
     const next = { block: b, rect }
+    const preview = slot.get()
     if (preview && preview.block.id !== b.id) {
-      dwellTimer.current = setTimeout(() => setPreview(next), 150)
+      dwellTimer.current = setTimeout(() => slot.set(next), 150)
     } else {
-      setPreview(next)
+      slot.set(next)
     }
   }
+  /* task 92 (F): what a pointer's dwell shows, a key's focus shows too. A
+     frame later, so a focus that scrolled its tile into view places the card
+     where the tile ended (the scroll clears a card placed before it); only
+     for focus the keyboard gave, as a click pins its card instead. Anything
+     that clears the card (a pin, a drag) drops a frame still to come */
+  const focusFrame = useRef(0)
   const clearPreview = () => {
     if (dwellTimer.current) clearTimeout(dwellTimer.current)
-    setPreview(null)
+    cancelAnimationFrame(focusFrame.current)
+    slot.set(null)
+  }
+  const previewOnFocus = (b: Block, el: HTMLElement) => {
+    cancelAnimationFrame(focusFrame.current)
+    focusFrame.current = requestAnimationFrame(() => {
+      if (document.activeElement === el && el.matches(':focus-visible')) hoverPreview(b, el)
+    })
+  }
+  const clearPreviewOf = (id: string) => {
+    if (slot.get()?.block.id === id) clearPreview()
   }
   useEffect(
     () => () => {
       if (dwellTimer.current) clearTimeout(dwellTimer.current)
+      cancelAnimationFrame(focusFrame.current)
     },
     []
   )
-  /* a scroll moves the blocks but not the captured rect — clear so the preview
-     never strands away from its block. (A pin already clears at the click site,
-     and hover early-returns while pinned, so no preview survives a pin.) */
-  useEffect(() => {
-    if (!preview) return
-    const onScroll = () => setPreview(null)
-    window.addEventListener('scroll', onScroll, { passive: true, capture: true })
-    return () =>
-      window.removeEventListener('scroll', onScroll, { capture: true } as EventListenerOptions)
-  }, [preview])
-  const [scrubY, setScrubY] = useState<number | null>(null)
+  /* the scrubber follows the pointer through refs (PERF 13): a move over the
+     grid redraws the line and its time, never the grid */
+  const scrubLine = useRef<HTMLDivElement>(null)
+  const scrubTag = useRef<HTMLSpanElement>(null)
+  const scrubTo = (y: number | null) => {
+    const line = scrubLine.current
+    const tag = scrubTag.current
+    if (!line || !tag) return
+    const shown = y == null ? 'none' : ''
+    line.style.display = shown
+    tag.style.display = shown
+    if (y == null) return
+    line.style.top = `${y}px`
+    tag.style.top = `${y - 9}px`
+    tag.textContent = fmtTime(Math.round(((y / H) * 24 * 60) / 5) * 5)
+  }
 
   /* drag-to-reschedule (#158): grab a block, slide it across the time-true grid,
      drop it. All gesture/geometry lives in useGridDrag; the store's dragMove is
      the only mutation path. The view just wires the handlers/refs and renders the
-     ghost + conflict glow — staying a thin skin. */
+     ghost + the 'lands with a note' glow — staying a thin skin. */
   const {
     drag,
     ghostBox,
-    dragClash,
-    bouncedId,
+    dragNoted,
+    dragOffWindow,
     gridRef,
     beginPress,
     beginResize,
@@ -191,8 +300,18 @@ export function WeekColumns() {
   const dragMove = useMew((s) => s.dragMove)
   const [kbFocus, setKbFocus] = useState<string | null>(null)
   /* what the polite live region reads after an attempt — a moved block says
-     where it landed; an immovable one says why it stays (never a silent no-op) */
-  const [announce, setAnnounce] = useState('')
+     where it landed; an immovable one says why it stays (never a silent no-op).
+     Task 92: a dock action says what it did too, and a line about a block
+     that is gone from the week (removed from the chat, say) is not kept */
+  const [announce, setAnnounce] = useState<{ id: string | null; line: string }>({
+    id: null,
+    line: '',
+  })
+  const announceGone = announce.id != null && !allBlocks.some((b) => b.id === announce.id)
+  const dockActed = (before: Block, act: DockAct) => {
+    const after = useMew.getState().blocks.find((b) => b.id === before.id)
+    setAnnounce({ id: after ? before.id : null, line: dockAnnouncement(before, after, act) })
+  }
   /* what the keyboard walks is exactly what's drawn: the lane's visible chips,
      then the timed tiles (a chip behind "+N more" is not a stop) */
   const navBlocks = useMemo(() => [...lane.visible.map((c) => c.block), ...blocks], [lane, blocks])
@@ -204,6 +323,9 @@ export function WeekColumns() {
     if (el) blockRefs.current.set(id, el)
     else if (!blockRefs.current.get(id)?.isConnected) blockRefs.current.delete(id)
   }
+  /* a press on a grip's outer part hands focus to its tile at once, as a press
+     on the tile does (task 89) */
+  const focusTileNow = (id: string) => blockRefs.current.get(id)?.focus({ preventScroll: true })
   const focusBlock = (id: string | null) => {
     if (!id) return
     setKbFocus(id)
@@ -213,7 +335,17 @@ export function WeekColumns() {
       if (el?.isConnected) el.focus()
     })
   }
+  /* task 92 (F): a day hop that stopped at the shown week's edge arms that
+     block; the same hop again, a new press, takes it into the next (or
+     previous) week and the view pages there. Any other key, or a blur, drops
+     the arm */
+  const edgeArm = useRef<string | null>(null)
   const onBlockKeyDown = (b: Block) => (e: React.KeyboardEvent) => {
+    /* a chord's own modifier comes down first, as a key of its own (and
+       repeats while held): it keeps the arm for the arrow it brings */
+    if (CHORD_MODIFIERS.has(e.key)) return
+    const armed = edgeArm.current
+    edgeArm.current = null
     const intent = weekKeyIntent(e.key, { shift: e.shiftKey, alt: e.altKey })
     if (!intent) return // unclaimed (Tab, characters, Alt+←/→…) — keep bubbling
     e.preventDefault()
@@ -221,18 +353,68 @@ export function WeekColumns() {
     applyWeekKey(navBlocks, keys, b, intent, {
       dragMove, // the store's drag door — keyboard commits get no second path
       moveFocus: focusBlock,
-      announce: setAnnounce,
+      announce: (line) => setAnnounce({ id: b.id, line }),
+      crossWeek: {
+        /* a held key's repeats stop at the edge: crossing takes a new press */
+        armed: (id, edge) => !e.repeat && armed === `${id} ${edge}`,
+        arm: (id, edge) => {
+          edgeArm.current = `${id} ${edge}`
+        },
+        page: (dir) => setWeekOffset(weekOffset + dir),
+      },
     })
   }
+  /* the dock's longer/shorter: the pointer's other way to resize through the
+     same dragMove door. Consecutive taps on one block update one receipt; the
+     live region speaks each result, and a hold hands its reason to the card */
+  const stepDocked = (id: string) => (dir: 1 | -1) => {
+    const b = allBlocks.find((x) => x.id === id)
+    if (!b) return null
+    const step = dockStep(b, dir, blocks)
+    if (step.kind === 'hold') {
+      setAnnounce({ id: b.id, line: step.line })
+      return step.why
+    }
+    setAnnounce({
+      id: b.id,
+      line: commitAnnouncement(
+        b,
+        step,
+        dragMove(b.id, b.dayKey, b.startMin, step.toDurationMin, `dock:${b.id}`)
+      ),
+    })
+    return null
+  }
+
+  /* the dock is a layer that pins over the week (task 91): Escape closes it,
+     from inside it or from the grid; focus goes back to the block it showed, or,
+     when an action took that block away (Remove), to its nearest neighbour in
+     the grid's own walking order, never to the page's body */
+  const dockRef = useRef<HTMLDivElement>(null)
+  const closeDock = () => {
+    setPinnedId(null)
+    setCard(null)
+  }
+  useLayer(!!card, {
+    root: () => dockRef.current,
+    close: closeDock,
+    scope: () => [wrapRef.current],
+    returnTo: () => {
+      if (!card) return null
+      const there = (id: string) => !!blockRefs.current.get(id)?.isConnected
+      const to = neighbourOf(focusOrder, card.id, focusOrder.filter(there))
+      return to ? (blockRefs.current.get(to) ?? null) : null
+    },
+  })
 
   /* the week's true hours: timed blocks only — an all-day label holds none */
   const plannedH = useMemo(() => {
     const total = keys.reduce(
-      (sum, k) => sum + blocksForDay(blocks, k).reduce((s, b) => s + duration(b), 0),
+      (sum, k) => sum + (byDay.get(k) ?? NO_BLOCKS).reduce((s, b) => s + duration(b), 0),
       0
     )
     return Math.round(total / 30) / 2
-  }, [blocks, keys])
+  }, [byDay, keys])
 
   const restKept = useMemo(() => {
     const floor = addDaysKey(todayKey, -7)
@@ -274,7 +456,7 @@ export function WeekColumns() {
     <div
       ref={wrapRef}
       className="nxs1"
-      style={{ width: 730, position: 'relative' }}
+      style={{ width: WEEK_W, position: 'relative' }}
       onClick={() => {
         setPinnedId(null)
         setCard(null)
@@ -382,11 +564,10 @@ export function WeekColumns() {
           if (drag) return // a live drag owns the pointer; the scrubber steps aside
           const r = e.currentTarget.getBoundingClientRect()
           const y = e.clientY - r.top
-          if (y >= 0 && y <= H) setScrubY(y)
-          else setScrubY(null)
+          scrubTo(y >= 0 && y <= H ? y : null)
         }}
         onMouseLeave={() => {
-          setScrubY(null)
+          scrubTo(null)
           clearPreview()
         }}
       >
@@ -405,13 +586,7 @@ export function WeekColumns() {
           const isToday = k === todayKey
           const isSel = k === selectedKey
           const isPast = k < todayKey
-          const day = blocksForDay(blocks, k)
-          const slots = layoutLanes(
-            day,
-            (b) => b.startMin,
-            (b) => b.endMin,
-            (b) => b.id
-          )
+          const { day, slots } = dayLanes.get(k)!
           const loadLevel = dayLoads.get(k)?.level
           return (
             <div
@@ -425,12 +600,89 @@ export function WeekColumns() {
               }
               style={{ height: H }}
               onClick={(e) => {
+                /* the click that trails a drag dropped here is the drag's: it picks no
+                   day and closes no card */
+                if (consumeSuppressedClick()) {
+                  e.stopPropagation()
+                  return
+                }
                 if (!isSel) {
                   e.stopPropagation()
                   focusDay(isToday ? null : k)
                 }
               }}
             >
+              {/* every outer grip precedes every tile: tree order, not a column
+                  stacking context, keeps the tiles and the drag ghost above them */}
+              {day.map((b) => {
+                const done = b.status === 'done'
+                const blkH = Math.max(10, nxwY(b.endMin / 60, H) - nxwY(b.startMin / 60, H) - 4)
+                if (b.external || done || blkH < GRIP_TILE_MIN) return null
+                const { lane, lanes } = slots.get(b.id) ?? { lane: 0, lanes: 1 }
+                const tileTop = nxwY(b.startMin / 60, H) + 1.5
+                const previousEnd = day.reduce(
+                  (end, o) =>
+                    o.id !== b.id && o.endMin <= b.startMin ? Math.max(end, o.endMin) : end,
+                  -Infinity
+                )
+                const nextStart = day.reduce(
+                  (start, o) =>
+                    o.id !== b.id && o.startMin >= b.endMin ? Math.min(start, o.startMin) : start,
+                  Infinity
+                )
+                const topShare =
+                  previousEnd === -Infinity
+                    ? GRIP_OUT_PX
+                    : Math.max(0, (nxwY(b.startMin / 60, H) - nxwY(previousEnd / 60, H) + 4) / 2)
+                const bottomShare =
+                  nextStart === Infinity
+                    ? GRIP_OUT_PX
+                    : Math.max(0, (nxwY(nextStart / 60, H) - nxwY(b.endMin / 60, H) + 4) / 2)
+                const outTop = Math.max(0, Math.min(GRIP_OUT_PX, tileTop, topShare))
+                const outBottom = Math.max(
+                  0,
+                  Math.min(GRIP_OUT_PX, H - tileTop - blkH, bottomShare)
+                )
+                const gripBox = {
+                  left: `calc(${(lane / lanes) * 100}% + 4px)`,
+                  width: `calc(${100 / lanes}% - ${lanes > 1 ? 6 : 8}px)`,
+                }
+                const gripClick = (e: React.MouseEvent) => {
+                  e.stopPropagation()
+                  if (consumeSuppressedClick()) return
+                  openCard(b)
+                }
+                /* each band reaches 1 px into its own tile: the matching inner grip
+                   already owns that pixel, so a subpixel seam cannot change the target */
+                return (
+                  <Fragment key={`${b.id}:grips`}>
+                    <div
+                      className="nxb-grip-out top"
+                      data-grip={`${b.id}:top`}
+                      aria-hidden="true"
+                      style={{ ...gripBox, top: tileTop - outTop, height: outTop + 1 }}
+                      onMouseDown={(e) => {
+                        if (e.button !== 0) return
+                        focusTileNow(b.id)
+                        beginResize(b, 'top', e)
+                      }}
+                      onClick={gripClick}
+                    />
+                    <div
+                      className="nxb-grip-out bottom"
+                      data-grip={`${b.id}:bottom`}
+                      aria-hidden="true"
+                      style={{ ...gripBox, top: tileTop + blkH - 1, height: outBottom + 1 }}
+                      onMouseDown={(e) => {
+                        if (e.button !== 0) return
+                        focusTileNow(b.id)
+                        beginResize(b, 'bottom', e)
+                      }}
+                      onClick={gripClick}
+                    />
+                  </Fragment>
+                )
+              })}
               {day.map((b) => {
                 const sH = b.startMin / 60
                 const eH = Math.min(b.endMin / 60, 24)
@@ -445,128 +697,163 @@ export function WeekColumns() {
                 const tiny = blkH < 15
                 const inlineTime = !twoLine && !tiny && lanes === 1
                 const isDragSrc = drag?.id === b.id
-                const isClash = dragClash.has(b.id)
-                const isBounced = bouncedId === b.id
+                const isNoted = dragNoted.has(b.id) // lands beside it, with a note (PLANNER 1b)
                 /* edge handles ride owned, open blocks with room to grab (a
                    sliver would swallow its own body); external blocks aren't
                    ours to resize, and a resize past the keyboard floor is the
                    Alt+arrow alternative. */
-                const resizable = !b.external && !done && blkH >= 24
+                const resizable = !b.external && !done && blkH >= GRIP_TILE_MIN
                 const openBlock = () => openCard(b)
+                const tileTop = nxwY(sH, H) + 1.5
                 return (
-                  <div
-                    key={b.id}
-                    className={
-                      'nxb-blk ' +
-                      b.tag +
-                      (isNow ? ' now' : '') +
-                      (done ? ' done' : '') +
-                      (b.optional ? ' optional' : '') +
-                      (twoLine ? '' : ' thin') +
-                      (isDragSrc ? ' drag-src' : '') +
-                      (isClash ? ' clash' : '') +
-                      (isBounced ? ' bounced' : '')
-                    }
-                    style={{
-                      top: nxwY(sH, H) + 1.5,
-                      height: blkH,
-                      left: `calc(${(lane / lanes) * 100}% + 4px)`,
-                      width: `calc(${100 / lanes}% - ${lanes > 1 ? 6 : 8}px)`,
-                      right: 'auto',
-                    }}
-                    /* a keyboard-reachable block (#303): ONE roving tab stop for
+                  <Fragment key={b.id}>
+                    <div
+                      className={
+                        'nxb-blk ' +
+                        b.tag +
+                        (isNow ? ' now' : '') +
+                        (done ? ' done' : '') +
+                        (b.optional ? ' optional' : '') +
+                        (twoLine ? '' : ' thin') +
+                        (isDragSrc ? ' drag-src' : '') +
+                        (isNoted ? ' noted' : '')
+                      }
+                      style={{
+                        top: tileTop,
+                        height: blkH,
+                        left: `calc(${(lane / lanes) * 100}% + 4px)`,
+                        width: `calc(${100 / lanes}% - ${lanes > 1 ? 6 : 8}px)`,
+                        right: 'auto',
+                      }}
+                      /* a keyboard-reachable block (#303): ONE roving tab stop for
                        the whole grid — Tab lands on the live block (else the
                        first in visual order), arrows walk the rest, Shift/Alt
                        chords nudge/resize through the drag door. Enter/Space
                        opens its detail card — the same thing a click does.
                        aria-label speaks title, time, and nature (calendar/held)
                        so a screen reader knows a fixed block before trying it. */
-                    role="button"
-                    tabIndex={rovingId === b.id ? 0 : -1}
-                    aria-label={blockAriaLabel(b)}
-                    ref={refFor(b.id)}
-                    onFocus={() => setKbFocus(b.id)}
-                    onMouseDown={(e) => {
-                      if (e.button !== 0) return // left button only
-                      beginPress(b, e)
-                    }}
-                    onMouseEnter={(e) => {
-                      if (!drag) hoverPreview(b, e.currentTarget)
-                    }}
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      if (consumeSuppressedClick()) return // this click trailed a drag — swallow it
-                      openBlock()
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault()
+                      role="button"
+                      tabIndex={rovingId === b.id ? 0 : -1}
+                      aria-label={blockAriaLabel(b)}
+                      ref={refFor(b.id)}
+                      onFocus={(e) => {
+                        setKbFocus(b.id)
+                        previewOnFocus(b, e.currentTarget)
+                      }}
+                      onBlur={() => {
+                        edgeArm.current = null
+                        clearPreviewOf(b.id)
+                      }}
+                      onMouseDown={(e) => {
+                        if (e.button !== 0) return // left button only
+                        beginPress(b, e)
+                      }}
+                      onMouseEnter={(e) => {
+                        if (!drag) hoverPreview(b, e.currentTarget)
+                      }}
+                      onClick={(e) => {
                         e.stopPropagation()
+                        if (consumeSuppressedClick()) return // this click trailed a drag — swallow it
                         openBlock()
-                        return
-                      }
-                      onBlockKeyDown(b)(e)
-                    }}
-                  >
-                    {/* resize grips (#347): drag an edge to change duration. The
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          e.stopPropagation()
+                          openBlock()
+                          return
+                        }
+                        onBlockKeyDown(b)(e)
+                      }}
+                    >
+                      {/* resize grips (#347): drag an edge to change duration. The
                         top edge moves the start, the bottom the end; both commit
                         through the SAME dragMove door the move gesture and the
                         keyboard Alt+arrows use. Pointer-only + aria-hidden — the
                         keyboard alternative owns a11y, so these add no tab stop
-                        and no text for the overlap gate to see. */}
-                    {resizable && (
-                      <>
-                        <div
-                          className="nxb-resize top"
-                          aria-hidden="true"
-                          onMouseDown={(e) => beginResize(b, 'top', e)}
-                          onClick={(e) => e.stopPropagation()}
-                        />
-                        <div
-                          className="nxb-resize bottom"
-                          aria-hidden="true"
-                          onMouseDown={(e) => beginResize(b, 'bottom', e)}
-                          onClick={(e) => e.stopPropagation()}
-                        />
-                      </>
-                    )}
-                    <div className={'t' + (isSel ? '' : ' small') + (tiny ? ' tiny' : '')}>
-                      {done ? '✓ ' : ''}
-                      {inlineTime && <span className="ti">{fmtTime(b.startMin)} </span>}
-                      {b.title}
-                    </div>
-                    {twoLine && (
-                      <div className="m">
-                        {fmtTime(b.startMin)}–{fmtTime(b.endMin)}
-                        {b.protected ? ' · held' : ''}
-                        {isNow ? ' · now' : ''}
+                        and no text for the overlap gate to see. Each grip is one
+                        target straddling its edge (task 89): this inner part, and
+                        an outer part rendered before every tile. A click on either
+                        without a drag opens the block, as a click on it does. */}
+                      {resizable && (
+                        <>
+                          <div
+                            className="nxb-resize top"
+                            data-grip={`${b.id}:top`}
+                            aria-hidden="true"
+                            onMouseDown={(e) => beginResize(b, 'top', e)}
+                          />
+                          <div
+                            className="nxb-resize bottom"
+                            data-grip={`${b.id}:bottom`}
+                            aria-hidden="true"
+                            onMouseDown={(e) => beginResize(b, 'bottom', e)}
+                          />
+                        </>
+                      )}
+                      <div
+                        className={
+                          't' +
+                          (isSel ? '' : ' small') +
+                          (tiny ? ' tiny' : '') +
+                          (inlineTime ? ' timed' : '')
+                        }
+                      >
+                        {inlineTime ? (
+                          /* the title first in the line's order, so when the start time
+                           and the title do not both fit, the time is the one that goes
+                           (.t.timed, task 89) */
+                          <>
+                            <span className="tt">
+                              {done ? '✓ ' : ''}
+                              {b.title}
+                            </span>
+                            <span className="ti">{fmtTime(b.startMin)}</span>
+                          </>
+                        ) : (
+                          <>
+                            {done ? '✓ ' : ''}
+                            {b.title}
+                          </>
+                        )}
                       </div>
-                    )}
-                  </div>
+                      {twoLine && (
+                        <div className="m">
+                          {fmtTime(b.startMin)}–{fmtTime(b.endMin)}
+                          {b.protected ? ' · held' : ''}
+                          {isNow ? ' · now' : ''}
+                        </div>
+                      )}
+                    </div>
+                  </Fragment>
                 )
               })}
+              {/* VIEW 5: the day a pointed-at option would make, on this day */}
+              <WeekGhosts dayKey={k} H={H} />
               {isToday && <div className="nxb-now" style={{ top: nxwY(nowH, H) }} />}
             </div>
           )
         })}
-        {scrubY != null && (
-          <>
-            <div className="scrub-line" style={{ top: scrubY }} />
-            <span className="scrub-tag" style={{ top: scrubY - 9 }}>
-              {fmtTime(Math.round(((scrubY / H) * 24 * 60) / 5) * 5)}
-            </span>
-          </>
-        )}
+        {/* drawn by scrubTo, hidden until the pointer is over the grid */}
+        <div ref={scrubLine} className="scrub-line" style={{ display: 'none' }} />
+        <span ref={scrubTag} className="scrub-tag" style={{ display: 'none' }} />
         {/* drag ghost — a 50%-opacity dashed echo of the block at its candidate
             drop, spanning the full target column so a multi-lane landing reads
-            honestly. A conflicting drop glows red (it will bounce); a protected
-            block carries a 'held' cue so its fixed nature stays visible (#158). */}
+            honestly. A drop beside held time takes the calm amber 'lands with a
+            note' tint (PLANNER 1b: it lands, and the reply names the overlap); a
+            protected block carries a 'held' cue so its fixed nature stays visible
+            (#158). */}
         {drag &&
           ghostBox &&
           (() => {
             const b = blocks.find((x) => x.id === drag.id)
             if (!b) return null
-            const conflict = dragClash.size > 0
+            /* it lands with a note beside held time, or for a meal outside
+               its window (the drop's reply names either) */
+            const noted = dragNoted.size > 0 || dragOffWindow
+            const beside = blocks
+              .filter((x) => dragNoted.has(x.id))
+              .map((x) => x.title.split('—')[0].trim())
             const top = nxwY(drag.toStartMin / 60, H) + 1.5
             const height = Math.max(
               10,
@@ -574,22 +861,35 @@ export function WeekColumns() {
                 nxwY(drag.toStartMin / 60, H) -
                 4
             )
+            /* the chip rides the ghost's top edge; at the top of the day it
+               rides the bottom edge instead */
+            const chipTop = top >= GHOST_CHIP_H ? top - GHOST_CHIP_H + 3 : top + height - 3
             return (
-              <div
-                className={
-                  'wk-ghost ' + b.tag + (conflict ? ' clash' : '') + (b.external ? ' external' : '')
-                }
-                style={{ top, height, left: ghostBox.left, width: ghostBox.width }}
-                role="status"
-                aria-label={`${drag.mode === 'resize' ? 'Resizing' : 'Moving'} ${b.title} to ${fmtTime(drag.toStartMin)}–${fmtTime(drag.toStartMin + drag.durationMin)}${conflict ? ', conflicts here' : ''}`}
-              >
-                <div className="wk-ghost-t">{b.title}</div>
-                <div className="wk-ghost-m">
-                  {fmtTime(drag.toStartMin)}–{fmtTime(drag.toStartMin + drag.durationMin)}
-                  {b.external ? ' · calendar — not mine to move' : b.protected ? ' · held' : ''}
-                  {conflict ? ' · conflict' : ''}
+              <>
+                <div
+                  className={
+                    'wk-ghost ' + b.tag + (noted ? ' noted' : '') + (b.external ? ' external' : '')
+                  }
+                  style={{ top, height, left: ghostBox.left, width: ghostBox.width }}
+                  role="status"
+                  aria-label={`${drag.mode === 'resize' ? 'Resizing' : 'Moving'} ${b.title} to ${fmtTime(drag.toStartMin)}–${fmtTime(drag.toStartMin + drag.durationMin)}${noted ? `, lands with a note${beside.length ? ` beside ${beside.join(' and ')}` : ''}` : ''}${b.external ? ', becomes your own copy' : ''}`}
+                >
+                  <div className="wk-ghost-t">{b.title}</div>
+                  <div className="wk-ghost-m">
+                    {fmtTime(drag.toStartMin)}–{fmtTime(drag.toStartMin + drag.durationMin)}
+                    {b.external ? ' · becomes your own copy' : b.protected ? ' · held' : ''}
+                  </div>
                 </div>
-              </div>
+                {noted && (
+                  <span
+                    className="wk-ghost-chip"
+                    aria-hidden="true"
+                    style={{ top: chipTop, left: ghostBox.left + 6 }}
+                  >
+                    with a note
+                  </span>
+                )}
+              </>
             )
           })()}
       </div>
@@ -597,102 +897,37 @@ export function WeekColumns() {
       {/* the keyboard grammar, spoken once on grid entry (aria-describedby) */}
       <span id="wk-hint" className="sr-only">
         arrows move between blocks. shift with an arrow nudges a block 15 minutes, or a day left and
-        right. alt with up or down resizes it. enter opens its card.
+        right; at the week's edge, the same keys again take it to the next or last week. alt with up
+        or down resizes its end, and shift with alt and up or down moves its start. enter opens its
+        card.
       </span>
       {/* what a keyboard attempt did — where a block landed, or why it stays
           (a calendar block announces itself; nothing is ever a silent no-op) */}
       <span className="sr-only" role="status" aria-live="polite" data-wk-live>
-        {announce}
+        {announceGone ? '' : announce.line}
       </span>
 
       {/* hover preview — read-only, beside the block, never over it. pointer-events
           none keeps every block underneath hoverable (preserves the dock's old
           invariant for a now-safe floating card). */}
-      {preview &&
-        (() => {
-          const b = preview.block
-          const place = sidePlacement(
-            preview.rect,
-            { width: PREVIEW_W, height: PREVIEW_H },
-            { width: 730, height: H }
-          )
-          const life = b.tag !== 'work'
-          const stroke = life ? 'var(--teal)' : 'var(--ice)'
-          const isNow = todayKey === b.dayKey && live.current?.id === b.id
-          // single-block arc at its real clock angle (clockDeg); a thin annular
-          // wedge (sector) between two mini-rings — no new geometry.
-          const d0 = clockDeg(b.startMin / 60)
-          const d1 = clockDeg(Math.min(b.endMin, 24 * 60) / 60)
-          const arc = sector(MC.cx, MC.cy, MC.r - MC.band, MC.r, d0, d1 <= d0 ? d0 + 2 : d1)
-          const [tx, ty] = rPolar(MC.cx, MC.cy, MC.r + 1, 0) // 12-o'clock tick
-          const state = b.protected
-            ? ' · held'
-            : isNow
-              ? ' · now'
-              : b.due != null
-                ? ` · due ${fmtTime(b.due)}`
-                : b.optional
-                  ? ' · optional'
-                  : ''
-          return (
-            <div
-              className={'wk-preview' + (life ? ' life' : '')}
-              style={{ left: place.x, top: place.y, width: PREVIEW_W }}
-            >
-              <svg
-                className="wk-preview-clock"
-                width={MC.size}
-                height={MC.size}
-                viewBox={`0 0 ${MC.size} ${MC.size}`}
-              >
-                <circle
-                  cx={MC.cx}
-                  cy={MC.cy}
-                  r={MC.r}
-                  fill="none"
-                  stroke="var(--line)"
-                  strokeWidth="1.2"
-                />
-                <circle
-                  cx={MC.cx}
-                  cy={MC.cy}
-                  r={MC.r - MC.band}
-                  fill="none"
-                  stroke="var(--line2)"
-                  strokeWidth="1"
-                />
-                <line x1={tx} y1={ty} x2={tx} y2={ty - 3} stroke="var(--faint)" strokeWidth="1.4" />
-                <path d={arc} fill={stroke} opacity={0.9} />
-              </svg>
-              <div className="wk-preview-body">
-                <div className="wk-preview-t">
-                  {b.status === 'done' ? '✓ ' : ''}
-                  {b.title}
-                </div>
-                <div className="wk-preview-m">
-                  {fmtTime(b.startMin)}–{fmtTime(b.endMin)}
-                  {state}
-                </div>
-              </div>
-            </div>
-          )
-        })()}
+      <WeekHoverCard slot={slot} H={H} todayKey={todayKey} liveId={live.current?.id ?? null} />
 
       {/* the dock: pinned details live HERE on click, never floating over the grid */}
-      <div className="wk-dock">
+      <div className="wk-dock" ref={dockRef}>
         {card ? (
           <BlockCard
             variant="dock"
-            block={card}
+            /* task 88: the dock shows the block as it is now, so a Done
+               tapped here turns the card to the done block's own actions */
+            block={allBlocks.find((b) => b.id === card.id) ?? card}
             isNow={live.current?.id === card.id}
             pinned={pinnedId === card.id}
-            onClose={() => {
-              setPinnedId(null)
-              setCard(null)
-            }}
+            onStep={stepDocked(card.id)}
+            onClose={closeDock}
+            onActed={dockActed}
           />
         ) : (
-          <span className="wk-dock-hint">click a block — its details and actions land here</span>
+          <span className="wk-dock-hint">choose a block — its details and actions land here</span>
         )}
       </div>
 
@@ -726,6 +961,95 @@ export function WeekColumns() {
         ) : (
           <> · the shape looks kind</>
         )}
+      </div>
+    </div>
+  )
+}
+
+/** The hover preview card (read-only, beside the block, never over it). It
+    reads the preview from its slot, so a hover re-renders this card alone
+    (PERF 13). pointer-events none keeps every block underneath hoverable. */
+function WeekHoverCard({
+  slot,
+  H,
+  todayKey,
+  liveId,
+}: {
+  slot: PreviewSlot
+  /** the grid's height, for where the card fits */
+  H: number
+  todayKey: string
+  /** the block live now, if any */
+  liveId: string | null
+}) {
+  const preview = useSyncExternalStore(slot.subscribe, slot.get, slot.get)
+  /* a scroll moves the blocks but not the captured rect — clear so the preview
+     never strands away from its block. (A pin already clears at the click site,
+     and hover early-returns while pinned, so no preview survives a pin.) */
+  useEffect(() => {
+    if (!preview) return
+    const onScroll = () => slot.set(null)
+    window.addEventListener('scroll', onScroll, { passive: true, capture: true })
+    return () =>
+      window.removeEventListener('scroll', onScroll, { capture: true } as EventListenerOptions)
+  }, [preview, slot])
+  if (!preview) return null
+  const b = preview.block
+  const place = sidePlacement(
+    preview.rect,
+    { width: PREVIEW_W, height: PREVIEW_H },
+    { width: WEEK_W, height: H }
+  )
+  const life = b.tag !== 'work'
+  const stroke = life ? 'var(--teal)' : 'var(--ice)'
+  const isNow = todayKey === b.dayKey && liveId === b.id
+  // single-block arc at its real clock angle (clockDeg); a thin annular
+  // wedge (sector) between two mini-rings — no new geometry.
+  const d0 = clockDeg(b.startMin / 60)
+  const d1 = clockDeg(Math.min(b.endMin, 24 * 60) / 60)
+  const arc = sector(MC.cx, MC.cy, MC.r - MC.band, MC.r, d0, d1 <= d0 ? d0 + 2 : d1)
+  const [tx, ty] = rPolar(MC.cx, MC.cy, MC.r + 1, 0) // 12-o'clock tick
+  const state = b.protected
+    ? ' · held'
+    : isNow
+      ? ' · now'
+      : b.due != null
+        ? ` · due ${fmtTime(b.due)}`
+        : b.optional
+          ? ' · optional'
+          : ''
+  return (
+    <div
+      className={'wk-preview' + (life ? ' life' : '')}
+      style={{ left: place.x, top: place.y, width: PREVIEW_W }}
+    >
+      <svg
+        className="wk-preview-clock"
+        width={MC.size}
+        height={MC.size}
+        viewBox={`0 0 ${MC.size} ${MC.size}`}
+      >
+        <circle cx={MC.cx} cy={MC.cy} r={MC.r} fill="none" stroke="var(--line)" strokeWidth="1.2" />
+        <circle
+          cx={MC.cx}
+          cy={MC.cy}
+          r={MC.r - MC.band}
+          fill="none"
+          stroke="var(--line2)"
+          strokeWidth="1"
+        />
+        <line x1={tx} y1={ty} x2={tx} y2={ty - 3} stroke="var(--faint)" strokeWidth="1.4" />
+        <path d={arc} fill={stroke} opacity={0.9} />
+      </svg>
+      <div className="wk-preview-body">
+        <div className="wk-preview-t">
+          {b.status === 'done' ? '✓ ' : ''}
+          {b.title}
+        </div>
+        <div className="wk-preview-m">
+          {fmtTime(b.startMin)}–{fmtTime(b.endMin)}
+          {state}
+        </div>
       </div>
     </div>
   )

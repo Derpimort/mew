@@ -21,6 +21,88 @@
   min-width: 0;
   min-height: 0;
 }
+/* Week: the week block (768 px tall) is centred in the stage while it fits
+   inside a 24 px band at top and bottom, so on a window 816 px tall or more
+   nothing moves. On a shorter window it starts below the top band instead of
+   rising into it, where the Focus/Week switch and the page links sit over the
+   day headers, and the stage scrolls to the rest of the week (auto margins
+   centre only while there is room). Across, nothing changes: a narrow
+   window's overflow stays clipped at the stage's edge, as before. The stage
+   lays out as a column (top to bottom, centred across), so the room line
+   below can ride in its flow after the week block. */
+.left-stage.week-stage {
+  flex-direction: column;
+  justify-content: flex-start;
+  align-items: center;
+  padding-block: 24px;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+/* the stage's ErrorBoundary wraps the week in a display: contents div, so the
+   week block is the flex item without being a direct child. Task 69: the
+   week block is one layer, under the room line (z-index 10). What stacks in
+   it (the dock's card at 20, the ghosts and their chips at 25 to 27, the
+   hover preview at 30) stacks inside it, so none of it paints over the line
+   or its Focus view button when the stage scrolls it to the foot. */
+.left-stage.week-stage .nxs1 {
+  margin-block: auto;
+  flex-shrink: 0;
+  isolation: isolate;
+}
+/* PERF 15: the Week that could not load says so in the stage, at its foot,
+   over the Focus that stays on screen and usable (its day list scrolls past
+   the line); clear of the switch row and the Focus mode switch at the top,
+   which wrap on a narrow window. Task 69: a Week on a stage narrower than it
+   was laid out for says Focus fits, in the same place (weekRoom.ts) */
+.stage-reload {
+  position: absolute;
+  bottom: 20px;
+  left: 28px;
+  right: 24px;
+  z-index: 10;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+/* Task 69: in the Week the stage is the scroller, so the room line rides in
+   its flow after the week block and sticks to the stage's visible foot. It
+   takes room of its own: scrolled to the end, every row of the week is above
+   it. Its room below matches its 20 px offset: Chromium measures that offset
+   inside the stage's 24 px padding, so without it the line holds 20 px over
+   the week's last row at the end. The stage's scroll padding keeps what is
+   scrolled into view (a focused tap, a clicked block's details) clear of the
+   line at its tallest: two rows (about 78 px), its 20 px offset, that 24 px
+   padding, and 14 px of air between what comes into view and the line, so
+   136 px in all. */
+.left-stage.week-stage > .stage-reload {
+  position: sticky;
+  left: auto;
+  right: auto;
+  align-self: stretch;
+  flex-shrink: 0;
+  margin-inline: 28px 24px;
+}
+.left-stage.week-stage > .stage-reload:not(:empty) {
+  margin-top: 16px;
+  margin-bottom: 20px;
+}
+.left-stage.week-stage.week-cramped {
+  scroll-padding-bottom: 136px;
+}
+.stage-reload-line {
+  pointer-events: auto;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  max-width: 460px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  font-size: 12.5px;
+  color: var(--ice);
+}
 .brand {
   font-weight: 600;
   font-size: 16px;
@@ -49,15 +131,15 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
+  /* told apart from the stage by its own panel tint, with no rule down its
+     left edge */
   background: var(--panel);
-  border-left: 1px solid var(--line2);
 }
 .stage {
   position: relative;
   height: 330px;
   flex: none;
   overflow: hidden;
-  border-bottom: 1px solid var(--line2);
   background:
     radial-gradient(90% 70% at 50% 32%, rgba(var(--acc-rgb), 0.12), transparent 62%),
     linear-gradient(180deg, var(--panel2), var(--panel));
@@ -89,10 +171,25 @@
   animation: petFloat 7s ease-in-out infinite;
 }
 .stage-pet img {
-  width: 252px;
+  width: 134.04%;
   display: block;
-  margin-left: -32px;
-  margin-top: -26px;
+  margin-left: -17.02%;
+  margin-top: -13.83%;
+}
+/* the laptop stage (210 px): the picture fits between the tag (its bottom at
+   35 px) and the name (its top at 142.5 px) with the float's whole travel:
+   88 px at bottom 73 starts 6.5 px below the tag at the float's peak (7 px up,
+   scale 1.012) and ends 5.5 px above the name at rest */
+@media (min-width: 861px) and (max-height: 800px) {
+  .stage {
+    height: 210px;
+  }
+  .stage-pet {
+    width: 88px;
+    height: 88px;
+    bottom: 73px;
+    border-radius: 20px;
+  }
 }
 /* the static companion orb (and the cat's behind-the-face aura). Pixie state
    arrives via inline style: --orb-a/--orb-b are the mood gradient's stops,
@@ -125,9 +222,9 @@
   top: 12px;
   left: 14px;
   font-family: 'JetBrains Mono', monospace;
-  font-size: 9px;
+  font-size: 10px;
   letter-spacing: 0.06em;
-  color: var(--faint);
+  color: var(--muted);
   border: 1px dashed var(--line);
   border-radius: 6px;
   padding: 3px 8px;
@@ -140,7 +237,7 @@
   align-items: center;
   gap: 6px;
   font-family: 'JetBrains Mono', monospace;
-  font-size: 9px;
+  font-size: 10px;
   color: var(--gold);
 }
 .stage-live::before {
@@ -335,8 +432,10 @@
 }
 .reasoning .reasoning-body {
   margin-top: 4px;
-  padding-left: 14px;
-  border-left: 1px solid var(--line, currentColor);
+  /* a tinted rounded block, in place of a rule down its left edge */
+  padding: 6px 12px;
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+  border-radius: 8px;
   opacity: 0.8;
   white-space: pre-wrap;
   line-height: 1.5;
@@ -415,8 +514,11 @@
 /* folded cards already sit on the fold's gutter — don't indent twice */
 .tool-steps .tool-card {
   margin-left: 0;
-  padding-left: 14px;
-  border-left: 1px solid var(--line);
+  /* folded cards sit in a tinted rounded group, in place of a rule down the
+     fold's left edge */
+  padding: 4px 12px;
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+  border-radius: 8px;
 }
 
 /* Plan mode's scenario picker (#293): compact mini-week cards on the log's
@@ -516,6 +618,31 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
+/* the skip link (task 92): the page's first Tab stop, out of sight until it
+   has focus, then a small chip at the top left with the app's ring */
+.skip-link:not(:focus) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.skip-link:focus {
+  position: fixed;
+  top: 10px;
+  left: 10px;
+  z-index: 1000;
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 13px;
+  text-decoration: none;
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
 /* Keyboard focus on the dial (WCAG 2.2 §2.4.7, §1.4.11 non-text contrast ≥3:1).
    Only :focus-visible — a mouse promote never shows the ring, a Tab/arrow always
    does. The arc is a thin SVG path, so a bounding-box outline would read oddly;
@@ -530,7 +657,7 @@
 .pri-arc:focus-visible {
   outline: none; /* SVG path: indicator is drawn, not a box outline */
   stroke: var(--ice);
-  stroke-width: 6;
+  stroke-width: 10;
   opacity: 1 !important;
   filter: drop-shadow(0 0 0 4px var(--bg)) drop-shadow(0 0 7px var(--ice));
 }
@@ -544,7 +671,7 @@
    side and centred above the dial (clicks pass through except on the pill) */
 .nx-topbar {
   position: absolute;
-  top: 12px;
+  top: calc(-48px + 60px * var(--dial-s, 1));
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -630,6 +757,18 @@
 .pri-lbl:hover tspan {
   opacity: 1 !important;
 }
+/* A label resting on the hovered dial is drawn solid, in both themes. Dimmed to
+   the shared 0.6 its time line (--muted) read 3.03-3.05:1 in carbon, and the
+   whole label 2.35-2.44:1 on the warm white; the tokens are already the quiet
+   tier (--muted 5.11:1 on the white --bg, 4.5:1 or more in carbon), so the
+   hierarchy stays in size and weight. One state, two selectors: the opacity
+   attribute FocusOrbit sets, and the stage's data-dial-hover with focus.css's
+   --dial-rest-opacity (the step-back and own-callout rules are !important and
+   still win). */
+.nx.sys .pri-lbl[opacity='0.6'],
+.nx.sys .nx-stage[data-dial-hover='true'] .pri-lbl {
+  opacity: 1;
+}
 .pri-demote {
   display: inline-flex;
   align-items: center;
@@ -645,7 +784,7 @@
   margin-top: 11px;
   white-space: nowrap;
   font-family: 'JetBrains Mono', monospace;
-  font-size: 9.5px;
+  font-size: 10px;
   color: var(--faint);
   border: 1px solid var(--line);
   border-radius: 999px;
@@ -695,7 +834,7 @@
 }
 .pri-range .xd {
   margin-left: 0.4em;
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.06em;
   color: var(--gold);
@@ -749,10 +888,12 @@
 }
 .frail .vlabel {
   font-family: 'JetBrains Mono', monospace;
-  font-size: 8.5px;
+  font-size: 10px;
   letter-spacing: 0.16em;
   text-transform: uppercase;
-  color: var(--faint);
+  /* text that names something reads at 4.5:1 or more in both themes; --faint
+     is for hints you can skip */
+  color: var(--muted);
 }
 /* the thread box the pill expands into */
 .tbox {
@@ -788,11 +929,12 @@
 }
 .tgrp {
   font-family: 'JetBrains Mono', monospace;
-  font-size: 8px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: var(--faint);
+  /* a head names its group: --muted, as .frail .vlabel */
+  color: var(--muted);
   margin: 11px 0 6px;
   display: flex;
   align-items: center;
@@ -800,12 +942,6 @@
 }
 .tgrp:first-of-type {
   margin-top: 2px;
-}
-.tgrp::after {
-  content: '';
-  flex: 1;
-  height: 1px;
-  background: var(--line2);
 }
 .trow {
   display: flex;
@@ -831,7 +967,7 @@
 }
 .trow .mm {
   font-family: 'JetBrains Mono', monospace;
-  font-size: 9px;
+  font-size: 10px;
   color: var(--muted);
   margin-top: 1px;
 }
@@ -842,8 +978,8 @@
   /* the dial ring's true centre. OG.ox (80) is chosen so cx + ox = w/2, so the
      dial axis IS the stage's 50%; top tracks OG.cy. */
   left: 50%;
-  top: 354px;
-  transform: translate(-50%, -50%);
+  top: calc(354px * var(--dial-s, 1));
+  transform: translate(-50%, -50%) scale(var(--dial-s, 1));
   text-align: center;
   /* paired with OG.ri in orbitGeometry.ts (ri=170 → 340px diameter): long titles
      must wrap INSIDE the drawn inner ring, never cross it. width stays 290px on
@@ -874,7 +1010,7 @@
   pointer-events: auto;
 }
 .nx-task:focus-visible {
-  outline: var(--focus-ring);
+  outline: var(--focus-ring-strong);
   outline-offset: var(--focus-offset);
   border-radius: 8px;
 }
@@ -898,6 +1034,8 @@
   position: relative;
   border-radius: 12px;
   cursor: pointer;
+  /* Outer grips render before every tile, in tree order, so this column adds
+     no stacking context above the drag ghost. */
 }
 /* a focusable day column (it's a clickable region, made tabbable in WeekColumns).
    A plain outline would be clipped by the lane's own clipping, so the ring is a
@@ -919,7 +1057,15 @@
   box-shadow: inset 0 0 0 1.4px var(--ice-bd);
   cursor: default;
 }
-.nxb-col.past {
+/* a past day reads dimmed. Its opacity makes the column a stacking context,
+   so during a drop into a past day a noted neighbour's dashed outline paints
+   under the ghost; there the ghost's own 'with a note' chip (a grid sibling,
+   above the ghost) carries the cue. Today and later columns show both.
+   Task 92: not while the day or a block in it has keyboard focus. An outline
+   cannot escape its parent's opacity, so the ring on a past day's block (where
+   the Week's Tab stop lands first) faded with it, 2.93:1 carbon and 1.90:1
+   white. With focus in it the day reads at full strength, ring and all. */
+.nxb-col.past:not(:focus-visible, :has(:focus-visible)) {
   opacity: 0.45;
 }
 /* the day-load density tint (#301): planned work vs the user's demonstrated
@@ -957,7 +1103,7 @@
 }
 .nxb-dl .n {
   font-family: 'JetBrains Mono', monospace;
-  font-size: 9px;
+  font-size: 10px;
   color: var(--muted);
   margin-top: 1px;
 }
@@ -971,8 +1117,9 @@
 }
 .nxb-hl {
   font-family: 'JetBrains Mono', monospace;
-  font-size: 9px;
-  color: var(--faint);
+  font-size: 10px;
+  /* the hours are how the grid is read: 4.5:1 or more in both themes */
+  color: var(--muted);
 }
 .nxb-now {
   position: absolute;
@@ -1005,23 +1152,26 @@
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 1px;
+  /* a tile too short for its title and its time keeps the title whole: the time
+     wraps into a second column, past the tile's right edge, where the tile clips
+     it away (task 89). The column gap is wider than the side padding, so the second
+     column starts outside the tile and none of it shows (round 3) */
+  flex-wrap: wrap;
+  align-content: flex-start;
+  row-gap: 1px;
+  column-gap: 16px;
   padding: 3px 8px;
   cursor: pointer;
 }
-/* thin slices (no room for a second line): trim padding so one clamped line still fits */
+/* thin slices (no room for a second line): trim padding so one clamped line still fits.
+   The shortest tile is 12 px, the 10 px title's whole line with a pixel to spare
+   above and below its glyphs (task 89), or a half hour less 1 px where a half hour
+   is shorter (the column is the grid's 24 hours: 100% / 48 is half an hour), so a
+   block right after it keeps 1 px of clear space (round 3) */
 .nxb-blk.thin {
   padding: 0 7px;
-  gap: 0;
-}
-/* a focusable time block (tabbable in WeekColumns; Enter/Space opens its card).
-   Blocks pack tightly in a lane, so the ring is a crisp 2px outline at a small
-   offset — visible against the solid S1 fill on either theme, but never reaching
-   far enough to read as a neighbour's. (overflow:hidden clips the block's own
-   text, never its outline, so the ring is fully drawn.) */
-.nxb-blk:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: 1px;
+  row-gap: 0;
+  min-height: min(12px, calc(100% / 48 - 1px));
 }
 .nxb-blk .t {
   font-family: 'Hanken Grotesk', sans-serif;
@@ -1032,25 +1182,55 @@
   text-overflow: ellipsis;
   line-height: 1.2;
 }
+/* each line keeps its whole box: a line that may not shrink is never clipped by its
+   own overflow, and a full-width line puts the next column outside the tile */
+.nxb-blk .t,
+.nxb-blk .m {
+  width: 100%;
+  flex-shrink: 0;
+}
 .nxb-blk .t.small {
-  font-size: 9.5px;
+  font-size: 10px;
   font-weight: 650;
 }
-/* the smallest blocks (≈≤35 min): shrink so a single line is still legible in ~10px */
+/* the smallest blocks (under 15 px): one 10 px line, in its whole 1.2 line box so
+   no glyph is cut (task 89) */
 .nxb-blk .t.tiny {
-  font-size: 8px;
-  line-height: 1;
+  font-size: 10px;
+}
+/* a one-line tile with room for its start time shows it ahead of the title, and the
+   title wins when both do not fit (task 89): the line is a row that runs right to left
+   and wraps, the title first in its order, so the time is the item that wraps, onto a
+   second line the line's own height hides, and the title, alone on the first line, sits
+   at the left and ends in an ellipsis only when it alone is too long */
+.nxb-blk .t.timed {
+  display: flex;
+  flex-direction: row-reverse;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-content: flex-start;
+  column-gap: 0.35em;
+  height: 1.2em;
+}
+.nxb-blk .t.timed .tt {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.nxb-blk .t.timed .ti {
+  flex: none;
 }
 /* inline start time on a wide single-line block — Google's "9:00 Standup" density */
 .nxb-blk .t .ti {
   font-family: 'JetBrains Mono', monospace;
-  font-size: 0.86em;
+  font-size: 10px;
   font-weight: 600;
   opacity: 0.7;
 }
 .nxb-blk .m {
   font-family: 'JetBrains Mono', monospace;
-  font-size: 8.5px;
+  font-size: 10px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1174,7 +1354,7 @@
   width: 32px;
   text-align: right;
   font-family: 'JetBrains Mono', monospace;
-  font-size: 9.5px;
+  font-size: 10px;
   font-weight: 700;
   color: var(--gold);
   pointer-events: none;
@@ -1205,17 +1385,48 @@
 .nxb-blk {
   cursor: grab;
 }
-/* resize grips (#347) — thin edge zones; the drag/keyboard both change duration.
-   Transparent at rest so a block reads clean; a faint bar surfaces on hover so
-   the affordance is discoverable. Pointer-only (aria-hidden), so no text for the
-   overlap gate and no extra tab stop — the keyboard Alt+arrows own a11y. */
+/* resize grips (#347) — edge zones; the drag/keyboard both change duration.
+   Transparent at rest so a block reads clean; a tinted rounded pill surfaces on
+   hover, on focus and while the edge is held, so the affordance is discoverable,
+   and no edge line is ever drawn (task 89). Pointer-only (aria-hidden), so no text
+   for the overlap gate and no extra tab stop — the keyboard Alt+arrows own a11y.
+   Each grip is one 24 px target straddling its edge: 6 px inside the tile (here)
+   and 18 px beyond it (.nxb-grip-out, under every tile). */
 .nxb-resize {
   position: absolute;
   left: 0;
   right: 0;
-  height: 7px;
+  height: 6px;
   z-index: 6;
   cursor: ns-resize;
+}
+.nxb-grip-out {
+  position: absolute;
+  z-index: auto;
+  cursor: ns-resize;
+}
+.nxb-grip-out::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 22px;
+  max-width: 60%;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--muted);
+  opacity: 0;
+  transition: opacity 0.12s ease;
+  pointer-events: none;
+}
+.nxb-grip-out.top::after {
+  bottom: 2px;
+}
+.nxb-grip-out.bottom::after {
+  top: 2px;
+}
+.nxb-grip-out:hover::after {
+  opacity: 0.5;
 }
 .nxb-resize.top {
   top: 0;
@@ -1230,11 +1441,12 @@
   transform: translateX(-50%);
   width: 22px;
   max-width: 60%;
-  height: 3px;
-  border-radius: 2px;
+  height: 4px;
+  border-radius: 999px;
   background: currentColor;
   opacity: 0;
   transition: opacity 0.12s ease;
+  pointer-events: none;
 }
 .nxb-resize.top::after {
   top: 1px;
@@ -1242,11 +1454,14 @@
 .nxb-resize.bottom::after {
   bottom: 1px;
 }
-.nxb-blk:hover .nxb-resize::after {
+.nxb-blk:hover .nxb-resize::after,
+.nxb-blk:focus-visible .nxb-resize::after,
+.wk-grid.resizing .nxb-blk.drag-src .nxb-resize::after {
   opacity: 0.4;
 }
 @media (prefers-reduced-motion: reduce) {
-  .nxb-resize::after {
+  .nxb-resize::after,
+  .nxb-grip-out::after {
     transition: none;
   }
 }
@@ -1254,26 +1469,47 @@
 .nxs1 .nxb-blk.drag-src {
   opacity: 0.32;
 }
-/* a block the candidate drop would overlap — warning glow, never moved unasked */
-.nxs1 .nxb-blk.clash {
+/* a block the candidate drop lands beside, with a note (PLANNER slice 1b):
+   every drop lands where it falls, so the cue is the calm accent. The theme's
+   own tokens (--gold, --glow) keep it readable in both themes, and a --bg gap
+   sets the ring off a block painted in the same accent. Audited in
+   ui/__tests__/colorContrast.test.ts. */
+.nxs1 .nxb-blk.noted {
   box-shadow:
-    0 0 0 1.6px rgba(214, 92, 92, 0.9),
-    0 0 16px rgba(214, 92, 92, 0.55);
+    0 0 0 2px var(--bg),
+    0 0 0 3.5px var(--gold),
+    var(--glow);
 }
-/* rejected drop (calendar event or conflict) snapping home */
-.nxb-blk.bounced {
-  animation: wkBounce 0.34s ease;
+/* its outline draws above the ghost (z-index over the ghost's 25), so the
+   block the drop lands beside stays in sight while the ghost's opaque face
+   covers it */
+.nxs1 .nxb-blk.noted::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 26;
+  pointer-events: none;
+  border-radius: inherit;
+  border: 1.5px dashed var(--gold);
 }
-@keyframes wkBounce {
-  0% {
-    transform: scale(1.04);
-  }
-  45% {
-    transform: scale(0.97);
-  }
-  100% {
-    transform: scale(1);
-  }
+/* a focusable time block (tabbable in WeekColumns; Enter/Space opens its card).
+   An --ice ring on an --ice tile changes nothing, so the ring carries the page
+   surface as well as the accent. Forced colours keep the transparent outline;
+   a current block keeps its outer now cue too. */
+.nxs1 .nxb-blk:focus-visible {
+  outline: 2px solid transparent;
+  outline-offset: -2px;
+  box-shadow:
+    inset 0 0 0 2px var(--bg),
+    inset 0 0 0 4px var(--ice);
+}
+.nxs1 .nxb-blk.now:focus-visible {
+  box-shadow:
+    inset 0 0 0 2px var(--bg),
+    inset 0 0 0 4px var(--ice),
+    0 0 0 2px var(--bg),
+    0 0 0 3.6px var(--ice),
+    0 0 22px var(--glowc);
 }
 
 .wk-ghost {
@@ -1299,13 +1535,43 @@
   background: rgba(var(--pb-rgb), 0.16);
   color: var(--teal);
 }
-.wk-ghost.clash {
-  border-color: rgba(214, 92, 92, 0.95);
-  background: rgba(214, 92, 92, 0.16);
-  color: #b34141;
+/* the drop lands with a note: an opaque --panel face with --ink words, so
+   "lands with a note" reads over whatever time it shares (a block in the same
+   accent included); the accent rides the solid edge, set off by a --bg halo
+   like the noted block's ring, and the glow. Audited per theme and pet in
+   ui/__tests__/colorContrast.test.ts. */
+.wk-ghost.noted {
+  opacity: 0.94;
+  border-style: solid;
+  border-color: var(--gold);
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow:
+    0 0 0 1.5px var(--bg),
+    var(--glow);
 }
 .wk-ghost.external {
   border-style: dotted;
+}
+/* 'with a note': a short chip on the ghost's top edge, outside its face, so
+   it reads whole in the narrowest column and beside the shortest ghost. The
+   ghost's own audited pair: --ink words on a --panel face, a --gold edge. */
+.wk-ghost-chip {
+  position: absolute;
+  z-index: 27;
+  pointer-events: none;
+  box-sizing: border-box;
+  height: 14px;
+  padding: 0 5px;
+  border-radius: 7px;
+  border: 1px solid var(--gold);
+  background: var(--panel);
+  color: var(--ink);
+  font-family: 'Hanken Grotesk', sans-serif;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 12px;
+  white-space: nowrap;
 }
 .wk-ghost-t {
   font-family: 'Hanken Grotesk', sans-serif;
@@ -1318,17 +1584,12 @@
 }
 .wk-ghost-m {
   font-family: 'JetBrains Mono', monospace;
-  font-size: 8.5px;
+  font-size: 10px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   line-height: 1.2;
   opacity: 0.85;
-}
-@media (prefers-reduced-motion: reduce) {
-  .nxb-blk.bounced {
-    animation: none;
-  }
 }
 
 /* ── hover preview (S1 material; read-only, floats BESIDE a block) ──────
@@ -1374,7 +1635,7 @@
 }
 .wk-preview-m {
   font-family: 'JetBrains Mono', monospace;
-  font-size: 9.5px;
+  font-size: 10px;
   color: var(--muted);
   margin-top: 3px;
   white-space: nowrap;
@@ -1436,6 +1697,29 @@
   line-height: 1.5;
   color: var(--muted);
 }
+/* DATA-SAFETY M5: the start's copy did not open — one calm line, one tap */
+.open-failed {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  max-width: 360px;
+  margin: 18vh auto 0;
+  padding: 18px 20px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--gold) 8%, var(--panel));
+  text-align: center;
+}
+/* a target 24 px tall or more, like the nudge taps (task 79 round 2, R4) */
+.open-failed .open-failed-retry {
+  min-height: 24px;
+}
+.open-failed .open-failed-line {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink);
+}
 .err-boundary.err-full {
   flex-direction: column;
   text-align: center;
@@ -1471,7 +1755,8 @@
 .k {
   font-family: 'JetBrains Mono', monospace;
   font-weight: 700;
-  font-size: 0.92em;
+  /* a keycap is a touch smaller than its line, and never under 10 px (task 89) */
+  font-size: max(10px, 0.92em);
   color: var(--muted);
   border: 1px solid var(--line);
   border-radius: 4px;
@@ -1520,7 +1805,6 @@
   align-items: center;
   gap: 6px;
   padding: 9px 12px;
-  border-bottom: 1px solid var(--line);
   background: var(--panel);
   font-size: 11px;
 }
@@ -1562,7 +1846,6 @@
   align-items: center;
   gap: 9px;
   padding: 13px 16px;
-  border-bottom: 1px solid var(--line);
 }
 .cmdk-input-row .p-arr {
   color: var(--ice);
@@ -1600,10 +1883,11 @@
   margin-top: 6px;
 }
 .cmdk-group-h {
-  font-size: 9.5px;
+  font-size: 10px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--faint);
+  /* a head names its group: --muted, as .frail .vlabel */
+  color: var(--muted);
   padding: 6px 10px 3px;
 }
 
@@ -1692,7 +1976,6 @@
   align-items: center;
   gap: 8px;
   padding: 9px 14px;
-  border-top: 1px solid var(--line);
   background: var(--panel);
   color: var(--ink);
   font-size: 11.5px;
@@ -1813,7 +2096,7 @@
   height: 17px;
   border-radius: 50%;
   border: 1px solid var(--line);
-  font-size: 9.5px;
+  font-size: 10px;
   flex: none;
 }
 .aks-dot.on {
@@ -1897,7 +2180,6 @@
   gap: 10px;
   margin-top: 18px;
   padding-top: 14px;
-  border-top: 1px solid var(--line2);
 }
 .aks-foot-hint {
   font-family: 'JetBrains Mono', monospace;
@@ -1927,6 +2209,10 @@
 .ob-card {
   position: relative;
   width: min(420px, 100%);
+  /* task 69: the desktop window goes down to 360 px tall; a card taller than
+     the window scrolls inside itself, as the guided steps' card does */
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
   background: var(--glass);
   border: 1px solid var(--ice-bd);
   border-radius: 18px;
@@ -1974,8 +2260,11 @@
 }
 .ob-art-cap {
   font-family: 'JetBrains Mono', monospace;
-  font-size: 7px;
-  letter-spacing: 0.14em;
+  font-size: 10px;
+  /* 'MIN LEFT' sits 5 units lower and a little tighter, so it clears the hub by
+     4.6 px and stays inside the ring (task 89) */
+  letter-spacing: 0.06em;
+  transform: translateY(5px);
   text-transform: uppercase;
   fill: var(--muted);
 }
@@ -2051,12 +2340,14 @@
 }
 .ob-mini a {
   color: var(--ice);
-  text-decoration: none;
-  border-bottom: 1px solid var(--ice-bd);
+  /* an underline, drawn as one rather than as a bottom border */
+  text-decoration: underline;
+  text-decoration-color: var(--ice-bd);
+  text-underline-offset: 3px;
 }
 .ob-mini a:hover {
   color: var(--gold);
-  border-bottom-color: var(--gold);
+  text-decoration-color: var(--gold);
 }
 .ob-uris {
   display: flex;
@@ -2122,7 +2413,6 @@
   gap: 10px;
   margin-top: 14px;
   padding-top: 13px;
-  border-top: 1px solid var(--line2);
 }
 .ob-later {
   font-family: 'JetBrains Mono', monospace;
@@ -2344,7 +2634,8 @@
   padding: 48px 32px 64px;
   display: flex;
   flex-direction: column;
-  gap: 22px;
+  --inbox-gap: 22px;
+  gap: var(--inbox-gap);
 }
 .inbox-head {
   display: flex;
@@ -2364,6 +2655,11 @@
   max-width: 46ch;
   margin: 0;
   line-height: 1.5;
+}
+/* the capture line's live region stands empty until it speaks; empty, it
+   gives back the page's gap, so the page reads as before */
+.inbox-sub[role='status']:empty {
+  margin-top: calc(-1 * var(--inbox-gap));
 }
 .inbox-capture {
   display: flex;
@@ -2437,7 +2733,6 @@
   align-items: center;
   gap: 8px 12px;
   padding-top: 10px;
-  border-top: 1px solid var(--line);
 }
 .inbox-offer-when {
   font-family: 'JetBrains Mono', monospace;
@@ -2534,7 +2829,7 @@
   border: 0;
   background: none;
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 10px;
   line-height: 1.2;
   color: var(--muted);
   text-align: left;
@@ -2628,7 +2923,7 @@
   box-shadow: none;
   padding: 0 4px;
   font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-size: 10px;
   font-weight: 600;
   color: var(--muted);
 }
@@ -2865,7 +3160,6 @@
   justify-content: space-between;
   gap: 6px;
   padding: 8px 10px;
-  border-bottom: 1px solid var(--line);
   background: var(--panel);
 }
 .nx-clock .dp-month {
@@ -2908,7 +3202,7 @@
 }
 .nx-clock .dp-grid th {
   padding: 3px 0;
-  font-size: 9.5px;
+  font-size: 10px;
   font-weight: 400;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -2958,7 +3252,6 @@
   justify-content: space-between;
   gap: 8px;
   padding: 7px 10px 8px;
-  border-top: 1px solid var(--line);
   font-size: 10px;
   color: var(--muted);
 }
@@ -2984,4 +3277,61 @@
 .nx-clock .dp .dp-today:focus-visible {
   outline: var(--focus-ring);
   outline-offset: 2px;
+}
+
+.plan-model {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 10px;
+}
+
+/* the Claude plan card's commands (claude update, claude auth login) read as one
+   unit: a line breaks around a command, never inside it */
+.plan-fix code {
+  white-space: nowrap;
+}
+
+.plan-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+/* MEMORY S6: the memory card's small words on a soft tint (its chips and the
+   "let go" rows). In white an accent alone sits just under 4.5:1 on its own
+   tint, so the words deepen toward ink there; carbon keeps the accent. The
+   date on a tint moves a step toward ink in both themes.
+   colorContrast.test.ts holds every pet to 4.5:1 in both themes. */
+.set-card[data-card='memory'] {
+  --mem-teal: var(--teal);
+  --mem-ice: var(--ice);
+  --mem-gold: var(--gold);
+  --mem-muted: color-mix(in srgb, var(--muted) 75%, var(--ink));
+}
+.sys--light .set-card[data-card='memory'] {
+  --mem-teal: color-mix(in srgb, var(--teal) 75%, var(--ink));
+  --mem-ice: color-mix(in srgb, var(--ice) 75%, var(--ink));
+  --mem-gold: color-mix(in srgb, var(--gold) 75%, var(--ink));
+  --mem-muted: color-mix(in srgb, var(--muted) 75%, var(--ink));
+}
+
+/* one writer per profile (task 77): a following tab's line, in its own band
+   above the pages (App), so it covers nothing they show at any width, set off
+   by its own panel fill (no rule line: rows go by spacing); tokens only, so
+   carbon and white both read it. Its chip is the chat's own tinted chip (the
+   btn-chip primitive). */
+.follower-line {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px 12px;
+  padding: 6px 16px;
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 13px;
+  text-align: center;
 }

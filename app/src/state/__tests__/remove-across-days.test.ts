@@ -201,7 +201,7 @@ describe('#62 — keyless: a time alone never reaches across days', () => {
       { label: 'today 12:00', reply: 'remove lunch today at 12:00' },
       { label: 'tomorrow 12:00', reply: 'remove lunch tomorrow at 12:00' },
       { label: 'thursday 12:00', reply: 'remove lunch on thursday at 12:00' },
-      { label: 'all of them', reply: 'remove all lunch' },
+      { label: 'all of them', reply: 'remove lunch: all of them' },
     ])
   })
 
@@ -270,11 +270,26 @@ describe('#62 — keyed remove_blocks behaves the same', () => {
     expect(asked.startsWith(CHOICES_POSTED)).toBe(true)
     expect(lunchIds()).toEqual(['thu', 'tue', 'wed'])
 
+    /* "the one tomorrow" is that chip's pick (#131), and a chip's tap makes
+       the week its picture drew, keyed too (VIEW 5): the floor removes
+       tomorrow's lunch, and the model is not asked */
     let removed = ''
     scriptedModel.midTurn = (exec) => {
       removed = exec.remove({ query: 'lunch', at: '12:00', dayOffset: 1 })
     }
     await say('the one tomorrow')
+    await settle()
+    expect(removed).toBe('')
+    expect(lunchIds()).toEqual(['thu', 'tue'])
+  })
+
+  it('the model’s own dayOffset removes exactly one', async () => {
+    await fresh(threeLunches(), 'local')
+    let removed = ''
+    scriptedModel.midTurn = (exec) => {
+      removed = exec.remove({ query: 'lunch', at: '12:00', dayOffset: 1 })
+    }
+    await say('drop tomorrow’s 12 o clock lunch')
     await settle()
     expect(removed).toMatch(/^Removed — /)
     expect(lunchIds()).toEqual(['thu', 'tue'])
@@ -316,7 +331,7 @@ describe('#62 review — a weekday-named title is still the title', () => {
     expect(idsOf('Friday demo')).toEqual(['wed']) // Thursday's went — not a Friday nobody has
   })
 
-  it('keyed: the "both" chip sweeps every match — the title never pins it to Friday', async () => {
+  it('keyed: the "both" chip takes both matches — the title never pins it to Friday', async () => {
     await fresh([named('wed', 'Friday demo', WED), named('thu', 'Friday demo', THU)], 'local')
     scriptedModel.midTurn = (exec) => {
       exec.remove({ query: 'Friday demo', at: '15:00' })
@@ -327,10 +342,10 @@ describe('#62 review — a weekday-named title is still the title', () => {
     expect(ask.choices!.map((c) => c.reply)).toEqual([
       'remove Friday demo tomorrow at 15:00',
       'remove Friday demo on thursday at 15:00',
-      'remove all Friday demo',
+      'remove Friday demo: both',
     ])
-    /* a chip reply is a complete remove the parser acts on — pick it on the
-       keyless floor so the PARSE of "remove all Friday demo" is what's proven */
+    /* task 138: the "both" chip takes the two blocks the ask named, by id, on
+       the keyless floor too */
     scriptedModel.reset()
     useMew.getState().updateSettings({ modelLocation: 'remote' })
     await useMew.getState().pickChoice(ask.id, ask.choices!.find((c) => c.label === 'both')!.id)

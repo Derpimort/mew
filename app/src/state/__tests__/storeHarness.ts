@@ -41,10 +41,91 @@
    fixtures, its own clock and its own `beforeEach` — this replaces the copied
    plumbing, not the test's own setup. */
 
-import { chatOrder } from '../../adapters/storage-port'
+import { afterEach, beforeEach, vi } from 'vitest'
+import { chatOrder, type StoragePort } from '../../adapters/storage-port'
 import { dayKey } from '../../domain/time'
-import type { Block, ChatMessage, Settings } from '../../domain/types'
+import { isSeedRow, SEED_ROW } from '../../domain/seedRow'
+import { NOT_LOADED } from '../firstUse'
+import type { Block, ChatMessage, MemoryEvent, Settings } from '../../domain/types'
 import type { ToolExecutor } from '../../adapters/model/types'
+
+/* ── a relaunch's timers (task 128) ─────────────────────────────────── */
+
+/** Clear every pending timer and keep the test's own clock: the way a
+    relaunch in a store test drops the last launch's timers. vitest's
+    `vi.clearAllTimers()` alone also puts the fake clock back to the moment
+    fake timers were installed, which is the REAL now, so the launch after it
+    hydrated on the real date: once the real clock in CI (UTC) passed the
+    morning brief's 08:30, the boot tick posted a brief stamped with it and
+    eight tests failed. clock-guard.test.ts keeps raw `vi.clearAllTimers()`
+    to the after-hooks, where no launch follows. */
+export function clearTimersKeepClock(): void {
+  const now = Date.now()
+  vi.clearAllTimers()
+  vi.setSystemTime(now)
+  if (Date.now() !== now) throw new Error('a relaunch lost the test clock')
+}
+
+/** Task 134: a store suite on real timers boots at the suite clock. Each
+    test fakes Date alone, from the suite clock (vitest.config.ts
+    fakeTimers.now, TEST_NOW in testClock.ts), moving with real time, so its
+    timers, the database and its waits stay real and its day and hour are the
+    same in every zone and at every hour. Call it at the top of the file, above
+    the hooks that build a profile or start the store; a date a suite builds
+    at import is TEST_NOW's. */
+export function suiteClockPerTest(): void {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: true })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+}
+
+/* ── a store left running by an earlier test (task 275) ──────────────── */
+
+/* A file that starts the app's modules fresh (vi.resetModules) over the real
+   storage leaves each start's store running when its test ends, and deletes
+   'mew' before the next test. The delete closes that store's copy, and its
+   port takes the close for a copy cleared under a running app (DATA-SAFETY
+   M6): the store puts its whole screen back into the NEXT test's database,
+   where a start can take those rows for its own (a first start in
+   landing-settings.test.ts read 26 such put-backs). The fence lets a store
+   put back only while the test that started it runs, so a clear inside a
+   test (the M6 rows) still puts back. The port still warns that its copy
+   was cleared: it sees the close before the fence. The test number lives on
+   globalThis, so every copy of this module reads the same one. */
+const fence = ((globalThis as { __mewStoreFence?: { test: number } }).__mewStoreFence ??= {
+  test: 0,
+})
+
+/** Number the file's tests. Call it at the top of the file, above the
+    `beforeEach` that deletes 'mew', so a test has its number before the
+    delete closes the earlier tests' copies. */
+export function fencePerTest(): void {
+  beforeEach(() => {
+    fence.test++
+  })
+}
+
+/** `port`, whose put-back runs only in the test that made it. */
+export function fenceLost<P extends Pick<StoragePort, 'onLost'>>(port: P): P {
+  const mine = fence.test
+  return {
+    ...port,
+    onLost: (handler: () => void) => port.onLost?.(() => mine === fence.test && handler()),
+  }
+}
+
+/** After a start's vi.resetModules(): the store it imports next gets the
+    real storage, fenced. A file that mocks the storage itself fences its
+    port with `fenceLost` instead. */
+export function fenceStorage(): void {
+  vi.doMock('../../adapters/storage', async (real) => {
+    const mod = await real<typeof import('../../adapters/storage')>()
+    return { ...mod, createDexieStorage: () => fenceLost(mod.createDexieStorage()) }
+  })
+}
 
 /* ── the in-memory database every store test writes through ────────── */
 
@@ -108,6 +189,16 @@ export const desktopMock = () => ({
   writeBackup: async () => {},
   registerCloseFlush: () => {},
   backupPath: () => '',
+  safetyBackupPath: () => '',
+  /* a plain browser: no disk to keep the copy from before the move on */
+  writeSafetyBackup: async () => null,
+  restoreSnapshotPath: () => '',
+  writeRestoreSnapshot: async () => null,
+  readRestoreSnapshot: async () => null,
+  /* task 109: no held copy is kept or offered */
+  keepHeldCopy: async () => null,
+  heldCopies: async () => [],
+  endHeldCopy: async () => null,
   openBackupFolder: async () => {},
   onUpdateReady: () => {},
   applyUpdate: async () => {},
@@ -118,7 +209,102 @@ export const desktopMock = () => ({
   onShellTick: () => {},
   onTrayAction: () => {},
   updateTray: async () => {},
+  /* the capture shortcut a desktop start registers (hydrate), taken */
+  setCaptureHotkey: async () => true,
+  /* the shell's calls are in (PERF 6; lazy-desktop.test.ts covers their load) */
+  desktopShellReady: async () => true,
+  desktopShellLoaded: () => true,
 })
+
+/* PERF 6: each desktop call's answer when MEW's desktop side did not load
+   (adapters/desktop.ts's `missing`), with the arguments a test calls it with.
+   'reload' rejects with NOT_LOADED.desktop. lazy-desktop.test.ts pins every
+   row against the facade itself and checks the table names every call, so a
+   store test that builds its missing shell from it (desktopShellOut) sees the
+   whole of it. */
+export const SHELL_MISSING: Record<string, { args: unknown[]; answer: unknown }> = {
+  writeBackup: { args: ['{}'], answer: false },
+  writeSafetyBackup: { args: [async () => '{}'], answer: false },
+  writeRestoreSnapshot: { args: ['{}'], answer: false },
+  readRestoreSnapshot: { args: [], answer: 'reload' },
+  keepBackup: { args: ['{}'], answer: null },
+  hasBackup: { args: [], answer: true },
+  readBackup: { args: [], answer: null },
+  keepHeldCopy: { args: ['{}'], answer: null },
+  heldCopies: { args: [], answer: [] },
+  endHeldCopy: { args: ['mew-backup-held-2026-07-01.json'], answer: null },
+  latestBackupDate: { args: [], answer: null },
+  openBackupFolder: { args: [], answer: undefined },
+  focusMainWindow: { args: [], answer: undefined },
+  oauthLoopback: { args: ['st', () => 'https://example.org'], answer: 'reload' },
+  brainEndpoint: { args: [], answer: null },
+  brainStatus: { args: [], answer: null },
+  applyUpdate: { args: [], answer: 'reload' },
+  setCaptureHotkey: { args: ['CmdOrCtrl+Shift+Space'], answer: true },
+  updateTray: { args: ['idle', 'MEW'], answer: undefined },
+  setMcpServerEnabled: { args: [true], answer: null },
+  mcpRespond: { args: ['1', { status: 200, body: '' }], answer: 'reload' },
+  chatGptStatus: { args: [], answer: 'reload' },
+  chatGptBegin: {
+    args: [{ redirectUri: 'r', stateValue: 's', nonce: 'n', challenge: 'c' }],
+    answer: 'reload',
+  },
+  chatGptExchange: {
+    args: [{ code: 'c', clientId: null, redirectUri: 'r', verifier: 'v', nonce: 'n' }],
+    answer: 'reload',
+  },
+  chatGptAccessToken: { args: [], answer: 'reload' },
+  chatGptSignOut: { args: [], answer: 'reload' },
+  openChatGptUsage: { args: [], answer: 'reload' },
+  openClaudeSetup: { args: [], answer: 'reload' },
+  claudeProbe: { args: [], answer: 'reload' },
+  claudeStart: { args: ['m', 'v', false], answer: 'reload' },
+  claudeSend: { args: ['1', 'hi'], answer: 'reload' },
+  claudeStop: { args: ['1'], answer: 'reload' },
+}
+
+/* the hooks: with the desktop side out, each waits for a later load and
+   nothing is added now */
+export const SHELL_HOOKS = [
+  'registerCloseFlush',
+  'onBrainEndpoint',
+  'onBrainStatus',
+  'onUpdateReady',
+  'onTrayAction',
+  'onShellTick',
+  'onMcpRequest',
+  'installLinkHook',
+  'onClaudeLine',
+  'onClaudeExit',
+]
+
+/** A desktop mock whose shell can be out: while `out()` holds, every call
+    answers its SHELL_MISSING row, every hook adds nothing, and the shell
+    reads as unloaded; otherwise each answers as `disk` does. */
+export function desktopShellOut<T extends Record<string, unknown>>(disk: T, out: () => boolean): T {
+  type Fn = (...args: unknown[]) => unknown
+  const own = (name: string) => disk[name] as Fn | undefined
+  const unmocked = (name: string) => () => {
+    throw new Error(`${name} is not in this test's desktop mock`)
+  }
+  const shell: Record<string, unknown> = { ...disk }
+  for (const [name, { answer }] of Object.entries(SHELL_MISSING)) {
+    const inner = own(name) ?? unmocked(name)
+    shell[name] = (...args: unknown[]) =>
+      !out()
+        ? inner(...args)
+        : answer === 'reload'
+          ? Promise.reject(new Error(NOT_LOADED.desktop))
+          : Promise.resolve(answer)
+  }
+  for (const name of SHELL_HOOKS) {
+    const inner = own(name) ?? unmocked(name)
+    shell[name] = (...args: unknown[]) => (out() ? () => {} : inner(...args))
+  }
+  shell.desktopShellReady = async () => !out()
+  shell.desktopShellLoaded = () => !out()
+  return shell as T
+}
 
 export const notifyMock = () => {
   const stub = () => ({ mirror: () => {} })
@@ -127,7 +313,8 @@ export const notifyMock = () => {
 
 export const brainMock = () => ({
   createGbrainHttp: () => ({
-    ingest: async () => {},
+    /* the port answers whether the page landed (task 147) */
+    ingest: async () => true,
     recall: async () => [],
     health: async () => false,
     listPrefs: async () => [],
@@ -140,7 +327,7 @@ export const brainMock = () => ({
    offline so the keyless floor answers. Nothing touches the network. */
 export const scriptedModel = {
   chunks: [] as string[],
-  midTurn: null as null | ((exec: ToolExecutor) => void),
+  midTurn: null as null | ((exec: ToolExecutor) => void | Promise<void>),
   ctxToday: null as string | null,
   reset() {
     this.chunks = []
@@ -157,11 +344,40 @@ export const aiAdapterMock = () => ({
       scriptedModel.ctxToday = ctx.todayKey
       const [first, ...rest] = scriptedModel.chunks
       if (first) yield first
-      scriptedModel.midTurn?.(exec)
+      await scriptedModel.midTurn?.(exec)
       for (const c of rest) yield c
     },
   }),
 })
+
+/** Task 108: a seeded profile made the owner's, as one they have lived in.
+    The sample week's history carries their own ids, and the week no longer
+    reads as the untouched seed: DS-1's print goes, as the first backup after
+    the owner's change lets it go. The sample week itself never reaches a
+    brain, so a test of what a brain hears from history starts here. Its rows
+    keep the seed's exact shape, which task 185's start pass knows as
+    2026.9.0's sample history, so the profile carries the owner's word to
+    send that history too (`sampleSent`, as after "send them too"). `db` is
+    the suite's in-memory database, which the next start reads. */
+export function ownersWeek(
+  useMew: {
+    getState: () => { memory: MemoryEvent[]; settings: Settings }
+    /* METHOD syntax, as freshStore's: bivariant, so the real store fits */
+    setState(s: { memory: MemoryEvent[]; settings: Settings }): void
+  },
+  db: { memory: Map<string, unknown>; settings: Settings | null }
+): void {
+  const { memory, settings } = useMew.getState()
+  const own = memory.map((e) =>
+    isSeedRow(e) ? { ...e, id: `own-${e.id.slice(SEED_ROW.length)}` } : e
+  )
+  db.memory.clear()
+  for (const e of own) db.memory.set(e.id, e)
+  const { seedPrint: _print, ...rest } = settings
+  const theirs: Settings = { ...rest, sampleSent: true }
+  db.settings = theirs
+  useMew.setState({ memory: own, settings: theirs })
+}
 
 /* ── what a test does with the store, rather than to the adapters ──── */
 

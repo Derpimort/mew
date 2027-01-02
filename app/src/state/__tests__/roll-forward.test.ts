@@ -92,12 +92,17 @@ vi.mock('../../adapters/notify', () => {
 })
 
 /* the brain's ingest records every page, so a pin can hear a roll the way the
-   brain does (a block page tagged with its event kind) */
-const brainIngest = vi.hoisted(() => ({ pages: [] as { tags?: string[]; body?: string }[] }))
+   brain does (a block page tagged with its event kind); a pin that waits for
+   pages is told as each one arrives */
+const brainIngest = vi.hoisted(() => ({
+  pages: [] as { tags?: string[]; body?: string }[],
+  waiting: [] as (() => void)[],
+}))
 vi.mock('../../adapters/brain/gbrainHttp', () => ({
   createGbrainHttp: () => ({
     ingest: async (page: { tags?: string[]; body?: string }) => {
       brainIngest.pages.push(page)
+      for (const told of brainIngest.waiting.splice(0)) told()
     },
     recall: async () => [],
     health: async () => false,
@@ -166,6 +171,15 @@ function block(over: Partial<Block>): Block {
   }
 }
 
+/* the series here are short on purpose: each is marked as filled far ahead,
+   so the fill pass at a start (task 81) leaves it as it is */
+const farAhead = (blocks: Block[]) =>
+  Object.fromEntries(
+    blocks.flatMap((b) =>
+      b.recurringBlockId ? [[b.recurringBlockId, { from: b.dayKey, through: '2099-12-31' }]] : []
+    )
+  )
+
 async function fresh(
   blocks: Block[],
   memory: MemoryEvent[] = [],
@@ -174,7 +188,11 @@ async function fresh(
   fakeDb.reset()
   blocks.forEach((b) => fakeDb.blocks.set(b.id, b))
   memory.forEach((e) => fakeDb.memory.set(e.id, e))
-  fakeDb.settings = { ...pristine.settings, modelLocation: location }
+  fakeDb.settings = {
+    ...pristine.settings,
+    modelLocation: location,
+    seriesFill: farAhead(blocks),
+  }
   vi.setSystemTime(FRI)
   useMew.setState(
     { ...pristine, lastTickDay: TODAY, nowMs: FRI.getTime(), lastActivityMs: FRI.getTime() },
@@ -213,6 +231,7 @@ const learnedRule = (rule: NonNullable<MemoryEvent['rule']>): MemoryEvent => ({
 beforeEach(() => {
   vi.useFakeTimers()
   brainIngest.pages.length = 0
+  brainIngest.waiting.length = 0
 })
 afterEach(() => {
   vi.useRealTimers()
@@ -300,10 +319,15 @@ describe('rolling forward moves the work (#19)', () => {
 
     /* the roll landed outside any turn — its snapshot must survive the next
        turn's fresh-exchange reset (#293), so a keyed "undo that" reaches it */
+    let undone = ''
     scriptedModel.chunks = ['on it — ', 'putting that back.']
-    scriptedModel.midTurn = (exec) => void exec.undoLast()
+    scriptedModel.midTurn = (exec) => void (undone = exec.undoLast())
     await say('undo that')
 
+    /* ruling 6207 Y5: what was taken back, and what stays (each original's time) */
+    expect(undone).toBe(
+      "Undone — took back the two blocks I'd just placed, two blocks are open again, each still at its time."
+    )
     expect(byId('rd')).toMatchObject({ status: 'open', dayKey: WED })
     expect(byId('rd')!.rolledToId).toBeUndefined()
     expect(byId('spec')).toMatchObject({ status: 'open', dayKey: THU })
@@ -683,6 +707,15 @@ describe('rolling forward keeps to the owner’s rules (#19)', () => {
 describe('a review roll is logged and heard like every roll (#19)', () => {
   const rolledEvents = () => useMew.getState().memory.filter((e) => e.kind === 'rolled')
   const rolledPages = () => brainIngest.pages.filter((p) => p.tags?.includes('rolled'))
+  /* task 77 (F3): a page goes once its claim's own write has landed under
+     this tab's seat, a turn after the roll, so the pin waits for the pages
+     it counts, not for a number of turns */
+  const heard = (n: number) =>
+    new Promise<void>((done) => {
+      const check = () =>
+        rolledPages().length >= n ? done() : void brainIngest.waiting.push(check)
+      check()
+    })
   const three = () => {
     const rrule = { freq: 'WEEKLY' as const, interval: 1 }
     return [
@@ -740,9 +773,15 @@ describe('a review roll is logged and heard like every roll (#19)', () => {
 
   it('the brain hears each roll as a rolled block page, and nothing for the pick with no room', async () => {
     await fresh(three())
+    /* PERF 2: a page goes only to a brain that is on (the port sends nothing
+       while it is off, and now builds nothing either); this stand-in heard
+       pages with the brain off, so the brain is switched on here */
+    useMew.getState().updateSettings({ brainEnabled: true })
+    await useMew.getState().brainReady()
 
     roll(['rd', 'gym-10', 'spec'])
 
+    await heard(2)
     const pages = rolledPages()
     expect(pages).toHaveLength(2)
     expect(pages.map((p) => p.body?.split('\n')[0]).sort()).toEqual(['# Gym', '# Roadmap draft'])

@@ -64,10 +64,8 @@ describe('washMinute — the day wash, per case', () => {
 })
 
 describe("today's words are exactly what they were", () => {
-  it('the date line matches the live clock’s own format', () => {
-    const now = new Date(2026, 8, 16, 9, 40)
-    const clockLine = `Wed · ${now.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`
-    expect(dayLine(TODAY)).toBe(clockLine)
+  it('the date line reads "Wed · Sep 16", in MEW’s own words', () => {
+    expect(dayLine(TODAY)).toBe('Wed · Sep 16')
   })
 
   it('the dial’s accessible name on today is unchanged; another day names itself', () => {
@@ -75,7 +73,7 @@ describe("today's words are exactly what they were", () => {
     expect(dialAriaLabel('2026-09-15', TODAY)).toBe(
       `focus dial: 12-hour clock showing the tasks for ${spokenDay('2026-09-15')}`
     )
-    expect(spokenDay('2026-09-15')).toMatch(/^Tuesday, \S+ 15$/)
+    expect(spokenDay('2026-09-15')).toBe('Tuesday, September 15')
   })
 
   it('the steps reach the day before and after, across month edges', () => {
@@ -99,12 +97,13 @@ describe('daySummary — the resting centre off today', () => {
     ]
     const s = daySummary(blocks, day)
     expect(s).toEqual({ blocks: 4, mews: 1, committedMin: 180 })
-    expect(daySummaryLine(s)).toBe('4 blocks · 3h committed · 1 mew')
+    expect(daySummaryLine(s, 'today')).toBe('4 blocks · 3h committed · 1 mew')
   })
 
-  it('positive voice: an empty day is clear, a day with nothing done names no shortfall', () => {
-    expect(daySummaryLine(daySummary([], TODAY))).toBe('a clear day — nothing on the books')
-    const line = daySummaryLine(daySummary([mk({})], TODAY))
+  it('positive voice: an empty day is clear, with open time only on a future day', () => {
+    expect(daySummaryLine(daySummary([], TODAY), 'past')).toBe('a clear day')
+    expect(daySummaryLine(daySummary([], TODAY), 'future')).toBe('a clear day · open all day')
+    const line = daySummaryLine(daySummary([mk({})], TODAY), 'today')
     expect(line).toBe('1 block · 1h committed')
     expect(line).not.toMatch(/missed|failed|behind|overdue|0 mews/i)
   })
