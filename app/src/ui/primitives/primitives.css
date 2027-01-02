@@ -343,8 +343,9 @@
   opacity: 1;
   pointer-events: auto;
 }
-.md-link-at .link-copy-field {
-  width: min(360px, 70vw);
+/* a refused copy in a reply: the address on a line of its own under the text */
+.md-byhand {
+  margin-top: 6px;
 }
 @media (prefers-reduced-motion: reduce) {
   .md-link-at .link-copy-pop,

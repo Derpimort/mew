@@ -8,7 +8,7 @@
 import { createContext, useContext, useMemo } from 'react'
 import { isTauri } from '../../adapters/desktop'
 import { browserUrl, linkOpens } from '../../domain/links'
-import { InlineLinkCopy } from './CopyLinkChip'
+import { InlineLinkCopy, ReplyCopies } from './CopyLinkChip'
 import { parseMarkdown, type MdBlock, type MdInline } from './markdownParser'
 
 /* SEC 3: the pages a searched turn returned; absent for every other text */
@@ -33,9 +33,13 @@ export function Markdown({
   return (
     <Linkable.Provider value={linkable}>
       <div className="md">
-        {blocks.map((b, i) => (
-          <Block key={i} block={b} />
-        ))}
+        {/* task 312: a refused copy of a link here leaves its address on a line
+            of its own under the text */}
+        <ReplyCopies>
+          {blocks.map((b, i) => (
+            <Block key={i} block={b} />
+          ))}
+        </ReplyCopies>
       </div>
     </Linkable.Provider>
   )
