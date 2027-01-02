@@ -119,6 +119,47 @@ until the file has a reputation; signing it is the owner's decision. The data fo
 by a file the proof leaves in each, not by reading the week. Like the Linux smoke, it runs on a
 dry-run only and does not gate the tag path.
 
+## Link proof: a chat link opens in the default browser on Windows
+
+Every check that clicked a link in chat ran against a stand-in shell, so none clicked one inside
+the real app. A dry-run's Windows leg runs
+[`desktop/scripts/windows-link-proof.mjs`](../desktop/scripts/windows-link-proof.mjs) against the
+release exe it just built (the file both installers carry):
+
+- It opens WebView2's DevTools port for that exe alone: the WebView2 loader appends the
+  machine policy `HKLM\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments`
+  (a value named after the exe, `--remote-debugging-port=…`) to the arguments the app passes.
+  A GitHub runner is elevated, and WebView2 150 and later ignore
+  `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` and the per-user policy in an elevated process, so the
+  machine policy is the way in (the variable is the fallback when it cannot be set). The policy
+  comes out again when the script ends. The app runs as shipped, and the script reaches its
+  page over the Chrome DevTools Protocol (Node's own WebSocket, no dependencies).
+- A stand-in Ollama on `localhost:11434` (the CSP allows it) answers a question from MEW's
+  evidence table, so the reply names `Leroy, 2009` and MEW puts that paper under it as a
+  source. The reply also carries a markdown link of its own.
+- For this Windows user, the `http` and `https` handlers run a stand-in browser that writes
+  down the address Windows started it with. The script clicks the source, then the reply's
+  link, with trusted input, and fails unless each click opened its address once: one
+  `openUrl` call for it, resolved; one start of the stand-in with it; and one refused
+  `shell.open`, the shell plugin's own ask, read from the page's exception reason.
+- Per click it keeps a window-level trace (the click's path, and whether it was handled by
+  the time it bubbled back to the window), each `openUrl` call and how it ended, the IPC the
+  webview sent, console warnings, new processes, and shots of the webview and the screen.
+  A direct `openUrl` call to a third address comes last, so a red tells "the click never
+  reached the opener" from "the opener refused". The artifact is
+  `mew-<version>-windows-x64-link-proof`.
+
+It replaces the user's browser handlers and sets a machine policy, so off a GitHub runner it
+refuses unless given `--clean-vm` (the step checks that first). When it ends it leaves the
+runner as it found it, because another proof can run after it on the same runner (the install
+proof's first case is a clean machine): the handlers go back (saved first when they were there,
+deleted when the run made them), the policy comes out with any key made for it, and MEW's
+folders the run made are removed (its app data, roaming and local, and `Documents\MEW`); a
+folder that was there before is left alone. Exit 1 names each link that did not open and why;
+exit 3 means it could not test (no webview, or no reply); exit 4 names what it could not put
+back. Its pure parts and the app landmarks it relies on are checked in `release-guard`. Like the
+launch smoke, it runs on a dry-run only.
+
 ## The updater's signing key (set from 2026.12.1)
 
 An installed MEW accepts an update only when the update's signature verifies against the public

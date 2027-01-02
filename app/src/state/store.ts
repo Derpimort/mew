@@ -1329,22 +1329,61 @@ function brainHears(): boolean {
 export const brain: BrainPort = brainChunk.port
 /** brain-on truth for the store's own gates — same ranking the port reads */
 export const brainOn = () => currentBrain(useMew.getState().settings).on
+/** A turn's pending day merges. The outbox reads `current` while the turn is
+    open; flushMergedDays puts it in the store and writes its final rows once. */
+let dayMerges: {
+  current: MemoryEvent[]
+  put: Map<string, MemoryEvent>
+  removed: Set<string>
+} | null = null
+
 /** A merged read of one slice of memory (a day, a week) applied to the
     store and to storage: the rows it now holds are written, the rows it
-    dropped are deleted. False when it is as it was. */
-async function mergeInto(
+    dropped are deleted. False when it is as it was. A deferred day returns
+    the pending array it will set, so the outbox can patch that day's index.
+    Exported for the turn-batching rows, not as a second write door. */
+export async function mergeInto(
   inSlice: (event: MemoryEvent) => boolean,
   merged: MemoryEvent[],
   slice?: DaySlice
-): Promise<boolean> {
-  const current = useMew.getState().memory
+): Promise<boolean>
+export async function mergeInto(
+  inSlice: (event: MemoryEvent) => boolean,
+  merged: MemoryEvent[],
+  slice: DaySlice | undefined,
+  defer: true
+): Promise<readonly MemoryEvent[] | false>
+export async function mergeInto(
+  inSlice: (event: MemoryEvent) => boolean,
+  merged: MemoryEvent[],
+  slice?: DaySlice,
+  defer = false
+): Promise<boolean | readonly MemoryEvent[]> {
+  const current = dayMerges?.current ?? useMew.getState().memory
   const next = mergedSlice(current, inSlice, merged, slice)
   if (!next) return false
-  useMew.setState({ memory: [...current.filter((event) => !inSlice(event)), ...next.events] })
+  const memory = [...current.filter((event) => !inSlice(event)), ...next.events]
   const kept = new Set(next.events.map((event) => event.id))
   const removed = next.before.filter((event) => !kept.has(event.id)).map((event) => event.id)
   /* task 268: what the merge brought, against the slice just before */
   broughtSinceRestore(next.events, removed, new Map(next.before.map((event) => [event.id, event])))
+  if (defer) {
+    /* a turn holds no I/O await before its flush: this branch is synchronous,
+       and mergeDays holds every mark until after the commit, so an owner write
+       cannot land inside the pending window */
+    dayMerges ??= { current: memory, put: new Map(), removed: new Set() }
+    dayMerges.current = memory
+    for (const event of next.events) {
+      dayMerges.put.set(event.id, event)
+      dayMerges.removed.delete(event.id)
+    }
+    for (const id of removed) {
+      dayMerges.put.delete(id)
+      dayMerges.removed.add(id)
+    }
+    return memory
+  }
+  useMew.setState({ memory })
   /* both writes go now, as a pass's (task 77, M2) */
   const [put, gone] = asPass(() => [
     storage.putMemory(next.events),
@@ -1353,6 +1392,26 @@ async function mergeInto(
   await put
   await gone
   return true
+}
+
+export async function flushMergedDays(): Promise<void> {
+  /* INVARIANT: mergeInto's deferred branch and mergeDays' day loop await no
+     I/O before this commit. Adding one there means rebasing this batch onto
+     useMew.getState().memory instead of replacing it */
+  const batch = dayMerges
+  if (!batch) return
+  dayMerges = null
+  useMew.setState({ memory: batch.current })
+  const put = [...batch.put.values()]
+  const removed = [...batch.removed]
+  await asPass(() =>
+    storage.foldMemory
+      ? storage.foldMemory(put, removed)
+      : (async () => {
+          await storage.putMemory(put)
+          if (removed.length) await storage.deleteMemory(removed)
+        })()
+  )
 }
 /* the brain outbox (MEMORY S3): with brainRecords on, every memory write
    lands with its dirty mark in one local transaction and the drain sends the
@@ -1366,11 +1425,12 @@ export const records = createBrainSync({
     const b = currentBrain(s.settings)
     return `${b.url}|${b.token}|${s.brainSidecar}`
   },
-  memory: () => useMew.getState().memory,
+  memory: () => dayMerges?.current ?? useMew.getState().memory,
   /* the day keeps only its own events, the week its own summaries
      (mergedSlice) */
   mergeEvents: (day, merged, slice) =>
-    mergeInto((event) => isDayEvent(event) && event.dayKey === day, merged, slice),
+    mergeInto((event) => isDayEvent(event) && event.dayKey === day, merged, slice, true),
+  flushDays: flushMergedDays,
   mergeSummaries: (week, merged) =>
     mergeInto(
       (event) => event.kind === 'weekly_summary' && isoWeekKey(event.dayKey) === week,
@@ -3535,6 +3595,9 @@ function streamedReply() {
   /* SEC 3: the pages this turn's search returned; it outlives closeRow, so every
      row of the turn carries it, and the rows opened so far are patched */
   let linkable: string[] | undefined
+  /* the turn is researching: the thinking row stays up under the reply's
+     rows, its line saying what the search is doing, until the turn ends */
+  let held = false
   const rows: string[] = []
   const extras = () => ({
     ...(reasoning ? { reasoning } : {}),
@@ -3552,7 +3615,7 @@ function streamedReply() {
         ts: joinTs(nowFn(), useMew.getState().chat.at(-1)?.ts),
         ...extras(),
       }
-      useMew.setState((s) => ({ thinking: false, chat: [...s.chat, msg] }))
+      useMew.setState((s) => ({ thinking: s.thinking && held, chat: [...s.chat, msg] }))
     } else {
       const id = msgId
       useMew.setState((s) => ({
@@ -3568,6 +3631,13 @@ function streamedReply() {
     /** everything appended so far — speak's catch reads it for honest copy */
     get buffer() {
       return buffer
+    },
+    /** a research line (researchLine.ts): the thinking row shows again, even
+        after a reply line streamed, and stays up for the rest of the turn, its
+        line following the search; speak's finally takes it down */
+    research(label: string) {
+      held = true
+      useMew.setState({ thinking: true, workingStatus: label })
     },
     append(delta: string) {
       buffer += delta
@@ -12129,7 +12199,11 @@ export const useMew = create<MewState>((set, get) => {
                    beside the dots, exactly like a tool's working label; never a
                    chat message. speak's finally clears it with the rest. */
                 if ('activity' in chunk) {
-                  working(chunk.activity)
+                  /* it goes straight to the status line. It is not a
+                     tool's label, so it never enters the close journal's
+                     list of what ran (a search's words stay off the disk) */
+                  if (chunk.research) live.research(chunk.activity)
+                  else set({ workingStatus: chunk.activity })
                   continue
                 }
                 /* the pages or papers the reply drew on (PLANNER 4): data on
