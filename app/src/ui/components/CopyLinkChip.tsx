@@ -23,13 +23,12 @@
    lands in. */
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { copyText } from '../../adapters/clipboard'
+/* the line a copy leaves (on a card, beside the chip; elsewhere, spoken), the
+   same for every copy of a link in the app */
+import { COPIED, COPY_BY_HAND } from '../copyWords'
 
 /** A copy chip's spoken name: what the tap copies, then what the link opens. */
 const copyLinkName = (what: string): string => `copy link: ${what}`
-
-/** The line a copy leaves: on a card, beside the chip; elsewhere, spoken. */
-const COPIED = 'Copied.'
-const COPY_BY_HAND = 'Select the link below and copy it.'
 
 type Outcome = { url: string; ok: boolean } | null
 

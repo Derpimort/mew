@@ -15,7 +15,11 @@
       that opens nothing;
    3. the cards: the ChatGPT plan's Manage usage, the Claude Code setup line,
       the key setup flow's keys page;
-   4. the onboarding cards: the keys link and the Google Cloud console.
+   4. the onboarding cards: the keys link and the Google Cloud console;
+   5. a link that did not open (the opener refuses): in the chat the note
+      carries the one copy chip, named for the address's site, and it copies
+      that address; in the key setup and the tour the note points at the
+      door's own chip, which is on screen, and carries none.
    Each chip is a button named "copy link: <what it opens>", reads at 4.5:1
    or more, and no copy reaches the chat, a log line, the stored state or a
    backup. Carbon and white.
@@ -411,8 +415,8 @@ check(
 )
 check(
   (await reply.locator('.md-link-at').nth(2).locator('[role="status"]').textContent()) ===
-    'Select the link below and copy it.',
-  'a screen reader hears "Select the link below and copy it."'
+    'Select the address and copy it.',
+  'a screen reader hears "Select the address and copy it."'
 )
 await shot(page, path.join(out, 'copy-link-4-reply-refused-carbon.png'))
 await page.evaluate(() =>
@@ -623,7 +627,110 @@ const cloudUrl = await cardDoor(
 )
 await page.keyboard.press('Escape')
 
-/* ── 5 · nothing kept ───────────────────────────────────────────────────── */
+/* ── 5 · a link that did not open: the note's one copy (with #536) ─────────
+   The opener refuses from here on, as when the system browser cannot start.
+   In the chat the note carries the one copy chip; beside a door with its own
+   chip (the key setup, the tour) it points at that chip and has none. */
+const NOT_OPENED = 'That link did not open in your browser. Copy it and paste it there to open it:'
+const BESIDE =
+  'That link did not open in your browser. Tap "copy link" beside it, then paste it there to open it:'
+await page.evaluate(() => {
+  window.__TAURI__.opener.openUrl = async () => {
+    throw new Error('refused')
+  }
+})
+const note = page.locator('.link-note')
+const noteChips = note.locator('button[aria-label^="copy link: "]')
+/** How many copy chips on screen (painted, in view) copy this address. */
+const onScreen = (url) =>
+  page.evaluate(
+    (url) =>
+      [...document.querySelectorAll('button[aria-label^="copy link: "]')].filter((b) => {
+        const r = b.getBoundingClientRect()
+        const painted = getComputedStyle(b.closest('.link-copy-pop') ?? b).opacity === '1'
+        return b.value === url && painted && r.width > 0 && r.bottom > 0 && r.top < innerHeight
+      }).length,
+    url
+  )
+/* `again` brings the note back after a theme change, for a dialog that keeps
+   the theme it opened in (reopening it takes the note away) */
+async function noteAt(where, link, file, beside, again) {
+  await link.scrollIntoViewIfNeeded()
+  const url = await link.evaluate((a) => a.href)
+  await link.click()
+  check(
+    !!(await until(async () => (await note.count()) === 1, 3000)),
+    `${where}: a link that did not open leaves its note`
+  )
+  const words = (await note.locator('.link-note-text').textContent()) ?? ''
+  check(
+    words.startsWith(beside ? BESIDE : NOT_OPENED) && words.replace(/\s/g, '').includes(url),
+    `${where}: the note says ${beside ? 'to tap the chip beside the link' : 'to copy it'}, then the address`
+  )
+  if (beside) {
+    check((await noteChips.count()) === 0, `${where}: the note carries no chip of its own`)
+    check(
+      (await onScreen(url)) === 1,
+      `${where}: the door's own chip for that address is on screen beside the link`
+    )
+  } else {
+    check((await noteChips.count()) === 1, `${where}: the note carries one copy chip`)
+    const name = await noteChips.getAttribute('aria-label')
+    check(
+      name === `copy link: ${new URL(url).host}`,
+      `${where}: it is named for the address's site (${name})`
+    )
+    const got = await copies(noteChips)
+    if (got) copied.add(got)
+    check(got === url, `${where}: the note's chip copies the address that did not open`)
+    check(
+      (await note.locator('.link-copy-said').textContent()) === 'Copied.',
+      `${where}: the line beside the chip says "Copied."`
+    )
+  }
+  for (const mode of ['carbon', 'white']) {
+    await theme(mode)
+    if (again && mode === 'white') await again()
+    await page.mouse.move(1, 1)
+    if (!beside)
+      check(
+        (await chipContrast(note)) >= 4.5,
+        `${where}, ${mode}: the note's chip reads at ${await chipContrast(note)}:1 (4.5 or more)`
+      )
+    await shot(page, path.join(out, `${file}-${mode}.png`))
+  }
+  await theme('carbon')
+}
+
+await noteAt(
+  'a link in a reply',
+  reply.locator('a.md-link').first(),
+  'copy-link-12-note-chat',
+  false
+)
+await note.locator('button', { hasText: 'ok' }).click()
+
+await page.click('.navlink:has-text("settings")')
+await page.waitForSelector('.set-card h2')
+await openSetup()
+await noteAt('the key setup', keys, 'copy-link-13-note-keys', true, async () => {
+  await page.keyboard.press('Escape')
+  await openSetup()
+  await keys.click()
+  await note.waitFor({ timeout: 3000 })
+})
+await page.keyboard.press('Escape')
+await page.locator('button, a', { hasText: 'back to your week' }).first().click()
+await page.waitForSelector('.nx-stage')
+
+await configure(page, { hasSeenOnboarding: false })
+await page.waitForSelector('.ob-scrim[role="dialog"]', { timeout: 8000 })
+for (let i = 0; i < 6 && !(await page.locator('.ob-later').count()); i++)
+  await page.click('.ob-nav .btn-primary')
+await noteAt('the tour', obKeys, 'copy-link-14-note-tour', true)
+await page.keyboard.press('Escape')
+
+/* ── 6 · nothing kept ───────────────────────────────────────────────────── */
 const fixed = [usage, setupUrl, keysUrl, obKeysUrl, cloudUrl].filter(Boolean)
 check(fixed.length === 5, `every card door opened (${fixed.length} of 5)`)
 await page.evaluate(() => window.__tauri.requestClose())

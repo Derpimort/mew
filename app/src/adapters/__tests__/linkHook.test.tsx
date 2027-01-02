@@ -438,8 +438,9 @@ describe('a link that did not open says so, where it was clicked', () => {
 
   it('every note’s "ok" closes through closeLinkNote, from the chip itself', () => {
     const src = readFileSync(new URL('../../ui/components/LinkNote.tsx', import.meta.url), 'utf8')
+    /* task 312's join: the slot also says whether its door's own chip is beside it */
     expect(src).toMatch(
-      /<LinkNoteRow key=\{note\.url\} url=\{note\.url\} onClose=\{closeLinkNote\} \/>/
+      /<LinkNoteRow\s+key=\{note\.url\}\s+url=\{note\.url\}\s+onClose=\{closeLinkNote\}\s+beside=/
     )
     expect(src).toMatch(/onClick=\{\(e\) => onClose\(e\.currentTarget\)\}/)
   })

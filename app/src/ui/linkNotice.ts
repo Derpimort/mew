@@ -138,6 +138,3 @@ export const LINK_NOT_OPENED =
     setup, the tour): the note points at that chip. */
 export const LINK_NOT_OPENED_BESIDE =
   'That link did not open in your browser. Tap "copy link" beside it, then paste it there to open it:'
-/** After "copy link": it is on the clipboard, or where to copy it by hand. */
-export const LINK_COPIED = 'Copied.'
-export const LINK_COPY_BY_HAND = 'Select the address and copy it.'

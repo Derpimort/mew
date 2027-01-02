@@ -74,6 +74,9 @@ export function ApiKeySetupFlow({
   const [copied, setCopied] = useState(false)
   const dialogRef = useRef<HTMLDivElement>(null)
   const host = HOST_LABEL[provider]
+  /* task 312: on the desktop the keys page opens in the system browser, and its
+     chip copies it; a note for that address points at the chip */
+  const copyDoor = isTauri() ? consoleUrl(provider) : undefined
 
   /* a dialog on the app's layers (task 91; WCAG 2.1 keyboard + focus): focus
      moves into it on open, Tab stays inside, the page behind is inert, Esc
@@ -177,13 +180,10 @@ export function ApiKeySetupFlow({
                   <Button variant="ghost" size="sm" onClick={() => void copyInstructions()}>
                     {copied ? 'copied ✓' : 'copy steps'}
                   </Button>
-                  {/* task 312: on the desktop the keys page opens in the system browser */}
-                  {isTauri() && (
-                    <CopyLinkChip url={consoleUrl(provider)} what={`the ${host} keys page`} />
-                  )}
+                  {copyDoor && <CopyLinkChip url={copyDoor} what={`the ${host} keys page`} />}
                 </div>
                 {/* a keys page the desktop could not open says so here, in the dialog */}
-                <LinkNoteSlot place="keys" />
+                <LinkNoteSlot place="keys" door={copyDoor} />
                 <p className="aks-copy aks-floor">
                   It opens in a new tab — come back here when you have the key.
                 </p>
