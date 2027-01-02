@@ -10,8 +10,9 @@
    length and "change … to 14h30" a time, as #326 reads them.
    (C') "change focus from 9h to 11h" gives Focus 9:00–11:00, as #326 reads
    a forward pair, and one chip holds the other reading, 11h long from where
-   Focus starts, where that length fits the day and Focus does not already
-   start at 9:00. */
+   Focus starts, where that length fits the day. Focus already at 9:00 says
+   the range: no chip. Focus 9h long now says the length as much as the
+   range: nothing changes, and both are chips, as in (B). */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { addDaysKey } from '../../domain/time'
@@ -250,6 +251,34 @@ describe('task 174 (C’): a forward pair of hours is the range, and the length 
       h(13),
       h(24),
     ])
+  })
+
+  it('Focus 9h long now: "change focus from 9h to 11h" changes nothing, and both readings are chips', async () => {
+    for (const [label, want] of [
+      ['9:00–11:00', [h(9), h(11)]],
+      ['11h long', [h(10), h(21)]],
+    ] as [string, number[]][]) {
+      await boot([block('focus', 'Focus', h(10), h(19))])
+      const before = useMew.getState().blocks
+      await say('change focus from 9h to 11h')
+      expect.soft(useMew.getState().blocks, 'CLAIM: nothing changes until a tap').toEqual(before)
+      const m = chipsSince()
+      expect
+        .soft(
+          m?.choices?.map((c) => c.label),
+          'CLAIM: both readings are chips'
+        )
+        .toEqual(['9:00–11:00', '11h long'])
+      expect
+        .soft(
+          m?.choices?.map((c) => c.preview?.ghosts.length ?? 0),
+          'CLAIM: each with its preview'
+        )
+        .toEqual([1, 1])
+      if (!m?.choices?.some((c) => c.label === label)) continue
+      await tap(m, label)
+      expect(spanOf('focus'), `CLAIM: "${label}" lands its reading`).toEqual(want)
+    }
   })
 
   it.each([
