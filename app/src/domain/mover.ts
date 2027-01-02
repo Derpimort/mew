@@ -730,17 +730,13 @@ export function driftBackWay(
   }
 }
 
-export interface DriftAsk {
-  placedId: string
-  stuckIds: string[]
-  keptIds?: string[]
-}
-
-/** The choices for new work whose own flexible blocks have nowhere clean to
-    go. The store checks each reply's exact target and posts the messages. */
-export function driftChoices(
+/** The choices for one overlap the store has already found. The store checks
+    each reply's exact target and posts the message. */
+export function driftChoice(
   blocks: Block[],
-  stuck: readonly DriftAsk[],
+  placed: Block,
+  flex: Block[],
+  keptIds: readonly string[] | undefined,
   todayKey: string,
   hours: PlannableHours,
   make: (body: string, choices: ChatChoice[]) => ChatMessage,
@@ -749,52 +745,34 @@ export function driftChoices(
     slot: { dayKey: string; startMin: number },
     todayKey: string
   ) => ChatChoice | null,
-  drop: (block: Block, todayKey: string) => ChatChoice | null,
-  keptLine: (kept: Block[], placedBase: string) => string
-): ChatMessage[] {
-  const msgs: ChatMessage[] = []
-  for (const rec of stuck) {
-    const placed = blocks.find((b) => b.id === rec.placedId)
-    if (!placed) continue
-    const flex = [...rec.stuckIds, ...(rec.keptIds ?? [])]
-      .map((id) => blocks.find((b) => b.id === id))
-      .filter(
-        (b): b is Block =>
-          b != null &&
-          b.status === 'open' &&
-          b.dayKey === placed.dayKey &&
-          b.startMin < placed.endMin &&
-          b.endMin > placed.startMin
-      )
-    if (!flex.length) continue
-    const choices: ChatChoice[] = []
-    const slot = nextSlotAfter(blocks, placed, placed.startMin, hours)
-    if (slot) {
-      const choice = shift(placed, slot, todayKey)
-      if (choice) choices.push(choice)
-    }
-    for (const b of flex.slice(0, 3)) {
-      if (b.recurringBlockId) continue
-      const choice = drop(b, todayKey)
-      if (choice) choices.push(choice)
-    }
-    if (!choices.length) continue
-    choices.push({ id: 'keep', label: 'keep both', reply: 'ok, keep both as they are' })
-    const ranked = flex.filter((b) => rec.keptIds?.includes(b.id))
-    const loose = flex.filter((b) => !rec.keptIds?.includes(b.id))
-    const parts: string[] = []
-    if (loose.length) {
-      const overlapStart = Math.max(placed.startMin, Math.min(...loose.map((b) => b.startMin)))
-      const overlapEnd = Math.min(placed.endMin, Math.max(...loose.map((b) => b.endMin)))
-      const names = [...loose.map(baseOf), baseOf(placed)]
-      parts.push(
-        `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]} share ${fmtTime(overlapStart)}–${fmtTime(overlapEnd)} for now, since the nearby slots are all held.`
-      )
-    }
-    if (ranked.length) parts.push(`${keptLine(ranked, baseOf(placed))}.`)
-    msgs.push(make(`${parts.join(' ')} How should it go?`, choices))
+  drop: (block: Block, todayKey: string) => ChatChoice | null
+): ChatMessage | null {
+  const choices: ChatChoice[] = []
+  const slot = nextSlotAfter(blocks, placed, placed.startMin, hours)
+  if (slot) {
+    const choice = shift(placed, slot, todayKey)
+    if (choice) choices.push(choice)
   }
-  return msgs
+  for (const b of flex.slice(0, 3)) {
+    if (b.recurringBlockId) continue
+    const choice = drop(b, todayKey)
+    if (choice) choices.push(choice)
+  }
+  if (!choices.length) return null
+  choices.push({ id: 'keep', label: 'keep both', reply: 'ok, keep both as they are' })
+  const ranked = flex.filter((b) => keptIds?.includes(b.id))
+  const loose = flex.filter((b) => !keptIds?.includes(b.id))
+  const parts: string[] = []
+  if (loose.length) {
+    const overlapStart = Math.max(placed.startMin, Math.min(...loose.map((b) => b.startMin)))
+    const overlapEnd = Math.min(placed.endMin, Math.max(...loose.map((b) => b.endMin)))
+    const names = [...loose.map(baseOf), baseOf(placed)]
+    parts.push(
+      `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]} share ${fmtTime(overlapStart)}–${fmtTime(overlapEnd)} for now, since the nearby slots are all held.`
+    )
+  }
+  if (ranked.length) parts.push(`${keptLine(ranked, baseOf(placed))}.`)
+  return make(`${parts.join(' ')} How should it go?`, choices)
 }
 
 /** Rule 5's one ask after a drag that took `b` away from its own rule
