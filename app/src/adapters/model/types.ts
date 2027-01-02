@@ -795,11 +795,14 @@ export interface ToolOffer {
     on; the store pins it to the reply's message as `ChatMessage.sources`.
     A `{ linkable }` chunk (SEC 3) comes from the turn's first web result on, each
     time it learns of more pages: every page the turn's search returned. The
-    store pins it to every row of the turn as `ChatMessage.linkable`. */
+    store pins it to every row of the turn as `ChatMessage.linkable`.
+    An activity marked `research` is a research turn's line (researchLine.ts):
+    the store shows it even after a reply line streamed, since a search often
+    follows a first line ("I'll look that up"). */
 export type ConverseChunk =
   | string
   | { reasoning: string }
-  | { activity: string }
+  | { activity: string; research?: true }
   | { sources: import('../../domain/types').SourceRef[] }
   /** SEC 3: this turn searched; a link in its reply opens only to these pages */
   | { linkable: string[] }

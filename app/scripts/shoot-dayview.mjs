@@ -28,6 +28,7 @@ import path from 'node:path'
 import { findChromium } from './lib/chromium.mjs'
 import { PROBING, SHOOT_DATE, clockUrl, shootDay } from './lib/shootClock.mjs'
 import { configure } from './lib/configure.mjs'
+import { fadesDone } from './lib/fadesDone.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5199'
 const outDir = path.resolve('shots')
@@ -234,7 +235,7 @@ assert((await ticks()) > 0, 'today’s stage should tick every second')
 /* 2 · a past day: the previous-day step (keyboard: focus reveals it, Enter steps) */
 phase = 'past'
 await page.focus('.nx-day-step.prev')
-await page.waitForTimeout(300) // the reveal is an 0.18s opacity transition
+await fadesDone(page) // the reveal is an 0.18s opacity transition
 assert(
   Number(await page.$eval('.nx-day-step.prev', (el) => getComputedStyle(el).opacity)) > 0,
   'a focused day step must be visible'
