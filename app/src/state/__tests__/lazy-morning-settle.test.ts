@@ -85,6 +85,14 @@ describe('the morning settle, cold', () => {
     expect(useMew.getState().chat.filter((m) => m.body === QUEUED.body)).toHaveLength(1)
   })
 
+  it('with the settle in, a tick that is not awaited has posted before it returns', async () => {
+    await useMew.getState().tick()
+    useMew.setState({ queuedNudges: [QUEUED] })
+    void useMew.getState().tick()
+    expect(useMew.getState().queuedNudges).toEqual([])
+    expect(useMew.getState().chat.map((m) => m.body)).toContain(QUEUED.body)
+  })
+
   it('ticks sharing a failed load post the reload line once', async () => {
     chunk.fail = true
     await Promise.all([useMew.getState().tick(), useMew.getState().tick()])
@@ -99,6 +107,9 @@ describe('the morning settle, cold', () => {
     expect(useMew.getState().chat.map((m) => m.body)).not.toContain(QUEUED.body)
     const line = useMew.getState().chat.find((m) => m.body === NOT_LOADED.morning)!
     expect(line).toMatchObject({ nudgeType: 'reload', body: NOT_LOADED.morning })
+    expect(line.body).toBe(
+      'Your morning notes are one reload away: reloading MEW brings back the brief, wrap and weekly invite, with your week and chats as they are.'
+    )
     expect(line.actions).toEqual([{ id: 'reload', label: 'reload MEW', kind: 'primary' }])
     expect(line.body).not.toMatch(NEGATION)
 
@@ -107,5 +118,8 @@ describe('the morning settle, cold', () => {
     expect(chunk.loads).toBe(2)
     expect(useMew.getState().queuedNudges).toEqual([])
     expect(useMew.getState().chat.map((m) => m.body)).toContain(QUEUED.body)
+    expect(useMew.getState().chat.find((m) => m.id === line.id)?.resolved).toBe(
+      'your morning notes are here'
+    )
   })
 })
