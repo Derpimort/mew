@@ -12190,7 +12190,11 @@ export const useMew = create<MewState>((set, get) => {
              (the rules floor answers at once) */
           closeAsk = adapter.id === 'rules' ? null : { id: asked.id, text: trimmed, ts: asked.ts }
           try {
-            for await (const chunk of adapter.converse(thread, ctx, exec, abort.signal)) {
+            /* task 313: the floor after a failed model leaves out its tip to
+               connect one; the line below says why the model failed */
+            const turnCtx =
+              adapter.id === 'rules' && failed.length ? { ...ctx, modelFailed: true } : ctx
+            for await (const chunk of adapter.converse(thread, turnCtx, exec, abort.signal)) {
               if (!chunk) continue
               if (typeof chunk === 'string') closeAsk = null
               if (typeof chunk !== 'string') {
