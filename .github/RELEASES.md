@@ -89,16 +89,22 @@ release exe it just built (the file both installers carry):
   down the address Windows started it with. The script clicks the source, then the reply's
   link, with trusted input, and fails unless each address reached that stand-in exactly.
 - Per click it keeps a window-level trace (the click's path, and whether it was handled by
-  the time it bubbled past MEW's hook), each `openUrl` call and how it ended, the IPC the
+  the time it bubbled back to the window), each `openUrl` call and how it ended, the IPC the
   webview sent, console warnings, new processes, and shots of the webview and the screen.
   A direct `openUrl` call to a third address comes last, so a red tells "the click never
   reached the opener" from "the opener refused". The artifact is
   `mew-<version>-windows-x64-link-proof`.
 
-It replaces the user's browser handlers and sets a machine policy, so off a GitHub runner it refuses unless given
-`--clean-vm` (the step checks that first). Exit 1 names each link that did not open and why;
-exit 3 means it could not test (no webview, or no reply). Its pure parts and the app landmarks
-it relies on are checked in `release-guard`. Like the launch smoke, it runs on a dry-run only.
+It replaces the user's browser handlers and sets a machine policy, so off a GitHub runner it
+refuses unless given `--clean-vm` (the step checks that first). When it ends it leaves the
+runner as it found it, because another proof can run after it on the same runner (the install
+proof's first case is a clean machine): the handlers go back (saved first when they were there,
+deleted when the run made them), the policy comes out with any key made for it, and MEW's
+folders the run made are removed (its app data, roaming and local, and `Documents\MEW`); a
+folder that was there before is left alone. Exit 1 names each link that did not open and why;
+exit 3 means it could not test (no webview, or no reply); exit 4 names what it could not put
+back. Its pure parts and the app landmarks it relies on are checked in `release-guard`. Like the
+launch smoke, it runs on a dry-run only.
 
 ## The updater's signing key (set from 2026.12.1)
 

@@ -30,26 +30,37 @@
 // cannot override.
 //
 // WHAT IT RECORDS PER CLICK, so a red names its cause: a window-level trace (the click's path,
-// and whether it was handled by the time it bubbled past MEW's hook), every call to the
+// and whether it was handled by the time it bubbled back to the window), every call to the
 // opener's openUrl and how it ended, the IPC requests the webview sent, console warnings and
 // errors, the recorder's addresses, new processes, a shot of the webview and of the screen.
 // A direct openUrl call to a third address comes last: it tells "the click never reached the
 // opener" from "the opener refuses".
 //
-// Only on a throwaway machine: it replaces this user's http and https handlers, sets (and then
-// removes) a machine WebView2 policy for the exe, and starts and ends MEW. So it refuses (exit 2, before it writes anything) unless GITHUB_ACTIONS=true or
-// --clean-vm says it is on a clean virtual machine made for it.
+// Only on a throwaway machine: it replaces this user's http and https handlers, sets a machine
+// WebView2 policy for the exe, and starts and ends MEW. So it refuses (exit 2, before it writes
+// anything) unless GITHUB_ACTIONS=true or --clean-vm says it is on a clean virtual machine made
+// for it.
+//
+// IT LEAVES THE MACHINE AS IT FOUND IT, since another proof can run after it on the same runner
+// (the install proof's first case is a clean machine): the handlers it replaced are put back
+// (saved first when they were there, deleted when it made them), the policy comes out with any
+// key it made for it, and MEW's folders the run made are removed (its app data, roaming and
+// local, where the webview keeps the week and settings, and Documents\MEW). A folder that was
+// there before the run is left as it is. Anything it could not put back is named, and the run
+// fails (exit 4).
 //
 // Usage: node desktop/scripts/windows-link-proof.mjs --app <built exe> [--out <dir>]
 //          [--port <devtools port>] [--timeout <seconds>] [--clean-vm]
 // Writes to --out (default ./link-proof): link-proof.json, summary.md, link-proof.log, the
 // app's own output (app.log) and the shots. Exit 0 = each link opened its address, 1 = a link
 // did not (each named), 2 = refused or bad usage, 3 = could not test (the app never gave a
-// webview, or the reply never came), so nothing was proven either way.
+// webview, or the reply never came), so nothing was proven either way, 4 = every link opened,
+// but something the run changed could not be put back (named).
 
 import { spawn, spawnSync } from 'node:child_process'
-import { appendFileSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -99,8 +110,8 @@ export function judgeCase({ url, trace = [], calls = [], opened = [] }) {
   const ok = opened.includes(url)
   if (!reached.length) reasons.push('the click never reached the page (no click event at the window)')
   else if (!reached.some((t) => t.link === url)) reasons.push(`the click reached the page but not on the link (its path held ${reached.map((t) => t.link ?? 'no link').join(', ')})`)
-  else if (!after.length) reasons.push('the click stopped before it bubbled to the window, where MEW’s hook listens')
-  else if (!after.some((t) => t.handled)) reasons.push('nothing handled the click by the time it bubbled past MEW’s hook, so the webview’s own new-window request took it')
+  else if (!after.length) reasons.push('the click stopped before it bubbled back to the window')
+  else if (!after.some((t) => t.handled)) reasons.push('nothing handled the click by the time it bubbled back to the window, so the webview’s own new-window request took it')
   if (!call) reasons.push('the opener was never asked for this address')
   else if (call.outcome !== 'resolved') reasons.push(`the opener refused: ${call.error ?? call.outcome}`)
   if (!ok) reasons.push('Windows did not start the default browser with this address')
@@ -122,6 +133,12 @@ export function openedAddresses(recordText, processes, urls) {
   }
   for (const p of processes) for (const u of urls) if ((p.CommandLine ?? '').includes(u)) out.push(u)
   return [...new Set(out)]
+}
+
+/** Pure: the folders the run made, missing before it and there after it; the only ones it
+    removes. `before` and `after` map each folder to whether it exists. */
+export function madeByTheRun(before, after) {
+  return Object.keys(after).filter((dir) => after[dir] === true && before[dir] === false)
 }
 
 /* ── the run ────────────────────────────────────────────────────────────── */
@@ -174,11 +191,16 @@ async function main(argv) {
   let server = null
   let cdp = null
   let port = null
+  let browser = null
+  let folders = null
   try {
     // a port that already answers is another app's page: the proof would read the wrong one
     if (await devtoolsAnswers(opts.port)) throw new Error(`port ${opts.port} already answers DevTools before MEW starts: end what holds it`)
+    folders = existing(mewFolders())
+    log(`MEW's folders before the run: ${JSON.stringify(folders)}`)
     server = await standInModel(log)
-    const record = standInBrowser(out, log, report)
+    browser = standInBrowser(out, log, report)
+    const record = browser.record
     port = debugPort(opts, log)
     app = startApp(opts, out, log, port.env)
     cdp = await attach(opts, log, app)
@@ -249,11 +271,14 @@ async function main(argv) {
       if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(app.pid), '/T', '/F'], { stdio: 'ignore' })
       if (app.exitCode === null) app.kill()
     }
+    if (app) await ended(app, 15000)
     server?.close()
-    port?.undo()
+    // put back what the run changed, and name what could not be
+    report.leftBehind = [port?.undo(), ...(browser?.putBack() ?? []), ...(folders ? removeMade(folders, log) : [])].filter(Boolean)
+    log(report.leftBehind.length ? `left behind: ${report.leftBehind.join('; ')}` : 'the machine is as the run found it')
   }
   writeFileSync(join(out, 'link-proof.json'), JSON.stringify(report, null, 2))
-  const code = report.error ? 3 : report.cases.every((c) => c.opened) ? 0 : 1
+  const code = report.error ? 3 : !report.cases.every((c) => c.opened) ? 1 : report.leftBehind?.length ? 4 : 0
   const summary = summarize(report, code)
   writeFileSync(join(out, 'summary.md'), summary)
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + '\n')
@@ -262,7 +287,14 @@ async function main(argv) {
 
 /** Pure: the job summary. */
 export function summarize(report, code) {
-  const head = code === 0 ? 'every link opened its address in the default browser' : code === 1 ? 'a link did not open' : 'could not test'
+  const head =
+    code === 0
+      ? 'every link opened its address in the default browser'
+      : code === 1
+        ? 'a link did not open'
+        : code === 4
+          ? 'every link opened, but the run left something behind'
+          : 'could not test'
   const lines = [`## Windows link proof: ${head}`, '']
   if (report.elevated != null) lines.push(`MEW ran ${report.elevated ? 'elevated' : 'not elevated'}.`, '')
   for (const c of report.cases) {
@@ -270,6 +302,11 @@ export function summarize(report, code) {
     for (const r of c.reasons) lines.push(`  - ${r}`)
   }
   if (report.direct) lines.push(`- the opener asked directly (${report.direct.url}): ${report.direct.outcome}${report.direct.error ? ` (${report.direct.error})` : ''}, ${report.direct.opened ? 'opened' : 'not opened'}`)
+  if (report.leftBehind) {
+    lines.push('')
+    if (!report.leftBehind.length) lines.push('The run put back everything it changed on the runner.')
+    else for (const l of report.leftBehind) lines.push(`- **left behind**: ${l}`)
+  }
   if (report.error) lines.push('', '```', report.error, '```')
   return lines.join('\n') + '\n'
 }
@@ -304,6 +341,12 @@ function standInModel(log) {
 }
 
 const reg = (...args) => spawnSync('reg', args, { encoding: 'utf8' })
+/** Only a key reg says it cannot find counts as missing: one it could not read for another
+    reason is treated as there, so the put-back never deletes a key the run did not make. */
+const missing = (key) => {
+  const q = reg('query', key)
+  return q.status === 1 && /unable to find/i.test(q.stderr ?? '')
+}
 
 /** The stand-in default browser: this user's http and https handlers (and the ProgId the
     user's https choice names, if any) run a recorder that writes down the address it got. */
@@ -329,16 +372,34 @@ function standInBrowser(out, log, report) {
   report.browser = before
   log(`default browser before: ${JSON.stringify(before)}`)
   const keys = new Set(['http', 'https', before.httpChoice, before.httpsChoice].filter(Boolean))
+  // each key as it was, outside --out (the artifact): saved when it was there, else deleted later
+  const saved = mkdtempSync(join(tmpdir(), 'link-proof-'))
+  const undo = []
   for (const key of keys) {
     const base = `HKCU\\Software\\Classes\\${key}`
+    const file = join(saved, `${key}.reg`)
+    const was = !missing(base)
+    const kept = was && reg('export', base, file, '/y').status === 0
+    undo.push(() => {
+      if (was && !kept) return `${base}: the stand-in browser is still set (its old value could not be saved)`
+      reg('delete', base, '/f')
+      if (kept && reg('import', file).status !== 0) return `${base}: deleted, and its old value could not be brought back`
+      const now = reg('query', `${base}\\shell\\open\\command`, '/ve').stdout ?? ''
+      return now.includes(basename(recorder)) ? `${base}: the stand-in browser is still set` : null
+    })
     if (key === 'http' || key === 'https') {
       reg('add', base, '/ve', '/d', `URL:${key}`, '/f')
       reg('add', base, '/v', 'URL Protocol', '/d', '', '/f')
     }
     const r = reg('add', `${base}\\shell\\open\\command`, '/ve', '/d', command, '/f')
-    log(`stand-in browser on ${key}: ${r.status === 0 ? 'set' : `not set (${(r.stderr ?? '').trim()})`}`)
+    log(`stand-in browser on ${key}: ${r.status === 0 ? 'set' : `not set (${(r.stderr ?? '').trim()})`}${was ? ` (over this user's own key, ${kept ? 'saved' : 'NOT saved'})` : ''}`)
   }
-  return record
+  const putBack = () => {
+    const left = undo.map((u) => u())
+    rmSync(saved, { recursive: true, force: true })
+    return left
+  }
+  return { record, putBack }
 }
 
 /* ── the app ─────────────────────────────────────────────────────────────── */
@@ -346,17 +407,27 @@ function standInBrowser(out, log, report) {
 const WEBVIEW2_ARGS = 'HKLM\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments'
 
 /** The DevTools port for this exe: the machine policy when it can be set (an elevated run,
-    which is the one that needs it), else the variable. `undo` takes the policy back out. */
+    which is the one that needs it), else the variable. `undo` takes the policy back out, with
+    the keys on its path the run made, and names what it could not take out. */
 function debugPort(opts, log) {
   const name = basename(opts.app)
   const args = `--remote-debugging-port=${opts.port}`
+  // the outermost key on the policy's path that is not there yet: undo deletes from it down
+  const path = WEBVIEW2_ARGS.split('\\')
+  let made = null
+  for (let i = 4; i <= path.length && !made; i++) if (missing(path.slice(0, i).join('\\'))) made = path.slice(0, i).join('\\')
   const r = reg('add', WEBVIEW2_ARGS, '/v', name, '/d', args, '/f')
   if (r.status === 0) {
-    log(`DevTools port: machine policy ${WEBVIEW2_ARGS} "${name}" = ${args}`)
-    return { env: {}, undo: () => reg('delete', WEBVIEW2_ARGS, '/v', name, '/f') }
+    log(`DevTools port: machine policy ${WEBVIEW2_ARGS} "${name}" = ${args}${made ? ` (made ${made})` : ''}`)
+    const undo = () => {
+      if (made) reg('delete', made, '/f')
+      else reg('delete', WEBVIEW2_ARGS, '/v', name, '/f')
+      return reg('query', WEBVIEW2_ARGS, '/v', name).status === 0 ? `${WEBVIEW2_ARGS} "${name}": the DevTools port policy is still set` : null
+    }
+    return { env: {}, undo }
   }
   log(`DevTools port: WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS (the machine policy was not set: ${(r.stderr ?? r.error?.message ?? '').trim()})`)
-  return { env: { WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: args }, undo: () => {} }
+  return { env: { WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: args }, undo: () => null }
 }
 
 function startApp(opts, out, log, extra) {
@@ -369,6 +440,40 @@ function startApp(opts, out, log, extra) {
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+/** Until the app has exited, or `ms` pass. */
+async function ended(child, ms) {
+  if (child.exitCode !== null || child.signalCode !== null) return
+  await Promise.race([new Promise((r) => child.once('exit', r)), sleep(ms)])
+}
+
+/** MEW's folders on this machine, read as the app finds them: its app data, roaming and local
+    (named after the identifier in tauri.conf.json), and its backups in Documents\MEW. */
+function mewFolders() {
+  const { identifier } = JSON.parse(readFileSync(new URL('../src-tauri/tauri.conf.json', import.meta.url), 'utf8'))
+  if (!identifier) throw new Error('tauri.conf.json names no identifier')
+  const docs = (powershell("[Environment]::GetFolderPath('MyDocuments')").stdout ?? '').trim()
+  return [process.env.APPDATA, process.env.LOCALAPPDATA].filter(Boolean).map((d) => join(d, identifier)).concat(docs ? [join(docs, 'MEW')] : [])
+}
+
+const existing = (dirs) => Object.fromEntries(dirs.map((d) => [d, existsSync(d)]))
+
+/** Remove the folders the run made (the webview may hold its profile a moment after the app
+    ends, so each is retried); names each one still there. */
+function removeMade(before, log) {
+  const made = madeByTheRun(before, existing(Object.keys(before)))
+  const left = []
+  for (const dir of made) {
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 })
+    } catch (err) {
+      log(`could not remove ${dir}: ${err.message}`)
+    }
+    if (existsSync(dir)) left.push(`${dir}: the run made it and it is still there`)
+    else log(`removed ${dir} (the run made it)`)
+  }
+  return left
+}
 
 async function attach(opts, log, app) {
   const until = Date.now() + opts.timeout * 1000

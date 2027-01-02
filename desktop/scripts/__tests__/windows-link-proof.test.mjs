@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { CASES, judgeCase, LANDMARKS, openedAddresses, REPLY, SOURCE, summarize } from '../windows-link-proof.mjs'
+import { CASES, judgeCase, LANDMARKS, madeByTheRun, openedAddresses, REPLY, SOURCE, summarize } from '../windows-link-proof.mjs'
 
 const url = SOURCE.url
 const capture = (link = url) => ({ phase: 'capture', trusted: true, handled: false, link })
@@ -20,7 +20,7 @@ test('each way a click can come to nothing is named', () => {
   const cases = [
     [{ trace: [] }, /never reached the page/],
     [{ trace: [capture('https://example.org/')] }, /not on the link/],
-    [{ trace: [capture()] }, /stopped before it bubbled to the window/],
+    [{ trace: [capture()] }, /stopped before it bubbled back to the window/],
     [{ trace: [capture(), after(false)] }, /nothing handled the click/],
     [{ trace: [capture(), after(true)] }, /never asked for this address/],
     [{ trace: [capture(), after(true)], calls: [{ url, outcome: 'rejected', error: 'not allowed' }] }, /the opener refused: not allowed/],
@@ -54,6 +54,24 @@ test('the summary says what opened and why not', () => {
   const s = summarize({ cases: [{ what: 'a link', url, opened: false, reasons: ['the opener refused: x'] }], direct: null }, 1)
   assert.match(s, /a link did not open/)
   assert.match(s, /the opener refused: x/)
+})
+
+test('the run removes only the folders it made, never one that was there before it', () => {
+  const before = { made: false, had: true, untouched: false }
+  const after = { made: true, had: true, untouched: false, unread: true }
+  assert.deepEqual(madeByTheRun(before, after), ['made'])
+  assert.deepEqual(madeByTheRun({}, { unread: true }), [])
+})
+
+test('the summary says whether the run put back what it changed', () => {
+  const cases = [{ what: 'a link', url, opened: true, reasons: [] }]
+  const clean = summarize({ cases, direct: null, leftBehind: [] }, 0)
+  assert.match(clean, /every link opened its address/)
+  assert.match(clean, /put back everything it changed/)
+  const left = summarize({ cases, direct: null, leftBehind: ['HKCU\\Software\\Classes\\https: the stand-in browser is still set'] }, 4)
+  assert.match(left, /every link opened, but the run left something behind/)
+  assert.match(left, /\*\*left behind\*\*: HKCU\\Software\\Classes\\https: the stand-in browser is still set/)
+  assert.doesNotMatch(left, /put back everything/)
 })
 
 test('every landmark the proof relies on is still in the app source', () => {
