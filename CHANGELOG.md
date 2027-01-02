@@ -22,6 +22,25 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ## [Unreleased]
 
+## [2027.1.0] — 2027-01-02
+
+MEW 2027.1.0 answers the known issues named in 2026.12.1. A turn on your ChatGPT plan that fails
+says why, in plain words. A research turn reads what its searches bring back, and the sources
+under a reply name only the pages it drew on, in one "sources" chip. Links under a reply open in
+your default browser, with a "copy link" chip beside each one. "Use your Claude plan" says which
+Claude Code MEW found and gives the command that updates or signs in that install. "Download a
+copy" on the desktop shows where the file went. Settings names MEW's version. And on Windows the
+setup is one click: no pages, no admin prompt, and MEW opens when it is done.
+
+Two of these answers, the ChatGPT plan turn and the research reply, come from reading the code and
+the providers' documentation, and have not yet met a real round trip.
+
+> **How to update:** at its next start MEW downloads 2027.1.0 and says "v2027.1.0 is
+> downloaded and ready". Choose "restart now", and MEW opens again as 2027.1.0, with your
+> week as it was. On Windows, an install from the `.msi` (in Program Files) first asks for
+> administrator approval, and one from the setup `.exe` asks nothing; on Linux, the system asks
+> for your password. If you decline, start MEW again: it offers the update once more.
+
 ### Added
 
 - Google Calendar and ChatGPT plan sign-ins finish in any browser on this computer: beside the tap
@@ -2074,7 +2093,8 @@ intelligence layer that earns its keep every morning.
   release build (#144).
 - "Update later" no longer silently restores a backup; the retime `startMin` is now `const` (#138).
 
-[Unreleased]: https://github.com/Derpimort/mew/compare/v2026.12.1...HEAD
+[Unreleased]: https://github.com/Derpimort/mew/compare/v2027.1.0...HEAD
+[2027.1.0]: https://github.com/Derpimort/mew/compare/v2026.12.1...v2027.1.0
 [2026.12.1]: https://github.com/Derpimort/mew/compare/v2026.12.0...v2026.12.1
 [2026.12.0]: https://github.com/Derpimort/mew/compare/36f1736...v2026.12.0
 [2026.9.0]: https://github.com/Derpimort/mew/compare/v0.7.0...36f1736
