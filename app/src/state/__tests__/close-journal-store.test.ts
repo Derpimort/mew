@@ -1,4 +1,4 @@
-/* Task 139: the last edit before a close is kept. ui-tester-drag's c9 run
+/* Task 139: the last edit before a close is kept. The c9 browser run
    (640 closes): an edit whose IndexedDB transaction was still open at
    pagehide was lost 91 of 129 times, silently. Here a close is pagehide
    with the store's writes still open (they never land: the page is gone),
@@ -730,6 +730,35 @@ describe('a command asked of a model that had no reply when the page went', () =
       `You asked "${ASKED}" just before MEW closed, while I was jotting it down. What went through stays as it is.`
     )
     expect(told?.choices ?? []).toEqual([])
+  })
+
+  /* the working line of a research turn is what the model is doing, never a
+     tool that ran: a search line right after a change (one that shows no
+     label of its own, as reopening a block does) stays off the journal, so
+     a search's words never reach the disk or the next start's line */
+  it('a search line after a change is never journaled, nor said at the next start', async () => {
+    const a = await start(model)
+    let reached = () => {}
+    const atTheModel = new Promise<void>((r) => (reached = r))
+    scriptedModel.chunks = [
+      THINKING,
+      { activity: 'searching: focus block length studies…', research: true },
+    ] as unknown as string[]
+    scriptedModel.midTurn = (exec) => void exec.uncomplete({ query: 'Q3 deck' })
+    scriptedModel.end = () => {
+      reached()
+      return new Promise(() => {}) // the page goes before the reply
+    }
+    void a.getState().speak(ASKED)
+    await atTheModel
+    io.hold = true
+    close()
+    expect(ls.getItem(JOURNAL)).toContain(ASKED)
+    expect(ls.dump()).not.toMatch(/focus block length|searching/)
+    io.hold = false
+    scriptedModel.reset()
+    const b = await start(model)
+    expect(said(b).some((x) => /focus block length|searching/.test(x))).toBe(false)
   })
 
   /* browser row 3 (6318): a reload or a navigation away cuts the call

@@ -15,13 +15,28 @@
      refuseRelease  boolean        while true, set_capture_hotkey answers as the
                                    shell does when the OS refuses to release the
                                    key it holds (task 117)
-   options: { files?: Record<string,string>, oauthPort?: number } */
+     copies      [name]            each copy save_backup_copy saved (task 307),
+                                   in Downloads, a taken name becoming "(2)"
+     refuseCopy  string | null     while set, save_backup_copy refuses with it
+     claudeProbe    object|undefined  what claude_probe answers (task 314): set it
+                                   to stand in for the owner's install changing
+                                   outside MEW, then check again
+   options: { files?: Record<string,string>, oauthPort?: number, claudeProbe?: object } */
 
 export function installTauriStub(options = {}) {
   const files = new Map(Object.entries(options.files ?? {}))
   const listeners = new Map() // name -> Set<cb>
   const closeHandlers = []
-  const rec = { invokes: [], openedUrls: [], writes: 0, files, refuseRelease: false }
+  const rec = {
+    invokes: [],
+    openedUrls: [],
+    writes: 0,
+    files,
+    refuseRelease: false,
+    copies: [],
+    refuseCopy: null,
+    claudeProbe: options.claudeProbe,
+  }
   rec.emit = (name, payload) => {
     for (const cb of listeners.get(name) ?? []) cb({ payload })
   }
@@ -85,6 +100,31 @@ export function installTauriStub(options = {}) {
         switch (cmd) {
           case 'plugin:oauth|start':
             return options.oauthPort ?? 17893
+          case 'chatgpt_begin':
+            /* the plan sign-in's link, form-encoded as the shell's Rust
+               builds it (task 296's copy chip proof) */
+            return `https://auth.openai.com/api/accounts/authorize?${new URLSearchParams({
+              client_id: 'proof-client',
+              response_type: 'code',
+              redirect_uri: args.redirectUri,
+              scope: 'openid profile email offline_access',
+              state: args.stateValue,
+              nonce: args.nonce,
+              code_challenge_method: 'S256',
+              code_challenge: args.challenge,
+            })}`
+          /* task 307: the shell writes a copy the owner asks for */
+          case 'save_backup_copy': {
+            if (rec.refuseCopy) throw rec.refuseCopy
+            const n = rec.copies.filter((c) => c === args.name).length + 1
+            rec.copies.push(args.name)
+            const file = n === 1 ? args.name : args.name.replace(/\.json$/, ` (${n}).json`)
+            return { file, folder: 'Downloads', path: `/Users/you/Downloads/${file}` }
+          }
+          case 'reveal_saved_copy':
+            return null
+          case 'claude_probe':
+            return rec.claudeProbe
           case 'brain_endpoint':
             return null
           case 'brain_status':

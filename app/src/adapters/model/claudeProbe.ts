@@ -1,4 +1,4 @@
-import type { AgentProbe } from '../desktop'
+import type { AgentProbe, ClaudeInstall } from '../desktop'
 
 export function claudeNote(message: string): Error {
   return Object.assign(new Error(message), { mewNote: message })
@@ -47,24 +47,198 @@ export async function checkClaude(
   }
 }
 
-/* Each line says what works, and how: where Claude Code comes from, the command that
-   updates it, the command that signs it in. The card checks again when MEW gets focus
-   back, and the next message checks again in chat, so "come back to MEW" is the step. */
+/* Each line says what works, and how. The card checks again when MEW gets focus back, and
+   the next message checks again in chat, so "come back to MEW" is the step. The command
+   that updates Claude Code or signs it in depends on how it was installed (task 314): the
+   probe names the install and its commands, and claudeGuide says them. These two lines are
+   for a start that finds the same state (Rust's UPDATE_FIX and SIGN_IN_FIX): they point at
+   the card, which shows the command. */
 export const CLAUDE_PROBE_FIXES: Record<Exclude<ClaudeProbeState, 'ready'>, string> = {
   web: 'Open MEW on your desktop to use your installed Claude Code.',
   missing: 'Install Claude Code from code.claude.com/docs/en/setup, then come back to MEW.',
   update:
-    'Update Claude Code to 2.1.221 or newer: run claude update in a terminal, then come back to MEW.',
+    'Update Claude Code to 2.1.221 or newer with the command under Use your Claude plan in Settings, then come back to MEW.',
   'signed-out':
-    'Sign in to Claude Code: run claude auth login in a terminal, then come back to MEW.',
+    'Sign in to Claude Code with the command under Use your Claude plan in Settings, then come back to MEW.',
+}
+
+/** A line in pieces: words, and the places and commands set as code (the card's <code>,
+    chat's backticks), each exactly as the probe sent it. */
+export type ClaudeSaid = readonly (string | { code: string })[]
+
+/** One step the owner takes outside MEW: a command, exactly as they run it (the card shows
+    it as code and its chip copies this string), and where to run it. */
+export interface ClaudeStep {
+  /** "update it", "sign in" */
+  lead: string
+  command: string
+  /** "in PowerShell" on Windows, "in a terminal" elsewhere */
+  where: string
+  /** the chip's spoken name: "copy command: update Claude Code" */
+  what: string
+}
+
+/** What the card and chat say when Claude Code is missing, too old or signed out: what
+    MEW found and where, the one step with its command, and the notes that keep the step
+    on the right install. */
+export interface ClaudeGuide {
+  found: ClaudeSaid
+  step: ClaudeStep | null
+  notes: ClaudeSaid[]
+}
+
+/** The version as Claude Code prints it, without its name: "2.1.336 (Claude Code)". */
+export const claudeVersion = (probe?: AgentProbe | null): string | undefined =>
+  probe?.version?.replace(/\s*\(Claude Code\)\s*$/, '') || undefined
+
+/** The words after a copy chip's tap: on the clipboard, or shown to copy by hand. */
+export const CLAUDE_COMMAND_COPIED = 'Copied.'
+export const CLAUDE_COMMAND_BY_HAND = 'Select the command and copy it.'
+
+/** Task 314: on Windows MEW runs the Claude Code installed in Windows, which is separate
+    from one inside the Windows Subsystem for Linux. */
+export const CLAUDE_WINDOWS_OWN =
+  'MEW runs Claude Code installed in Windows itself. One in the Windows Subsystem for Linux is a separate install, with its own updates and sign-in.'
+
+/** "a, b and c", each as code */
+/** Rust's words for an install whose folder is outside the home and the system's, or
+    would name the user (mew-agent place_of): the file alone, then these words. */
+export const CLAUDE_OUTSIDE_HOME = ' in a folder outside your home folder'
+
+/** A place as the words say it: a path as code, or the file as code with Rust's words for a
+    folder it leaves unnamed, so only the file reads as code. */
+function placeSaid(place: string): ClaudeSaid {
+  return place.endsWith(CLAUDE_OUTSIDE_HOME)
+    ? [{ code: place.slice(0, -CLAUDE_OUTSIDE_HOME.length) }, CLAUDE_OUTSIDE_HOME]
+    : [{ code: place }]
+}
+
+/** "a, b and c", each place as placeSaid says it */
+function listed(places: readonly string[]): ClaudeSaid {
+  return places.flatMap((place, i): ClaudeSaid => [
+    ...(i === 0 ? [] : [i === places.length - 1 ? ' and ' : ', ']),
+    ...placeSaid(place),
+  ])
+}
+
+function where(install: ClaudeInstall): string {
+  return install.powershell ? 'in PowerShell' : 'in a terminal'
+}
+
+/** Task 314: with two installs found, which one MEW runs, and the other named, so the owner
+    updates MEW's one. Null with one install or none. */
+export function claudeOthersNote(probe?: AgentProbe | null): ClaudeSaid | null {
+  const install = probe?.install
+  const others = (probe?.others ?? []).map((other) => other.place)
+  if (!install || !others.length) return null
+  const one = others.length === 1
+  return [
+    'MEW runs the one at ',
+    ...placeSaid(install.place),
+    one ? '; the one at ' : '; the ones at ',
+    ...listed(others),
+    one
+      ? ' is a separate install, and updating it leaves MEW’s as it is.'
+      : ' are separate installs, and updating them leaves MEW’s as it is.',
+  ]
+}
+
+/** A route note's command as this install runs it (task 314): `claude auth login` and
+    `claude auth logout` take the install's own first word, so they run as written. */
+export function claudeCommandFor(code: string, install?: ClaudeInstall | null): string {
+  return install && /^claude auth log(?:in|out)$/.test(code)
+    ? `${install.run}${code.slice('claude'.length)}`
+    : code
+}
+
+/** A route note as this install's owner reads it: on Windows its commands run in
+    PowerShell, so "in a terminal" says so. */
+export function claudeNoteFor(note: string, install?: ClaudeInstall | null): string {
+  return install?.powershell ? note.replace(/ in a terminal\b/g, ' in PowerShell') : note
+}
+
+/** The guide for a probe that is missing, too old or signed out; null when ready, on the
+    web, or for a probe from a shell that names no install (its lines are
+    CLAUDE_PROBE_FIXES). */
+export function claudeGuide(desktop: boolean, probe?: AgentProbe | null): ClaudeGuide | null {
+  const state = claudeProbeState(desktop, probe)
+  if (state === 'ready' || state === 'web' || !probe) return null
+  const windows = probe.system === 'windows'
+  const notes: ClaudeSaid[] = []
+  if (state === 'missing') {
+    const looked = probe.looked ?? []
+    if (looked.length) notes.push(['MEW looks on its PATH and in ', ...listed(looked), '.'])
+    if (windows) notes.push([CLAUDE_WINDOWS_OWN])
+    return { found: [CLAUDE_PROBE_FIXES.missing], step: null, notes }
+  }
+  const install = probe.install
+  if (!install) return null
+  const others = claudeOthersNote(probe)
+  if (others) notes.push(others)
+  if (windows) notes.push([CLAUDE_WINDOWS_OWN])
+  const version = claudeVersion(probe)
+  if (state === 'update')
+    return {
+      found: version
+        ? [
+            `Claude Code ${version} at `,
+            ...placeSaid(install.place),
+            ' is older than MEW needs: 2.1.221 or newer.',
+          ]
+        : [
+            'Claude Code at ',
+            ...placeSaid(install.place),
+            ' needs an update to 2.1.221 or newer for MEW.',
+          ],
+      step: {
+        lead: 'update it',
+        command: install.update,
+        where: where(install),
+        what: 'update Claude Code',
+      },
+      notes,
+    }
+  return {
+    found: [
+      `Claude Code${version ? ` ${version}` : ''} at `,
+      ...placeSaid(install.place),
+      ' is signed out.',
+    ],
+    step: {
+      lead: 'sign in',
+      command: install.signIn,
+      where: where(install),
+      what: 'sign in to Claude Code',
+    },
+    notes,
+  }
+}
+
+/** A line as chat stores it: each place and command in backticks, which chat shows as
+    code with every character as it is. */
+export function claudeSaidText(said: ClaudeSaid): string {
+  return said.map((piece) => (typeof piece === 'string' ? piece : `\`${piece.code}\``)).join('')
+}
+
+/** The guide as one chat line: what MEW found, the step and its command, then the notes. */
+export function claudeGuideLine(guide: ClaudeGuide): string {
+  const step = guide.step
+  const lead = step && step.lead[0].toUpperCase() + step.lead.slice(1)
+  return [
+    claudeSaidText(guide.found),
+    ...(step ? [`${lead} with \`${step.command}\` ${step.where}, then come back to MEW.`] : []),
+    ...guide.notes.map(claudeSaidText),
+  ].join(' ')
 }
 
 export function claudeProbeFix(desktop: boolean, probe?: AgentProbe | null): string | null {
   const state = claudeProbeState(desktop, probe)
-  return state === 'ready' ? null : CLAUDE_PROBE_FIXES[state]
+  if (state === 'ready') return null
+  const guide = claudeGuide(desktop, probe)
+  return guide ? claudeGuideLine(guide) : CLAUDE_PROBE_FIXES[state]
 }
 
-/* Task 195, the manager's ruling on review round 2: what the card says of the environment
+/* Task 195, review round 2: what the card says of the environment
    MEW starts Claude Code in, from the probe. Nothing is set aside without the owner's tap:
    a key or token in MEW's environment that sits above a plan sign-in is said, with one chip
    that offers the plan here (round 3: or above a token sign-in, with one chip that offers

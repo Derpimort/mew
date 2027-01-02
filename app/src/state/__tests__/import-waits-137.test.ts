@@ -342,10 +342,12 @@ const chip = () => {
 const restoreLine = () => chip()?.msg
 /** the put-back's line */
 const putBackSaid = () => chat().findLast((m) => m.id.startsWith('putback-said-'))
-/* an import's line once it stopped waiting for a save: the words, as said */
+/* an import's line once it stopped waiting for a save: the words, as said
+   (task 302: they name no wait, as the line also names a change that went
+   on its way after the copy was read) */
 const SAVING = /still being saved/
 const late = (chip: string) =>
-  ` A change you made just before this was still being saved after 3 seconds, so the copy kept for "${chip}" lacks it, and so does your data here.`
+  ` A change you made just before this was still being saved, so the copy kept for "${chip}" lacks it, and so does your data here.`
 
 beforeEach(() => {
   vi.useFakeTimers()

@@ -239,6 +239,122 @@
   cursor: progress;
   opacity: 0.6;
 }
+/* "copy the sign-in link" (task 296) is a button chip. The app's
+   `.stl button` reset (tokens.css) outranks a lone .vis-chip and takes its
+   font and padding, which left the text against the chip's edge; this rule
+   outranks the reset and puts them back. The calendar card's other button
+   chips still lose theirs: they are left as they are here. */
+.stl button.link-chip {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 6px 14px;
+  /* task 312: the accent with a share of ink, so the words read at 4.5:1 or
+     more on the chip's tint in every pet and theme (the accent alone read
+     4.05:1 on a white card) */
+  color: color-mix(in srgb, var(--ice) 70%, var(--ink));
+}
+
+/* "copy link" (task 312), beside each door to the system browser. On a card
+   it is the sign-in chip above with its line beside it; in a list, in an
+   onboarding card and after a link in a reply it is the compact chip below,
+   a tinted rounded pill of the same hue on a solid ground (in a reply it
+   shows over the text). Tokens only, so both themes follow. */
+.link-copy-card {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.link-copy-card .link-copy-said {
+  font-size: 10.5px;
+  color: var(--ink);
+}
+.link-copy-card .keyfield {
+  width: 100%;
+}
+.link-copy-row {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+  vertical-align: middle;
+}
+.link-copy-field {
+  flex-basis: 100%;
+  width: min(360px, 100%);
+}
+.stl button.link-copy {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  /* a chip is a tap target: 24 px or more */
+  min-height: 24px;
+  padding: 0 9px;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 7px;
+  white-space: nowrap;
+  color: color-mix(in srgb, var(--ice) 70%, var(--ink));
+  background: linear-gradient(var(--ice-soft), var(--ice-soft)), var(--panel2);
+  box-shadow: inset 0 0 0 1px var(--ice-bd);
+  transition: background 0.18s ease;
+}
+.stl button.link-copy:hover {
+  background:
+    linear-gradient(
+      color-mix(in srgb, var(--ice) 22%, transparent),
+      color-mix(in srgb, var(--ice) 22%, transparent)
+    ),
+    var(--panel2);
+}
+.stl button.link-copy:focus-visible {
+  outline: 2px solid var(--ice);
+  outline-offset: 2px;
+}
+/* In a reply's running text the chip takes no room: it sits where the link
+   ends (its static place, over the text after it) and shows while the link
+   or the chip is hovered or holds focus. At rest it is see-through and lets
+   the pointer pass, and Tab still reaches it right after its link. While a
+   refused copy's field is up under the reply (.asking), its chip stays shown. */
+.md-link-at {
+  /* the chip's containing block: inside the log's scroller, so it scrolls
+     with its link (a positioned box outside the scroller would hold it where
+     the link was) */
+  position: relative;
+}
+.md-link-at .link-copy-pop {
+  position: absolute;
+  z-index: 2;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  /* it starts 2 px inside the link's last letter: the pointer never crosses
+     a gap between the two, where the hover would drop */
+  margin-left: -2px;
+  padding-left: 7px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+.md-link-at:hover .link-copy-pop,
+.md-link-at:focus-within .link-copy-pop,
+.md-link-at.asking .link-copy-pop {
+  opacity: 1;
+  pointer-events: auto;
+}
+/* a refused copy in a reply: the address on a line of its own under the text */
+.md-byhand {
+  margin-top: 6px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .md-link-at .link-copy-pop,
+  .stl button.link-copy {
+    transition: none;
+  }
+}
 
 .keyfield {
   font-family: 'JetBrains Mono', monospace;
@@ -247,6 +363,19 @@
   background: var(--bg);
   border: 1px solid var(--line);
   border-radius: 7px;
+  padding: 5px 10px;
+}
+/* a key field drawn as a <button> (the Serve key, the masked key: a tap to
+   change it): the app's `.stl button` reset (tokens.css) outranks a lone
+   .keyfield and takes its font, colour, box and padding, so the value read in
+   the row's larger plain font (task 162). This puts the field's own look back,
+   with .keyfield's values. */
+.stl button.keyfield {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  color: var(--muted);
+  background: var(--bg);
+  border: 1px solid var(--line);
   padding: 5px 10px;
 }
 /* the key field is a styled wrapper around a borderless input; the ring belongs
@@ -284,6 +413,13 @@
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23888' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 9px center;
+}
+/* Settings' own Model picker takes its longest label's width, so "Claude
+   Sonnet 5 · cheap & capable" shows whole (task 162). Its row puts the picker
+   on a line of its own when the card is narrower (.set-row.fit), and the
+   picker never grows past its row. The plan cards' pickers keep the cap. */
+.modelsel.modelsel-whole {
+  max-width: 100%;
 }
 /* keep the border emphasis on any focus, but the keyboard caret also gets the
    shared ring (a bare border-color shift is < 3:1 and fails §2.4.7 alone). The
@@ -339,11 +475,6 @@
 }
 .log .cm {
   color: var(--faint);
-}
-/* the sources label is text to read, so it takes the readable secondary
-   colour (≥4.5:1 on the log in both themes), not the comment colour */
-.log .cm.sources {
-  color: var(--muted);
 }
 .log .ok {
   color: var(--teal);
@@ -651,6 +782,41 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* a link that did not open (LinkNote.tsx), where it was clicked: a tinted,
+   rounded note with the whole address, wrapped, to copy or select, and its
+   two chips; the same look under the chat box, in the key setup and in the
+   tour */
+.link-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: 6px 14px 4px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--ice-soft);
+  box-shadow: inset 0 0 0 1px var(--ice-bd);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.link-note .link-note-text {
+  flex: 1 1 16em;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+/* the address wraps at its <wbr> points (after / . ? & = #), and inside a
+   piece only when that piece is wider than the line */
+.link-note .link-addr {
+  color: var(--ink);
+  user-select: text;
+}
+.link-note .link-note-acts {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
 }
 .prompt-hints {
   display: flex;
@@ -1069,6 +1235,34 @@
   display: flex;
   align-items: center;
   max-width: 100%;
+}
+/* task 307: where the shell saved a copy (or why it did not), under the
+   Backup & restore row: a tinted, rounded note with its ring inside, no
+   single-edge border, and "show in folder" beside the words */
+.copy-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: 0 0 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink);
+  background: var(--ice-soft);
+  box-shadow: inset 0 0 0 1px var(--ice-bd);
+}
+.copy-note-text {
+  flex: 1 1 18em;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.copy-path {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+  user-select: text;
 }
 /* DATA-SAFETY m2: what the restore picker said, in a tinted chip under its row */
 .restore-note {

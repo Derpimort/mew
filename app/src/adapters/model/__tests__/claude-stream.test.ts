@@ -7,6 +7,7 @@ import {
 } from '../claudeStream'
 import type { ConverseChunk } from '../types'
 import { INIT, answered, delta, search } from './claudeLines'
+import { BRAIN_PIECE, BRAIN_TOKEN, CRED, CRED_PIECE, KEY, KEY_PIECE, KEYS } from './keyShapes'
 
 async function collect(
   lines: string[],
@@ -138,25 +139,33 @@ describe('Claude Code WebSearch in the stream', () => {
       RESULT,
     ])
     expect(chunks).toEqual([
-      /* SEC 3: from the search on, the pages a link in the reply may open */
+      /* the working line follows the search (researchLine.ts); SEC 3: from the
+         search on, the pages a link in the reply may open */
+      { activity: 'searching the web…', research: true },
       { linkable: [] },
+      { activity: 'searching: does scheduling leisure reduce enjoyment…', research: true },
+      { activity: 'reading what came back · 2 pages…', research: true },
       { linkable: [A.url, B.url] },
+      { activity: 'writing the answer…', research: true },
       `One trial found scheduled leisure felt more like work ([trial](${A.url})).`,
       { sources: [A] },
     ])
   })
 
-  it('shows every page a search returned when the reply links none, one per URL', async () => {
-    const chunks = await collect([
+  it('shows no page when the reply links none; a page two searches returned shows once', async () => {
+    const lines = (reply: string) => [
       INIT,
       ...search('toolu_1'),
       answered('toolu_1', [A, B]),
       ...search('toolu_2', 'leisure time use'),
       answered('toolu_2', [B], true, 'leisure time use'),
-      delta('text_delta', 'Several studies agree.'),
+      delta('text_delta', reply),
       RESULT,
-    ])
-    expect(chunks.at(-1)).toEqual({ sources: [A, B] })
+    ]
+    const unlinked = await collect(lines('Several studies agree.'))
+    expect(unlinked.some((c) => typeof c === 'object' && 'sources' in c)).toBe(false)
+    const linked = await collect(lines(`Several studies agree ([survey](${B.url})).`))
+    expect(linked.at(-1)).toEqual({ sources: [B] })
   })
 
   it('reads the Links line when the message carries no structured output', async () => {
@@ -164,7 +173,7 @@ describe('Claude Code WebSearch in the stream', () => {
       INIT,
       ...search('toolu_1'),
       answered('toolu_1', [A], false),
-      delta('text_delta', 'One small study.'),
+      delta('text_delta', `One small study ([study](${A.url})).`),
       RESULT,
     ])
     expect(chunks.at(-1)).toEqual({ sources: [A] })
@@ -181,7 +190,10 @@ describe('Claude Code WebSearch in the stream', () => {
       answered('toolu_1', [{ title: 'local', url: 'file:///etc/hosts' }, ...many]),
       /* a MEW tool's answer that happens to look like a search result adds nothing */
       answered('toolu_mcp', [{ title: 'week', url: 'https://week.example/' }]),
-      delta('text_delta', 'Here is what I found.'),
+      delta(
+        'text_delta',
+        `Here is what I found: ${[{ url: 'file:///etc/hosts' }, ...many, { url: 'https://week.example/' }].map((p) => p.url).join(' ')}`
+      ),
       RESULT,
     ])
     expect(chunks.at(-1)).toEqual({ sources: many.slice(0, 5) })
@@ -209,7 +221,7 @@ describe('Claude Code WebSearch in the stream', () => {
       INIT,
       ...search('toolu_1'),
       answered('toolu_1', [A]),
-      delta('text_delta', 'Partway.'),
+      delta('text_delta', `Partway ([trial](${A.url})).`),
       JSON.stringify({ type: 'result', subtype: 'success', is_error: true }),
     ]
     const seen: ConverseChunk[] = []
@@ -221,7 +233,12 @@ describe('Claude Code WebSearch in the stream', () => {
       ))
         seen.push(chunk)
     }).rejects.toMatchObject({ mewNote: CLAUDE_TURN_FAILED })
-    expect(seen).toEqual([{ linkable: [] }, { linkable: [A.url] }, 'Partway.', { sources: [A] }])
+    expect(seen.filter((c) => typeof c === 'string' || !('activity' in c))).toEqual([
+      { linkable: [] },
+      { linkable: [A.url] },
+      `Partway ([trial](${A.url})).`,
+      { sources: [A] },
+    ])
   })
 
   it('tells the adapter when Claude Code turns web search away, and whether a setting did', async () => {
@@ -260,5 +277,162 @@ describe('Claude Code WebSearch in the stream', () => {
       { onSearchRefused }
     )
     expect(onSearchRefused).not.toHaveBeenCalled()
+  })
+})
+
+/* The working line on the Claude plan route: what MEW is doing while Claude Code
+   searches, from the lines it writes (researchLine.ts shares the words with the
+   key routes). */
+describe('Claude Code WebSearch: the working line follows the search', () => {
+  const RESULT = JSON.stringify({ type: 'result', subtype: 'success', is_error: false })
+  const A = { title: 'Leisure scheduling trial', url: 'https://a.example/trial' }
+  const lines = (chunks: ConverseChunk[]) =>
+    chunks.flatMap((c) => (typeof c === 'object' && 'activity' in c ? [c.activity] : []))
+  const event = (e: object) => JSON.stringify({ type: 'stream_event', event: e })
+  /** the partial events of one WebSearch block: it opens with an empty input, its
+      query streams in pieces, then it stops */
+  const streamedSearch = (id: string, query: string) => {
+    const json = JSON.stringify({ query })
+    return [
+      event({
+        type: 'content_block_start',
+        index: 1,
+        content_block: { type: 'tool_use', id, name: 'WebSearch', input: {} },
+      }),
+      event({
+        type: 'content_block_delta',
+        index: 1,
+        delta: { type: 'input_json_delta', partial_json: json.slice(0, 9) },
+      }),
+      event({
+        type: 'content_block_delta',
+        index: 1,
+        delta: { type: 'input_json_delta', partial_json: json.slice(9) },
+      }),
+      event({ type: 'content_block_stop', index: 1 }),
+    ]
+  }
+  const failed = (id: string, said: string) =>
+    JSON.stringify({
+      type: 'user',
+      message: {
+        role: 'user',
+        content: [
+          {
+            type: 'tool_result',
+            tool_use_id: id,
+            is_error: true,
+            content: `<tool_use_error>Error: ${said}</tool_use_error>`,
+          },
+        ],
+      },
+    })
+
+  it('the query shows when its block stops, before the whole message; then results, then writing', async () => {
+    const chunks = await collect([
+      INIT,
+      ...streamedSearch('toolu_1', 'leisure scheduling enjoyment'),
+      ...search('toolu_1', 'leisure scheduling enjoyment').slice(1),
+      answered('toolu_1', [A], true, 'leisure scheduling enjoyment'),
+      delta('text_delta', 'One trial says so.'),
+      RESULT,
+    ])
+    const said = chunks.filter((c) => typeof c === 'string' || 'activity' in c)
+    expect(said).toEqual([
+      { activity: 'searching the web…', research: true },
+      { activity: 'searching: leisure scheduling enjoyment…', research: true },
+      { activity: 'reading what came back · 1 page…', research: true },
+      { activity: 'writing the answer…', research: true },
+      'One trial says so.',
+    ])
+  })
+
+  it('a thinking window after the pages came back is weighing them', async () => {
+    const chunks = await collect([
+      INIT,
+      delta('thinking_delta', 'Look it up.'),
+      ...search('toolu_1'),
+      answered('toolu_1', [A]),
+      delta('thinking_delta', 'One page, one claim.'),
+      delta('text_delta', 'One trial says so.'),
+      RESULT,
+    ])
+    expect(lines(chunks)).toEqual([
+      'thinking it through…',
+      'searching the web…',
+      'searching: does scheduling leisure reduce enjoyment…',
+      'reading what came back · 1 page…',
+      'weighing what came back…',
+      'writing the answer…',
+    ])
+  })
+
+  it('a search that came back empty says that alone', async () => {
+    const chunks = await collect([
+      INIT,
+      ...search('toolu_1'),
+      answered('toolu_1', []),
+      delta('text_delta', 'From what I know: shorter blocks.'),
+      RESULT,
+    ])
+    expect(lines(chunks)).toContain('the search came back empty')
+  })
+
+  it.each([
+    ['too_many_requests', 'the search is busy just now'],
+    ['Rate limit reached for web search', 'the search is busy just now'],
+    ['max_uses_exceeded', "this turn's searches are all used"],
+    ['Web search is not enabled for this organization', 'web search is off for this sign-in'],
+    [
+      'Web search is not available on this Foundry deployment.',
+      'web search is off for this sign-in',
+    ],
+    ['The request timed out.', 'that search did not come back'],
+  ])('a failed search (%s) says "%s"', async (error, words) => {
+    const onSearchRefused = vi.fn()
+    const chunks = await collect(
+      [INIT, ...search('toolu_1'), failed('toolu_1', error), delta('text_delta', 'Ok.'), RESULT],
+      false,
+      { onSearchRefused }
+    )
+    expect(lines(chunks)).toEqual([
+      'searching the web…',
+      'searching: does scheduling leisure reduce enjoyment…',
+      words,
+      'writing the answer…',
+    ])
+    /* the refusal keeps its Settings path */
+    expect(onSearchRefused).toHaveBeenCalledTimes(/not (enabled|available)/.test(error) ? 1 : 0)
+  })
+
+  it('a key-shaped word or an address with credentials in the query never reaches the line', async () => {
+    const query = `quota for ${KEY} at ${CRED}`
+    const chunks = await collect([
+      INIT,
+      ...streamedSearch('toolu_1', query),
+      ...search('toolu_1', query).slice(1),
+      answered('toolu_1', [A], true, query),
+      delta('text_delta', 'Ok.'),
+      RESULT,
+    ])
+    expect(lines(chunks)).toContain('searching: quota for at…')
+    const said = JSON.stringify(lines(chunks))
+    expect(said).not.toContain(KEY_PIECE)
+    expect(said).not.toContain(CRED_PIECE)
+  })
+
+  it('a key glued to punctuation or a brain token in the query never reaches the line', async () => {
+    const query = `key=${KEY} quota token:${KEYS[4]} (${BRAIN_TOKEN})`
+    const chunks = await collect([
+      INIT,
+      ...streamedSearch('toolu_1', query),
+      ...search('toolu_1', query).slice(1),
+      answered('toolu_1', [A], true, query),
+      delta('text_delta', 'Ok.'),
+      RESULT,
+    ])
+    expect(lines(chunks)).toContain('searching: quota…')
+    const said = JSON.stringify(lines(chunks))
+    for (const piece of [KEY_PIECE, BRAIN_PIECE]) expect(said).not.toContain(piece)
   })
 })

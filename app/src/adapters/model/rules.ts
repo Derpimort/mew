@@ -26,7 +26,7 @@ import { budgetSpecOf, movedOrder, priorityOrder } from '../../domain/planPrefs'
 import { rulesLines } from '../../domain/rulesSummary'
 import { seriesNamed } from '../../domain/seriesNamed'
 import { CHOICES_POSTED } from './choicesPosted'
-import { CONNECT_TAIL, after as readAfter, readLine } from './lineReads'
+import { connectTail, after as readAfter, readLine } from './lineReads'
 import { ownerView } from './modelNotes'
 import { clampInt, optInt, parseListDay } from './ruleArgs'
 import type { ChatTurn, ModelPort, ProposeWeekArgs, ToolExecutor, WeekContext } from './types'
@@ -388,7 +388,7 @@ export function runIntent(
          newest one a tap away, and keeps the words out of the inbox */
       const newest = ctx.prefs?.[0]
       if (!newest)
-        /* the example works as typed: a window rule carries its length (ruling 5116) */
+        /* the example works as typed: a window rule carries its length */
         return `Your standing rules are open for now. Once you set one ("lunch between 11:00 and 13:30 for 45-60 min"), "forget lunch" lets it go.`
       const ask = `forget ${newest.match}${newest.kind === 'priority' ? ' as a priority' : newest.kind === 'budget' ? ' budget' : ''}`
       return quietIfChoices(
@@ -552,7 +552,7 @@ export function runIntent(
       const hit = CHAT_REPLIES.find(([re]) => re.test(rawText))
       return hit
         ? hit[1](ctx)
-        : `I can place that for you — try "block thursday morning for the deck", "move the deck to friday", or "done with the walk". ${CONNECT_TAIL}`
+        : `I can place that for you — try "block thursday morning for the deck", "move the deck to friday", or "done with the walk".${connectTail(ctx)}`
     }
     case 'insights': {
       /* read-only, keyless by construction: the same presenter the Settings

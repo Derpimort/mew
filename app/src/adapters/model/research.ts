@@ -4,7 +4,7 @@
    imports no SDK, so the plan route carries the same rules without the keyed
    route's provider packages. */
 
-import { evidenceFor, evidenceLine } from '../../domain/evidence'
+import { evidenceFor, evidenceLine, evidenceSource } from '../../domain/evidence'
 import type { SourceRef } from '../../domain/types'
 import type { ChatTurn } from './types'
 
@@ -16,7 +16,7 @@ export const MAX_SOURCES = 5
 /** The model's guidance while search is on: when to search, how to keep the
     user's details inside MEW, how to cite, and how to say what the evidence
     is worth. Every line says what to do (the positive-voice rule). */
-export const RESEARCH_GUIDANCE = `Web research is on: you can search the web, up to ${SEARCHES_PER_TURN} searches a turn, and the pages you use show as sources under your reply.
+export const RESEARCH_GUIDANCE = `Web research is on: you can search the web, up to ${SEARCHES_PER_TURN} searches a turn, and the pages you cite show as sources under your reply.
 - Search when the user asks what research or the evidence says, or asks about something current. Plan the week itself from the week you see.
 - Search the general question in public terms, for example "does scheduling leisure reduce enjoyment". Keep names, calendar details and private notes inside MEW.
 - Say how strong the evidence is, in plain words: "several trials agree", "one small study", or "observational: shows a link". Where the studies are thin or split, say so in a few words and give your best practical advice.
@@ -37,8 +37,8 @@ export function evidenceNote(thread: readonly ChatTurn[]): string {
 
 /** The papers a reply quotes from MEW's evidence table, as the sources row
     shows them: each entry for the question whose author and year ("Leroy,
-    2009") the reply names. The row falls back to these when the search
-    returned no pages of its own. */
+    2009") the reply names. The row falls back to these when the reply cites
+    no page. */
 export function evidenceCited(thread: readonly ChatTurn[], reply: string): SourceRef[] {
   const last = [...thread].reverse().find((t) => t.role === 'user')?.text ?? ''
   return evidenceFor(last)
@@ -49,6 +49,6 @@ export function evidenceCited(thread: readonly ChatTurn[], reply: string): Sourc
       const esc = author.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
       return new RegExp(`\\b${esc}\\b[^\\n]{0,24}?\\b${year}\\b`).test(reply)
     })
-    .map((e) => ({ url: e.url, title: e.cite }))
+    .map(evidenceSource)
     .slice(0, MAX_SOURCES)
 }

@@ -204,6 +204,7 @@ export const desktopMock = () => ({
   applyUpdate: async () => {},
   brainEndpoint: async () => null,
   brainStatus: async () => null,
+  shellVersion: async () => null,
   onBrainEndpoint: () => {},
   onBrainStatus: () => {},
   onShellTick: () => {},
@@ -235,10 +236,14 @@ export const SHELL_MISSING: Record<string, { args: unknown[]; answer: unknown }>
   endHeldCopy: { args: ['mew-backup-held-2026-07-01.json'], answer: null },
   latestBackupDate: { args: [], answer: null },
   openBackupFolder: { args: [], answer: undefined },
+  /* task 307: the copy the shell saves, and the folder it shows */
+  saveBackupCopy: { args: ['mew-backup-2026-07-01.json', '{}'], answer: 'reload' },
+  revealSavedCopy: { args: ['mew-backup-2026-07-01.json'], answer: 'reload' },
   focusMainWindow: { args: [], answer: undefined },
   oauthLoopback: { args: ['st', () => 'https://example.org'], answer: 'reload' },
   brainEndpoint: { args: [], answer: null },
   brainStatus: { args: [], answer: null },
+  shellVersion: { args: [], answer: null },
   applyUpdate: { args: [], answer: 'reload' },
   setCaptureHotkey: { args: ['CmdOrCtrl+Shift+Space'], answer: true },
   updateTray: { args: ['idle', 'MEW'], answer: undefined },
@@ -328,10 +333,13 @@ export const brainMock = () => ({
 export const scriptedModel = {
   chunks: [] as string[],
   midTurn: null as null | ((exec: ToolExecutor) => void | Promise<void>),
+  /** after the last chunk, before the turn ends: a row reads the store mid-turn */
+  end: null as null | (() => void | Promise<void>),
   ctxToday: null as string | null,
   reset() {
     this.chunks = []
     this.midTurn = null
+    this.end = null
     this.ctxToday = null
   },
 }
@@ -346,6 +354,7 @@ export const aiAdapterMock = () => ({
       if (first) yield first
       await scriptedModel.midTurn?.(exec)
       for (const c of rest) yield c
+      await scriptedModel.end?.()
     },
   }),
 })

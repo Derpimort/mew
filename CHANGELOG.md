@@ -22,6 +22,158 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ## [Unreleased]
 
+## [2027.1.0] — 2027-01-02
+
+MEW 2027.1.0 answers the known issues named in 2026.12.1. A turn on your ChatGPT plan that fails
+says why, in plain words. A research turn reads what its searches bring back, and the sources
+under a reply name only the pages it drew on, in one "sources" chip. Links under a reply open in
+your default browser, with a "copy link" chip beside each one. "Use your Claude plan" says which
+Claude Code MEW found and gives the command that updates or signs in that install. "Download a
+copy" on the desktop shows where the file went. Settings names MEW's version. And on Windows the
+setup is one click: no pages, no admin prompt, and MEW opens when it is done.
+
+Two of these answers, the ChatGPT plan turn and the research reply, come from reading the code and
+the providers' documentation, and have not yet met a real round trip.
+
+> **How to update:** at its next start MEW downloads 2027.1.0 and says "v2027.1.0 is
+> downloaded and ready". Choose "restart now", and MEW opens again as 2027.1.0, with your
+> week as it was. On Windows, an install from the `.msi` (in Program Files) first asks for
+> administrator approval, and one from the setup `.exe` asks nothing; on Linux, the system asks
+> for your password. If you decline, start MEW again: it offers the update once more.
+
+### Added
+
+- Google Calendar and ChatGPT plan sign-ins finish in any browser on this computer: beside the tap
+  that opens your browser, "copy the sign-in link" copies the exact link, for whichever browser or
+  profile holds your account. The line beside it says until when the link works. A Google sign-in
+  now waits ten minutes for you, as a ChatGPT one does, and a tap from Settings or a chat card while
+  it waits joins it: one link, and one answer finishes both.
+- Settings names MEW's version on its last line ("MEW 2027.1.0"), so you can tell at a glance
+  which build you are running and say so in a bug report. The desktop app reads it from itself;
+  the web app carries the version it was built as.
+- Every other place the desktop app opens your browser offers "copy link" beside it too: a link
+  in a reply, each page in its sources list, ChatGPT's usage page, Claude Code's setup page, your
+  provider's keys page and the Google Cloud console. It copies exactly the address that tap opens.
+  In a reply the chip stays out of the way until you point at a link or reach it with Tab, so a
+  reply full of links still reads as a reply; in a list or on a card it is always there.
+
+### Changed
+
+- Tapping or dragging a block in the Week does less work behind the scenes.
+- Installing MEW on Windows is one click: run the setup and MEW opens when it is done. No pages to click through and no admin prompt; it installs just for you, and installing over an earlier MEW keeps your week and settings. If MEW is open, setup says so first: OK closes it and setup goes on, and quitting MEW from its tray icon before you run setup takes a backup first.
+- The sources under a reply are one "sources · 5" chip now, closed until you want them. Tap it,
+  or press Enter or Space, and it opens in place into a list: each page's title as its link, its
+  site and path ("pmc.ncbi.nlm.nih.gov › articles › PMC6534416"), and a short line from the page
+  when the search returned one (the words a search on your Anthropic key cited, or an evidence
+  paper's finding). A page sent without a title shows its address in readable form. Escape closes
+  the list and keeps your place.
+- The Week shows whole on a window under 1236 px wide: there the chat folds behind the "chat"
+  toggle in the top row, as it does under 860 px, and the toggle counts what MEW says meanwhile.
+  What you typed or were offered waits in it, and Focus keeps the chat beside it. A chat you open
+  there folds again when you widen the window, or when you leave the Week at 860 px or wider
+  (narrower, Focus folds the chat too, so an open one stays open). A jump to a chat message
+  ("nudge in chat", a notice, a search hit) opens it on that message. With the chat open under
+  1199 px, the Week gives way to a line saying it shows whole with the chat closed, with a tap that
+  closes it; the block you chose is still chosen. Under 747 px the line says Focus fits, with a tap
+  that opens it. A short block's title reads whole under the now line, and a 45-minute preview
+  shows its title whole, as the placed block does.
+- When a full day asks a lower-priority or skippable piece to make room, the piece now gives only
+  the time you asked for and keeps the rest where it is, as long as what it keeps is at least its
+  shortest length (its own minimum, or half an hour). Until now it gave all its time: a one-off
+  waited in your inbox, a series skipped that day. The reply says how much it gave and what it
+  keeps; one tap gives it back whole, and "undo that" takes it all back. A piece that would keep
+  less still gives all its time, as before.
+- "Move gym to friday from now on" (or "to fridays across the whole series") moves a weekly
+  series to its new weekday, with a receipt that says from when and how many; "undo that" takes
+  it back, and a "just this one" chip keeps only the one you named on the new day. "Update
+  standup to 9h30" could be a length or a time: where both fit, MEW changes nothing and offers
+  both as chips; where only one fits, it acts on that one and says why. "Change focus from 9h
+  to 11h" still sets the range, with a chip for 11 hours long; when Focus runs 9 hours now, both
+  readings are chips. A range wholly outside your hours, as in "make focus from 1h to 2h", is
+  read as the length, and MEW says why.
+- A year of history joins your brain faster: each changed day updates only its own rows, and each
+  short turn lands with one memory update and one storage write, so your next send starts sooner.
+- While MEW researches, the line beside its dots says what it is doing: "searching: focus block
+  length studies…" in the search's own words, then "reading what came back · 5 pages…", then
+  "writing the answer…". A search that comes back empty, or that the provider turns away (busy,
+  this turn's searches used, unavailable), says so and no more, until the next step shows. The line
+  stays up under a first "let me look that up" reply until the answer is done, and it is never
+  saved with the chat.
+
+### Fixed
+
+- "Uncheck", "untick" and "remove the mew from …" open a finished block again, as "reopen" and
+  "it's not done" do: the block keeps its time, and its mew comes off. A connected model is told
+  these words too, so it can open the block again.
+- Working rows leave trailing courtesy words out of block names, and putting data back counts only
+  your own chat messages, not MEW's notes.
+- Settings reads true in four small places: the Model picker shows a model's whole name, every
+  "reload MEW" is the same quiet button, the Serve key's value reads in the key field's own look,
+  and in the desktop app the Brain row says that off means nothing leaves this device.
+- A restore's way back whose copy in Documents/MEW reads cut off, as a write stopped partway
+  leaves it, now ends at the start or tap that finds it, with one line: the way back has ended,
+  the file stays untouched where it is (named), and, with your gbrain and memory kept on this
+  device, your rules go to your brain again. A copy that is out of reach for now is read again, as
+  before, and of two way backs only the one whose copy is cut off ends.
+- A restore or "put it back" brings in exactly the copy it was asked for, even when you make a
+  change just as it begins: no row from before slips in, and none it holds goes missing. That change
+  goes with the copy being replaced, and the copy kept to go back to was taken a moment before the
+  change landed, so it lacks the change too (after a removal, it still holds the row).
+- After a restore, "bring it back", or a put-back that set something aside, MEW now also tells you
+  about a change you made as it began that is in neither copy: one saved just after the copy to go
+  back to was taken, or one still on its way as the import started. The line no longer says "after
+  3 seconds", since such a change can land sooner.
+- A memory change made just before a reload, a tab hand-over, a window close or exit, an update
+  restart, or a close journal's "bring them in" is saved on this device before MEW goes on, waiting
+  up to 3 seconds, or 1.5 seconds on a shell exit so its backup keeps the second half.
+- The last day MEW ran offers the same one open block its live close-loop would have offered at the
+  next start, once, including after a weekend. A start inside quiet hours holds it until they end;
+  a block done, moved or removed meanwhile gets none, and MEW's own meals and breathers, optional,
+  all-day and calendar blocks stay out.
+- A fresh profile restoring a backup reuses its local brain's backfill mark when that brain holds
+  a page in the marked window. An empty or unreachable brain receives its history once.
+- On the desktop, links open in your default browser: a link in a reply or in the sources under
+  it, the keys page in the key setup, and the console links in the tour. Clicking one did nothing.
+  Cmd-click and Alt-click open them too. When a link does not open, a note where you clicked it
+  says so, with the address and a "copy link" chip to paste it into your browser.
+- In Focus with the chat open on a window 800 to 859 px wide, "close chat" in the top row stays
+  on one line, as it does in the Week.
+- On the desktop, "download a copy" in the chat and "download" in Settings save the copy and say
+  where it went. MEW writes the file itself into Downloads (Documents/MEW on a computer without
+  one) as `mew-backup-<day>.json`; a second copy that day becomes `mew-backup-<day> (2).json`, so a
+  file already there stays as it is. Where you tapped, a line names the file and its folder, with
+  "show in folder" to open the folder with the copy selected; Settings shows the whole path too.
+  When the system refuses the copy, the line gives its reason and the tap stays for another try.
+  Like every backup the copy carries no key, and on macOS and Linux only your account can read it.
+- In the Week, the summary's "nudge in chat" opens the nudge its words name: "thu wants a kinder
+  shape" opens the nudge about Thursday's load, even when a newer nudge waits below it. When no
+  such nudge waits, the line reads "something is waiting" and opens the newest nudge.
+- A research turn reads what its searches bring back. On an Anthropic key each search answers in
+  a result of its own that the reply reads and cites, a search that fails says so on the line
+  beside the dots, and the turn gets all three of its searches. The sources under a reply list
+  only the pages it cites or links, or the evidence-table papers it names; a reply that drew on
+  none shows no sources.
+- When a turn on your ChatGPT plan fails, MEW says why in plain words, with the one next step: not
+  signed in, the sign-in expired or could not be renewed, no connection, the plan's usage limit,
+  the plan not available for the account, a model the plan can't run, OpenAI busy, or a request
+  OpenAI refused, with its own short reason. It used to say "the model was out of reach just now"
+  or "your API key was rejected", beside a tip to connect a model you had connected; that tip now
+  stays out. No token, id or email goes into the line or the log; the log keeps which kind of
+  failure it was, with OpenAI's status and code.
+- When Claude Code is missing, too old or signed out, "Use your Claude plan" in Settings says
+  which Claude Code MEW found and where, and gives the one command that updates or signs in that
+  install (in PowerShell on Windows, in a terminal elsewhere), with a chip that copies it. MEW now
+  also finds Claude Code in the folders its installers use when it is outside MEW's PATH, and when
+  there are two, the card says which one MEW runs. Come back to MEW and the card checks again and
+  clears itself. On the desktop, the key setup now says the keys page opens in your browser.
+
+### Under the hood
+
+- The Focus view proof reads each reveal chip once its fade has finished, not after a fixed
+  240 ms. One slow frame right after a hover or a focus had left the fade part-way in about one
+  CI run in a hundred, and the proof failed with nothing wrong on screen. The day view proof's
+  focused day step now waits for its fade the same way.
+
 ## [2026.12.1] — 2027-01-01
 
 ### Added
@@ -1941,7 +2093,8 @@ intelligence layer that earns its keep every morning.
   release build (#144).
 - "Update later" no longer silently restores a backup; the retime `startMin` is now `const` (#138).
 
-[Unreleased]: https://github.com/Derpimort/mew/compare/v2026.12.1...HEAD
+[Unreleased]: https://github.com/Derpimort/mew/compare/v2027.1.0...HEAD
+[2027.1.0]: https://github.com/Derpimort/mew/compare/v2026.12.1...v2027.1.0
 [2026.12.1]: https://github.com/Derpimort/mew/compare/v2026.12.0...v2026.12.1
 [2026.12.0]: https://github.com/Derpimort/mew/compare/36f1736...v2026.12.0
 [2026.9.0]: https://github.com/Derpimort/mew/compare/v0.7.0...36f1736

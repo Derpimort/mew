@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import { isTauri } from '../../adapters/desktop'
+import { CHATGPT_USAGE_URL, isTauri } from '../../adapters/desktop'
 import {
   listChatGptModels,
   signInWithChatGpt,
@@ -15,7 +15,10 @@ import {
   type ChatGptPlanIssue,
 } from '../../adapters/model/planState'
 import { useMew } from '../../state/store'
+import { CHATGPT_SIGN_IN } from '../../adapters/signInLink'
 import { Button } from '../primitives'
+import { SignInLinkChip } from './SignInLinkChip'
+import { CopyLinkChip } from './CopyLinkChip'
 
 export interface PlanAccessCardProps {
   desktop: boolean
@@ -80,9 +83,13 @@ export function PlanAccessCard({
             </p>
           )}
           {!visibleAccount ? (
-            <Button onClick={onContinue} disabled={busy} data-oai-siwc-button>
-              {busy ? 'Opening ChatGPT…' : 'Continue with ChatGPT'}
-            </Button>
+            <>
+              <Button onClick={onContinue} disabled={busy} data-oai-siwc-button>
+                {busy ? 'Opening ChatGPT…' : 'Continue with ChatGPT'}
+              </Button>
+              {/* task 296: beside the tap that opened the browser */}
+              <SignInLinkChip host={CHATGPT_SIGN_IN} />
+            </>
           ) : (
             <>
               <p className="rs">
@@ -120,11 +127,17 @@ export function PlanAccessCard({
               )}
               <div className="plan-actions">
                 {!visibleAccount.planUsage ? (
-                  <Button onClick={onContinue} disabled={busy} data-oai-siwc-button>
-                    {busy ? 'Opening ChatGPT…' : 'Enable ChatGPT plan use'}
-                  </Button>
+                  <>
+                    <Button onClick={onContinue} disabled={busy} data-oai-siwc-button>
+                      {busy ? 'Opening ChatGPT…' : 'Enable ChatGPT plan use'}
+                    </Button>
+                    <SignInLinkChip host={CHATGPT_SIGN_IN} />
+                  </>
                 ) : (
-                  <Button onClick={onManage}>Manage usage</Button>
+                  <>
+                    <Button onClick={onManage}>Manage usage</Button>
+                    <CopyLinkChip url={CHATGPT_USAGE_URL} what="the ChatGPT usage page" />
+                  </>
                 )}
                 <Button onClick={onSignOut} disabled={busy}>
                   Sign out

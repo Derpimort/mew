@@ -16,11 +16,16 @@ export type {
   ChatGptAccount,
   ChatGptSignOutResult,
   ClaudeExit,
+  ClaudeInstall,
+  ClaudeInstallKind,
   ClaudeLine,
+  ClaudeOtherInstall,
   ClaudePlanRoute,
   ClaudeSession,
   LinkClick,
+  LinkReport,
   McpEndpoint,
+  SavedCopy,
   TrayAction,
   TrayDot,
 } from './desktopShell'
@@ -69,6 +74,9 @@ export const OAUTH_PORTS = [17893, 17894, 17895]
 
 /** Claude Code's own install page, the setup link on its Settings card. */
 export const CLAUDE_SETUP_URL = 'https://code.claude.com/docs/en/setup'
+
+/** ChatGPT's usage page, where the plan card's Manage usage tap goes. */
+export const CHATGPT_USAGE_URL = 'https://chatgpt.com/settings/usage'
 
 /* ── the shell's calls, loaded inside the shell only ──────────────────── */
 
@@ -188,7 +196,6 @@ const CHATGPT = new Refusal('ChatGPT sign-in needs the desktop app')
 const CLAUDE = new Refusal('Claude Code needs the desktop app')
 const NO_CLAUDE = Object.freeze({
   installed: false,
-  path: null,
   version: null,
   supported: false,
   loggedIn: false,
@@ -218,6 +225,18 @@ export const heldCopies = call('heldCopies', [], [])
 export const endHeldCopy = call('endHeldCopy', null, null)
 export const latestBackupDate = call('latestBackupDate', null, null)
 export const openBackupFolder = call('openBackupFolder', undefined, undefined)
+/* task 307: a copy the owner asks for is written by the shell; the web keeps
+   its own download (adapters/keepCopy.ts), so neither is asked there */
+export const saveBackupCopy = call(
+  'saveBackupCopy',
+  new Refusal('a copy the shell writes needs the desktop app'),
+  RELOAD
+)
+export const revealSavedCopy = call(
+  'revealSavedCopy',
+  new Refusal('showing a copy needs the desktop app'),
+  RELOAD
+)
 export const registerCloseFlush = hook('registerCloseFlush')
 export const focusMainWindow = call('focusMainWindow', undefined, undefined)
 
@@ -231,6 +250,8 @@ export const brainEndpoint = call('brainEndpoint', null, null)
 export const onBrainEndpoint = hook('onBrainEndpoint')
 export const onBrainStatus = hook('onBrainStatus')
 export const brainStatus = call('brainStatus', null, null)
+/* task 297: the version Settings names; the build's stands without it */
+export const shellVersion = call('shellVersion', null, null)
 
 export const onUpdateReady = hook('onUpdateReady')
 export const applyUpdate = call(

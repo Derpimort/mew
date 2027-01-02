@@ -4,7 +4,7 @@ mod mcp;
 mod secrets;
 
 use std::net::{TcpListener, TcpStream};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Mutex};
 use std::time::{Duration, Instant};
@@ -123,6 +123,70 @@ fn backup_flushed(exit: tauri::State<'_, ExitState>) {
     if let Some(answer) = answer {
         let _ = answer.send(());
     }
+}
+
+/* ── a copy the owner asks for (task 307) ──────────────────────────────
+   Settings' "download" and the chat line's "download a copy" hand the export
+   here, and the shell writes the file itself (mew_agent::save_copy, whose rows
+   give each case): in Downloads, or Documents/MEW when there is none, under
+   the day's name or the next free "(n)" one, never over a file that is there.
+   So MEW knows where the copy landed, and a write that fails says why. "show
+   in folder" reveals only a path this run saved. No plugin permission is
+   involved: the webview asks these two app commands and nothing else, and the
+   reveal is the opener crate's own Rust call. */
+
+/// The copies this run saved, the only paths reveal_saved_copy shows.
+#[derive(Default)]
+struct SavedCopies(Mutex<Vec<PathBuf>>);
+
+/// A saved copy, as the webview gets it: `folder` is the words stored text
+/// uses ("Downloads", "Documents/MEW"); `path` is for the confirmation while it
+/// is on screen, as it carries the system user's name.
+#[derive(serde::Serialize)]
+struct SavedCopy {
+    file: String,
+    folder: &'static str,
+    path: String,
+}
+
+#[tauri::command]
+async fn save_backup_copy(
+    app: AppHandle,
+    saved: tauri::State<'_, SavedCopies>,
+    name: String,
+    json: String,
+) -> Result<SavedCopy, String> {
+    let day = mew_agent::copy_day(&name).ok_or("MEW names its copies by their day")?;
+    let paths = app.path();
+    let folder = mew_agent::copy_folder(paths.download_dir().ok(), paths.document_dir().ok())
+        .map_err(|e| e.to_string())?;
+    let path = mew_agent::save_copy(&folder.path, day, &json).map_err(|e| e.to_string())?;
+    let file = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let shown = path.to_string_lossy().into_owned();
+    saved.0.lock().expect("copies lock").push(path);
+    Ok(SavedCopy {
+        file,
+        folder: folder.words,
+        path: shown,
+    })
+}
+
+/// "show in folder": the folder opens with the copy selected, for a copy this
+/// run saved under `file`. Any other name is refused with no words of the
+/// system's, which could name a path; the webview says where the copy is.
+#[tauri::command]
+async fn reveal_saved_copy(
+    saved: tauri::State<'_, SavedCopies>,
+    file: String,
+) -> Result<(), String> {
+    let path = mew_agent::saved_path(&saved.0.lock().expect("copies lock"), &file).cloned();
+    let Some(path) = path else {
+        return Err("saved before MEW started".into());
+    };
+    tauri_plugin_opener::reveal_item_in_dir(path).map_err(|_| "the folder stayed closed".into())
 }
 
 /// Stops the Claude child, the MCP server and the brain sidecar. Safe to run
@@ -640,6 +704,11 @@ pub fn run() {
         .plugin(tauri_plugin_oauth::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
+        /* the brain sidecar's spawn. Its init script cannot be switched off: on
+           document.body it cancels each target=_blank web link click and asks
+           for shell.open, which the capability never grants, so it opens
+           nothing. MEW's click hook listens in the capture phase at the window,
+           ahead of it, and opens the link (desktopShell.ts installLinkHook) */
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         /* no ambient handler: the capture hotkey is registered with its own
@@ -653,6 +722,7 @@ pub fn run() {
         .manage(chatgpt::ChatGptState::default())
         .manage(claude::ClaudeState::default())
         .manage(ExitState::default())
+        .manage(SavedCopies::default())
         .manage(ProcessJob(mew_agent::KillOnClose::new()))
         .invoke_handler(tauri::generate_handler![
             apply_update,
@@ -671,6 +741,8 @@ pub fn run() {
             focus_main_window,
             mcp::mcp_respond,
             mcp::mcp_server_set_enabled,
+            reveal_saved_copy,
+            save_backup_copy,
             set_capture_hotkey,
             update_tray
         ])

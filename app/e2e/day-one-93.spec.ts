@@ -7,7 +7,7 @@
 
    The clock: Monday 2026-09-14 at 09:40, on a shifted Date set by an init script, running from
    there (no `?d=`: a `?d=` URL rolls the day at the first tick). Every host but this one is
-   refused. Written while local runs were paused: CI's e2e job is its first run. */
+   refused. */
 
 import { test, expect, type BrowserContext, type Page } from '@playwright/test'
 import { boot } from './helpers'

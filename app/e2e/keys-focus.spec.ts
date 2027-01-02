@@ -9,8 +9,7 @@
    else. Each case proves its seed (raw IndexedDB reads, the layer on screen) before it asserts.
    After each act the focused element is read back; `body` is a red wherever it appears.
    One shifted Date for the context (09:40 today, running; no ?t: Q3 deck runs then), every
-   non-local host refused, 0 page errors and 0 console errors after each case. Written by
-   ui-tester-drag while local runs were paused: CI's e2e job is its first run. */
+   non-local host refused, 0 page errors and 0 console errors after each case. */
 
 import { test, expect, type BrowserContext, type Page } from '@playwright/test'
 import { boot } from './helpers'

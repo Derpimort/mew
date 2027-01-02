@@ -295,7 +295,7 @@ export function fitLabel(title: string, budget: number): string {
 
 /** Where the hover/focus reveal anchors: usually the callout's own x, but a
     label hugging the 3/9 o'clock edge only affords a handful of characters per
-    line — too narrow even to wrap ("Managemen / t Team / Wednesda…"). The
+    line — too narrow even to wrap ("Watercolo / r Club / Wednesda…"). The
     reveal nudges such an anchor inward just far enough for `minChars` a line;
     the halo keeps it legible over anything it now overlaps, and the resting
     layout is untouched. */

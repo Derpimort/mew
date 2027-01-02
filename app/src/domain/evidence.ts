@@ -12,6 +12,7 @@
 
    Pure data and string helpers. No I/O. */
 
+import { sourcePreview } from './sources'
 import type { SourceRef } from './types'
 
 export interface EvidenceEntry {
@@ -105,6 +106,13 @@ export function evidenceLine(e: EvidenceEntry): string {
     .join(' ')
 }
 
+/** One entry as the sources list shows it: the paper by DOI, its short
+    citation as the title, and its finding as the preview. */
+export function evidenceSource(e: EvidenceEntry): SourceRef {
+  const preview = sourcePreview(e.finding)
+  return { url: e.url, title: e.cite, ...(preview ? { preview } : {}) }
+}
+
 /** The keyless answer to a research question, with its papers as sources;
     null when the table has no entry for it. */
 export function evidenceAnswer(text: string): { text: string; sources: SourceRef[] } | null {
@@ -112,6 +120,6 @@ export function evidenceAnswer(text: string): { text: string; sources: SourceRef
   if (!hits.length) return null
   return {
     text: `Here's what the research supports. ${hits.map(evidenceLine).join('\n\n')}`,
-    sources: hits.map((e) => ({ url: e.url, title: e.cite })),
+    sources: hits.map(evidenceSource),
   }
 }

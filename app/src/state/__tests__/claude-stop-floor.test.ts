@@ -1,4 +1,4 @@
-/* Task 95 (reviewer-mem's delta audit, D-M1): with "Use your Claude plan" on, a turn
+/* Task 95 (the delta audit, D-M1): with "Use your Claude plan" on, a turn
    Claude Code never finishes falls to the rules floor, and the floor acts. Its line
    then must not ask the owner to send the message again: a resend applies a relative
    change a second time (the deck moves +60 twice, a capture doubles). Through the REAL
@@ -53,7 +53,6 @@ vi.mock('../../adapters/desktop', () => {
     isTauri: () => true,
     claudeProbe: async () => ({
       installed: true,
-      path: '/test/claude',
       version: '2.1.336 (Claude Code)',
       supported: true,
       loggedIn: true,

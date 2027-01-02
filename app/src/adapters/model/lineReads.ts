@@ -1,5 +1,5 @@
 /* Task 144: what the keyless floor reads in a line before the grammar, and
-   the two reads after it, from ui-tester-view's check of #292 (each sentence
+   the two reads after it, from the browser check of #292 (each sentence
    typed on Wednesday 2026-12-30 at 08:30). It rides the keyless floor's
    chunk with the grammar (PERF 8, task 119). */
 
@@ -7,7 +7,7 @@ import { normTitle } from '../../domain/insights'
 import { parseCommand as ruleParse } from '../../domain/parse'
 import { inferTag } from '../../domain/parseWords'
 import { addDaysKey, dayKey, dayWord, fmtShortDate, fmtTime } from '../../domain/time'
-import { DEFAULT_PLANNABLE_HOURS, type ScheduleIntent } from '../../domain/types'
+import { DEFAULT_PLANNABLE_HOURS, type Block, type ScheduleIntent } from '../../domain/types'
 import { CHOICES_POSTED } from './choicesPosted'
 import type { ToolExecutor, WeekContext } from './types'
 
@@ -30,7 +30,7 @@ const VERB = /^\s*(?:add|block|schedule|hold|plan)\s+/i
 const CLOCK = String.raw`\d{1,2}(?:[:.]\d\d)?(?:\s*[ap]\.?m\b\.?)?`
 
 /** "add gym at 6 or 7": both times are chips and nothing is placed until the
-    tap, as a lead-in's choice goes to the owner (ruling 4473) */
+    tap, as a lead-in's choice goes to the owner */
 function timeChoice(line: string, now: Date, exec: ToolExecutor): string | null {
   const m = VERB.test(line)
     ? line.match(
@@ -127,7 +127,7 @@ const PAIR = /\bfrom\s+(\d{1,2})(?:h(\d\d)?|:(\d\d))\s+to\s+(\d{1,2})(?:h(\d\d)?
     - A pair that runs back names the new length ("set focus from 2h to 1h30").
     - After extend or shorten, a forward pair in hours that starts before the
       owner's day start names lengths too ("extend focus from 1h to 2h" makes
-      Focus 2h long; ruling 6144). From the day's start on, it is the span.
+      Focus 2h long). From the day's start on, it is the span.
     Elsewhere "1h30", "1h30m" and "1:30h" read as minutes, and "on the 3rd"
     as the next 3rd's date (this month's or the next), in words the grammar
     reads */
@@ -191,6 +191,159 @@ function reword(line: string, now: Date, dayStart: number): string {
     })
 }
 
+/* task 174: after make, set, change or update, "to 9h30", "to 9:30" or
+   "to 9h" with an hour up to 12 is a length or the time the block starts */
+const TWO = /^\s*(?:make|set|change|update)\s+(.+?)\s+to\s+((\d{1,2})(?:h(\d\d)?|:(\d\d)))\s*$/i
+
+const hm = (min: number) => `${Math.floor(min / 60)}h${min % 60 ? ` ${min % 60}m` : ''}`
+
+/** The block a resize names: the soonest open one of that name from today
+    on, when the week holds one such block or one series (`one`), and
+    whether it holds any (`any`) */
+function named(ctx: WeekContext, query: string, at?: string): { one?: Block; any: boolean } {
+  const pool = (ctx.blocks ?? [])
+    .filter(
+      (b) =>
+        b.status === 'open' &&
+        b.dayKey >= ctx.todayKey &&
+        normTitle(b.title) === normTitle(query) &&
+        (at == null || fmtTime(b.startMin) === at)
+    )
+    .sort((a, b) => a.dayKey.localeCompare(b.dayKey) || a.startMin - b.startMin)
+  const id = pool[0]?.recurringBlockId
+  return {
+    one:
+      pool.length === 1 || (id && pool.every((b) => b.recurringBlockId === id))
+        ? pool[0]
+        : undefined,
+    any: pool.length > 0,
+  }
+}
+
+/** `why` before what the reading did */
+const saying = (why: string, out: string | Promise<string>) =>
+  typeof out === 'string'
+    ? `${why} ${quiet(out)}`.trim()
+    : out.then((o) => `${why} ${quiet(o)}`.trim())
+
+/** Task 174 (B): "update standup to 9h30" is 9h 30m long or from 9:30.
+    Where the block leaves one reading, MEW acts on it and says why: a length
+    under its present span, or a time outside the owner's hours, is a length;
+    a length past midnight is a time. Where both are possible, the week stays
+    as it is and both are chips (offer-then-confirm). */
+function twoReadings(
+  last: string,
+  now: Date,
+  exec: ToolExecutor,
+  ctx: WeekContext,
+  hours: { startMin: number; endMin: number },
+  run: (intent: ScheduleIntent, text: string) => string | Promise<string>
+): string | Promise<string> | null {
+  const m = last.match(TWO)
+  const mm = Number(m?.[4] ?? m?.[5] ?? 0)
+  if (!m || +m[3] > 12 || mm > 59 || /\bfrom\s+\d/i.test(m[1])) return null
+  const min = +m[3] * 60 + mm
+  const len = ruleParse(`make ${m[1]} ${min} min`, now)
+  if (len.kind !== 'edit' || len.edit?.durationMin !== min || !len.query) return null
+  const { one: b, any } = named(ctx, len.query, len.at)
+  if (!any) return null
+  const pin = len.at ? ` at ${len.at}` : b ? ` at ${fmtTime(b.startMin)}` : ''
+  const asLength = `make ${len.query}${pin} ${min} min`
+  const asTime = `move ${len.query}${pin} to ${fmtTime(min)}`
+  const span = b ? b.endMin - b.startMin : 0
+  const lengthFits = min >= 5 && (!b || b.startMin + min <= 24 * 60)
+  const timeFits = min >= hours.startMin && min < hours.endMin && min + span <= 24 * 60
+  const said = `"${m[2]}" reads as`
+  if (lengthFits && !timeFits)
+    return saying(
+      `${said} a length here: ${fmtTime(min)} is outside your hours (${fmtTime(hours.startMin)}–${fmtTime(hours.endMin)}).`,
+      run(ruleParse(asLength, now), asLength)
+    )
+  if (lengthFits && b && min < span)
+    return saying(
+      `${said} a length here, shorter than the ${hm(span)} ${b.title.split('—')[0].trim()} runs now.`,
+      run(ruleParse(asLength, now), asLength)
+    )
+  if (b && !lengthFits && timeFits)
+    return saying(
+      `${said} a time here: ${hm(min)} from ${fmtTime(b.startMin)} runs past midnight.`,
+      run(ruleParse(asTime, now), asTime)
+    )
+  if (!lengthFits || !timeFits) return null
+  return quiet(
+    exec.offerChoices({
+      prompt: `${said} two things for ${b ? b.title.split('—')[0].trim() : len.query}: ${hm(min)} long, or from ${fmtTime(min)}. One tap sets it.`,
+      options: [
+        { label: `${hm(min)} long`, reply: asLength },
+        { label: `from ${fmtTime(min)}`, reply: asTime },
+      ],
+    })
+  )
+}
+
+/** Task 174 (C'): "change focus from 9h to 11h" is the range (task 144).
+    Focus at 9:00 already says the range: no chip. A range wholly outside
+    the owner's hours ("make focus from 1h to 2h": 1:00–2:00) leaves the
+    length: MEW acts on it and says why, as twoReadings does; one that runs
+    into them ("from 7h to 9h" from 8:00) is an early start, the range. Focus 9h long now says
+    the length as much as the range: the week stays as it is and both are
+    chips. Otherwise the range, and one chip holds the length where 11h fits
+    the day from where Focus starts. */
+function pairLength(
+  last: string,
+  now: Date,
+  exec: ToolExecutor,
+  ctx: WeekContext,
+  hours: { startMin: number; endMin: number },
+  run: (intent: ScheduleIntent, text: string) => string | Promise<string>
+): string | Promise<string> | null {
+  const p = RESIZE.test(last) ? PAIR.exec(last) : null
+  if (!p || p[3] != null || p[6] != null || +p[4] > 12) return null
+  const from = +p[1] * 60 + Number(p[2] ?? 0)
+  const to = +p[4] * 60 + Number(p[5] ?? 0)
+  const line = reword(last, now, hours.startMin)
+  const intent = ruleParse(line, now)
+  if (intent.kind !== 'edit' || intent.edit?.startMin !== from || intent.edit?.endMin !== to)
+    return null
+  const b = intent.query ? named(ctx, intent.query, intent.at).one : undefined
+  if (!b || b.startMin === from || b.startMin + to > 24 * 60) return null
+  const name = b.title.split('—')[0].trim()
+  const at = (m: number) => (m === 24 * 60 ? '24:00' : fmtTime(m))
+  const range = {
+    label: `${fmtTime(from)}–${fmtTime(to)}`,
+    reply: `${intent.query} at ${fmtTime(b.startMin)} should be ${fmtTime(from)}-${fmtTime(to)}`,
+  }
+  const said = `"${p[0].replace(/^from\s+/i, '')}" reads as`
+  const asLength = `make ${intent.query} at ${fmtTime(b.startMin)} ${to} min`
+  if (to <= hours.startMin || from >= hours.endMin)
+    return saying(
+      `${said} a length here: ${range.label} is outside your hours (${fmtTime(hours.startMin)}–${fmtTime(hours.endMin)}).`,
+      run(ruleParse(asLength, now), asLength)
+    )
+  if (b.endMin - b.startMin === from)
+    return quiet(
+      exec.offerChoices({
+        prompt: `${said} two things for ${name}: ${range.label}, or ${hm(to)} long. One tap sets it.`,
+        options: [range, { label: `${hm(to)} long`, reply: asLength }],
+      })
+    )
+  const offer = (out: string) => {
+    if (out.includes(range.label))
+      exec.offerChoices({
+        prompt: `If you meant ${hm(to)} long, one tap makes ${name} ${hm(to)} from ${fmtTime(b.startMin)}.`,
+        options: [
+          {
+            label: `${hm(to)} long`,
+            reply: `${intent.query} at ${fmtTime(from)} should be ${fmtTime(b.startMin)}-${at(b.startMin + to)}`,
+          },
+        ],
+      })
+    return out
+  }
+  const out = run(intent, line)
+  return typeof out === 'string' ? offer(out) : out.then(offer)
+}
+
 /** task 73: "paperwork and partner time" is two blocks when both sides are
     titles the owner has used (finished, or named in a rule); a phrase like
     "research and development" stays one. The floor read this in runIntent
@@ -227,14 +380,17 @@ export function readLine(
   ctx: WeekContext,
   run: (intent: ScheduleIntent, text: string) => string | Promise<string>
 ): { reply?: string | Promise<string>; intent?: ScheduleIntent } {
-  /* the owner's day start, from the context's "8:00–22:30" */
-  const start = ctx.plannableHours?.match(/^(\d{1,2}):(\d\d)/)
-  const line = reword(
-    last,
-    now,
-    start ? +start[1] * 60 + +start[2] : DEFAULT_PLANNABLE_HOURS.startMin
-  )
-  const reply = timeChoice(line, now, exec) ?? ifFree(line, now, exec, ctx, run)
+  /* the owner's hours, from the context's "8:00–22:30" */
+  const hrs = ctx.plannableHours?.match(/^(\d{1,2}):(\d\d)\D+(\d{1,2}):(\d\d)/)
+  const hours = hrs
+    ? { startMin: +hrs[1] * 60 + +hrs[2], endMin: +hrs[3] * 60 + +hrs[4] }
+    : DEFAULT_PLANNABLE_HOURS
+  const line = reword(last, now, hours.startMin)
+  const reply =
+    twoReadings(last, now, exec, ctx, hours, run) ??
+    pairLength(last, now, exec, ctx, hours, run) ??
+    timeChoice(line, now, exec) ??
+    ifFree(line, now, exec, ctx, run)
   return reply != null
     ? { reply }
     : { intent: knownSplit(ruleParse(asCommaLine(line, now), now), ctx) }
@@ -244,7 +400,7 @@ export function readLine(
     where the grammar folds a joiner ("and", "then", "and then", ";") into a
     title, the line reads again in its comma form. A side with its own words
     and its own when is a block of its own (the verb carried to it), and a
-    time alone is the rest-of-line chip (ruling 5116). One plan: one receipt,
+    time alone is the rest-of-line chip. One plan: one receipt,
     one undo. A when is a time or a day: a length alone ("block 2h for review
     with legal and finance today at 15") keeps the line whole. */
 function asCommaLine(line: string, now: Date): string {
@@ -306,17 +462,22 @@ function moveEach(intent: ScheduleIntent, exec: ToolExecutor, ctx: WeekContext):
 export const CONNECT_TAIL =
   "(Connect a model in Settings, with your own key or, on the desktop, your Claude or ChatGPT plan, and I'll understand more.)"
 
+/** The tail, spaced, for a turn with no model set. With one set that failed
+    (task 313) the store's own line says why, and the tip would ask the owner
+    to connect the model they connected. */
+export const connectTail = (ctx: WeekContext): string => (ctx.modelFailed ? '' : ` ${CONNECT_TAIL}`)
+
 /** A question the floor leaves with the owner ("can you add gym at 6pm, then
-    remind me to stretch", ruling 4473) names the block it read in it, one tap
+    remind me to stretch") names the block it read in it, one tap
     away */
-function namedIn(line: string, now: Date, exec: ToolExecutor): string | null {
+function namedIn(line: string, now: Date, exec: ToolExecutor, ctx: WeekContext): string | null {
   const head = ruleParse(line.split(/,|;|\s+then\s+/i)[0], now)
   const p = head.kind === 'plan' && head.places?.length === 1 ? head.places[0] : null
   if (p?.startMin == null) return null
   const said = whenSaid(p, now)
   return quiet(
     exec.offerChoices({
-      prompt: `I read "${said}" in that, and it is one tap away. For the rest, try "block thursday morning for the deck", "move the deck to friday", or "done with the walk". ${CONNECT_TAIL}`,
+      prompt: `I read "${said}" in that, and it is one tap away. For the rest, try "block thursday morning for the deck", "move the deck to friday", or "done with the walk".${connectTail(ctx)}`,
       options: [{ label: said, reply: `add ${said}` }],
     })
   )
@@ -333,6 +494,6 @@ export function after(
   ctx: WeekContext
 ): string | null {
   return intent.kind === 'chat' && !intent.reply
-    ? namedIn(line, now, exec)
+    ? namedIn(line, now, exec, ctx)
     : moveEach(intent, exec, ctx)
 }

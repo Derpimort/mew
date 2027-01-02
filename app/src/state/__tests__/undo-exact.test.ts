@@ -1,6 +1,6 @@
 /* Task 78: "undo that" takes back exactly what the action did, and nothing
-   else. Data-safety audit M2, M10, M12, m6, m7 (rlx team show 3451, 3453,
-   3454), the life-line rows of 5824 and the tip walk's check-off row. Through
+   else. Data-safety audit M2, M10, M12, m6, m7, the life-line rows and the
+   tip walk's check-off row. Through
    the REAL store on the keyless floor, a fixed clock and neutral fixtures;
    storeHarness fakes the adapters, so `fakeDb` is the disk. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'

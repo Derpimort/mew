@@ -30,6 +30,7 @@ import type { ChatTurn, ConverseChunk, ModelPort, ToolExecutor, WeekContext } fr
 import { contextBlock, MEW_VOICE } from './types'
 import { mewTools, runTool } from './tools'
 import { isWebPart, searchWatch } from './webGate'
+import { researchLine, searchPartLine, type SearchPart } from './researchLine'
 import { PROVIDER_CONTRACT, anthropicThinking } from './contract'
 import { logger } from '../logger'
 import { noteChatGptPlanError } from './planState'
@@ -89,8 +90,10 @@ export const SMOOTHING = { delayInMs: 10, chunking: 'word' } as const
    models run adaptive thinking whether or not MEW requests it, so the stream
    carries reasoning parts the fast path used to drop — the user watched bare
    dots for the whole window. One MEW-voiced line, positive-only; it shows only
-   while reasoning parts are actually streaming (no fake shimmer — the law). */
-const THINKING_ACTIVITY: ConverseChunk = { activity: 'thinking it through…' }
+   while reasoning parts are actually streaming (no fake shimmer — the law).
+   The line itself is the turn's researchLine (researchLine.ts): "thinking it
+   through…" on a plain turn, and a research turn's search, results, weighing
+   and writing in between. */
 
 function buildModel(spec: AiAdapterSpec) {
   switch (spec.provider) {
@@ -193,6 +196,9 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
          context, so every model (local ones included) answers from it */
         const context = `${contextBlock(ctx)}${evidenceNote(thread)}`
         const sources = sourceCollector()
+        /* the working line: the search in the model's words, what came back, and
+           the writing (researchLine.ts); a plain turn keeps its thinking line */
+        const line = researchLine()
         /* SEC 3: from the turn's first web result, every page its search returned,
            each time that list grows: a link in the reply opens only to these */
         let linkableSent = -1
@@ -203,7 +209,7 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
           yield { linkable: urls }
         }
         /* the reply's words, so a keyed answer that quotes the evidence table
-           can pin its paper when the provider returned no pages */
+           can pin its paper when the reply cites no page */
         let replyText = ''
         // v7 routes stream errors to onError and ends the stream WITHOUT throwing.
         // Capture it and rethrow after the stream so the store's chain sees the
@@ -261,9 +267,10 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
           messages: thread.map((t) => ({ role: t.role, content: t.text })),
           tools,
           stopWhen: isStepCount(MAX_STEPS),
-          /* the per-turn search budget (PLANNER 4): each step may spend only
-           what the turn has left; a spent budget takes the tool off the request */
-          ...(search ? { prepareStep: searchStepPlanner(spec, search, Object.keys(tools)) } : {}),
+          /* the per-turn search budget (PLANNER 4): on OpenAI each step may
+           spend only what the turn has left, and a spent budget takes the tool
+           off the request; Anthropic counts the turn's searches itself */
+          ...(search ? { prepareStep: searchStepPlanner(spec, Object.keys(tools)) } : {}),
           // normalized by the SDK to each provider's real field — no max_tokens vs
           // max_completion_tokens. Ceiling from the shared contract (#149); Ollama
           // declares none (contract null), so the local server default governs,
@@ -341,9 +348,11 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
          and only a turn that truly ran out of steps mid-plan gets the pause. */
         const epilogue = function* (): Generator<ConverseChunk> {
           /* the pages the reply drew on (PLANNER 4), pinned under it whatever
-           happens next: a reply that streamed keeps its sources */
-          const found = sources.take()
-          const refs = found.length ? found : evidenceCited(thread, replyText)
+           happens next: a reply that streamed keeps its sources. Those are the
+           pages it cites, or else the evidence-table papers it names; a reply
+           that draws on neither gets no row (task 309) */
+          const cited = sources.take()
+          const refs = cited.length ? cited : evidenceCited(thread, replyText)
           if (refs.length) yield { sources: refs }
           if (streamErr) throw streamErr
           if (signal?.aborted) throw new DOMException('the user stopped this turn', 'AbortError')
@@ -359,7 +368,7 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
         const thinkingWindowOpens = function* (): Generator<ConverseChunk> {
           if (inThinkingWindow) return
           inThinkingWindow = true
-          yield THINKING_ACTIVITY
+          yield line.thinking()
         }
         const thinkingWindowCloses = () => {
           inThinkingWindow = false
@@ -373,6 +382,7 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
            deltas and the loop bookkeeping are unchanged. */
           for await (const part of result.stream) {
             markPart()
+            yield* searchPartLine(line, part as SearchPart, SEARCH_TOOL)
             switch (part.type) {
               case 'reasoning-start':
               case 'reasoning-delta':
@@ -385,7 +395,10 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
                 thinkingWindowCloses()
                 markText()
                 replyText += part.text
-                if (part.text) yield part.text
+                if (part.text) {
+                  yield* line.text()
+                  yield part.text
+                }
                 break
               case 'tool-call':
                 thinkingWindowCloses()
@@ -423,6 +436,7 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
 
         for await (const part of result.stream) {
           markPart()
+          yield* searchPartLine(line, part as SearchPart, SEARCH_TOOL)
           switch (part.type) {
             case 'reasoning-start':
               // the same honest activity as the fast path (#281a) — the note
@@ -443,7 +457,10 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
               markText()
               replyText += part.text
               yield* flushReasoning()
-              if (part.text) yield part.text
+              if (part.text) {
+                yield* line.text()
+                yield part.text
+              }
               break
             case 'tool-call':
               // a tool is about to run: the plan must be on the record first

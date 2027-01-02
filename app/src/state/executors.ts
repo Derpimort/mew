@@ -57,6 +57,7 @@ import {
   expandRrule,
   splitSeriesFrom,
 } from '../domain/recurrence'
+import { moveSeriesDay } from '../domain/seriesDay'
 import { liveNow } from '../domain/liveNow'
 import { aggregates } from '../domain/memory'
 import {
@@ -164,7 +165,7 @@ import {
   placementTiers,
   placementsFor,
 } from '../domain/placement'
-import type { AskOrder, TakenSpan } from '../domain/askOrder'
+import type { AskOrder, TakenSpan, Trim } from '../domain/askOrder'
 import { linkKeys, wholeEvents } from '../domain/calendarLinks'
 import { type PlanItem, planAcross } from '../domain/planAcross'
 import { NOT_LOADED } from './firstUse'
@@ -300,7 +301,8 @@ export interface ExecCtx {
     alt: Placement,
     todayKey: string,
     keepNotes: PlacementNote[],
-    rested?: Block[]
+    rested?: Block[],
+    trims?: Trim[]
   ) => boolean
   offerDayLoadGuard: (days: Set<string>, todayKey: string) => Set<string>
   offerDriftBack: (
@@ -491,7 +493,7 @@ export function createExecutors(ctx: ExecCtx) {
     else queueMicrotask(() => post([msg]))
   }
 
-  /** Task 161 (round 5, the manager's ruling): a series the owner typed
+  /** Task 161 (round 5): a series the owner typed
       ("add gym every wednesday at 7am") is made as typed; this one chip,
       under its receipt, is the other reading: its first day alone. */
   function offerOneDay(
@@ -829,15 +831,18 @@ export function createExecutors(ctx: ExecCtx) {
       alternative: Placement | null
       notes: PlacementNote[]
       /* task 101: the pieces that rested for it (the tap gives them back),
-         and the ask to place again when its offer is taken by the reply */
+         and the ask to place again when its offer is taken by the reply;
+         task 173: the pieces trimmed for it, which the tap gives back whole */
       yields?: Block[]
+      trims?: Trim[]
       redo?: SlotQuery
     }[] = []
     /* task 101: each new placement's line, whose "other option" clause is
        said once every offer of the reply is known to be real */
     const altLines: { at: number; placedId: string }[] = []
-    /* task 101 (round 3): the pieces each placement's time came from */
-    const restedFor: Block[][] = []
+    /* task 101 (round 3): the pieces each placement's time came from, whole
+       (rested) or in part (trimmed, task 173) */
+    const restedFor: { placedId: string; rested: Block[]; trims: Trim[] }[] = []
     const twins: [string, string][] = []
     /* slice 1b (owner answers Q1-Q3): a named time re-planned over held time
        stands, with the way back on screen */
@@ -1320,6 +1325,14 @@ export function createExecutors(ctx: ExecCtx) {
          one-off for the inbox, a series day skipped (below, at the commit) */
       const rested = pick ? (ordered?.yields ?? []) : []
       if (rested.length) blocks = blocks.filter((b) => !rested.some((y) => y.id === b.id))
+      /* task 173: a piece that gives only part of its time keeps the rest where
+         it is, as one block, on that day alone */
+      const trimmed = pick ? (ordered?.trims ?? []) : []
+      if (trimmed.length)
+        blocks = blocks.map((b) => {
+          const t = trimmed.find((x) => x.block.id === b.id)
+          return t ? { ...b, startMin: t.keep.startMin, endMin: t.keep.endMin } : b
+        })
       let placed = pick
         ? week.place(blocks, {
             title: p.title,
@@ -1483,7 +1496,7 @@ export function createExecutors(ctx: ExecCtx) {
         alternative = mealAlt.alternative
         keepNotes = mealAlt.notes
       }
-      /* PLANNER 8 (the manager's ruling on #268): a time the owner names for X
+      /* PLANNER 8 (#268): a time the owner names for X
          stands; when it lands before the Y their order puts first, the line
          says so and the first slot after Y is the one-tap alternative */
       const orderAlt = !mealAlt && named ? orderAfterNamed(blocks, placed, prefs) : null
@@ -1537,13 +1550,15 @@ export function createExecutors(ctx: ExecCtx) {
         alternative = turns.alternative
         keepNotes = []
       }
-      if (rested.length) restedFor.push(rested)
+      const gave = rested.length + trimmed.length > 0
+      if (gave) restedFor.push({ placedId: placed.id, rested, trims: trimmed })
       if (alternative)
         alternatives.push({
           placedId: placed.id,
           alternative,
-          notes: rested.length ? landNotes : keepNotes,
+          notes: gave ? landNotes : keepNotes,
           ...(rested.length ? { yields: rested } : {}),
+          ...(trimmed.length ? { trims: trimmed } : {}),
           ...(q && auto ? { redo: q } : {}),
         })
       if (twin) twins.push([placed.id, twin.id])
@@ -1598,6 +1613,17 @@ export function createExecutors(ctx: ExecCtx) {
       paced.notes
     /* task 101: an offer is real: still ahead, clear of the anchors, and of
        what this reply placed or offered (the planner chunk checks each) */
+    /* task 173 (round 2): a later ask may cut again, or rest, a piece an
+       earlier ask trimmed: each ask's other option gives back its own part
+       from where the reply left the piece, and the lasting way back gives
+       each piece back once, whole (askOrder.ts foldGiven) */
+    const given = dayPlanner?.foldGiven(restedFor) ?? { offers: restedFor, back: restedFor }
+    for (const a of alternatives) {
+      const o = given.offers[restedFor.findIndex((r) => r.placedId === a.placedId)]
+      if (!o) continue
+      a.yields = o.rested.length ? o.rested : undefined
+      a.trims = o.trims.length ? o.trims : undefined
+    }
     dayPlanner?.realOffers(alternatives, blocks, targetedIds, planCtx())
     for (const l of altLines) {
       const alt = alternatives.find((a) => a.placedId === l.placedId)?.alternative
@@ -1610,7 +1636,7 @@ export function createExecutors(ctx: ExecCtx) {
     /* task 101 (round 3): a piece that gave its time is never deleted: a
        one-off waits in the inbox (a series day is skipped), and the reply
        carries its own lasting way back */
-    const waits = restedFor.flat().filter((b) => !b.recurringBlockId)
+    const waits = given.back.flatMap((r) => r.rested).filter((b) => !b.recurringBlockId)
     if (waits.length) {
       const caps = waits.map((b): Capture => ({
         id: `${RESTED}${b.id}`,
@@ -1625,10 +1651,11 @@ export function createExecutors(ctx: ExecCtx) {
     }
     for (const id of madeSeries) offerSeriesClash(id, todayKey)
     for (const a of alternatives)
-      if (a.alternative) offerAlternative(a.placedId, a.alternative, todayKey, a.notes, a.yields)
+      if (a.alternative)
+        offerAlternative(a.placedId, a.alternative, todayKey, a.notes, a.yields, a.trims)
     /* round 4 (d): after the line that says the piece gave its time */
-    for (const rested of restedFor) {
-      const back = dayPlanner?.yieldBackOffer(rested, blocks, todayKey)
+    for (const { rested, trims } of given.back) {
+      const back = dayPlanner?.yieldBackOffer(rested, blocks, todayKey, trims)
       if (!back) continue
       const msg = choicesMsg(back.body, [
         {
@@ -1644,7 +1671,7 @@ export function createExecutors(ctx: ExecCtx) {
       else queueMicrotask(() => post([msg]))
     }
     for (const [made, kept] of twins) offerTwin(made, kept, todayKey)
-    /* task 73 (ruling 5116): what the line said past its blocks is named in
+    /* task 73: what the line said past its blocks is named in
        the receipt, and a time, a day or a length alone is one tap away */
     const left = args.left ?? []
     const again = left.filter((l) => l.again)
@@ -2289,6 +2316,18 @@ export function createExecutors(ctx: ExecCtx) {
     /* a relative move ("30 min later") is the relative-move path: one block */
     const to = toStartMin
     const membership = week.seriesMembership(s.blocks, target)
+    /* task 174: a new weekday for a live series, in the scope its words gave */
+    if (
+      toKey !== target.dayKey &&
+      (args.scope === 'series' || args.scope === 'following') &&
+      membership &&
+      membership.count > 1 &&
+      target.status === 'open' &&
+      relStartMin == null
+    ) {
+      const out = seriesDay(target, toKey, to, args.scope, todayKey)
+      if (out) return out
+    }
     if (
       to != null &&
       toKey === target.dayKey &&
@@ -3510,6 +3549,76 @@ export function createExecutors(ctx: ExecCtx) {
     if (patch.relDurationMin != null)
       return `make ${base} at ${at} ${Math.max(5, Math.min(720, week.duration(target) + patch.relDurationMin))} min ${w}`
     return `${base} at ${at} ${w}`
+  }
+
+  /** Task 174: the series' weekday moves (domain/seriesDay.ts), and one chip
+      under the receipt holds the other reading, just this one: its preview
+      puts every other block back as it stood (restoreGhosts), and the one
+      asked about keeps its new day as a one-off of the old series. Null when
+      the weekday cannot simply move: the caller moves the one day. */
+  function seriesDay(
+    target: Block,
+    toKey: string,
+    to: number | undefined,
+    scope: 'following' | 'series',
+    todayKey: string
+  ): string | null {
+    const s = get()
+    const newId = uid()
+    const m = moveSeriesDay(s.blocks, target, toKey, to, scope, newId)
+    if (!m) return null
+    setBlocks(m.blocks)
+    /* the new series' fill goes on from where the old one stood (task 81),
+       so no week of it is skipped or filled twice */
+    if (scope === 'following')
+      markSeriesFilled(
+        newId,
+        toKey,
+        s.settings.seriesFill?.[target.recurringBlockId!]?.through ??
+          m.moved.reduce((k, b) => (b.dayKey > k ? b.dayKey : k), toKey)
+      )
+    const landed = m.blocks.find((b) => b.id === target.id)!
+    const one = dayPlanner?.seriesDayOne(landed, target.dayKey, todayKey)
+    if (one) {
+      const ghosts = restoreGhosts(s.blocks, m.blocks).map((g) =>
+        g.blockId === target.id
+          ? {
+              ...ghostOf('resize', landed),
+              restores: {
+                ...target,
+                dayKey: landed.dayKey,
+                startMin: landed.startMin,
+                endMin: landed.endMin,
+              },
+              left: landed,
+            }
+          : g
+      )
+      const msg = choicesMsg(one.body, [
+        {
+          id: 'series-day-one',
+          label: 'just this one',
+          reply: 'just this one',
+          preview: previewOf(todayKey, ghosts, [{ kind: 'back-line', text: one.line }]),
+          appliesPreview: true,
+        },
+      ])
+      if (ctx.turnInFlight) ctx.pendingAltMsgs.push(msg)
+      else queueMicrotask(() => post([msg]))
+    }
+    return (
+      dayPlanner?.seriesDayLine(
+        target,
+        m.moved,
+        target.dayKey,
+        toKey,
+        to,
+        scope,
+        m.earlier,
+        todayKey
+      ) ??
+      `Moved — ${baseOf(target.title)}: ${m.moved.length} block${m.moved.length === 1 ? '' : 's'}.`
+    )
   }
 
   /** Apply an edit to a whole series ('series') or from the target's day forward
@@ -5309,7 +5418,7 @@ export function createExecutors(ctx: ExecCtx) {
         (b) => `put ${base(b)} back to ${b.tag}`,
         (n) => `put ${spell(n)} tags back`
       ),
-      /* ruling 6207 Y5: say what was taken back (the checkbox) and what
+      /* review item Y5: say what was taken back (the checkbox) and what
          stays (the block's time, which a status-only change leaves alone) */
       ...back(
         by('open'),

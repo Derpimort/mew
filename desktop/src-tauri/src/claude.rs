@@ -1,7 +1,8 @@
 use mew_agent::{
     agent_command, agent_probe, check_model, claude_args, end_process_tree, is_child_file,
-    mcp_json, probe_plan_route, read_status, route_command, start_binary, user_turn_line,
-    AgentProbe, KillOnClose, PlanRoute, PrivateFile,
+    known_folders, mcp_json, package_tool, probe_plan_route, read_status, route_command,
+    search_claude, start_binary, user_turn_line, AgentProbe, InstallSearch, KillOnClose,
+    PlanRoute, Platform, PrivateFile,
 };
 use mew_bridge::{Caller, McpBridge};
 use serde::Serialize;
@@ -64,33 +65,34 @@ struct ClaudeExit {
     reason: String,
 }
 
-fn executable(path: &Path) -> bool {
-    path.is_file()
-}
-
-fn path_candidates(directory: &Path) -> Vec<PathBuf> {
+/// The owner's home folder. On Windows it is `USERPROFILE`, the folder the commands the
+/// card shows name as `$env:USERPROFILE`.
+fn home() -> Option<PathBuf> {
     #[cfg(windows)]
-    let names = ["claude.exe", "claude.cmd", "claude.bat", "claude"];
+    let home = env::var_os("USERPROFILE").or_else(|| env::var_os("HOME"));
     #[cfg(not(windows))]
-    let names = ["claude"];
-    names.iter().map(|name| directory.join(name)).collect()
+    let home = env::var_os("HOME").or_else(|| env::var_os("USERPROFILE"));
+    home.filter(|home| !home.is_empty()).map(PathBuf::from)
 }
 
-fn resolve_claude() -> Option<PathBuf> {
-    if let Some(path) = env::var_os("PATH") {
-        for directory in env::split_paths(&path) {
-            if let Some(found) = path_candidates(&directory)
-                .into_iter()
-                .find(|p| executable(p))
-            {
-                return Some(found);
-            }
-        }
-    }
-    let home = env::var_os("HOME").or_else(|| env::var_os("USERPROFILE"))?;
-    path_candidates(&PathBuf::from(home).join(".local").join("bin"))
-        .into_iter()
-        .find(|path| executable(path))
+/// Each probe looks again (task 314): MEW's PATH, then the folders Claude Code's installers
+/// use, so an install made or moved while MEW runs is found on the owner's return.
+fn search() -> (Option<PathBuf>, InstallSearch) {
+    let platform = Platform::current();
+    let path_folders: Vec<PathBuf> = env::var_os("PATH")
+        .map(|path| env::split_paths(&path).collect())
+        .unwrap_or_default();
+    let home = home();
+    let known = home
+        .as_deref()
+        .map(|home| known_folders(home, platform, |name| env::var_os(name).map(PathBuf::from)))
+        .unwrap_or_default();
+    let tool = if platform == Platform::Linux {
+        package_tool(Path::is_file)
+    } else {
+        None
+    };
+    search_claude(&path_folders, &known, home.as_deref(), platform, tool)
 }
 
 fn output(path: &Path, args: &[&str]) -> Option<String> {
@@ -105,7 +107,7 @@ fn output(path: &Path, args: &[&str]) -> Option<String> {
     Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
-fn not_installed() -> AgentProbe {
+fn not_installed(search: InstallSearch) -> AgentProbe {
     AgentProbe {
         installed: false,
         path: None,
@@ -117,18 +119,23 @@ fn not_installed() -> AgentProbe {
         environment_key: false,
         environment_gateway: false,
         aside_method: None,
+        search,
     }
 }
 
 fn probe(keys_aside: bool) -> AgentProbe {
-    let Some(path) = resolve_claude() else {
-        return not_installed();
+    let (path, search) = search();
+    let Some(path) = path else {
+        return not_installed(search);
     };
     let version =
         output(&path, &["--version"]).and_then(|value| value.lines().next().map(str::to_string));
     // The sign-in is asked in the environment the plan child will get (task 195).
     let plan = probe_plan_route(&path, keys_aside, read_status);
-    agent_probe(&path, version, plan)
+    AgentProbe {
+        search,
+        ..agent_probe(&path, version, plan)
+    }
 }
 
 /// The probe starts Claude Code two or three times (its version, then its sign-in on one route
@@ -136,7 +143,7 @@ fn probe(keys_aside: bool) -> AgentProbe {
 async fn probe_off_main(keys_aside: bool) -> AgentProbe {
     tauri::async_runtime::spawn_blocking(move || probe(keys_aside))
         .await
-        .unwrap_or_else(|_| not_installed())
+        .unwrap_or_else(|_| not_installed(InstallSearch::default()))
 }
 
 /// `keys_aside` is the owner's choice in Settings to run Claude Code here on the plan with

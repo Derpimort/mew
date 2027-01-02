@@ -38,8 +38,8 @@ import { energyProfile } from '../../domain/energy'
 import { Button, Segc, Tgl } from '../primitives'
 import { SwitchLabelContext } from '../primitives/switchLabel'
 import { PETS, petById } from '../primitives/pets'
-import { backupPath, isTauri, openBackupFolder } from '../../adapters/desktop'
-import { backupDownloadName, downloadJson } from '../../adapters/download'
+import { backupPath, isTauri, openBackupFolder, shellVersion } from '../../adapters/desktop'
+import { keepBackupCopy } from '../../adapters/keepCopy'
 import { usePetPalette } from '../components/petPalette'
 import { NoticedCard } from '../components/NoticedCard'
 import { FitInPlace, MemoryConsole } from '../components/MemoryConsole'
@@ -57,6 +57,8 @@ import { writesSettled } from '../../state/pendingWrites'
 import { memoryConsole } from '../../domain/console'
 import { MEAL_LENGTHS, taughtMeal, taughtMealNext, taughtMealText } from '../../domain/mealRule'
 import { ApiKeySetupFlow } from '../components/ApiKeySetupFlow'
+import { CopyNoteSlot, type ShownCopy } from '../components/CopyNote'
+import { BUILD_VERSION, settleVersion } from './appVersion'
 import { OfferedKeySetup, OfferedServeKey } from '../components/KeyOfferFields'
 import { BRAIN_KEY_WAITS, settleKeyOffer } from '../components/keyOffer'
 import { keySetupView } from '../components/apiKeySetup'
@@ -71,6 +73,8 @@ import {
 } from '../../adapters/model/contract'
 import { searchRefusalsVersion, subscribeSearchRefusals } from '../../adapters/model/searchRefusals'
 import { ChatGptPlanAccess } from '../components/PlanAccess'
+import { SignInLinkChip } from '../components/SignInLinkChip'
+import { GOOGLE_SIGN_IN } from '../../adapters/signInLink'
 import { ClaudePlanAccess } from '../components/ClaudePlanAccess'
 import { useLayer } from '../layers'
 import { desktopBrainAllowed } from './brainPolicy'
@@ -153,7 +157,7 @@ function ModelPicker({
       }}
     >
       <select
-        className="modelsel"
+        className="modelsel modelsel-whole"
         aria-labelledby={labelledBy}
         aria-label={labelledBy ? undefined : 'Model'}
         value={custom ? '__custom__' : value}
@@ -258,7 +262,33 @@ export function SettingsPage() {
           <MemoryConsoleFromStore />
           <PrivacyModelCard />
         </div>
+        <VersionLine />
       </div>
+    </div>
+  )
+}
+
+/* Task 297: MEW's version, the page's last line, across both columns. The
+   grid's own gap sets it apart; the build's version shows at once, and the
+   desktop shell's answer replaces it when it comes. */
+function VersionLine() {
+  const [version, setVersion] = useState(BUILD_VERSION)
+  useEffect(() => {
+    let live = true
+    void settleVersion(BUILD_VERSION, shellVersion).then((v) => {
+      if (live) setVersion(v)
+    })
+    return () => {
+      live = false
+    }
+  }, [])
+  if (!version) return null
+  return (
+    <div
+      className="mono set-version"
+      style={{ gridColumn: '1 / -1', fontSize: 11, color: 'var(--muted)', padding: '2px 2px 0' }}
+    >
+      {`MEW ${version}`}
     </div>
   )
 }
@@ -621,6 +651,8 @@ function CalendarsCard() {
 
   const todayKey = dayKey(new Date(nowMs))
   const hasLive = settings.calendars.some((c) => c.kind === 'live')
+  /* a paused sync's own sign-in tap, in place of the connect one's */
+  const reconnectShown = hasLive && needsReconnect && !syncing
   const editingCal = settings.calendars.find((c) => c.id === editing)
 
   const colLabel: React.CSSProperties = {
@@ -937,6 +969,8 @@ function CalendarsCard() {
         >
           {connecting ? 'opening google sign-in…' : '+ connect a calendar'}
         </Button>
+        {/* task 296: beside the tap that opened the browser */}
+        {!reconnectShown && <SignInLinkChip host={GOOGLE_SIGN_IN} />}
         <Button variant="ghost" size="md" onClick={() => fileRef.current?.click()}>
           + import .ics
         </Button>
@@ -974,7 +1008,7 @@ function CalendarsCard() {
                     : 'sync pending…'}
           </span>
         )}
-        {hasLive && needsReconnect && !syncing && (
+        {reconnectShown && (
           <Button
             variant="ghost"
             size="md"
@@ -984,6 +1018,7 @@ function CalendarsCard() {
             {connecting ? 'opening google sign-in…' : 'reconnect'}
           </Button>
         )}
+        {reconnectShown && <SignInLinkChip host={GOOGLE_SIGN_IN} />}
       </div>
       {/* the live region stays mounted, so a line that arrives in it is read */}
       <div role="status">
@@ -1626,8 +1661,14 @@ export function PrivacyModelCard() {
     }
   }, [effectiveOn, settings.brainUrl, settings.brainToken, brainSidecar])
 
+  /* task 307: on the desktop the shell writes the copy, and the note under
+     the row says where (or why it did not); the browser shows its own
+     download, so the web's note stays empty */
+  const [copyNote, setCopyNote] = useState<ShownCopy | null>(null)
   const downloadBackup = async () => {
-    downloadJson(await exportData(), backupDownloadName(new Date()))
+    setCopyNote(null)
+    const kept = await keepBackupCopy(exportData, new Date())
+    setCopyNote(kept.kind === 'downloaded' ? null : kept)
   }
 
   const provider = settings.remoteProvider
@@ -1817,7 +1858,9 @@ export function PrivacyModelCard() {
                 ? `Enriching your on-device memory with cross-session recall — gbrain at ${settings.brainUrl}.`
                 : brainSidecar !== 'off'
                   ? 'A built-in brain runs on this machine (status below), enriching your on-device memory. Toggle on to point MEW at your own gbrain instead.'
-                  : 'MEW learns and applies on this device. A gbrain adds cross-session recall on top — off means nothing leaves this tab.'
+                  : /* task 162: on the desktop (its shell's chunk out reads as no
+                       sidecar) the brain's own copy stays on this device */
+                    `MEW learns and applies on this device. A gbrain adds cross-session recall on top — off means nothing leaves this ${isTauri() ? 'device' : 'tab'}.`
         }
         under={
           webBrainBlocked && desktopBrain ? (
@@ -1831,11 +1874,12 @@ export function PrivacyModelCard() {
           ) : (
             /* PERF 2: the brain's chunk did not arrive; a reload brings it
                (lazy-load rule 7), once the pending writes are saved. It sits
-               under the line, so the line keeps its width (#293). */
+               under the line, so the line keeps its width (#293). Ghost, as
+               every other "reload MEW" in Settings is (task 162). */
             effectiveOn &&
             brainUp === false &&
             brainMissed && (
-              <Button variant="primary" size="sm" onClick={() => void reloadMew(writesSettled)}>
+              <Button variant="ghost" size="sm" onClick={() => void reloadMew(writesSettled)}>
                 reload MEW
               </Button>
             )
@@ -2038,6 +2082,7 @@ export function PrivacyModelCard() {
           />
         </span>
       </SetRow>
+      {isTauri() && <CopyNoteSlot kept={copyNote} />}
       {!isTauri() && storageKept === false && (
         /* task 117 (2): this browser may clear MEW's copy when its disk runs
            short */

@@ -7,8 +7,17 @@
 
 import { logger } from './logger'
 import type { Caller, McpHttpRequest, McpHttpResponse } from './mcp/server'
-import { CLAUDE_SETUP_URL, isTauri, OAUTH_PORTS, SNAPSHOT_FILE, type Snapshot } from './desktop'
+import { browserUrl } from '../domain/links'
+import {
+  CHATGPT_USAGE_URL,
+  CLAUDE_SETUP_URL,
+  isTauri,
+  OAUTH_PORTS,
+  SNAPSHOT_FILE,
+  type Snapshot,
+} from './desktop'
 import { OAUTH_RESPONSE_HTML } from './oauthLandingPage'
+import { publishSignInLink, shareableLink } from './signInLink'
 
 const log = logger.withContext('desktop')
 
@@ -51,6 +60,8 @@ interface TauriApi {
     }
   }
   core: { invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> }
+  /* the app namespace (core:app:default grants its read-only calls) */
+  app?: { getVersion(): Promise<string> }
   event: { listen<T>(name: string, cb: (e: { payload: T }) => void): Promise<() => void> }
 }
 
@@ -412,6 +423,37 @@ export async function latestBackupDate(): Promise<string | null> {
   }
 }
 
+/** Task 307: a copy the owner asked for, as the shell wrote it. */
+export interface SavedCopy {
+  /** its name in the folder: mew-backup-<day>.json, or "… (2).json" and on
+      when that name is taken, as the shell never writes over a file */
+  file: string
+  /** the folder as stored text names it: "Downloads", or "Documents/MEW"
+      on a computer with no Downloads folder */
+  folder: string
+  /** the whole path, which carries the system user's name: for the
+      confirmation while it is on screen, never a chat line, a backup or a log */
+  path: string
+}
+
+/** Task 307: the shell writes `json` as a new file (save_backup_copy in the
+    shell's lib.rs, mew_agent::save_copy). Rejects with the shell's reason, in
+    words that name no path. */
+export async function saveBackupCopy(name: string, json: string): Promise<SavedCopy> {
+  const t = api()
+  if (!t) throw new Error('a copy the shell writes needs the desktop app')
+  return t.core.invoke<SavedCopy>('save_backup_copy', { name, json })
+}
+
+/** Task 307: "show in folder": the shell opens the folder with the copy
+    selected, for a copy it saved under `file` since MEW started. Rejects for
+    any other name. */
+export async function revealSavedCopy(file: string): Promise<void> {
+  const t = api()
+  if (!t) throw new Error('showing a copy needs the desktop app')
+  await t.core.invoke('reveal_saved_copy', { file })
+}
+
 export async function openBackupFolder(): Promise<void> {
   const t = api()
   if (!t) return
@@ -533,7 +575,12 @@ export function loopbackState(url: string): string | null {
     `state` is the value the auth URL sends: only a hit that brings it back
     settles the sign-in (SEC 4). Any other hit on the loopback port (a local
     process posting ?error=x, a page with another state) gets the landing page
-    and changes nothing. */
+    and changes nothing.
+    Task 296: the link opened is the built one as one fully percent-encoded
+    line, and the same link is on offer to copy ("copy the sign-in link",
+    signInLink.ts) for exactly as long as the loopback listens: a browser or
+    profile other than the default one finishes the sign-in through this same
+    loopback, with this same state. The offer ends with the wait. */
 export async function oauthLoopback(
   state: string,
   buildAuthUrl: (port: number) => string | Promise<string>,
@@ -561,6 +608,8 @@ export async function oauthLoopback(
         })
         .then((un) => cleanups.push(un))
     })
+    /* when the loopback stops listening: the copy offer's line names it */
+    const until = Date.now() + timeoutMs
     const timeout = new Promise<never>((_, reject) => {
       const id = setTimeout(
         () =>
@@ -573,7 +622,9 @@ export async function oauthLoopback(
       )
       cleanups.push(() => clearTimeout(id))
     })
-    await Promise.resolve(buildAuthUrl(port)).then((url) => t.opener.openUrl(url))
+    const link = shareableLink(await Promise.resolve(buildAuthUrl(port)))
+    cleanups.push(publishSignInLink(link, until))
+    await t.opener.openUrl(link)
     /* a settled redirect (token OR error) means the human is done in the
        browser — raise MEW so the leftover tab isn't their problem. Never on
        timeout: nobody came back. Best-effort per focusMainWindow's contract. */
@@ -645,6 +696,15 @@ export async function brainStatus(): Promise<string | null> {
   } catch {
     return null
   }
+}
+
+/** Task 297: the running app's version, as the shell says it (the app
+    namespace's getVersion, which reads tauri.conf.json's version). Null in a
+    browser, or from a shell without that namespace. */
+export async function shellVersion(): Promise<string | null> {
+  const t = api()
+  if (!t?.app) return null
+  return (await t.app.getVersion()) || null
 }
 
 /* ── self-update (the shell stages, the human decides) ────────────────── */
@@ -830,7 +890,7 @@ export async function chatGptSignOut(): Promise<ChatGptSignOutResult | null> {
 export async function openChatGptUsage(): Promise<void> {
   const t = api()
   if (!t) return
-  await t.opener.openUrl('https://chatgpt.com/settings/usage')
+  await t.opener.openUrl(CHATGPT_USAGE_URL)
 }
 
 export async function openClaudeSetup(): Promise<void> {
@@ -846,19 +906,22 @@ export async function openClaudeSetup(): Promise<void> {
    held back from the webview; an http or https one opens in the default
    browser, and every other scheme (file:, a custom scheme, javascript:,
    data:, mailto:, tel:) opens nothing. The capability matches it:
-   opener:allow-open-url allows http://* and https://*, default browser only. */
-const BROWSER_SCHEMES = new Set(['http:', 'https:'])
+   opener:allow-open-url allows http://* and https://*, default browser only.
 
-/** The address a link click hands to the system browser: an absolute http or
-    https URL, normalised; null for any other scheme or an unparsable href. */
-export function browserUrl(href: string): string | null {
-  try {
-    const url = new URL(href)
-    return BROWSER_SCHEMES.has(url.protocol) ? url.href : null
-  } catch {
-    return null
-  }
-}
+   The shell plugin (lib.rs keeps it for the brain sidecar) injects a click
+   script of its own that cannot be switched off: on document.body, for any
+   target=_blank http(s) link, it cancels the click and asks for shell.open.
+   The capability grants no shell permission, so that ask is refused and
+   opens nothing. While this hook listened in the bubble phase at the window,
+   it came after that script, found the click already cancelled and let it
+   be: on the built app no chat link opened and nothing said so (the
+   maintainer's 'Leroy, 2009'). So a target=_blank link, the kind that script
+   takes, goes to the hook in the capture phase at the window, before anything
+   in the page reads the click. Any other link (a Ctrl, Shift or Cmd click)
+   stays in the bubble phase, after the page's own handlers: a link that opens itself
+   (the Claude Code setup link) answers first, and the hook finds the click
+   handled and leaves it, so nothing opens twice. */
+export { browserUrl }
 
 /** The parts of a click the hook reads — a DOM MouseEvent fits as is. */
 export interface LinkClick {
@@ -889,38 +952,80 @@ const siteOf = (href: string): string | null => {
   }
 }
 
+/** How a link the hook took came out: the opener took it (`opened`), or
+    refused or failed (`false`), so the page can say so; `place` is the
+    data-link-place around the link (the page's place for its note), when
+    there is one. A failed open also passes `link`, the link clicked, so the
+    note's "ok" can hand focus back to it. */
+export type LinkReport = (url: string, opened: boolean, place?: string, link?: unknown) => void
+
+/* the nearest data-link-place on the click's path, the link's own first */
+const placeOf = (path: unknown[]): string | undefined => {
+  for (const node of path) {
+    const place = (node as { dataset?: { linkPlace?: unknown } } | null)?.dataset?.linkPlace
+    if (typeof place === 'string') return place
+  }
+  return undefined
+}
+
 /** The click hook: a left click on a link that asks for a new window
-    (target=_blank, or Ctrl/Shift held) opens it in the system browser when
-    `browserUrl` accepts it, and otherwise stays put. A link to the app's own
-    origin and a plain in-page click are left to the webview. */
+    (target=_blank, whatever key is held, or Ctrl, Shift or Cmd on any link)
+    opens it in the system browser when `browserUrl` accepts it, and otherwise
+    stays put. A link to the app's own origin and a plain in-page click are
+    left to the webview. Each open it asks for is reported once it settles,
+    with the link's place. */
 export function linkClickHook(
   open: (url: string) => unknown,
-  appOrigin: string
+  appOrigin: string,
+  report: LinkReport = () => {}
 ): (event: LinkClick) => void {
   return (event) => {
-    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.altKey) return
-    const link = event.composedPath().find(isLink)
+    if (event.defaultPrevented || event.button !== 0) return
+    const path = event.composedPath()
+    const link = path.find(isLink)
     if (!link || typeof link.href !== 'string' || !link.href) return
-    if (link.target !== '_blank' && !event.ctrlKey && !event.shiftKey) return
+    if (link.target !== '_blank' && !event.ctrlKey && !event.shiftKey && !event.metaKey) return
     if (siteOf(link.href) === appOrigin) return
     event.preventDefault()
     const url = browserUrl(link.href)
     if (!url) return
     void Promise.resolve()
       .then(() => open(url))
-      .catch((err) => log.warn('link/open', {}, err))
+      .then(
+        () => report(url, true, placeOf(path)),
+        (err: unknown) => {
+          log.warn('link/open', {}, err)
+          report(url, false, placeOf(path), link)
+        }
+      )
   }
 }
 
-/** Install the click hook in the desktop shell; a no-op in a browser tab,
-    where a link opens in a new tab as usual. Returns its removal. */
-export function installLinkHook(): () => void {
+/** Whether the click's link asks for a new window by its target: the links
+    the shell plugin's script cancels, which the hook takes first. */
+const newWindowLink = (event: LinkClick): boolean =>
+  event.composedPath().find(isLink)?.target === '_blank'
+
+/** Install the click hook in the desktop shell: target=_blank links in the
+    capture phase at the window, any other in the bubble phase (see above); a
+    no-op in a browser tab, where a link opens in a new tab as usual. `report`
+    hears how each open came out. Returns its removal. */
+export function installLinkHook(report?: LinkReport): () => void {
   const t = api()
   if (!t) return () => {}
-  const hook = linkClickHook((url) => t.opener.openUrl(url), window.location.origin)
-  const onClick = (event: MouseEvent) => hook(event)
-  window.addEventListener('click', onClick)
-  return () => window.removeEventListener('click', onClick)
+  const hook = linkClickHook((url) => t.opener.openUrl(url), window.location.origin, report)
+  const first = (event: MouseEvent) => {
+    if (newWindowLink(event)) hook(event)
+  }
+  const after = (event: MouseEvent) => {
+    if (!newWindowLink(event)) hook(event)
+  }
+  window.addEventListener('click', first, true)
+  window.addEventListener('click', after)
+  return () => {
+    window.removeEventListener('click', first, true)
+    window.removeEventListener('click', after)
+  }
 }
 
 /** How MEW starts Claude Code for the plan route (mew-agent PlanRoute, task 195): with the
@@ -928,9 +1033,33 @@ export function installLinkHook(): () => void {
     ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN in it set aside. */
 export type ClaudePlanRoute = 'asIs' | 'withoutKeys'
 
+/** How Claude Code came onto the system (mew-agent InstallKind, task 314): it decides the
+    command that updates it. */
+export type ClaudeInstallKind =
+  'native' | 'npm' | 'homebrew' | 'homebrewLatest' | 'winget' | 'apt' | 'dnf' | 'apk' | 'other'
+
+/** The install MEW runs (task 314). `place` names the home as "~" (or a system folder as
+    it is, or the file's name alone), so it carries no user name; `run` is the install as a
+    command's first word, and `update` and `signIn` are the commands as the owner runs them:
+    in PowerShell on Windows (`powershell`), in a terminal elsewhere. MEW shows them and
+    never runs them. */
+export interface ClaudeInstall {
+  kind: ClaudeInstallKind
+  place: string
+  run: string
+  update: string
+  signIn: string
+  powershell: boolean
+}
+
+/** A second install MEW found and does not run. */
+export interface ClaudeOtherInstall {
+  kind: ClaudeInstallKind
+  place: string
+}
+
 export interface AgentProbe {
   installed: boolean
-  path: string | null
   version: string | null
   /** The version meets the floor; Rust owns it (mew-agent MIN_CLAUDE_VERSION). */
   supported: boolean
@@ -944,6 +1073,12 @@ export interface AgentProbe {
   environmentGateway?: boolean
   /** The sign-in Claude Code reports with those two set aside, when it reports one. */
   asideMethod?: string | null
+  /** Task 314: the install MEW runs, the others it found, the known folders it looked in
+      after its PATH (as places), and the system. The file's full path stays in the shell. */
+  install?: ClaudeInstall | null
+  others?: ClaudeOtherInstall[]
+  looked?: string[]
+  system?: 'windows' | 'mac' | 'linux'
 }
 
 export interface ClaudeSession {
@@ -968,7 +1103,6 @@ export async function claudeProbe(keysAside = false): Promise<AgentProbe> {
   if (!t)
     return {
       installed: false,
-      path: null,
       version: null,
       supported: false,
       loggedIn: false,

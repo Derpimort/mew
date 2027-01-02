@@ -160,8 +160,15 @@ export interface BrainSyncDeps {
   /** the local copy every page renders from: the store's memory */
   memory: () => readonly MemoryEvent[]
   /** Apply the production merged read for one day to the store's local copy.
-      PERF 9: the outbox hands in the day's slice of the memory it read. */
-  mergeEvents?: (day: string, events: MemoryEvent[], slice?: DaySlice) => Promise<boolean>
+      PERF 9: the outbox hands in the day's slice of the memory it read. An
+      array result is the pending memory, used to patch the day's index. */
+  mergeEvents?: (
+    day: string,
+    events: MemoryEvent[],
+    slice?: DaySlice
+  ) => Promise<boolean | readonly MemoryEvent[]>
+  /** Commit one turn of pending day merges. */
+  flushDays?: () => Promise<void>
   /** Apply the production merged read for one week's summaries. */
   mergeSummaries?: (week: string, events: MemoryEvent[]) => Promise<boolean>
   /** Persist one backup after a reconcile that changed the local copy. */
@@ -188,10 +195,13 @@ export interface BrainSyncDeps {
   joining?: () => Promise<void>
   /** MEMORY S6: what Settings shows, after every change to it */
   status?: (status: BrainRecordsStatus) => void
-  /** Task 111: whether this device's copy is still the one numbered `copy`
-      (the write keeper's replaced()): a memory write read before a restore,
-      a put-back, a wipe or a start that landed since is dropped */
-  sameCopy?: (copy: number) => Promise<boolean>
+  /** Task 111: `write` if this device's copy is still the one numbered
+      `copy` (the write keeper's replaced()): a memory write read before a
+      restore, a put-back, a wipe or a start that landed since is dropped
+      (false). Task 277: the write starts in the turn of the answer, and a
+      replace that begins while it runs waits for it (keeper.writeIn).
+      Task 302: `change` false for a fold (keeper.mark counts none) */
+  writeInCopy?: (copy: number, write: () => Promise<void>, change?: boolean) => Promise<boolean>
 }
 
 /** PERF 9: one day of the store's memory, as the outbox's pass grouped it
@@ -246,7 +256,7 @@ export interface BrainSync {
       without `by` counts as this device's own. */
   origin(): { by?: string }
   /** Write memory rows and mark their pages, in one transaction. `copy`:
-      the copy the rows belong to (task 111, deps.sameCopy); a copy
+      the copy the rows belong to (task 111, deps.writeInCopy); a copy
       replaced since drops the write. `landed`: called once the rows are on
       this device, before the outbox's own work after it (task 137). */
   save(events: MemoryEvent[], copy?: number, landed?: () => void): Promise<void>

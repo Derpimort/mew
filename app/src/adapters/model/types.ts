@@ -80,6 +80,10 @@ export interface WeekContext {
   /** The week's blocks, for the keyless floor's own reads: which titles the
       week holds, and whether a span is free (task 144). Never rendered. */
   blocks?: import('../../domain/types').Block[]
+  /** Task 313: a model is set for this turn and it failed, so the keyless
+      floor answers. Its lines then leave out the tip to connect a model: the
+      store's own line says why the model failed. Never rendered. */
+  modelFailed?: boolean
 }
 
 export interface ChatTurn {
@@ -136,7 +140,7 @@ export interface PlaceSpec {
   /** "add" (task 73): always a new block; beside one of the same name that
       day, the receipt says so and moving the existing one is one tap away */
   fresh?: boolean
-  /** a bare "at 1" to "at 7" (ruling 3988): read as the afternoon, with the
+  /** a bare "at 1" to "at 7": read as the afternoon, with the
       morning's same time as the one-tap alternative */
   halfDay?: boolean
   /** the rest of a range past midnight (task 101): its bends are said once,
@@ -795,11 +799,14 @@ export interface ToolOffer {
     on; the store pins it to the reply's message as `ChatMessage.sources`.
     A `{ linkable }` chunk (SEC 3) comes from the turn's first web result on, each
     time it learns of more pages: every page the turn's search returned. The
-    store pins it to every row of the turn as `ChatMessage.linkable`. */
+    store pins it to every row of the turn as `ChatMessage.linkable`.
+    An activity marked `research` is a research turn's line (researchLine.ts):
+    the store shows it even after a reply line streamed, since a search often
+    follows a first line ("I'll look that up"). */
 export type ConverseChunk =
   | string
   | { reasoning: string }
-  | { activity: string }
+  | { activity: string; research?: true }
   | { sources: import('../../domain/types').SourceRef[] }
   /** SEC 3: this turn searched; a link in its reply opens only to these pages */
   | { linkable: string[] }
@@ -841,7 +848,7 @@ Act on what the user asked this turn, exactly and completely, and keep to that a
 When one message asks for several things, count them and carry out every one; a single plan_blocks call can hold the whole list.
 To see what a day actually holds before you touch it, call list_blocks — an itemized readout of each block's exact title, start–end, tag, and status (a ✓ marks the done ones). It is read-only: it is how you get your eyes on the calendar.
 Before editing, moving, or removing a block whose target is at all ambiguous, list_blocks first and target the exact block by its title AND its start time: pass that start time as the "at" argument (edit_block/move_task/complete_task/remove_blocks all take it) so name and time pin exactly one block, the one the user meant. A finished block is still on the week, listed with a ✓, so treat it as present. When several blocks share a name and the ask pins one of them only by name, call the tool anyway: the executor asks with chips, and its question is the right next step.
-When the user asks to reopen a finished block or undo its completion, call uncomplete_task with its title plus day or start time. Its receipt leaves the block open, and one undo_last_action call marks it done again.
+When the user asks to reopen a finished block or un-check it, says "it's not done", or asks to take its mew off ("remove the mew from X"), call uncomplete_task with its title plus day or start time: the block keeps its time and loses its mew. Its receipt leaves the block open, and one undo_last_action call marks it done again.
 To change an existing block's time, length, or title, call edit_block — it changes ONLY the field you name on the ONE target and leaves its neighbors alone (a rename touches just the title). Editing keeps the block's identity and history, so a rename or retime of a done block is fine — it stays a mew.
 When a follow-up leaves the block unnamed — "move it 30 min earlier", "make that 45", "the one after lunch" — the <just-touched> line in the context is what "it/that/this" means; act on that block (move_task or edit_block by its title), and read its current time from the week context to work out the new one. "The one after/before <name>", "my next block", "the 3pm" point at the live week by position — resolve them against the week you can see. When the context lacks a <just-touched> line and the ask leaves the block open, ask which one with offer_choices: a wrong-block change breaks trust faster than a question.
 To take specific named blocks off the week, call remove_blocks — it removes only what matches; clear_blocks is the broom for a whole day or week.

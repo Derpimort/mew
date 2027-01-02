@@ -5,10 +5,20 @@ use std::{
     str::FromStr,
 };
 
+mod copies;
 mod hotkey;
+mod install;
 mod shutdown;
 
+pub use copies::{
+    copy_day, copy_folder, copy_name, save_copy, saved_path, CopyFolder, COPIES_A_DAY,
+};
 pub use hotkey::{rebind, release_refused};
+pub use install::{
+    claude_install, command_of, find_installs, folder_place, kind_of, known_folders,
+    package_tool, place_of, search_claude, ClaudeInstall, InstallKind, InstallSearch,
+    OtherInstall, PackageTool, Platform,
+};
 pub use shutdown::{exit_in_order, install_in_order, ExitFlags, ExitStep, KillOnClose};
 
 pub const MIN_CLAUDE_VERSION: (u64, u64, u64) = (2, 1, 221);
@@ -58,6 +68,9 @@ pub struct AuthStatus {
 #[serde(rename_all = "camelCase")]
 pub struct AgentProbe {
     pub installed: bool,
+    /// The file MEW starts. It stays in the shell: the webview gets `install.place`, which
+    /// names the home as "~" and carries no user name (task 314).
+    #[serde(skip_serializing)]
     pub path: Option<String>,
     pub version: Option<String>,
     /// The version meets MIN_CLAUDE_VERSION. Rust owns the floor; the webview reads this.
@@ -72,6 +85,9 @@ pub struct AgentProbe {
     pub environment_gateway: bool,
     /// The sign-in Claude Code reports with those two set aside, when it reports one.
     pub aside_method: Option<String>,
+    /// Where MEW looked and what it found there, with each install's commands (task 314).
+    #[serde(flatten)]
+    pub search: InstallSearch,
 }
 
 pub fn parse_version(value: &str) -> Option<(u64, u64, u64)> {
@@ -250,7 +266,7 @@ pub const PLAN_ROUTE_UNSET: [&str; 2] = ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_
 /// The address Claude Code sends its turns to when the owner runs it through a gateway.
 pub const PLAN_ROUTE_GATEWAY: &str = "ANTHROPIC_BASE_URL";
 
-/// How MEW starts Claude Code for the plan route (task 195; the manager's ruling on review
+/// How MEW starts Claude Code for the plan route (task 195, review
 /// round 2): with MEW's environment exactly as it is, unless the owner chose, by a tap in
 /// Settings, to run on the plan here with the two credentials in `PLAN_ROUTE_UNSET` set
 /// aside. MEW cannot see every place Claude Code reads a gateway address from (its own
@@ -363,17 +379,20 @@ pub fn agent_probe(path: &Path, version: Option<String>, plan: PlanProbe) -> Age
         environment_key: plan.environment_key,
         environment_gateway: plan.environment_gateway,
         aside_method: plan.aside_method,
+        search: InstallSearch::default(),
     }
 }
 
 /// The start's fix lines; the app's CLAUDE_PROBE_FIXES has the same words
-/// (model-select.test.ts reads this file).
+/// (model-select.test.ts reads this file). The command that updates or signs in depends on
+/// how Claude Code was installed, so these two point at the card that shows it; the chat's
+/// own line, from the probe before each start, names the install and its command (task 314).
 pub const INSTALL_FIX: &str =
     "Install Claude Code from code.claude.com/docs/en/setup, then come back to MEW.";
 pub const UPDATE_FIX: &str =
-    "Update Claude Code to 2.1.221 or newer: run claude update in a terminal, then come back to MEW.";
+    "Update Claude Code to 2.1.221 or newer with the command under Use your Claude plan in Settings, then come back to MEW.";
 pub const SIGN_IN_FIX: &str =
-    "Sign in to Claude Code: run claude auth login in a terminal, then come back to MEW.";
+    "Sign in to Claude Code with the command under Use your Claude plan in Settings, then come back to MEW.";
 
 /// What a start needs from the probe, in order: Claude Code installed, new enough, and
 /// signed in on the route its child takes. The binary, or the line that says the step.

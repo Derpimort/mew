@@ -23,8 +23,7 @@
      to them first, as the file's premise is the brain off.
 
    The clock: Wednesday 2026-11-25 at 09:40, on a shifted Date set by an init script. Every host but
-   this one is refused. Written by ui-tester-putback while local runs were paused: CI's e2e job is
-   its first run. */
+   this one is refused. */
 
 import { readFile } from 'node:fs/promises'
 import { test, expect, type BrowserContext, type Locator, type Page } from '@playwright/test'
@@ -159,9 +158,14 @@ const clock = (p: Page) =>
   })
 
 /** The shell at its window.__TAURI__ seam, before the first script runs (restore-offer-chunk.spec's
-    stubShell, with an empty disk), its files Map on window.__disk */
+    stubShell, with an empty disk), its files Map on window.__disk. A copy the owner asks for is
+    written the way the real shell writes it (save_backup_copy, mew_agent::save_copy): a day's
+    name only, into Downloads, a taken name becoming "(2)" and on; "show in folder"
+    (reveal_saved_copy) answers for a copy this run saved and refuses any other. */
 function stubShell() {
   const files = new Map<string, string>()
+  const saved: string[] = []
+  const DOWNLOADS = '/stand-in/Downloads'
   const w = window as unknown as Record<string, unknown>
   w.__disk = files
   w.__TAURI_INTERNALS__ = {}
@@ -194,7 +198,28 @@ function stubShell() {
     },
     opener: { openPath: async () => {}, openUrl: async () => {} },
     window: { getCurrentWindow: () => ({ onCloseRequested: async () => () => {} }) },
-    core: { invoke: async (cmd: string) => (cmd === 'brain_status' ? '' : null) },
+    core: {
+      invoke: async (cmd: string, args: Record<string, string> = {}) => {
+        if (cmd === 'brain_status') return ''
+        if (cmd === 'save_backup_copy') {
+          const day = /^mew-backup-(\d{4}-\d{2}-\d{2})\.json$/.exec(args.name)?.[1]
+          if (!day) throw 'MEW names its copies by their day'
+          let n = 1
+          const nameOf = (i: number) =>
+            i === 1 ? `mew-backup-${day}.json` : `mew-backup-${day} (${i}).json`
+          while (files.has(`${DOWNLOADS}/${nameOf(n)}`)) n++
+          const file = nameOf(n)
+          files.set(`${DOWNLOADS}/${file}`, args.json)
+          saved.push(file)
+          return { file, folder: 'Downloads', path: `${DOWNLOADS}/${file}` }
+        }
+        if (cmd === 'reveal_saved_copy') {
+          if (!saved.includes(args.file)) throw 'saved before MEW started'
+          return null
+        }
+        return null
+      },
+    },
     event: { listen: async () => () => {} },
   }
 }
@@ -258,13 +283,28 @@ async function ownersWeek(page: Page): Promise<Backup> {
     )
     .toBe(true)
   await openSettings(page)
-  const [download] = await Promise.all([
-    page.waitForEvent('download'),
-    backupRow(page)
-      .getByRole('button', { name: /^download$/i })
-      .click(),
-  ])
-  const base = JSON.parse(await readFile(await download.path(), 'utf8')) as Backup
+  const downloadButton = backupRow(page).getByRole('button', { name: /^download$/i })
+  let base: Backup
+  if (await page.evaluate(() => '__TAURI_INTERNALS__' in window)) {
+    /* the desktop: the shell writes the copy (task 307) and the note under the row says where;
+       the copy is read from the stand-in's Downloads, where the shell put it */
+    const before = new Set(Object.keys(await disk(page)))
+    await downloadButton.click()
+    const note = page.locator('.copy-note[data-copy="saved"]')
+    await expect(note, 'the note says where the copy was saved').toContainText(
+      /^Saved mew-backup-2026-11-25\.json in Downloads:/
+    )
+    const copies = Object.keys(await disk(page)).filter(
+      (p) => !before.has(p) && p.startsWith('/stand-in/Downloads/')
+    )
+    expect(copies, 'one copy, in Downloads').toEqual([
+      '/stand-in/Downloads/mew-backup-2026-11-25.json',
+    ])
+    base = JSON.parse((await disk(page))[copies[0]]) as Backup
+  } else {
+    const [download] = await Promise.all([page.waitForEvent('download'), downloadButton.click()])
+    base = JSON.parse(await readFile(await download.path(), 'utf8')) as Backup
+  }
   await backToWeek(page)
   expect(
     base.blocks.filter((b) => OWN.test(b.title)),

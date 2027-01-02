@@ -3,7 +3,7 @@
    reports with no suite name, so a failure in CI reads without the context that
    tells you which behaviour broke.
 
-   Dependency-free on purpose (#139 review / the manager's call): the obvious fix
+   Dependency-free on purpose (#139 review): the obvious fix
    is eslint-plugin-vitest's require-top-level-describe, but a new dependency
    touches the lockfile and re-opens the audit gate on a release whose supply
    chain is already proven clean. This is a ~60-line reader instead, wired into

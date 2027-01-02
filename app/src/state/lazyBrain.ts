@@ -54,6 +54,8 @@ export interface LazyBrain {
   load(): Promise<BrainStack | null>
   /** the HTTP port once the chunk is in, else null */
   loaded(): BrainPort | null
+  /** the stack once the chunk is in, with no microtask for an already-ready one */
+  stack(): BrainStack | null
   /** the last load ended without the chunk (lazy-load rule 7) */
   missed(): boolean
 }
@@ -240,6 +242,7 @@ export function lazyBrain(
         unsent
       ),
     loaded: () => live()?.port ?? null,
+    stack: () => chunk.ready() ?? null,
     missed: () => missed,
   }
 }

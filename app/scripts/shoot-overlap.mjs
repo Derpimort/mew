@@ -13,7 +13,7 @@ import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import { findChromium } from './lib/chromium.mjs'
 import { installTauriStub } from './lib/tauri-stub.mjs'
-import { clockUrl } from './lib/shootClock.mjs'
+import { clockUrl, SHOOT_DATE } from './lib/shootClock.mjs'
 import { configure, whenHydrated } from './lib/configure.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5199'
@@ -478,10 +478,9 @@ await page.click('.seg2 button:has-text("Week")').catch(() => {})
    above does not see when the boxes cover without the glyphs touching). At
    1366x768 and wider nothing in the top row covers a header, and the stage
    scrolls to the week's last line. The top row is the wordmark, the switch
-   and the page links. 1100x740 is the narrow Week (task 69): on the base the
-   wordmark covered Mon and the switch Fri, Sat and Sun there, 3739 px² in all,
-   so the cover may not grow. */
-const BASE_NARROW_COVER = 3739
+   and the page links. 1100x740 was the narrow Week (task 69: the wordmark
+   covered Mon and the switch Fri, Sat and Sun, 3739 px² in all); since task
+   294 the Week folds its chat there and shows whole, so nothing may cover. */
 const topRowCover = () =>
   page.evaluate(() => {
     const nav = document.querySelector('.stage-nav')
@@ -514,27 +513,21 @@ const topRowCover = () =>
     }
     return { navFound: !!nav && !!brand, heads: heads.length, covers, unreached }
   })
-for (const [width, height, narrow] of [
-  [1366, 768, false],
-  [1440, 900, false],
-  [1536, 864, false],
-  [1920, 1080, false],
-  [1280, 800, false],
-  [1100, 740, true],
+for (const [width, height] of [
+  [1366, 768],
+  [1440, 900],
+  [1536, 864],
+  [1920, 1080],
+  [1280, 800],
+  [1100, 740],
 ]) {
   const label = `week-top-${width}x${height}`
   await page.setViewportSize({ width, height })
   await settle(label)
   const r = await topRowCover()
-  const area = r.covers.reduce((n, c) => n + c.area, 0)
   const problems = []
   if (!r.navFound || r.heads !== 7) problems.push(`top row ${r.navFound} / ${r.heads} day headers`)
-  if (!narrow && r.covers.length)
-    problems.push(...r.covers.map((c) => `${c.what} covers ${c.day} (${c.box})`))
-  if (narrow && area > BASE_NARROW_COVER)
-    problems.push(
-      `the top row covers ${Math.round(area)} px² of headers (the base: ${BASE_NARROW_COVER})`
-    )
+  if (r.covers.length) problems.push(...r.covers.map((c) => `${c.what} covers ${c.day} (${c.box})`))
   if (r.unreached > 1)
     problems.push(`the week's last ${Math.round(r.unreached)}px are out of reach`)
   if (problems.length) {
@@ -544,9 +537,7 @@ for (const [width, height, narrow] of [
       hits: problems.map((a) => ({ a, b: 'day headers', overlap: 'covered', at: label })),
     })
   } else {
-    console.log(
-      `✓ ${label}: ${narrow ? `cover ${Math.round(area)} px² (base ${BASE_NARROW_COVER})` : 'no day header under the top row'}, the whole week reachable`
-    )
+    console.log(`✓ ${label}: no day header under the top row, the whole week reachable`)
   }
   await page.screenshot({ path: `${outDir}/${label}.png` })
 }
@@ -1020,6 +1011,524 @@ await detect('focus-crowded')
     )
   }
 }
+
+/* 2c · the Week at 720 to 1280 px wide (task 294), 800 px tall, in
+   carbon and in white, on a fresh sample week at 11:44. The release walk met
+   three looks here:
+   F1 · at 900 wide the page links lay over the Fri and Sat day headers, Focus
+        over the next-week arrow, Mon and Tue ran past the left edge, Sat under
+        the chat, and the foot line was cut at both ends. By centre-hit: every
+        piece of the top band (the wordmark, the switch, the page links, the
+        chat toggle), every day header, the week's arrows and its foot line
+        (where the stage's own scroll brings it) is what shows at its own
+        centre; no top-band piece's centre lies on a day
+        header, an arrow or a block; and nothing the Week draws runs past the
+        stage's edges (where the chat shows, its edge is the stage's).
+   F2b · the current 30-minute block (Team standup, 11:30 to 12:00): at the
+        middle of its words, on the now line, what shows is the title, not the
+        line. That the line crosses the words' ink there is its own check.
+   F2a · where a chat card and the Week show together (the chat beside the
+        Week), a 45-minute preview ghost keeps its title's ink inside its box,
+        as the placed 45-minute block (Lunch, away from screen) does. The ink
+        comes from the page's own font metrics (canvas measureText).
+   The fold itself: in the Week, under 1236 px, the chat folds behind its
+   toggle, and never in Focus (1000 wide). On a stage with no room for the Week
+   (a 720 px window, or 1000 with the chat opened) the Week gives way to its
+   line alone. In Focus at 800 to 859 with the chat open (task 317), the top
+   row keeps each label on one line ("close chat" wrapped to two there), lies
+   inside the stage and over nothing of Focus's. */
+const FOLD_AT = 1236
+/* the Week's line, by what it is true of (round 2): no room in this window, or
+   room once the chat that shares the window closes (weekRoom.ts) */
+const ROOM_LINE = 'The Week reads best in a wider window. Focus fits this one.'
+const FOLD_LINE = 'The Week shows whole with the chat closed.'
+const FOLD_WIDTHS = [720, 800, 900, 1000, 1236, 1280]
+const FOCUS_CHAT_WIDTHS = [800, 840, 859]
+/* what the top row must not lie over in Focus */
+const FOCUS_UNDER = '.focus-view button, .focus-now, .focus-row'
+const foldPage = await (
+  await browser.newContext({ viewport: { width: 1280, height: 800 } })
+).newPage()
+await foldPage.addInitScript(() => {
+  /* a text element's ink, from the font the page draws it in: the line box is
+     the element's own (a block with a px line-height), its baseline the strut's */
+  window.__ink = (el) => {
+    const cs = getComputedStyle(el)
+    window.__inkCtx ??= document.createElement('canvas').getContext('2d')
+    const ctx = window.__inkCtx
+    ctx.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`
+    const m = ctx.measureText(el.textContent ?? '')
+    const r = el.getBoundingClientRect()
+    const lh = parseFloat(cs.lineHeight)
+    const base =
+      r.top +
+      (lh - m.fontBoundingBoxAscent - m.fontBoundingBoxDescent) / 2 +
+      m.fontBoundingBoxAscent
+    return {
+      top: base - m.actualBoundingBoxAscent,
+      bottom: base + m.actualBoundingBoxDescent,
+      left: r.left,
+      width: Math.min(m.width, r.width),
+      boxTop: r.top,
+      boxBottom: r.bottom,
+      lh,
+    }
+  }
+  /* the ink against what clips it: the host's inside (its border off) and the
+     element's own box (it clips its overflow too) */
+  window.__inkInside = (el, host) => {
+    const ink = window.__ink(el)
+    const h = host.getBoundingClientRect()
+    const hs = getComputedStyle(host)
+    const top = Math.max(h.top + parseFloat(hs.borderTopWidth), ink.boxTop)
+    const bottom = Math.min(h.bottom - parseFloat(hs.borderBottomWidth), ink.boxBottom)
+    return {
+      text: el.textContent,
+      hostH: +h.height.toFixed(2),
+      font: `${getComputedStyle(el).fontSize}/${ink.lh}px`,
+      above: +(top - ink.top).toFixed(2),
+      below: +(ink.bottom - bottom).toFixed(2),
+    }
+  }
+})
+const foldErrors = []
+foldPage.on('pageerror', (e) => foldErrors.push(String(e)))
+await foldPage.goto(clockUrl(base, '11:44'))
+await foldPage.waitForSelector('.nx-stage', { timeout: 20000 })
+/* quiet hours over the proof's clock hold the engine's own nudges, so the chat
+   (and the toggle's count) moves only by the proof's own lines */
+await configure(foldPage, {
+  hasSeenOnboarding: true,
+  themeMode: 'carbon',
+  quietHours: { startMin: 9 * 60, endMin: 23 * 60 },
+})
+await foldPage.waitForSelector('.ob-scrim', { state: 'detached', timeout: 5000 }).catch(() => {})
+/* the 45-minute place, today at 15:00 (clear of the sample day's blocks) */
+await foldPage.evaluate(() =>
+  window.__mewSayScenarios?.([
+    {
+      name: 'a lunch at three',
+      line: 'lunch at three, for 45 minutes',
+      places: [
+        {
+          title: 'Lunch, away from screen',
+          tag: 'private',
+          dayOffset: 0,
+          startMin: 900,
+          durationMin: 45,
+        },
+      ],
+    },
+  ])
+)
+const lunchCard = foldPage.locator('.scn-card', { hasText: 'a lunch at three' }).last()
+await lunchCard.waitFor({ timeout: 5000 })
+await foldPage.click('.seg2 button:has-text("Week")')
+await foldPage.waitForSelector('.nxs1', { timeout: 10000 })
+const todayCol = `.wk-grid [data-daykey="${SHOOT_DATE}"]`
+
+const FOLD_LOOK = (under) => {
+  const shown = (el) =>
+    !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden'
+  const name = (el) =>
+    (el.getAttribute?.('aria-label') || el.textContent || el.className || el.tagName || '')
+      .toString()
+      .trim()
+      .replace(/\s+/g, ' ')
+      .slice(0, 36)
+  const stage = document.querySelector('.left-stage')
+  const s = stage.getBoundingClientRect()
+  const chat = document.querySelector('#main-chat')
+  const toggle = document.querySelector('.main-chat-toggle')
+  const week = document.querySelector('.nxs1')
+  const line = document.querySelector('[data-week-room]')
+  /* the Week stays mounted under its line (round 2, m2): read what lays out */
+  const heads = [...document.querySelectorAll('.nxb-dl')].filter(shown)
+  const arrows = [...document.querySelectorAll('.week-nav button')].filter(shown)
+  const foot = [...document.querySelectorAll('.week-summary')].filter(shown)
+  const top = [
+    document.querySelector('.brand'),
+    ...document.querySelectorAll('.stage-nav button'),
+  ].filter(shown)
+  const lineParts = line ? [...line.querySelectorAll('span, button')].filter(shown) : []
+  const mid = (el) => {
+    const r = el.getBoundingClientRect()
+    return [r.left + r.width / 2, r.top + r.height / 2]
+  }
+  const problems = []
+  for (const el of [...top, ...heads, ...arrows, ...lineParts]) {
+    const [x, y] = mid(el)
+    const at = document.elementFromPoint(x, y)
+    if (!at || !el.contains(at))
+      problems.push(
+        `"${name(el)}": its centre (${Math.round(x)}, ${Math.round(y)}) shows ${at ? `"${name(at)}"` : 'nothing (off the window)'}`
+      )
+  }
+  for (const el of top) {
+    const [x, y] = mid(el)
+    const hit = document
+      .elementsFromPoint(x, y)
+      .map((e) => e.closest(under))
+      .find((e) => e && !e.contains(el) && !el.contains(e))
+    if (hit) problems.push(`"${name(el)}" lies over "${name(hit)}"`)
+  }
+  /* round 2 (m1): each top-row label keeps one line (its text's line boxes) */
+  for (const el of top.filter((e) => e.tagName === 'BUTTON')) {
+    const range = document.createRange()
+    range.selectNodeContents(el)
+    const rects = [...range.getClientRects()]
+      .filter((r) => r.width > 0 && r.height > 0)
+      .sort((a, b) => a.top - b.top)
+    let lines = 0
+    let bottom = -Infinity
+    for (const r of rects) {
+      if (r.top >= bottom - 1) lines++
+      bottom = r.top >= bottom - 1 ? r.bottom : Math.max(bottom, r.bottom)
+    }
+    if (lines > 1) problems.push(`"${name(el)}" wraps onto ${lines} lines`)
+  }
+  for (const el of [...heads, ...arrows, ...foot]) {
+    const r = el.getBoundingClientRect()
+    if (r.left < s.left - 0.5 || r.right > s.right + 0.5)
+      problems.push(
+        `"${name(el)}" runs past the stage's ${r.left < s.left - 0.5 ? 'left' : 'right'} edge (${Math.round(r.left)} to ${Math.round(r.right)}; the stage ${Math.round(s.left)} to ${Math.round(s.right)})`
+      )
+  }
+  /* the stage scrolls up and down (a short window; a wrapped top row starts
+     the week lower), so the foot line is read where that scroll brings it,
+     as a wheel or a focus would; the stage goes back to its top after */
+  for (const el of foot) {
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    const [x, y] = mid(el)
+    const at = document.elementFromPoint(x, y)
+    if (!at || !el.contains(at))
+      problems.push(
+        `"${name(el)}": scrolled into view, its centre (${Math.round(x)}, ${Math.round(y)}) shows ${at ? `"${name(at)}"` : 'nothing (off the window)'}`
+      )
+  }
+  stage.scrollTop = 0
+  stage.scrollLeft = 0
+  const nav = document.querySelector('.stage-nav')
+  const seg = document.querySelector('.stage-nav .seg2')
+  const wn = document.querySelector('.week-nav')
+  const wnBox = wn
+    ? [...wn.querySelectorAll('button')].reduce(
+        (b, el) => {
+          const r = el.getBoundingClientRect()
+          return [Math.min(b[0], r.left), Math.max(b[1], r.right)]
+        },
+        [Infinity, -Infinity]
+      )
+    : null
+  const col = document.querySelector('.wk-grid .nxb-col')
+  return {
+    problems,
+    chatShown: shown(chat),
+    toggle: shown(toggle) ? toggle.textContent.trim() : null,
+    week: shown(week),
+    line: shown(line),
+    lineText: shown(line) ? (line.querySelector('span')?.textContent ?? '').trim() : null,
+    lineButton: shown(line) ? (line.querySelector('button')?.textContent ?? '').trim() : null,
+    geometry: {
+      stage: `${s.left.toFixed(1)}..${s.right.toFixed(1)} (${stage.offsetWidth} offset, ${stage.clientWidth} client)`,
+      nav: nav
+        ? `${nav.getBoundingClientRect().left.toFixed(1)}..${nav.getBoundingClientRect().right.toFixed(1)} x ${nav.getBoundingClientRect().top.toFixed(1)}..${nav.getBoundingClientRect().bottom.toFixed(1)}`
+        : 'none',
+      seg: seg
+        ? `${seg.getBoundingClientRect().width.toFixed(1)}x${seg.getBoundingClientRect().height.toFixed(2)}`
+        : 'none',
+      links: top
+        .filter((el) => el.classList.contains('navlink'))
+        .map((el) => `${el.textContent.trim()}=${el.getBoundingClientRect().width.toFixed(1)}`)
+        .join(' '),
+      weekNav: wnBox
+        ? `${wnBox[0].toFixed(1)}..${wnBox[1].toFixed(1)} top ${wn.getBoundingClientRect().top.toFixed(1)}`
+        : 'none',
+      block: week
+        ? `${week.getBoundingClientRect().left.toFixed(1)}..${week.getBoundingClientRect().right.toFixed(1)} top ${week.getBoundingClientRect().top.toFixed(1)}`
+        : 'none',
+      heads: heads.length ? `top ${heads[0].getBoundingClientRect().top.toFixed(1)}` : 'none',
+      columnH: col ? col.getBoundingClientRect().height.toFixed(2) : 'none',
+    },
+  }
+}
+const UNDER = '.nxb-dl, .week-nav button, .nxb-blk, .week-summary, [data-week-room]'
+
+const NOW_TITLE = () => {
+  const tile = document.querySelector('.nxs1 .nxb-blk.now')
+  const line = document.querySelector('.nxs1 .nxb-now')
+  if (!tile || !line)
+    return { premise: `${tile ? 'a' : 'no'} current block, ${line ? 'a' : 'no'} now line` }
+  const t = tile.querySelector('.tt') ?? tile.querySelector('.t')
+  const ink = window.__ink(t)
+  const l = line.getBoundingClientRect()
+  const tb = tile.getBoundingClientRect()
+  const y = l.top + l.height / 2
+  const x = ink.left + ink.width / 2
+  const at = document.elementFromPoint(x, y)
+  return {
+    title: t.textContent,
+    crosses: y >= ink.top && y <= ink.bottom,
+    shows:
+      x < 0 || x > innerWidth
+        ? 'nothing (the block is off the window)'
+        : !at
+          ? 'nothing'
+          : at.closest('.nxb-now')
+            ? 'the now line'
+            : t.contains(at)
+              ? 'the title'
+              : at.className || at.tagName,
+    at: `${x.toFixed(1)}, ${y.toFixed(2)}`,
+    inkBand: `${(ink.top - tb.top).toFixed(2)}..${(ink.bottom - tb.top).toFixed(2)} of a ${tb.height.toFixed(2)} px tile`,
+    inside: window.__inkInside(t, tile),
+  }
+}
+
+const foldProblems = (label, problems) => {
+  if (problems.length) {
+    console.log(`✗ ${label}: ${problems.join('; ')}`)
+    findings.push({
+      label,
+      hits: problems.map((a) => ({ a, b: 'the Week', overlap: 'fold', at: label })),
+    })
+  } else console.log(`✓ ${label}`)
+}
+
+let mewLines = 0
+for (const theme of ['carbon', 'white']) {
+  await configure(foldPage, { themeMode: theme })
+  for (const width of FOLD_WIDTHS) {
+    const label = `week-fold-${width}-${theme}`
+    await foldPage.setViewportSize({ width, height: 800 })
+    /* two lines of MEW's own at each width, so a folded chat's toggle carries
+       a count that grows (the nav at its widest by the last widths) */
+    if (theme === 'carbon') {
+      mewLines += 2
+      await foldPage.evaluate((n) => {
+        window.__mewSay?.(`a line of MEW's own, ${n} (proof)`)
+        window.__mewSay?.(`a line of MEW's own, ${n + 1} (proof)`)
+      }, mewLines - 1)
+    }
+    await settle(label, foldPage)
+    const r = await foldPage.evaluate(FOLD_LOOK, UNDER)
+    const problems = [...r.problems]
+    const folds = width < FOLD_AT
+    if (folds && (r.chatShown || r.toggle === null))
+      problems.push(
+        `the chat ${r.chatShown ? 'shows beside the Week' : 'is gone with no toggle'} under ${FOLD_AT} px`
+      )
+    if (!folds && (!r.chatShown || r.toggle !== null))
+      problems.push(`the chat does not show beside the Week at ${width} px`)
+    if (width === 720 && (r.week || !r.line))
+      problems.push(
+        `the Week ${r.week ? 'still draws' : 'is gone'} and its line ${r.line ? 'shows' : 'is missing'} (the Week gives way to its line alone here)`
+      )
+    if (width === 720 && r.line && (r.lineText !== ROOM_LINE || r.lineButton !== 'Focus view'))
+      problems.push(
+        `at 720 with the chat folded the line reads "${r.lineText}" with "${r.lineButton}" (no window this wide holds the Week)`
+      )
+    if (width > 720 && (!r.week || r.line))
+      problems.push(
+        `the Week ${r.week ? 'draws' : 'does not draw'} and its room line ${r.line ? 'shows' : 'does not'} at ${width} px`
+      )
+    if (theme === 'carbon')
+      console.log(
+        `  ${label} geometry: ${JSON.stringify(r.geometry)} toggle=${JSON.stringify(r.toggle)}`
+      )
+    foldProblems(label, problems)
+    await foldPage.screenshot({ path: `${outDir}/${label}.png` })
+
+    /* F2b, wherever the Week draws today's column */
+    if (r.week && (await foldPage.locator(todayCol).count())) {
+      const now = await foldPage.evaluate(NOW_TITLE)
+      const nowProblems = []
+      if (now.premise) nowProblems.push(`premise: ${now.premise}`)
+      else {
+        if (!now.crosses)
+          nowProblems.push(
+            `premise: the now line (${now.at}) misses the words' ink (${now.inkBand})`
+          )
+        if (now.shows !== 'the title')
+          nowProblems.push(
+            `at the middle of "${now.title}" on the now line (${now.at}) shows ${now.shows}`
+          )
+        if (now.inside.above > 0.25 || now.inside.below > 0.25)
+          nowProblems.push(
+            `"${now.title}" ink runs ${now.inside.above} px over its tile's top and ${now.inside.below} px under its bottom`
+          )
+      }
+      console.log(`  now-title-${width}-${theme}: ${JSON.stringify(now)}`)
+      foldProblems(`now-title-${width}-${theme}`, nowProblems)
+      const tile = await foldPage.locator('.nxs1 .nxb-blk.now').boundingBox()
+      if (tile)
+        await foldPage.screenshot({
+          path: `${outDir}/now-title-${width}-${theme}.png`,
+          clip: {
+            x: Math.max(0, tile.x - 40),
+            y: Math.max(0, tile.y - 30),
+            width: tile.width + 80,
+            height: tile.height + 60,
+          },
+        })
+    }
+
+    /* F2a, where a chat card and the Week show together */
+    if (r.week && r.chatShown && (await foldPage.locator(todayCol).count())) {
+      await lunchCard.hover()
+      const ghostSel = `${todayCol} .wk-preview-ghost[data-ghost="add"]`
+      const drawn = await foldPage
+        .waitForSelector(ghostSel, { timeout: 3000 })
+        .then(() => true)
+        .catch(() => false)
+      const ghostProblems = []
+      if (!drawn)
+        ghostProblems.push(
+          "premise: no preview ghost on today's column while the card is pointed at"
+        )
+      else {
+        const inks = await foldPage.evaluate((sel) => {
+          const ghost = document.querySelector(sel)
+          const placed = [...document.querySelectorAll('.nxs1 .nxb-blk')].find((b) =>
+            b.textContent.includes('Lunch, away from screen')
+          )
+          return {
+            ghost: window.__inkInside(ghost.querySelector('.wk-preview-title'), ghost),
+            placed: placed
+              ? window.__inkInside(
+                  placed.querySelector('.tt') ?? placed.querySelector('.t'),
+                  placed
+                )
+              : null,
+          }
+        }, ghostSel)
+        console.log(`  ghost-title-${width}-${theme}: ${JSON.stringify(inks)}`)
+        if (!inks.placed) ghostProblems.push('premise: no placed Lunch block to hold it against')
+        else if (inks.placed.above > 0.25 || inks.placed.below > 0.25)
+          ghostProblems.push(
+            `premise: the placed block's title is cut too (${inks.placed.above} / ${inks.placed.below} px)`
+          )
+        if (Math.abs(inks.ghost.hostH - (inks.placed?.hostH ?? 0)) > 0.5)
+          ghostProblems.push(
+            `the ghost is ${inks.ghost.hostH} px tall, the placed block ${inks.placed?.hostH} px`
+          )
+        if (inks.ghost.above > 0.25 || inks.ghost.below > 0.25)
+          ghostProblems.push(
+            `the ghost's "${inks.ghost.text}" ink runs ${inks.ghost.above} px over its box's inside and ${inks.ghost.below} px under it`
+          )
+        const g = await foldPage.locator(ghostSel).boundingBox()
+        if (g)
+          await foldPage.screenshot({
+            path: `${outDir}/ghost-title-${width}-${theme}.png`,
+            clip: {
+              x: Math.max(0, g.x - 40),
+              y: Math.max(0, g.y - 150),
+              width: g.width + 80,
+              height: g.height + 180,
+            },
+          })
+      }
+      foldProblems(`ghost-title-${width}-${theme}`, ghostProblems)
+      await foldPage.mouse.move(2, 2)
+      await foldPage.waitForSelector(ghostSel, { state: 'detached', timeout: 3000 }).catch(() => {})
+    }
+  }
+
+  /* Focus at 1000 keeps its chat beside it: the fold is the Week's alone */
+  await foldPage.setViewportSize({ width: 1000, height: 800 })
+  await foldPage.click('.seg2 button:has-text("Focus")')
+  await settle(`focus-1000-${theme}`, foldPage)
+  const focus = await foldPage.evaluate(FOLD_LOOK, UNDER)
+  foldProblems(
+    `focus-1000-${theme}`,
+    focus.chatShown && focus.toggle === null ? [] : ['the chat folds in Focus at 1000 px']
+  )
+  await foldPage.screenshot({ path: `${outDir}/focus-1000-${theme}.png` })
+
+  /* back in the Week at 1000 with the chat opened: no room, so the line alone */
+  await foldPage.click('.seg2 button:has-text("Week")')
+  await settle(`week-fold-1000-back-${theme}`, foldPage)
+  const opened = await foldPage
+    .locator('.main-chat-toggle')
+    .click({ timeout: 2000 })
+    .then(() => true)
+    .catch(() => false)
+  const openProblems = []
+  if (!opened) openProblems.push('no chat toggle to open in the Week at 1000 px')
+  else {
+    await settle(`week-fold-1000-chat-open-${theme}`, foldPage)
+    const o = await foldPage.evaluate(FOLD_LOOK, UNDER)
+    openProblems.push(...o.problems)
+    if (!o.chatShown) openProblems.push('the toggle did not open the chat')
+    if (o.week || !o.line)
+      openProblems.push(
+        `with the chat open the Week ${o.week ? 'still draws' : 'is gone'} and its line ${o.line ? 'shows' : 'is missing'}`
+      )
+    /* round 2: closing the chat gives this window the Week, so the line says
+       that, and its button closes the chat (the fold's toggle, in the line) */
+    if (o.line && (o.lineText !== FOLD_LINE || o.lineButton !== 'close chat'))
+      openProblems.push(
+        `with the chat open the line reads "${o.lineText}" with "${o.lineButton}", not "${FOLD_LINE}" with "close chat"`
+      )
+    await foldPage.screenshot({ path: `${outDir}/week-fold-1000-chat-open-${theme}.png` })
+    const closed = await foldPage
+      .locator('[data-week-room] button', { hasText: 'close chat' })
+      .click({ timeout: 2000 })
+      .then(() => true)
+      .catch(() => false)
+    if (!closed) {
+      openProblems.push('the line has no "close chat" to tap')
+      await foldPage.locator('.main-chat-toggle').click()
+    } else {
+      await settle(`week-fold-1000-chat-closed-${theme}`, foldPage)
+      const c = await foldPage.evaluate(FOLD_LOOK, UNDER)
+      openProblems.push(...c.problems)
+      if (c.chatShown || !c.week || c.line)
+        openProblems.push(
+          `after "close chat" the chat ${c.chatShown ? 'still shows' : 'folds'}, the Week ${c.week ? 'draws' : 'does not draw'} and the line ${c.line ? 'still shows' : 'is gone'}`
+        )
+    }
+  }
+  foldProblems(`week-fold-1000-chat-open-${theme}`, openProblems)
+
+  /* task 317: Focus at 800 to 859 with the chat open beside it */
+  await foldPage.setViewportSize({ width: FOCUS_CHAT_WIDTHS[0], height: 800 })
+  await foldPage.click('.seg2 button:has-text("Focus")')
+  await settle(`focus-${FOCUS_CHAT_WIDTHS[0]}-${theme}`, foldPage)
+  if ((await foldPage.locator('.main-chat-toggle').getAttribute('aria-expanded')) !== 'true')
+    await foldPage.locator('.main-chat-toggle').click()
+  for (const width of FOCUS_CHAT_WIDTHS) {
+    const label = `focus-${width}-chat-open-${theme}`
+    await foldPage.setViewportSize({ width, height: 800 })
+    await settle(label, foldPage)
+    const f = await foldPage.evaluate(FOLD_LOOK, FOCUS_UNDER)
+    const problems = [...f.problems]
+    if (!f.chatShown) problems.push('the chat is not open beside Focus')
+    /* the top row stays on the stage: no label runs past its left or right */
+    const outside = await foldPage.evaluate(() => {
+      const s = document.querySelector('.left-stage').getBoundingClientRect()
+      return [...document.querySelectorAll('.stage-nav button')]
+        .filter((el) => el.getClientRects().length)
+        .map((el) => [el.textContent.trim(), el.getBoundingClientRect()])
+        .filter(([, r]) => r.left < s.left - 0.5 || r.right > s.right + 0.5)
+        .map(
+          ([text, r]) =>
+            `"${text}" runs past the stage (${Math.round(r.left)} to ${Math.round(r.right)}; the stage ${Math.round(s.left)} to ${Math.round(s.right)})`
+        )
+    })
+    problems.push(...outside)
+    if (theme === 'carbon') console.log(`  ${label} geometry: ${JSON.stringify(f.geometry)}`)
+    foldProblems(label, problems)
+    await foldPage.screenshot({ path: `${outDir}/${label}.png` })
+  }
+  await foldPage.locator('.main-chat-toggle').click()
+  await foldPage.click('.seg2 button:has-text("Week")')
+  await foldPage.setViewportSize({ width: 1280, height: 800 })
+}
+foldProblems(
+  'week-fold page errors',
+  foldErrors.map((e) => `page error: ${e.slice(0, 160)}`)
+)
 
 await browser.close()
 

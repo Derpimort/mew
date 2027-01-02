@@ -13,8 +13,12 @@
 import { useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Button } from '../primitives'
+import { LinkNoteSlot } from './LinkNote'
 import { useLayer } from '../layers'
 import { KeyProbeField } from './KeyProbeField'
+import { keysPageOpens } from './apiKeySetup'
+import { CopyLinkChip } from './CopyLinkChip'
+import { isTauri } from '../../adapters/desktop'
 import type { RemoteProvider } from '../../adapters/model'
 import { consoleUrl, validateKey } from '../../adapters/model/validate'
 
@@ -71,6 +75,9 @@ export function ApiKeySetupFlow({
   const [copied, setCopied] = useState(false)
   const dialogRef = useRef<HTMLDivElement>(null)
   const host = HOST_LABEL[provider]
+  /* task 312: on the desktop the keys page opens in the system browser, and its
+     chip copies it; a note for that address points at the chip */
+  const copyDoor = isTauri() ? consoleUrl(provider) : undefined
 
   /* a dialog on the app's layers (task 91; WCAG 2.1 keyboard + focus): focus
      moves into it on open, Tab stays inside, the page behind is inert, Esc
@@ -112,6 +119,7 @@ export function ApiKeySetupFlow({
           aria-modal="true"
           aria-labelledby="aks-title"
           tabIndex={-1}
+          data-link-place="keys"
         >
           <div className="aks-head">
             <div>
@@ -173,10 +181,11 @@ export function ApiKeySetupFlow({
                   <Button variant="ghost" size="sm" onClick={() => void copyInstructions()}>
                     {copied ? 'copied ✓' : 'copy steps'}
                   </Button>
+                  {copyDoor && <CopyLinkChip url={copyDoor} what={`the ${host} keys page`} />}
                 </div>
-                <p className="aks-copy aks-floor">
-                  It opens in a new tab — come back here when you have the key.
-                </p>
+                {/* a keys page the desktop could not open says so here, in the dialog */}
+                <LinkNoteSlot place="keys" door={copyDoor} />
+                <p className="aks-copy aks-floor">{keysPageOpens(isTauri())}</p>
               </div>
             )}
 
