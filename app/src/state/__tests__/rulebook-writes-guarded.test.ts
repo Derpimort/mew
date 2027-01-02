@@ -73,7 +73,15 @@ const RULEBOOK = new Set(['learned_rule', 'dismissed_rule', 'preference'])
       a profile that holds nothing of the owner's own. It runs only while no
       rule is theirs (`nothingOwn`), so what it deletes is the demo's history
       and MEW's own bookkeeping about it, never a rule; and "undo that" must
-      not bring the demo back. */
+      not bring the demo back.
+    - `takeBackRestoreSends` (task 290) is part of a put-back, a restore's
+      own way back. With the switch turned on since the restore, it keeps the
+      brain's own rules as rows here, since the copy from before holds none
+      of them. The put-back's landing lets any undo go (no undo reaches
+      across it), and a snapshot of its own would make the next "undo that"
+      retire the brain's own rules: the loss these rows prevent. An owner step
+      made between the landing and these rows keeps them through its undo too:
+      that undo takes back only the rows logged before its mark (task 78, M2). */
 const EXEMPT = [
   'execRemember',
   'execUndo',
@@ -81,6 +89,7 @@ const EXEMPT = [
   'undoAdoption',
   'reopenDone',
   'openFirstWeek',
+  'takeBackRestoreSends',
 ]
 
 /** PLANNER slice 2: the shared cores behind forget and reorder. A core writes
@@ -299,6 +308,7 @@ describe('#182 — every rulebook write is inside a snapshot and a mark', () => 
       .map((c) => `${c.owner} calls ${c.callee} outside runChange`)
     expect(offPath).toEqual([])
   })
-  /* a source walk: under v8 coverage (the desktop workflow's coverage job, run 53035824599)
-     its first row took 5,514 ms, past vitest's 5 s default; 20 s is about 3.6x that */
-}, 20_000)
+  /* a source walk: under v8 coverage (the desktop workflow's coverage job) its first row took
+     5,514 ms in run 53035824599 and 12,153 ms in run 53039154253. The run varies about
+     2.2x between runners, so 60 s is about 4.9x the slower one */
+}, 60_000)

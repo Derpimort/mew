@@ -70,6 +70,23 @@ vi.mock('react', async (importOriginal) => ({
   useEffect: h.useEffect,
 }))
 
+const geometry = vi.hoisted(() => ({ noted: 0, offWindow: 0, candidates: [] as unknown[] }))
+vi.mock('../dragGeometry', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../dragGeometry')>()
+  return {
+    ...real,
+    dropNoted: (...args: Parameters<typeof real.dropNoted>) => {
+      geometry.noted++
+      geometry.candidates = args[0]
+      return real.dropNoted(...args)
+    },
+    dropOffWindow: (...args: Parameters<typeof real.dropOffWindow>) => {
+      geometry.offWindow++
+      return real.dropOffWindow(...args)
+    },
+  }
+})
+
 const store = vi.hoisted(() => ({ dragMove: vi.fn(), blocks: [] as unknown[] }))
 vi.mock('../../../state/store', () => ({
   useMew: <T>(select: (s: typeof store) => T) => select(store),
@@ -91,6 +108,8 @@ const BLOCK: Block = {
   calendarRefs: [],
   estimateSource: 'user',
 }
+const NEXT_DAY = '2026-09-17'
+const NEXT_BLOCK: Block = { ...BLOCK, id: 'b2', title: 'Target day plan', dayKey: NEXT_DAY }
 
 /* the window's listeners and the animation frames, by hand. Capture listeners
    run first, as a browser's do, and stopImmediatePropagation ends the round
@@ -131,7 +150,7 @@ const grid = {
   ],
 }
 function mount(H: number) {
-  const drag = h.render(() => useGridDrag(H, () => {}))
+  const drag = h.render(() => useGridDrag(H, () => {}, new Map([[DAY, [BLOCK]]])))
   drag.gridRef.current = grid as unknown as HTMLDivElement
   return drag
 }
@@ -192,6 +211,48 @@ describe('PERF 13: the grid drag works once a frame, on the last pointer positio
     expect(store.dragMove).toHaveBeenCalledExactlyOnceWith(BLOCK.id, DAY, 11 * 60)
   })
 
+  it('a frame over the same snapped target recomputes nothing', () => {
+    const drag = mount(1440)
+    press(drag)
+    move(10 * 60)
+    runFrame()
+    const noted = geometry.noted
+    const offWindow = geometry.offWindow
+    expect(noted).toBeGreaterThan(0)
+    expect(offWindow).toBeGreaterThan(0)
+    move(10 * 60 + 1)
+    runFrame()
+    expect(geometry.noted).toBe(noted)
+    expect(geometry.offWindow).toBe(offWindow)
+  })
+
+  it("a target checks only its own day from Week's index", () => {
+    const drag = h.render(() =>
+      useGridDrag(
+        1440,
+        () => {},
+        new Map([
+          [DAY, [BLOCK]],
+          [NEXT_DAY, [NEXT_BLOCK]],
+        ])
+      )
+    )
+    drag.gridRef.current = {
+      getBoundingClientRect: () => ({ top: 0, left: 0 }),
+      querySelectorAll: () => [
+        { dataset: { daykey: DAY }, getBoundingClientRect: () => ({ left: 0, right: 100 }) },
+        {
+          dataset: { daykey: NEXT_DAY },
+          getBoundingClientRect: () => ({ left: 100, right: 200 }),
+        },
+      ],
+    } as unknown as HTMLDivElement
+    press(drag)
+    fire('mousemove', { clientX: 150, clientY: 10 * 60 })
+    runFrame()
+    expect(geometry.candidates).toEqual([NEXT_BLOCK])
+  })
+
   it('a release with no frame since the last move drops at that move', () => {
     const drag = mount(1440)
     press(drag)
@@ -209,7 +270,7 @@ describe('PERF 13: the grid drag works once a frame, on the last pointer positio
     move(10 * 60)
     runFrame()
     move(11 * 60) // its frame is still waiting when the grid's height changes
-    h.render(() => useGridDrag(1500, () => {}))
+    h.render(() => useGridDrag(1500, () => {}, new Map([[DAY, [BLOCK]]])))
     expect(frames.size).toBe(0)
     fire('mouseup')
     expect(store.dragMove).toHaveBeenCalledExactlyOnceWith(BLOCK.id, DAY, 11 * 60)
@@ -297,7 +358,7 @@ describe('a resize keeps where on the grip the press began', () => {
 describe('task 89: a level carry lands where the pointer put it', () => {
   it('at a 560 px day, a press on the tile and a level move land the block where it was', () => {
     const H = 560
-    const drag = h.render(() => useGridDrag(H, () => {}))
+    const drag = h.render(() => useGridDrag(H, () => {}, new Map([[DAY, [BLOCK]]])))
     drag.gridRef.current = grid as unknown as HTMLDivElement
     const line = (BLOCK.startMin / (24 * 60)) * H
     drag.beginPress(BLOCK, {
@@ -337,7 +398,7 @@ describe('task 91: a live drag is the top layer for Escape', () => {
     const page = vi.fn()
     window.addEventListener('click', page)
 
-    const drag = h.render(() => fresh(1440, () => {}))
+    const drag = h.render(() => fresh(1440, () => {}, new Map([[DAY, [BLOCK]]])))
     drag.gridRef.current = grid as unknown as HTMLDivElement
     press(drag)
     move(10 * 60)
@@ -356,5 +417,42 @@ describe('task 91: a live drag is the top layer for Escape', () => {
     fire('click')
     expect(page, 'a later click acts as ever').toHaveBeenCalledOnce()
     letGo()
+  })
+})
+
+/** press the block's bottom edge, so its end follows the pointer */
+function pressEdge(drag: ReturnType<typeof useGridDrag>) {
+  drag.beginResize(BLOCK, 'bottom', {
+    button: 0,
+    clientX: 50,
+    clientY: BLOCK.endMin,
+    stopPropagation() {},
+    preventDefault() {},
+    currentTarget: { closest: () => ({ focus() {} }) },
+  } as unknown as React.MouseEvent)
+}
+const nextTask = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+
+describe('task 162: the click a drag leaves behind is swallowed, and only that one', () => {
+  it("a resize released past the block's edge: the owner's next click opens its card", async () => {
+    const drag = mount(1440)
+    pressEdge(drag)
+    move(11 * 60) // the bottom edge follows the pointer past the block
+    runFrame()
+    fire('mouseup') // released off the block, so no click lands on it
+    expect(store.dragMove).toHaveBeenCalledOnce()
+    await nextTask() // the owner's own click comes in a later task
+    expect(drag.consumeSuppressedClick()).toBe(false)
+  })
+
+  it('the click that trails the release on the block is still swallowed, once', () => {
+    const drag = mount(1440)
+    pressEdge(drag)
+    move(11 * 60)
+    runFrame()
+    fire('mouseup')
+    /* the browser fires it in the release's own task */
+    expect(drag.consumeSuppressedClick()).toBe(true)
+    expect(drag.consumeSuppressedClick()).toBe(false)
   })
 })

@@ -316,7 +316,7 @@ export function placementTiers(
 
   /* 3. other-day: the nearest other day with room, at that day's top slot,
      inside the asked span. An ask that names a part of the day ("tonight")
-     keeps it there (the manager's ruling on #248): the nearest such part with
+     keeps it there (#248): the nearest such part with
      room comes first, and the earliest free time, the oracle's pick on the
      nearest day with room at any time of day, comes second, as its one-tap
      alternative. */
@@ -452,7 +452,7 @@ export function placementsFor(
   const [fits, pastHours, otherDay, shares] = placementTiers(blocks, q, scope, ctx)
   /* task 101: the nearest day with room comes before running past the hours,
      so the late slot is the offer, not the act; an ask that names a part of
-     the day keeps its own order (the manager's ruling on #248) */
+     the day keeps its own order (#248) */
   const tiers = scope.dayBound
     ? [fits, pastHours, otherDay, shares]
     : [fits, otherDay, pastHours, shares]
@@ -460,7 +460,7 @@ export function placementsFor(
   if (at < 0) return { best: null, alternative: null }
   const best = tiers[at][0]
   /* a part-of-day ask offers the earliest free time on another day as its
-     alternative, wherever it lands itself (the manager's ruling on #248) */
+     alternative, wherever it lands itself (#248) */
   const earliest = tiers.flat().find((p) => p.earliest)
   const alternative =
     (earliest && earliest !== best ? earliest : undefined) ??

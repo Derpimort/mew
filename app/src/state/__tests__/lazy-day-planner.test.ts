@@ -224,7 +224,7 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
     }
   })
 
-  /* task 101 round 3 (reviewer-mem's M3): the bend's words live in main */
+  /* task 101 round 3 (review M3): the bend's words live in main */
   it("with the planner out, a time past the day's end still says its bend", async () => {
     vi.doMock('../../domain/dayProposal', () => {
       throw new Error('chunk load failed')
@@ -808,7 +808,8 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
       }
     }
     expect(eager).toEqual([])
-    /* a source walk: under v8 coverage (the desktop workflow's coverage job, run 53035824599)
-       this row took 2,215 ms; 10 s is about 4.5x that */
-  }, 10_000)
+    /* a source walk: under v8 coverage (the desktop workflow's coverage job) this row took
+       2,215 ms in run 53035824599 and 4,117 ms in run 53039154253. The run varies about
+       2.2x between runners, so 30 s is about 7.3x the slower one */
+  }, 30_000)
 })

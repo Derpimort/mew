@@ -65,7 +65,7 @@ describe('remove — a weekday inside a title is still the title (#66 unchanged)
   })
 })
 
-/* peer review of #82 (coderpa): "next <weekday>" is a day MEW never pins, so it
+/* peer review of #82: "next <weekday>" is a day MEW never pins, so it
    may never widen a bulk remove, and only a WEEKDAY makes a day phrase */
 describe('remove — an unpinned day never widens a bulk remove (#72 review)', () => {
   it.each([

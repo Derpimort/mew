@@ -249,9 +249,10 @@ describe('PERF 5: the animation features stay out of the first load', () => {
     expect(jsxProps('App.tsx', text, 'Preloader', 'onLoadingComplete')).toEqual(['curtainLifted'])
     expect(calls('App.tsx', text, 'loadMotionFeatures')).toEqual([])
   })
-  /* a source walk: under v8 coverage (the desktop workflow's coverage job, run 53035824599)
-     its first row took 2,797 ms; 10 s is about 3.6x that */
-}, 10_000)
+  /* a source walk: under v8 coverage (the desktop workflow's coverage job) its first row took
+     2,797 ms in run 53035824599 and 4,514 ms in run 53039154253. The run varies about
+     2.2x between runners, so 30 s is about 6.6x the slower one */
+}, 30_000)
 
 describe('PERF 5: the guard names each way back in', () => {
   const at = 'ui/components/Example.tsx'

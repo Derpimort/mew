@@ -83,7 +83,7 @@ test('the live linked set agreeing is a pass, and it is readable before the clic
   assert.equal(cli.code, 0, cli.out)
 })
 
-// ── coderpb + coderpa, on this PR: the guard failed open in the one case it exists for.
+// ── two peers, on this PR: the guard failed open in the one case it exists for.
 
 test('BLOCKER: --linked with an EMPTY list means GitHub linked nothing, and must FAIL', () => {
   /* RELEASES.md's recipe pipes the GraphQL result into --linked, and it prints an
