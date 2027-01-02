@@ -13,8 +13,10 @@
    Focus starts, where that length fits the day. Focus already at 9:00 says
    the range: no chip. Focus 9h long now says the length as much as the
    range: nothing changes, and both are chips, as in (B). A pair whose range
-   falls outside the owner's hours ("make focus from 1h to 2h": 1:00–2:00)
-   leaves one reading, the length: MEW acts on it and says which and why. */
+   lies wholly outside the owner's hours ("make focus from 1h to 2h":
+   1:00–2:00) leaves one reading, the length: MEW acts on it and says which
+   and why. A range that runs into the hours ("from 7h to 9h") is the range,
+   with the length chip. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { addDaysKey } from '../../domain/time'
@@ -303,6 +305,40 @@ describe('task 174 (C’): a forward pair of hours is the range, and the length 
       expect(useMew.getState().captures, 'nothing is captured').toEqual([])
     }
   )
+
+  /* round 3: a range that runs into the owner's hours from before them is
+     an early start, not a length: 7:00–9:00 lands as asked, with the length
+     as one chip, and the reply says nothing of the hours. The CONTROL,
+     1:00–2:00, lies wholly outside them and stays the length */
+  it('a range across the day’s start: "make focus from 7h to 9h" lands 7:00–9:00, with the "9h long" chip', async () => {
+    await boot([block('focus', 'Focus', h(13), h(14))])
+    await say('make focus from 7h to 9h')
+    expect.soft(spanOf('focus'), 'CLAIM: the range lands as asked').toEqual([h(7), h(9)])
+    expect
+      .soft(
+        since()
+          .map((m) => m.body)
+          .join(' '),
+        'CLAIM: no word of the hours'
+      )
+      .not.toMatch(/outside your hours/)
+    const m = chipsSince()
+    expect
+      .soft(
+        m?.choices?.map((c) => c.label),
+        'CLAIM: the length is one chip'
+      )
+      .toEqual(['9h long'])
+    expect
+      .soft(m?.body, 'CLAIM: its line')
+      .toBe('If you meant 9h long, one tap makes Focus 9h from 13:00.')
+    await boot([block('focus', 'Focus', h(13), h(14))])
+    await say('make focus from 1h to 2h')
+    expect(
+      spanOf('focus'),
+      'CONTROL: 1:00–2:00, wholly outside the hours, stays the length'
+    ).toEqual([h(13), h(15)])
+  })
 
   it.each([
     ['Focus already starts at 9:00', 'change focus from 9h to 11h', h(9)],
