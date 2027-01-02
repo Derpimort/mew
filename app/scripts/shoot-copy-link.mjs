@@ -230,6 +230,16 @@ const chipsNow = () =>
           p.top < ends.bottom &&
           p.bottom > ends.top,
         focused: btn === document.activeElement,
+        /* where the chip starts against the link's end, and the reply's edges */
+        /* the chip itself: where it starts against the link's end, and the
+           room it leaves to the reply's edge */
+        chip: (() => {
+          const c = btn.getBoundingClientRect()
+          return {
+            fromEnd: Math.round(c.left - ends.right),
+            toEdge: Math.round(art.right - c.right),
+          }
+        })(),
       }
     })
   })
@@ -371,28 +381,49 @@ const said = await reply.locator('.md-link-at').nth(0).locator('[role="status"]'
 check(said === 'Copied.', `a screen reader hears "Copied." (${said})`)
 check((await chipOf(0).textContent()) === 'copied', 'the chip reads "copied" after it copies')
 
-/* a refused clipboard: the address in a field that takes focus and selects it */
+/* a refused clipboard: the address in a read-only field that takes focus and
+   selects it, on its own line under the reply, in flow. The chip stays at its
+   link's end, the link still opens with a click, and the field goes when a
+   copy works, on Escape, or when focus leaves it with the pointer off it. The
+   pointer moves by hand here: a box over the link would make a locator's
+   click fail before the open is counted. */
 await rest()
-await page.evaluate(() => {
-  window.__clipboard = navigator.clipboard
-  Object.defineProperty(navigator, 'clipboard', {
-    configurable: true,
-    value: {
-      writeText: async () => {
-        throw new DOMException('refused', 'NotAllowedError')
+const refuseClipboard = () =>
+  page.evaluate(() => {
+    window.__clipboard ??= navigator.clipboard
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: async () => {
+          throw new DOMException('refused', 'NotAllowedError')
+        },
       },
-    },
+    })
   })
-})
+const restoreClipboard = () =>
+  page.evaluate(() =>
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: window.__clipboard })
+  )
+const field = reply.locator('input.link-copy-field')
+/** the middle of an element's first box */
+const middleOf = (loc) =>
+  loc.evaluate((el) => {
+    const r = el.getClientRects()[0]
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+  })
+/** the third link's chip, tapped with the clipboard refused: is the field up? */
+async function refusedTap() {
+  await refuseClipboard()
+  const at = await middleOf(link(2))
+  await page.mouse.move(at.x, at.y, { steps: 4 })
+  await settle()
+  const chip = await middleOf(chipOf(2))
+  await page.mouse.move(chip.x, chip.y, { steps: 4 })
+  await page.mouse.click(chip.x, chip.y)
+  return !!(await until(async () => (await field.count()) === 1, 3000))
+}
 const thirdOpened = (await opened()).find((u) => u.startsWith('https://research.example.com/'))
-await link(2).hover()
-await settle()
-await chipOf(2).click()
-const field = reply.locator('.md-link-at').nth(2).locator('input.link-copy-field')
-check(
-  !!(await until(async () => (await field.count()) === 1, 3000)),
-  'a refused clipboard leaves the address in a read-only field'
-)
+check(await refusedTap(), 'a refused clipboard leaves the address in a read-only field')
 const byHand = await field.evaluate((f) => ({
   value: f.value,
   readOnly: f.readOnly,
@@ -406,21 +437,101 @@ check(
   'the field is read-only, takes focus and selects the address, so Ctrl+C copies it'
 )
 check(byHand.name === 'link: a review of breaks', `the field is named (${byHand.name})`)
-await page.mouse.move(1, 1)
-await settle()
-const heldOpen = await chipsNow()
-check(
-  heldOpen[2].shown && heldOpen[2].inside,
-  'the field keeps its chip shown while it holds focus, inside the reply'
-)
 check(
   (await reply.locator('.md-link-at').nth(2).locator('[role="status"]').textContent()) ===
     'Select the address and copy it.',
   'a screen reader hears "Select the address and copy it."'
 )
+/* its own line under the reply: it meets no line box of the reply's text */
+const lay = await reply.evaluate((el) => {
+  const f = el.querySelector('input.link-copy-field')?.getBoundingClientRect()
+  const boxes = []
+  const walk = document.createTreeWalker(el.querySelector('.md'), NodeFilter.SHOW_TEXT)
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    if (!n.textContent.trim() || n.parentElement.closest('.link-copy-pop, .md-byhand')) continue
+    const range = document.createRange()
+    range.selectNodeContents(n)
+    for (const r of range.getClientRects()) boxes.push(r)
+  }
+  const meets = boxes.filter(
+    (b) => f && b.left < f.right && b.right > f.left && b.top < f.bottom && b.bottom > f.top
+  ).length
+  return {
+    boxes: boxes.length,
+    meets,
+    under: !!f && f.top >= Math.max(...boxes.map((b) => b.bottom)) - 0.5,
+  }
+})
+check(
+  lay.boxes > 0 && lay.meets === 0,
+  `the field meets no text of the reply (${lay.meets} of ${lay.boxes} line boxes)`
+)
+check(lay.under, 'the field takes its own line under the reply')
+const held = (await chipsNow())[2]
+/* its usual spot: just after its link's end, or moved back only as far as
+   the reply's edge needs */
+const spot = held.chip
+check(
+  spot.toEdge >= -1 && ((spot.fromEnd >= 0 && spot.fromEnd <= 8) || spot.toEdge <= 1),
+  `the chip stays in its usual spot: after its link's end, or against the reply's edge (${spot.fromEnd} px from the link's end, ${spot.toEdge} px to the edge)`
+)
 await shot(page, path.join(out, 'copy-link-4-reply-refused-carbon.png'))
-await page.evaluate(() =>
-  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: window.__clipboard })
+
+/* with the field up, a click on the middle of the link opens it, once */
+const shownAtClick = (await field.count()) === 1
+const opensBefore = (await opened()).length
+const mid = await middleOf(link(2))
+await page.mouse.move(mid.x, mid.y, { steps: 4 })
+await settle()
+const found = await page.evaluate(({ x, y }) => {
+  const at = document.elementFromPoint(x, y)
+  return at?.closest('a') ? 'the link' : (at?.className ?? 'nothing')
+}, mid)
+await page.mouse.click(mid.x, mid.y)
+await page.waitForTimeout(300)
+const afterClick = await opened()
+check(
+  shownAtClick && afterClick.length === opensBefore + 1 && afterClick.at(-1) === thirdOpened,
+  `with the field up, a click on the middle of the link opens it once (${afterClick.length - opensBefore} opens; the pointer found ${found})`
+)
+
+/* its three ways out: Escape; focus leaving with the pointer off it; a copy
+   that works */
+await rest()
+check(await refusedTap(), 'refused again, the field is up')
+await page.keyboard.press('Escape')
+await settle()
+check((await field.count()) === 0, 'Escape takes the field away')
+check(
+  await chipOf(2).evaluate((b) => b === document.activeElement),
+  'and focus goes back to the chip that asked'
+)
+
+await rest()
+check(await refusedTap(), 'refused again, the field is up')
+await page.mouse.move(1, 1)
+await settle()
+check((await field.count()) === 1, 'the field stays while it holds focus, with the pointer away')
+await page.keyboard.press('Tab')
+await settle()
+check((await field.count()) === 0, 'once focus leaves it, with the pointer off it, the field goes')
+const again = await middleOf(link(2))
+await page.mouse.move(again.x, again.y, { steps: 4 })
+await settle()
+check((await field.count()) === 0, 'and a later hover on the link does not bring it back')
+
+await rest()
+check(await refusedTap(), 'refused again, the field is up')
+await restoreClipboard()
+const onField = await middleOf(field)
+await page.mouse.move(onField.x, onField.y, { steps: 4 })
+await page.keyboard.press('Shift+Tab')
+await settle()
+check((await field.count()) === 1, 'with the pointer on it, the field stays as focus moves off')
+const worked = await copies(chipOf(2), 'enter')
+check(
+  worked === thirdOpened && !!(await until(async () => (await field.count()) === 0, 3000)),
+  `a copy that works takes the field away (${worked})`
 )
 await rest()
 
