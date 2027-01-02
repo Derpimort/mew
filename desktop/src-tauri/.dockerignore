@@ -1,0 +1,4 @@
+# The web image (docker-compose.yml) takes this folder as a named build context
+# for the version Settings names: it reads only the config, so only the config goes.
+*
+!tauri.conf.json

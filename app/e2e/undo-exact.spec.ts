@@ -10,8 +10,7 @@
    the day at the first tick. The seed anchors to 09:40: today's blocks are all open, and Monday 14's
    Sprint planning (9:00–10:00), Feature work (10:00–13:00) and Run (17:00–18:00) are done with
    completion rows that name no block (the seed writes none), at their end times. Every host but this
-   one is refused. Written by ui-tester-putback while local runs were paused: CI's e2e job is its
-   first run.
+   one is refused.
 
    Two rows added at ec83c58 (written at 409c8a0), the round's browser gate:
    - m7, clear_blocks' scope: a keyed turn (web-offers.spec's stand-in Anthropic wire, answered in the

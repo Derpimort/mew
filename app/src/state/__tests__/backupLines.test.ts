@@ -1,5 +1,5 @@
 /* The positive-voice ratchet for what MEW says about this device's copy and
-   its backups (DS-1, DATA-SAFETY; manager ruling on #291): every line the
+   its backups (DS-1, DATA-SAFETY; #291): every line the
    owner reads says what happened and where the week is, with no negation.
    Each line is rendered in every form it takes, and a line added to
    backupLines without its forms here fails the first test, so the ratchet
@@ -45,7 +45,13 @@ const forms: Record<keyof typeof backupLines | keyof typeof heldLines, () => str
   /* task 273: the line's reload with this window's copy refused, as said */
   refused: () => [heldLines.refused + heldLines.leave(null)],
   /* task 278: after a download, what the copy holds (the export, the screen) */
-  downloaded: () => [heldLines.downloaded(false), heldLines.downloaded(true)],
+  downloaded: () => [
+    heldLines.downloaded(false),
+    heldLines.downloaded(true),
+    /* task 282: the desktop window's form, with the name MEW asked for */
+    heldLines.downloaded(false, 'mew-backup-2026-12-30.json'),
+    heldLines.downloaded(true, 'mew-backup-2026-12-30.json'),
+  ],
   heldOffer: () => [
     backupLines.heldOffer(PATH, 'today 9:00'),
     backupLines.heldOffer(PATH, 'Wed Dec 30'),
@@ -60,6 +66,17 @@ const forms: Record<keyof typeof backupLines | keyof typeof heldLines, () => str
   snapshotOutOfReach: () => [
     backupLines.snapshotOutOfReach('Documents/MEW/mew-backup-before-restore.json'),
     backupLines.snapshotOutOfReach('Documents/MEW/mew-backup-before-put-back.json'),
+  ],
+  /* task 305: the last restore's copy (with this device's rules going to
+     the brain again, and with the brain off), and the earlier one's */
+  snapshotUnparsed: () => [
+    backupLines.snapshotUnparsed('Documents/MEW/mew-backup-before-restore.json', false, true),
+    backupLines.snapshotUnparsed('Documents/MEW/mew-backup-before-restore.json', false, false),
+    backupLines.snapshotUnparsed(
+      'Documents/MEW/mew-backup-before-earlier-restore.json',
+      true,
+      false
+    ),
   ],
   putBackCopyOutOfReach: () => [
     backupLines.putBackCopyOutOfReach('Documents/MEW/mew-backup-before-put-back.json'),
@@ -89,6 +106,15 @@ describe('what MEW says about this device and its backups is positive', () => {
     for (const line of render()) {
       expect(line.length).toBeGreaterThan(0)
       expect(line.match(NEGATION) ?? []).toEqual([])
+    }
+  })
+
+  it('task 282: the desktop form names the file MEW asked for and where to look, and never says the copy was downloaded', () => {
+    for (const screen of [false, true]) {
+      const line = heldLines.downloaded(screen, 'mew-backup-2026-12-30.json')
+      expect(line).not.toMatch(/\bdownloaded\b/i)
+      expect(line).toContain('save as mew-backup-2026-12-30.json')
+      expect(line).toMatch(/Look for it in Downloads before you reload MEW\.$/)
     }
   })
 

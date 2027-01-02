@@ -9,6 +9,7 @@ import { logger } from './logger'
 import type { Caller, McpHttpRequest, McpHttpResponse } from './mcp/server'
 import { CLAUDE_SETUP_URL, isTauri, OAUTH_PORTS, SNAPSHOT_FILE, type Snapshot } from './desktop'
 import { OAUTH_RESPONSE_HTML } from './oauthLandingPage'
+import { publishSignInLink, shareableLink } from './signInLink'
 
 const log = logger.withContext('desktop')
 
@@ -51,6 +52,8 @@ interface TauriApi {
     }
   }
   core: { invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> }
+  /* the app namespace (core:app:default grants its read-only calls) */
+  app?: { getVersion(): Promise<string> }
   event: { listen<T>(name: string, cb: (e: { payload: T }) => void): Promise<() => void> }
 }
 
@@ -533,7 +536,12 @@ export function loopbackState(url: string): string | null {
     `state` is the value the auth URL sends: only a hit that brings it back
     settles the sign-in (SEC 4). Any other hit on the loopback port (a local
     process posting ?error=x, a page with another state) gets the landing page
-    and changes nothing. */
+    and changes nothing.
+    Task 296: the link opened is the built one as one fully percent-encoded
+    line, and the same link is on offer to copy ("copy the sign-in link",
+    signInLink.ts) for exactly as long as the loopback listens: a browser or
+    profile other than the default one finishes the sign-in through this same
+    loopback, with this same state. The offer ends with the wait. */
 export async function oauthLoopback(
   state: string,
   buildAuthUrl: (port: number) => string | Promise<string>,
@@ -561,6 +569,8 @@ export async function oauthLoopback(
         })
         .then((un) => cleanups.push(un))
     })
+    /* when the loopback stops listening: the copy offer's line names it */
+    const until = Date.now() + timeoutMs
     const timeout = new Promise<never>((_, reject) => {
       const id = setTimeout(
         () =>
@@ -573,7 +583,9 @@ export async function oauthLoopback(
       )
       cleanups.push(() => clearTimeout(id))
     })
-    await Promise.resolve(buildAuthUrl(port)).then((url) => t.opener.openUrl(url))
+    const link = shareableLink(await Promise.resolve(buildAuthUrl(port)))
+    cleanups.push(publishSignInLink(link, until))
+    await t.opener.openUrl(link)
     /* a settled redirect (token OR error) means the human is done in the
        browser — raise MEW so the leftover tab isn't their problem. Never on
        timeout: nobody came back. Best-effort per focusMainWindow's contract. */
@@ -647,6 +659,15 @@ export async function brainStatus(): Promise<string | null> {
   }
 }
 
+/** Task 297: the running app's version, as the shell says it (the app
+    namespace's getVersion, which reads tauri.conf.json's version). Null in a
+    browser, or from a shell without that namespace. */
+export async function shellVersion(): Promise<string | null> {
+  const t = api()
+  if (!t?.app) return null
+  return (await t.app.getVersion()) || null
+}
+
 /* ── self-update (the shell stages, the human decides) ────────────────── */
 
 /** Fires when the shell has an update downloaded and parked, with its version. */
@@ -656,7 +677,9 @@ export function onUpdateReady(cb: (version: string) => void): void {
   void t.event.listen<string>('mew://update-ready', (e) => cb(String(e.payload)))
 }
 
-/** Hand the staged update to the installer — exits the app by design. */
+/** Hand the staged update to the installer. On Windows the installer takes over and MEW
+    exits; on macOS and Linux the shell installs it, shuts MEW down as a quit does and starts
+    it again. Either way MEW goes by design; an install that fails rejects with its words. */
 export async function applyUpdate(): Promise<void> {
   const t = api()
   if (!t) throw new Error('updates need the desktop shell')

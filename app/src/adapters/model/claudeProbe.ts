@@ -64,7 +64,7 @@ export function claudeProbeFix(desktop: boolean, probe?: AgentProbe | null): str
   return state === 'ready' ? null : CLAUDE_PROBE_FIXES[state]
 }
 
-/* Task 195, the manager's ruling on review round 2: what the card says of the environment
+/* Task 195, review round 2: what the card says of the environment
    MEW starts Claude Code in, from the probe. Nothing is set aside without the owner's tap:
    a key or token in MEW's environment that sits above a plan sign-in is said, with one chip
    that offers the plan here (round 3: or above a token sign-in, with one chip that offers

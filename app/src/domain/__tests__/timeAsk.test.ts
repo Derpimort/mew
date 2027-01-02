@@ -1,5 +1,5 @@
 /* Task 73: the habit start, as the day planner's chunk reads it (moved out
-   of taskDurations for the bundle rule, board 4486; the rows below are the
+   of taskDurations for the bundle rule; the rows below are the
    ones insights.test.ts carried for it). */
 
 import { describe, expect, it } from 'vitest'
@@ -96,7 +96,7 @@ describe('whether the usual start holds a plan (task 73)', () => {
   })
 })
 
-describe("a stated time's turns and their one tap (task 73, ruling 3988)", () => {
+describe("a stated time's turns and their one tap (task 73)", () => {
   const TOMORROW = addDaysKey(todayKey, 1)
   const placed = (dayKey: string, startMin: number): Block => ({
     id: 'p',

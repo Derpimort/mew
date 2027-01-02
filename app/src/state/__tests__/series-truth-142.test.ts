@@ -1,4 +1,4 @@
-/* Task 142, through the REAL store (reviewer-gate's F3 and F4 on #308). A
+/* Task 142, through the REAL store (review F3 and F4 on #308). A
    series clash tapped later than it was offered moves nothing to a time that
    has gone by, and its receipt says what each day got. A series made or copied
    on Dec 30 says the year it runs through. Neutral fixtures. */
