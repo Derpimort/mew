@@ -134,6 +134,13 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   beside the dots, and the turn gets all three of its searches. The sources under a reply list
   only the pages it cites or links, or the evidence-table papers it names; a reply that drew on
   none shows no sources.
+- When a turn on your ChatGPT plan fails, MEW says why in plain words, with the one next step: not
+  signed in, the sign-in expired or could not be renewed, no connection, the plan's usage limit,
+  the plan not available for the account, a model the plan can't run, OpenAI busy, or a request
+  OpenAI refused, with its own short reason. It used to say "the model was out of reach just now"
+  or "your API key was rejected", beside a tip to connect a model you had connected; that tip now
+  stays out. No token, id or email goes into the line or the log; the log keeps which kind of
+  failure it was, with OpenAI's status and code.
 - When Claude Code is missing, too old or signed out, "Use your Claude plan" in Settings says
   which Claude Code MEW found and where, and gives the one command that updates or signs in that
   install (in PowerShell on Windows, in a terminal elsewhere), with a chip that copies it. MEW now
