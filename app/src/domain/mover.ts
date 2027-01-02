@@ -20,6 +20,7 @@ import {
   isFixedTime,
   move,
   nextDayStartMin,
+  nextSlotAfter,
   onDay,
 } from './week'
 import { DEFAULT_WEIGHTS, scoreSlots, type SlotQuery } from './scheduler'
@@ -34,7 +35,8 @@ import {
   type PlacementNote,
 } from './preview'
 import { andList, dayLabel, notesText } from './placement'
-import { fmtDowLong } from './time'
+import { withWhy } from './blockWhy'
+import { dayInWords, fmtDowLong } from './time'
 
 /* ── own-vs-own collision drift (#324) ─────────────────────────────────
    When the user lands new explicit-time work over their OWN FLEXIBLE blocks
@@ -387,6 +389,50 @@ export function heldNote(held: readonly Block[], prefs: readonly PrefPayload[]):
   return ` — ${everyOf(parts)}, so ${held.length === 1 ? 'it shares' : 'they share'} that time`
 }
 
+/** The drift receipt's moved rows and words. */
+export function driftReplyWords(
+  blocks: Block[],
+  drifts: readonly FlexDrift[],
+  placedBase: string,
+  placedDay: string,
+  todayKey: string
+): { blocks: Block[]; driftedIds: string[]; note: string } {
+  let next = blocks
+  const driftedIds: string[] = []
+  const moved: string[] = []
+  for (const d of drifts) {
+    next = move(next, d.block.id, d.toDayKey, d.toStartMin)
+    driftedIds.push(d.block.id)
+    const name = baseOf(d.block)
+    const where = d.toDayKey === placedDay ? '' : `${dayInWords(d.toDayKey, todayKey)} `
+    const bent = d.offUsual != null ? `off its usual ${fmtTime(d.offUsual)}` : (d.bent ?? '')
+    const bend = bent ? ` (${bent})` : ''
+    next = withWhy(next, d.block.id, {
+      by: 'mew',
+      act: 'moved',
+      on: todayKey,
+      cleared: placedBase,
+      from: { day: d.block.dayKey, start: d.block.startMin },
+      ...(bent ? { notes: [bent] } : {}),
+    })
+    moved.push(`${name} to ${where}${fmtTime(d.toStartMin)}${bend}`)
+  }
+  return {
+    blocks: next,
+    driftedIds,
+    note: moved.length ? ` — moved ${moved.join(', ')} to clear ${placedBase}` : '',
+  }
+}
+
+/** Why blocks ranked above the new work keep their time. */
+export function keptLine(kept: Block[], placedBase: string): string {
+  const names = kept.map(baseOf)
+  const spans = kept.map((b) => `${fmtTime(b.startMin)}–${fmtTime(b.endMin)}`)
+  const list = (xs: string[]) =>
+    xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}` : xs[0]
+  return `${list(names)} ${kept.length === 1 ? 'comes' : 'come'} before ${placedBase} in your priorities, so ${kept.length === 1 ? 'it keeps' : 'they keep'} ${list(spans)}`
+}
+
 /** What moving block `id` to `to` would move out of its way, from the
     mover's own result over the moved week (`d`: the store's driftReply, the
     one function a typed time, a drag and a chip's tap run, rule 4), so a
@@ -630,6 +676,103 @@ export function driftBackOffer(
     reply: one ? `put the ${name} back` : 'put them back',
     ghosts: moved.map(([old, now]) => ({ ...ghostOf('move', now, old), restores: old })),
   }
+}
+
+/** The clearing preview's part of the store's driftReply. */
+export type DriftReply = (
+  blocks: Block[],
+  placed: Block,
+  todayKey: string,
+  nowMin: number,
+  prefs: PrefPayload[],
+  holdProtected: boolean,
+  hours: PlannableHours
+) => { blocks: Block[]; driftedIds: string[] }
+
+/** What moving `id` to `to` clears, through the same reply as the act. */
+export function clearingFor(
+  blocks: Block[],
+  id: string,
+  to: GhostSpan,
+  todayKey: string,
+  nowMin: number,
+  prefs: PrefPayload[],
+  hours: PlannableHours,
+  reply: DriftReply
+): { ghosts: GhostBlock[]; note: PlacementNote | null } {
+  const moved = move(blocks, id, to.dayKey, to.startMin)
+  const landed = moved.find((b) => b.id === id)
+  if (!landed || landed.tag !== 'work' || isBackground(landed)) return { ghosts: [], note: null }
+  const d = reply(moved, landed, todayKey, nowMin, prefs, false, hours)
+  return clearingOf(blocks, d, id, to, todayKey)
+}
+
+/** The drift's way back as words and its one chip. */
+export function driftBackWay(
+  was: Iterable<Block>,
+  blocks: readonly Block[],
+  placedIds: readonly string[],
+  todayKey: string,
+  movedFor: (id: string) => string | undefined
+): { body: string; tail: string; chip: ChatChoice } | null {
+  const offer = driftBackOffer(was, blocks, placedIds, todayKey, movedFor)
+  if (!offer) return null
+  return {
+    body: offer.body,
+    tail: offer.tail,
+    chip: {
+      id: 'drift-back',
+      label: offer.label,
+      reply: offer.reply,
+      preview: previewOf(todayKey, offer.ghosts),
+      appliesPreview: true,
+    },
+  }
+}
+
+/** The choices for one overlap the store has already found. The store checks
+    each reply's exact target and posts the message. */
+export function driftChoice(
+  blocks: Block[],
+  placed: Block,
+  flex: Block[],
+  keptIds: readonly string[] | undefined,
+  todayKey: string,
+  hours: PlannableHours,
+  make: (body: string, choices: ChatChoice[]) => ChatMessage,
+  shift: (
+    placed: Block,
+    slot: { dayKey: string; startMin: number },
+    todayKey: string
+  ) => ChatChoice | null,
+  drop: (block: Block, todayKey: string) => ChatChoice | null
+): ChatMessage | null {
+  const choices: ChatChoice[] = []
+  const slot = nextSlotAfter(blocks, placed, placed.startMin, hours)
+  if (slot) {
+    const choice = shift(placed, slot, todayKey)
+    if (choice) choices.push(choice)
+  }
+  for (const b of flex.slice(0, 3)) {
+    if (b.recurringBlockId) continue
+    const choice = drop(b, todayKey)
+    if (choice) choices.push(choice)
+  }
+  if (!choices.length) return null
+  choices.push({ id: 'keep', label: 'keep both', reply: 'ok, keep both as they are' })
+  const ranked = flex.filter((b) => keptIds?.includes(b.id))
+  const loose = flex.filter((b) => !keptIds?.includes(b.id))
+  const parts: string[] = []
+  if (loose.length) {
+    const overlapStart = Math.max(placed.startMin, Math.min(...loose.map((b) => b.startMin)))
+    const overlapEnd = Math.min(placed.endMin, Math.max(...loose.map((b) => b.endMin)))
+    const names = [...loose.map(baseOf), baseOf(placed)]
+    parts.push(
+      `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]} share ${fmtTime(overlapStart)}–${fmtTime(overlapEnd)} for now, since the nearby slots are all held.`
+    )
+  }
+  if (ranked.length) parts.push(`${keptLine(ranked, baseOf(placed))}.`)
+  return make(`${parts.join(' ')} How should it go?`, choices)
 }
 
 /** Rule 5's one ask after a drag that took `b` away from its own rule
