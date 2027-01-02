@@ -15,10 +15,11 @@
       opened, then the Week at 1000.
    4. Round 2: with the chat open in the Week at 1000 the line says closing it gives the Week
       back, and its "close chat" does: the Week shows again with the block the owner chose still
-      chosen (the Week stays mounted under its line).
+      chosen (the Week stays mounted under its line); closed by its toggle, the same.
    5. At 1280 x 800 the Week keeps the chat beside it, with no toggle.
    6. Round 2: a jump to a chat message (the Week's "nudge in chat") opens the folded chat and
-      brings that message into view.
+      brings that message into view; the CONTROL, the same chat opened by its toggle, shows its
+      newest lines with the nudge out of view.
    A boot waits for the dial at 1280 x 800 (a narrower stage lists the day, with no dial), then the
    window shrinks. Quiet hours hold the engine's nudges (rows 1 to 5). One shifted Date for the
    context (09:40 today, running; no ?t), so MEW's lines and the proof's own are stamped by one
@@ -149,8 +150,9 @@ test.describe('the Week folds the chat under 1236 px (task 294)', () => {
   /* round 2, M1: an open chat is a fold's own state. Opened in the Week at
      1000 and left by Focus, or opened in Focus under 860 and widened, it
      would hide the Week at the next visit, with no toggle on screen to close
-     it; each fold starts folded */
-  test('M1: a chat opened in a fold does not outlive it: Focus then the Week, and a wider window, start folded', async ({
+     it; each fold starts folded (round 3: one row per path, so each claim
+     shows its own red) */
+  test('M1: a chat opened in the Week at 1000, then Focus, then the Week: the Week starts folded', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1280, height: 800 })
@@ -163,13 +165,18 @@ test.describe('the Week folds the chat under 1236 px (task 294)', () => {
     await expect(chat(page), 'Focus shows the chat beside it').toBeVisible()
     await expect(toggle(page), 'with no toggle').toBeHidden()
     await view(page, 'Week')
-    await expect(
-      weekBlock(page),
-      'CLAIM (Focus, then the Week): the Week shows whole'
-    ).toBeVisible()
-    await expect(chat(page), 'CLAIM: the chat starts folded').toBeHidden()
-    await expect(roomLine(page)).toHaveCount(0)
+    await expect
+      .soft(weekBlock(page), 'CLAIM (Focus, then the Week): the Week shows whole')
+      .toBeVisible()
+    await expect.soft(chat(page), 'CLAIM: the chat starts folded').toBeHidden()
+    await expect.soft(roomLine(page)).toHaveCount(0)
+  })
 
+  test('M1: a chat opened in Focus at 800, then a wider window and the Week: the Week starts folded', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await boot(page, { at: '' })
     await view(page, 'Focus')
     await page.setViewportSize({ width: 800, height: 800 })
     await toggle(page).click()
@@ -177,8 +184,8 @@ test.describe('the Week folds the chat under 1236 px (task 294)', () => {
     await page.setViewportSize({ width: 1000, height: 800 })
     await expect(chat(page), 'Focus at 1000 shows it beside').toBeVisible()
     await view(page, 'Week')
-    await expect(weekBlock(page), 'CLAIM (a wider window): the Week shows whole').toBeVisible()
-    await expect(chat(page), 'CLAIM: the chat starts folded').toBeHidden()
+    await expect.soft(weekBlock(page), 'CLAIM (a wider window): the Week shows whole').toBeVisible()
+    await expect.soft(chat(page), 'CLAIM: the chat starts folded').toBeHidden()
   })
 
   /* round 2 (m2): with the chat open at 1000 the Week has
@@ -196,13 +203,34 @@ test.describe('the Week folds the chat under 1236 px (task 294)', () => {
     await expect(dock(page), '(premise) the block is chosen').toContainText('Lunch')
     await toggle(page).click()
     await expect(roomLine(page), '(premise) the line shows').toBeVisible()
-    await expect(
-      roomLine(page).locator('span').first(),
-      'CLAIM: the line says closing the chat gives the Week back'
-    ).toHaveText(FOLD_LINE)
+    await expect
+      .soft(
+        roomLine(page).locator('span').first(),
+        'CLAIM: the line says closing the chat gives the Week back'
+      )
+      .toHaveText(FOLD_LINE)
     await lineButton(page, 'close chat').click()
     await expect(chat(page), 'CLAIM: its button closes the chat').toBeHidden()
     await expect(weekBlock(page), 'the Week is back').toBeVisible()
+    await expect(dock(page), 'CLAIM: the chosen block is still chosen').toContainText('Lunch')
+  })
+
+  /* round 3 (n2): the Week stays mounted under its line, whichever door
+     closes the chat: here the toggle, a door every build had */
+  test('the chat opened and closed by its toggle in the Week at 1000: the chosen block is still chosen', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await boot(page, { at: '' })
+    await page.setViewportSize({ width: 1000, height: 800 })
+    await view(page, 'Week')
+    await page.locator(LUNCH).first().click()
+    await expect(dock(page), '(premise) the block is chosen').toContainText('Lunch')
+    await toggle(page).click()
+    await expect(chat(page), '(premise) the chat is open').toBeVisible()
+    await toggle(page).click()
+    await expect(chat(page), '(premise) the chat is closed').toBeHidden()
+    await expect(weekBlock(page), '(premise) the Week is back').toBeVisible()
     await expect(dock(page), 'CLAIM: the chosen block is still chosen').toContainText('Lunch')
   })
 
@@ -222,26 +250,56 @@ test.describe('the Week folds the chat under 1236 px (task 294)', () => {
    kept until the row lays out. The helpers' clock (09:40 on the sample week)
    raises the seed's right-size nudge at boot, as core-flows reads it. */
 test.describe('a jump to a chat message opens the folded chat (task 294, round 2)', () => {
-  test('1000 x 800 in the Week: "nudge in chat" opens the chat on that nudge', async ({ page }) => {
-    await page.setViewportSize({ width: 1280, height: 800 })
-    await boot(page)
-    /* twenty lines after the nudge: the chat opened without the jump shows the newest */
-    await page.evaluate(() => {
+  /* twenty lines after the nudge: the chat opened without the jump shows the newest */
+  const twentyLines = (page: Page) =>
+    page.evaluate(() => {
       for (let i = 1; i <= 20; i++)
         (window as unknown as Hooks).__mewSay?.(`A line of MEW’s own, ${i} (proof).`)
     })
+
+  test('1000 x 800 in the Week: "nudge in chat" opens the chat on that nudge', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await boot(page)
+    await twentyLines(page)
     await page.setViewportSize({ width: 1000, height: 800 })
     await view(page, 'Week')
     await expect(chat(page), '(premise) the Week folds the chat').toBeHidden()
     const door = page.getByRole('button', { name: 'nudge in chat', exact: true })
     await expect(door, '(premise) a nudge waits in the chat').toBeVisible()
     await door.click()
-    await expect(chat(page), 'CLAIM: the jump opens the chat').toBeVisible()
-    await expect(toggle(page)).toHaveAttribute('aria-expanded', 'true')
+    await expect.soft(chat(page), 'CLAIM: the jump opens the chat').toBeVisible()
+    await expect.soft(toggle(page)).toHaveAttribute('aria-expanded', 'true')
     /* the door names the newest open nudge with actions */
     const nudge = page.locator('.tui-nudge').last()
     await expect
       .poll(() => inView(nudge), { message: 'CLAIM: the jump lands on that nudge' })
       .toBe(true)
+  })
+
+  /* round 3 (n2): the same chat opened by its toggle shows its newest lines,
+     so the nudge is out of view: the jump's landing is the jump's own */
+  test('CONTROL: the same chat opened by its toggle shows the newest lines, with the nudge out of view', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await boot(page)
+    await twentyLines(page)
+    await page.setViewportSize({ width: 1000, height: 800 })
+    await view(page, 'Week')
+    await expect(chat(page), '(premise) the Week folds the chat').toBeHidden()
+    await expect(
+      page.getByRole('button', { name: 'nudge in chat', exact: true }),
+      '(premise) a nudge waits in the chat'
+    ).toBeVisible()
+    await toggle(page).click()
+    await expect(chat(page), '(premise) the toggle opens the chat').toBeVisible()
+    const newest = chat(page).getByText('A line of MEW’s own, 20 (proof).').first()
+    await expect
+      .poll(() => inView(newest), { message: 'CONTROL: the newest line is in view' })
+      .toBe(true)
+    expect(
+      await inView(page.locator('.tui-nudge').last()),
+      'CONTROL: the nudge is out of view'
+    ).toBe(false)
   })
 })
