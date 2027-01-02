@@ -201,7 +201,7 @@ describe('three searches a turn, across every step of the tool loop', () => {
   it("Anthropic: the tool keeps three for the whole turn; Anthropic counts the turn's searches", () => {
     const spec = ANTHROPIC('claude-sonnet-5', { webResearch: true })
     const tool = searchToolFor(spec)!
-    const plan = searchStepPlanner(spec, tool, ['plan_blocks', SEARCH_TOOL])
+    const plan = searchStepPlanner(spec, ['plan_blocks', SEARCH_TOOL])
     const maxUses = () => (tool as unknown as { args: { maxUses: number } }).args.maxUses
     expect(plan({ steps: [] })).toBeUndefined()
     expect(maxUses()).toBe(3)
@@ -213,7 +213,7 @@ describe('three searches a turn, across every step of the tool loop', () => {
 
   it('OpenAI: the step carries max_tool_calls for what is left', () => {
     const spec = OPENAI({ webResearch: true })
-    const plan = searchStepPlanner(spec, searchToolFor(spec)!, ['plan_blocks', SEARCH_TOOL])
+    const plan = searchStepPlanner(spec, ['plan_blocks', SEARCH_TOOL])
     expect(plan({ steps: [step(1)] })).toEqual({ providerOptions: { openai: { maxToolCalls: 2 } } })
     expect(plan({ steps: [step(3)] })).toEqual({ activeTools: ['plan_blocks'] })
   })

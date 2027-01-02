@@ -112,6 +112,11 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   it, the keys page in the key setup, and the console links in the tour. Clicking one did nothing.
   Cmd-click and Alt-click open them too. When a link does not open, a note where you clicked it
   says so, with the address and a "copy link" chip to paste it into your browser.
+- A research turn reads what its searches bring back. On an Anthropic key each search answers in
+  a result of its own that the reply reads and cites, a search that fails says so on the line
+  beside the dots, and the turn gets all three of its searches. The sources under a reply list
+  only the pages it cites or links, or the evidence-table papers it names; a reply that drew on
+  none shows no sources.
 
 ### Under the hood
 
