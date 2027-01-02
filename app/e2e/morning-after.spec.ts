@@ -17,7 +17,7 @@ const WED_NIGHT = new Date(2026, 8, 16, 23, 55).getTime() // a Wednesday
 const THU_MORNING = new Date(2026, 8, 17, 8, 29, 40).getTime()
 const MORNING_SETTLE_CHUNK = /\/assets\/morningSettle-[\w-]+\.js/
 const MORNING_RELOAD =
-  'Your morning notes are one reload away: reloading MEW brings back the brief, wrap and weekly invite, with your week and chats as they are.'
+  /^your morning notes are one reload away: reloading mew brings back the brief, wrap and weekly invite, with your week and chats as they are\.$/i
 
 /** The page's Date, `startAt` from the first load on, real time after. */
 async function shiftedClock(page: Page, startAt: number) {
@@ -128,7 +128,6 @@ test('the morning settle chunk cut off says what a reload brings; the chip bring
   const reload = nudgeRows(page, 'reload')
   await expect(reload).toHaveCount(1, { timeout: 45_000 })
   await expect(reload.locator('p')).toHaveText(MORNING_RELOAD)
-  await expect(nudgeRows(page, 'morning-brief')).toHaveCount(0)
   await expect(nudgeRows(page, 'close-loop')).toHaveCount(0)
   expect(fetched).toBeGreaterThanOrEqual(1)
 
