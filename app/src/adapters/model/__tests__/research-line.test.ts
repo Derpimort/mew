@@ -12,7 +12,6 @@ import {
   THINKING,
   WEIGHING,
   WRITING,
-  missLine,
   queryWords,
   researchLine,
   searchCode,
@@ -121,15 +120,11 @@ describe('a research turn: search start, the query, the results, the writing', (
     expect(labels(researchLine().page())).toEqual([READING_PAGE])
   })
 
-  it('a search that came back empty says so, and what the answer is written from', () => {
-    expect(labels(researchLine().results(0))).toEqual([
-      'the search came back empty; writing from what MEW knows…',
-    ])
+  it('a search that came back empty says that alone, before pages came back and after', () => {
+    expect(labels(researchLine().results(0))).toEqual(['the search came back empty'])
     const line = researchLine()
     line.results(4)
-    expect(labels(line.results(0))).toEqual([
-      'the search came back empty; writing from what came back before…',
-    ])
+    expect(labels(line.results(0))).toEqual(['the search came back empty'])
   })
 })
 
@@ -144,19 +139,34 @@ describe('a failed search says what the provider said, in plain words', () => {
     ['request_too_large', 'that search asked for too much at once'],
     ['switched_off', 'web search is off for this sign-in'],
   ]
-  it.each(codes)('%s: "%s"', (code, words) => {
-    expect(missLine(code, false)).toBe(`${words}; writing from what MEW knows…`)
-    expect(missLine(code, true)).toBe(`${words}; writing from what came back…`)
-    expect(labels(researchLine().failed(code))).toEqual([`${words}; writing from what MEW knows…`])
+  /* the line is read whole: the fact alone, before pages came back and after */
+  it.each(codes)('%s: "%s", and that alone', (code, words) => {
+    expect(labels(researchLine().failed(code))).toEqual([words])
+    const line = researchLine()
+    line.results(4)
+    expect(labels(line.failed(code))).toEqual([words])
   })
 
   it('a known code never gets the general line; no code, or one MEW does not know, does', () => {
-    const general = 'that search did not come back; writing from what MEW knows…'
-    for (const [code] of codes) expect(missLine(code, false)).not.toBe(general)
-    expect(missLine(null, false)).toBe(general)
-    expect(missLine('something_new', false)).toBe(general)
-    expect(missLine('toString', false)).toBe(general)
-    expect(labels(researchLine().failed())).toEqual([general])
+    const general = 'that search did not come back'
+    const said = (code?: unknown) => labels(researchLine().failed(code))
+    for (const [code] of codes) expect(said(code)).not.toEqual([general])
+    expect(said(null)).toEqual([general])
+    expect(said('something_new')).toEqual([general])
+    expect(said('toString')).toEqual([general])
+    expect(said()).toEqual([general])
+  })
+
+  /* what the model does next is not MEW's to announce: it may list blocks,
+     search again or answer, and the next real step replaces the line */
+  it('no failed or empty line names a next step: it states what happened and stops', () => {
+    const lines = [
+      ...[...codes.map(([code]) => code), null, 'something_new'].map(
+        (code) => labels(researchLine().failed(code))[0]
+      ),
+      labels(researchLine().results(0))[0],
+    ]
+    for (const said of lines) expect(said).not.toMatch(/writ|answer|from what|[;…]/)
   })
 
   it('the plan route: the code is read from the words Claude Code sends back', () => {

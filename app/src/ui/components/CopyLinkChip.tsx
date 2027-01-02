@@ -181,10 +181,10 @@ export function ReplyCopies({ children }: { children: ReactNode }) {
   )
 }
 
-/** The field goes on a copy that works (its chip says so), on Escape in the
-    reply (from the field, focus goes back to the chip that asked), when focus
-    leaves the reply by keyboard, or once a click that ended outside the reply
-    is done. A press never takes it: at the log's end the log keeps its end,
+/** The field goes on a copy of its link that works (its chip says so), on
+    Escape in the reply's text or on the page itself (from the field, focus
+    goes back to the chip that asked), when focus leaves the reply by
+    keyboard, or once a click that ended outside the reply is done. A press never takes it: at the log's end the log keeps its end,
     so the field's line going mid-press would move the reply under the pointer
     and the click would miss. A press inside the reply (its link, a chip)
     keeps it. */
@@ -193,7 +193,11 @@ function ByHandLine({ ask, setAsk }: { ask: ByHandAsk; setAsk: SetAsk }) {
   useEffect(() => {
     const here = line.current
     const reply = here?.closest<HTMLElement>('[role="article"]') ?? here?.parentElement
-    if (!reply) return
+    /* the reply's text: its links, their chips and this line. Escape is heard
+       here alone, so a control of the reply's own outside it (the sources
+       list) keeps its Escape */
+    const text = here?.parentElement
+    if (!reply || !text) return
     const done = () => setAsk((now) => (now === ask ? null : now))
     const inside = (node: EventTarget | null) => node instanceof Node && reply.contains(node)
     /* a pointer is down: focus moving now is the press's, not the keyboard's */
@@ -222,19 +226,27 @@ function ByHandLine({ ask, setAsk }: { ask: ByHandAsk; setAsk: SetAsk }) {
       if (e.target instanceof Node && here?.contains(e.target)) ask.chip?.focus()
       done()
     }
+    /* after a press on the reply's own words focus is on the page itself,
+       which no reply hears: Escape there takes the field too */
+    const loose = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return
+      if (e.target === document.body || e.target === document.documentElement) done()
+    }
     window.addEventListener('pointerdown', press, true)
     window.addEventListener('pointerup', release, true)
     window.addEventListener('pointercancel', drop, true)
     window.addEventListener('blur', drop)
     reply.addEventListener('focusout', leave)
-    reply.addEventListener('keydown', escape)
+    text.addEventListener('keydown', escape)
+    document.addEventListener('keydown', loose)
     return () => {
       window.removeEventListener('pointerdown', press, true)
       window.removeEventListener('pointerup', release, true)
       window.removeEventListener('pointercancel', drop, true)
       window.removeEventListener('blur', drop)
       reply.removeEventListener('focusout', leave)
-      reply.removeEventListener('keydown', escape)
+      text.removeEventListener('keydown', escape)
+      document.removeEventListener('keydown', loose)
       window.clearTimeout(after)
     }
   }, [ask, setAsk])
@@ -262,7 +274,12 @@ export function InlineLinkCopy({
   const id = useId()
   const chip = useRef<HTMLButtonElement>(null)
   const { outcome, copy } = useCopy(url, (ok) =>
-    reply?.setAsk(ok ? null : { url, what, chip: chip.current, from: id, n: ++asks })
+    reply?.setAsk(
+      ok
+        ? /* its own field only: another link's field is that chip's to end */
+          (now) => (now?.from === id ? null : now)
+        : { url, what, chip: chip.current, from: id, n: ++asks }
+    )
   )
   const pop = useRef<HTMLSpanElement>(null)
   /* the by-hand line under the reply can change the reply's width (the log

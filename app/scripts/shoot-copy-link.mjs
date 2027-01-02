@@ -645,6 +645,87 @@ check(
 )
 await rest()
 
+/* a fresh reply with sources, its field up for the third link: a copy of
+   another link that works keeps that field (it is the third chip's to end),
+   and in the reply's open sources list, Escape is the list's: it closes the
+   list and keeps the field */
+const twoBefore = await page.locator('[data-msg]').count()
+await page.evaluate(
+  (b) =>
+    window.__mewSay?.(b, 'mew', [
+      {
+        url: 'https://www.example.org/studies/walks-and-mood',
+        title: 'Short walks and mood across a working day',
+      },
+    ]),
+  REPLY
+)
+await until(async () => (await page.locator('[data-msg]').count()) > twoBefore)
+const twoId = await page.locator('[data-msg]').last().getAttribute('data-msg')
+const two = page.locator(`[data-msg="${twoId}"]`)
+const twoField = two.locator('input.link-copy-field')
+const twoHolds = () =>
+  two.evaluate((el) => el.querySelector('input.link-copy-field')?.value ?? null)
+await rest()
+await toEnd()
+check(await refusedTap(two), 'on a reply with sources, a refused tap brings the field up')
+await restoreClipboard()
+await page.evaluate(() => navigator.clipboard.writeText(''))
+const firstAt = await middleOf(two.locator('.md-link-at > a').nth(0))
+await page.mouse.move(firstAt.x, firstAt.y, { steps: 4 })
+await settle()
+const firstChip = await middleOf(two.locator('.md-link-at .link-copy').nth(0))
+await page.mouse.move(firstChip.x, firstChip.y, { steps: 4 })
+await page.mouse.click(firstChip.x, firstChip.y)
+const other = await until(async () => (await clip()) || null, 3000)
+await settle()
+const stillHolds = await twoHolds()
+check(
+  other === LINKS[0][1] && stillHolds === thirdOpened,
+  `another link's copy that works keeps the third link's field (copied ${other ?? 'nothing'}; the field holds ${stillHolds ?? 'nothing'})`
+)
+await rest()
+await until(async () => (await twoField.count()) === 0, 1000)
+await toEnd()
+check(await refusedTap(two), 'on that reply, refused again, the field is up')
+await restoreClipboard()
+await two.locator('.src-chip').click()
+const twoList = two.locator('.src-list')
+const listOpened = !!(await until(async () => (await twoList.count()) === 1, 3000))
+await page.keyboard.press('Escape')
+await settle()
+check(
+  listOpened && (await twoList.count()) === 0 && (await twoField.count()) === 1,
+  `in the reply's open sources list, Escape closes the list and keeps the field (the list ${listOpened ? 'opened' : 'never opened'}; ${await twoField.count()} field)`
+)
+/* a press on the reply's own words keeps the field and leaves focus on the
+   page itself; Escape then still takes the field away */
+await rest()
+await until(async () => (await twoField.count()) === 0, 1000)
+await toEnd()
+check(await refusedTap(two), 'on that reply, refused once more, the field is up')
+await restoreClipboard()
+const words = await two.evaluate((el) => {
+  const first = el.querySelector('.md p')?.firstChild
+  const range = document.createRange()
+  range.setStart(first, 0)
+  range.setEnd(first, Math.min(8, first.textContent.length))
+  const r = range.getClientRects()[0]
+  return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+})
+await page.mouse.move(words.x, words.y, { steps: 4 })
+await page.mouse.click(words.x, words.y)
+await settle()
+const onPage = await page.evaluate(() => document.activeElement === document.body)
+const keptByWords = (await twoField.count()) === 1
+await page.keyboard.press('Escape')
+await settle()
+check(
+  onPage && keptByWords && (await twoField.count()) === 0,
+  `after a press on the reply's words (focus on the page${onPage ? '' : ': no'}), Escape takes the field away`
+)
+await rest()
+
 /* 320 wide: every chip stays inside its reply, the one at a line's end too */
 await page.setViewportSize({ width: 320, height: 840 })
 const toggle = page.locator('.main-chat-toggle')
@@ -687,13 +768,14 @@ const SOURCES = [
   { url: 'file:///restored/notes.txt', title: 'A note from a restored backup' },
   { url: 'https://research.example.com/focus', title: 'Focus and breaks: a review' },
 ]
+const sourcesBefore = await page.locator('.sources').count()
 await page.evaluate(
   (s) => window.__mewSay?.('Short breaks between focus blocks help most people.', 'mew', s),
   SOURCES
 )
 const sources = await until(async () => {
   const all = page.locator('.sources')
-  return (await all.count()) ? all.last() : null
+  return (await all.count()) > sourcesBefore ? all.last() : null
 })
 await sources.locator('.src-chip').click()
 const list = sources.locator('.src-list')

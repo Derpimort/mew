@@ -462,17 +462,22 @@ function moveEach(intent: ScheduleIntent, exec: ToolExecutor, ctx: WeekContext):
 export const CONNECT_TAIL =
   "(Connect a model in Settings, with your own key or, on the desktop, your Claude or ChatGPT plan, and I'll understand more.)"
 
+/** The tail, spaced, for a turn with no model set. With one set that failed
+    (task 313) the store's own line says why, and the tip would ask the owner
+    to connect the model they connected. */
+export const connectTail = (ctx: WeekContext): string => (ctx.modelFailed ? '' : ` ${CONNECT_TAIL}`)
+
 /** A question the floor leaves with the owner ("can you add gym at 6pm, then
     remind me to stretch") names the block it read in it, one tap
     away */
-function namedIn(line: string, now: Date, exec: ToolExecutor): string | null {
+function namedIn(line: string, now: Date, exec: ToolExecutor, ctx: WeekContext): string | null {
   const head = ruleParse(line.split(/,|;|\s+then\s+/i)[0], now)
   const p = head.kind === 'plan' && head.places?.length === 1 ? head.places[0] : null
   if (p?.startMin == null) return null
   const said = whenSaid(p, now)
   return quiet(
     exec.offerChoices({
-      prompt: `I read "${said}" in that, and it is one tap away. For the rest, try "block thursday morning for the deck", "move the deck to friday", or "done with the walk". ${CONNECT_TAIL}`,
+      prompt: `I read "${said}" in that, and it is one tap away. For the rest, try "block thursday morning for the deck", "move the deck to friday", or "done with the walk".${connectTail(ctx)}`,
       options: [{ label: said, reply: `add ${said}` }],
     })
   )
@@ -489,6 +494,6 @@ export function after(
   ctx: WeekContext
 ): string | null {
   return intent.kind === 'chat' && !intent.reply
-    ? namedIn(line, now, exec)
+    ? namedIn(line, now, exec, ctx)
     : moveEach(intent, exec, ctx)
 }
