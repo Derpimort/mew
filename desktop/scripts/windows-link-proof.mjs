@@ -5,10 +5,14 @@
 // against a stand-in shell; none clicked one inside the real app, where the maintainer clicked
 // the 'Leroy, 2009' source under a reply and nothing happened.
 //
-// HOW IT SEES INSIDE THE APP. WebView2 reads WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS when the app
-// makes its webview and appends it to the arguments the app passes (wry's own
-// --disable-features list stays), so --remote-debugging-port opens the Chrome DevTools Protocol
-// on 127.0.0.1 for this run. The script talks that protocol directly over Node's WebSocket: no
+// HOW IT SEES INSIDE THE APP. When the app makes its webview, the WebView2 loader appends extra
+// browser arguments to the ones the app passes (wry's own --disable-features list stays), from
+// the machine policy HKLM\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments
+// (the value named after the exe) or from WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS. An elevated
+// process, which a GitHub runner is, gets the machine policy only: WebView2 150 and later drop
+// the variable and the per-user policy there. So the script sets the machine policy for this exe
+// alone (the variable when it cannot), removes it when it ends, and --remote-debugging-port
+// opens the Chrome DevTools Protocol on 127.0.0.1 for this run. The script talks that protocol directly over Node's WebSocket: no
 // dependencies, nothing added to the app. The clicks are Input.dispatchMouseEvent, which Blink
 // takes as trusted input (isTrusted is true), so every listener sees what a mouse would give it.
 //
@@ -32,8 +36,8 @@
 // A direct openUrl call to a third address comes last: it tells "the click never reached the
 // opener" from "the opener refuses".
 //
-// Only on a throwaway machine: it replaces this user's http and https handlers and starts and
-// ends MEW. So it refuses (exit 2, before it writes anything) unless GITHUB_ACTIONS=true or
+// Only on a throwaway machine: it replaces this user's http and https handlers, sets (and then
+// removes) a machine WebView2 policy for the exe, and starts and ends MEW. So it refuses (exit 2, before it writes anything) unless GITHUB_ACTIONS=true or
 // --clean-vm says it is on a clean virtual machine made for it.
 //
 // Usage: node desktop/scripts/windows-link-proof.mjs --app <built exe> [--out <dir>]
@@ -46,7 +50,7 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /** The question and the reply the stand-in model gives. The question is one the evidence table
@@ -61,7 +65,8 @@ export const REPLY = `Keep focus in one unbroken stretch, sized to the work: fin
 
 /** The two clicks, in order: the source under the reply, then the link inside it. */
 export const CASES = [
-  { name: 'source', what: `the '${SOURCE.title}' source under the reply`, url: SOURCE.url, selector: '.cm.sources a.md-link', text: SOURCE.title },
+  // the sources row, or the sources chip's open list once the chip replaces that row
+  { name: 'source', what: `the '${SOURCE.title}' source under the reply`, url: SOURCE.url, selector: '.cm.sources a.md-link, .src-list a.md-link', text: SOURCE.title, opens: '.sources .src-chip[aria-expanded="false"]' },
   { name: 'reply', what: 'the markdown link in the reply', url: REPLY_LINK.url, selector: '[data-msg] a.md-link', text: REPLY_LINK.title },
 ]
 
@@ -146,7 +151,7 @@ async function main(argv) {
   // only on a machine made for it, before anything is written or started
   if (process.env.GITHUB_ACTIONS !== 'true' && !opts.cleanVm) {
     console.error(
-      'windows-link-proof: refused. It replaces this user’s http and https handlers and starts and ends MEW, ' +
+      'windows-link-proof: refused. It replaces this user’s http and https handlers, sets a machine WebView2 policy for the exe, and starts and ends MEW, ' +
         'so it runs only on a GitHub Actions runner (GITHUB_ACTIONS=true) or, with --clean-vm, on a clean virtual machine made for it.'
     )
     return 2
@@ -168,12 +173,14 @@ async function main(argv) {
   let app = null
   let server = null
   let cdp = null
+  let port = null
   try {
     // a port that already answers is another app's page: the proof would read the wrong one
     if (await devtoolsAnswers(opts.port)) throw new Error(`port ${opts.port} already answers DevTools before MEW starts: end what holds it`)
     server = await standInModel(log)
     const record = standInBrowser(out, log, report)
-    app = startApp(opts, out, log)
+    port = debugPort(opts, log)
+    app = startApp(opts, out, log, port.env)
     cdp = await attach(opts, log, app)
     await watch(cdp, report)
     await boot(cdp, log, opts)
@@ -187,6 +194,12 @@ async function main(argv) {
     for (const c of CASES) {
       const before = processes()
       await skipTour(cdp, log)
+      const fold = c.opens && (await evaluate(cdp, CENTER_OF(`document.querySelector(${JSON.stringify(c.opens)})`)))
+      if (fold) {
+        log(`${c.name}: opening ${c.opens}`)
+        await click(cdp, fold)
+        await sleep(400)
+      }
       await evaluate(cdp, 'window.__linkProof.trace.length = 0')
       const at = await evaluate(cdp, locate(c))
       if (!at) {
@@ -234,6 +247,7 @@ async function main(argv) {
       if (app.exitCode === null) app.kill()
     }
     server?.close()
+    port?.undo()
   }
   writeFileSync(join(out, 'link-proof.json'), JSON.stringify(report, null, 2))
   const code = report.error ? 3 : report.cases.every((c) => c.opened) ? 0 : 1
@@ -325,9 +339,25 @@ function standInBrowser(out, log, report) {
 
 /* ── the app ─────────────────────────────────────────────────────────────── */
 
-function startApp(opts, out, log) {
+const WEBVIEW2_ARGS = 'HKLM\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments'
+
+/** The DevTools port for this exe: the machine policy when it can be set (an elevated run,
+    which is the one that needs it), else the variable. `undo` takes the policy back out. */
+function debugPort(opts, log) {
+  const name = basename(opts.app)
+  const args = `--remote-debugging-port=${opts.port}`
+  const r = reg('add', WEBVIEW2_ARGS, '/v', name, '/d', args, '/f')
+  if (r.status === 0) {
+    log(`DevTools port: machine policy ${WEBVIEW2_ARGS} "${name}" = ${args}`)
+    return { env: {}, undo: () => reg('delete', WEBVIEW2_ARGS, '/v', name, '/f') }
+  }
+  log(`DevTools port: WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS (the machine policy was not set: ${(r.stderr ?? r.error?.message ?? '').trim()})`)
+  return { env: { WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: args }, undo: () => {} }
+}
+
+function startApp(opts, out, log, extra) {
   const fd = openSync(join(out, 'app.log'), 'a')
-  const env = { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${opts.port}` }
+  const env = { ...process.env, ...extra }
   const child = spawn(resolve(opts.app), [], { env, stdio: ['ignore', fd, fd], windowsHide: false })
   child.on('exit', (code) => log(`app exited: ${code}`))
   log(`app started: ${resolve(opts.app)} (pid ${child.pid})`)
@@ -350,7 +380,7 @@ async function attach(opts, log, app) {
         return await connect(page.webSocketDebuggerUrl)
       }
     } catch (err) {
-      last = String(err?.message ?? err)
+      last = `${err?.message ?? err}${err?.cause?.code ? ` ${err.cause.code}` : ''}`
     }
     await sleep(500)
   }
@@ -467,7 +497,7 @@ async function ask(cdp, log) {
   await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', ...enter, text: '\r' })
   await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...enter })
   log(`asked: ${QUESTION}`)
-  await waitFor(cdp, `[...document.querySelectorAll('.cm.sources a.md-link')].some((a) => a.textContent.includes(${JSON.stringify(SOURCE.title)}))`, 'the reply’s sources row', 60)
+  await waitFor(cdp, `!!document.querySelector('.cm.sources a.md-link, .sources .src-chip')`, 'the reply’s sources', 60)
   await sleep(500)
 }
 

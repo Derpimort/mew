@@ -74,10 +74,14 @@ the real app. A dry-run's Windows leg runs
 [`desktop/scripts/windows-link-proof.mjs`](../desktop/scripts/windows-link-proof.mjs) against the
 release exe it just built (the file both installers carry):
 
-- It starts the exe with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=…`.
-  WebView2 appends that to the arguments the app passes, so the app runs as shipped and the
-  script reaches its page over the Chrome DevTools Protocol (Node's own WebSocket, no
-  dependencies).
+- It opens WebView2's DevTools port for that exe alone: the WebView2 loader appends the
+  machine policy `HKLM\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments`
+  (a value named after the exe, `--remote-debugging-port=…`) to the arguments the app passes.
+  A GitHub runner is elevated, and WebView2 150 and later ignore
+  `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` and the per-user policy in an elevated process, so the
+  machine policy is the way in (the variable is the fallback when it cannot be set). The policy
+  comes out again when the script ends. The app runs as shipped, and the script reaches its
+  page over the Chrome DevTools Protocol (Node's own WebSocket, no dependencies).
 - A stand-in Ollama on `localhost:11434` (the CSP allows it) answers a question from MEW's
   evidence table, so the reply names `Leroy, 2009` and MEW puts that paper under it as a
   source. The reply also carries a markdown link of its own.
@@ -91,7 +95,7 @@ release exe it just built (the file both installers carry):
   reached the opener" from "the opener refused". The artifact is
   `mew-<version>-windows-x64-link-proof`.
 
-It replaces the user's browser handlers, so off a GitHub runner it refuses unless given
+It replaces the user's browser handlers and sets a machine policy, so off a GitHub runner it refuses unless given
 `--clean-vm` (the step checks that first). Exit 1 names each link that did not open and why;
 exit 3 means it could not test (no webview, or no reply). Its pure parts and the app landmarks
 it relies on are checked in `release-guard`. Like the launch smoke, it runs on a dry-run only.
