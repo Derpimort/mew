@@ -97,6 +97,9 @@ MEW still open, and OK is the one click before MEW opens again once; a switch fr
 own removal question is the one click; and the same switch with the MSI's MEW open, where setup
 asks about it first and OK comes before msiexec's question. The screenshots, the log and a summary
 table land in the artifact `mew-<version>-windows-x64-install-proof`, and the table in the job summary.
+The script shoots the whole screen and installs, closes and removes MEW, so it refuses to start off
+CI (exit 2, before it writes anything) unless `-CleanVm` says it is on a clean virtual machine made
+for it; the step checks that refusal first.
 
 **What OK costs.** Setup closes an open MEW the way a Windows shutdown does, as the earlier
 installer did: the saved week and settings stay, but the backup that was waiting is not written,

@@ -5,6 +5,13 @@
   except where a case says so, so a wizard page that waits for one shows up as a setup
   that never finished.
 
+  Only on a throwaway machine. It shoots the whole screen, installs and uninstalls MEW (per
+  user, and the per-machine MSI), closes any MEW that runs, removes MEW's folder key from the
+  registry and leaves marker files in MEW's data folders. So it refuses to start (exit 2,
+  before it writes anything) unless it is on a GitHub Actions runner (GITHUB_ACTIONS=true) or
+  -CleanVm says it is on a clean virtual machine made for it. Never run it where anything of
+  yours is open, or where a MEW you use is installed.
+
   Cases, in order, on one machine:
     control   a double-click on the .msi, which keeps Windows Installer's own wizard, does NOT
               finish on its own: the wait that finds "no input needed" below can fail
@@ -29,7 +36,7 @@
               MEW opens once, per-user
 
   Usage (pwsh): windows-install-proof.ps1 -Setup <new -setup.exe> -Msi <new .msi>
-                  -OldSetup <earlier -setup.exe> -Version <new version> [-Out <dir>]
+                  -OldSetup <earlier -setup.exe> -Version <new version> [-Out <dir>] [-CleanVm]
   Writes proof.log, summary.md and the screenshots to -Out. Exit 1 on any failed check.
 #>
 param(
@@ -37,8 +44,16 @@ param(
   [Parameter(Mandatory)] [string] $Msi,
   [Parameter(Mandatory)] [string] $OldSetup,
   [Parameter(Mandatory)] [string] $Version,
-  [string] $Out = 'install-proof'
+  [string] $Out = 'install-proof',
+  [switch] $CleanVm
 )
+# only on a machine made for it (see above), before anything is shot, written or installed
+if ($env:GITHUB_ACTIONS -ne 'true' -and -not $CleanVm) {
+  Write-Host ('windows-install-proof: refused. It shoots the whole screen, installs and uninstalls MEW, ' +
+    'closes any MEW that runs and removes its registry key, so it runs only on a GitHub Actions runner ' +
+    '(GITHUB_ACTIONS=true) or, with -CleanVm, on a clean virtual machine made for it.')
+  exit 2
+}
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
 $Out = (Resolve-Path $Out).Path
