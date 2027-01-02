@@ -8,6 +8,7 @@ import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { chunkModulesPlugin } from './scripts/lib/appGroup.mjs'
+import { buildVersion, versionRequired } from './scripts/lib/mewVersion.mjs'
 
 /* Match an installed package by name, wherever it sits in the tree. pnpm nests
    real packages under `…/node_modules/.pnpm/<pkg>@<ver>/node_modules/<pkg>/…`,
@@ -89,9 +90,22 @@ const shippedCsp = readFileSync(
 if (!shippedCsp)
   throw new Error('no Content-Security-Policy add_header in docker/security-headers.conf')
 
+/* Task 297: the version Settings names (src/ui/pages/appVersion.ts), stamped
+   from the desktop shell's own config so the web build and the installer say
+   the same, and the release guard already holds that file's shape. The Docker
+   image gets the file from docker-compose.yml (scripts/lib/mewVersion.mjs);
+   a production build with no version stops rather than leave the line out. */
+const mewVersion = buildVersion(path.resolve(__dirname, '../desktop/src-tauri/tauri.conf.json'))
+
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react(), tailwindcss(), ...(chunkModules ? [chunkModulesPlugin()] : [])],
+  plugins: [
+    react(),
+    tailwindcss(),
+    versionRequired(mewVersion),
+    ...(chunkModules ? [chunkModulesPlugin()] : []),
+  ],
+  define: { __MEW_VERSION__: JSON.stringify(mewVersion) },
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),

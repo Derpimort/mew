@@ -251,6 +251,25 @@ describe('a carry-over looks for today until the owner’s day ends', () => {
       toStartMin: 9 * 60,
     })
   })
+
+  it('two queued carry-overs settle in order against the spans already offered', () => {
+    const notes = { ...letters, id: 'notes', title: 'Notes' }
+    const offer = (b: Block): ChatMessage => ({
+      ...queued('close-loop', [23, 0], {
+        blockId: b.id,
+        toDayKey: THU,
+        toStartMin: 9 * 60,
+      }),
+      id: `carry-${b.id}`,
+      ts: at(23, 0) - 86_400_000,
+    })
+    expect(
+      settleQueued([offer(letters), offer(notes)], ctxAt([letters, notes])).map((m) => m.payload)
+    ).toEqual([
+      { blockId: 'letters', toDayKey: THU, toStartMin: 9 * 60 },
+      { blockId: 'notes', toDayKey: THU, toStartMin: 10 * 60 },
+    ])
+  })
 })
 
 describe('the kinder plan reads true on either side of the night', () => {

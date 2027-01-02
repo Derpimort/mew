@@ -704,6 +704,14 @@ export interface Settings {
       writes one, the rest keep mew-backup.json current, and a start later
       that day writes none. Machine state, like backupHold. */
   backupDatedDay?: string
+  /** Task 305: the tag of each restore's way-back copy on this device's
+      disk (Documents/MEW), by file: the id of the restore whose copy it
+      holds, set as that copy is first written, and moved to the earlier
+      file when a later restore keeps it there. The line about a copy that
+      reads cut off carries it, so it is said once per copy. A random id
+      MEW makes, nothing of the copy's contents. Machine state, like
+      backupHold. */
+  wayBackTags?: { restore?: string; earlier?: string }
   /** The standing day-scaffold (#299, v0.5 16b): each morning, after the
       brief, the day's missing meals + paced breathers join the day proposal
       (PLANNER slice 6) and land on the owner's tap, through the executor.

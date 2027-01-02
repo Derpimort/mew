@@ -23,7 +23,7 @@
    Pure: the store hands it the queue and the tick's context. The store loads
    this on the first flush; a failed load leaves the queue intact. */
 
-import type { ChatMessage, NudgeId } from '../types'
+import type { Block, ChatMessage, NudgeId } from '../types'
 import { dayKey } from '../time'
 import { closeLoopOffer, NUDGES, type NudgeCtx, type NudgeInstance } from './library'
 import { carrySlot, starterSlot } from './morning'
@@ -53,7 +53,8 @@ const MADE_AGAIN_SAME_DAY: ReadonlySet<string> = new Set<NudgeId>([
   'morning-brief',
 ])
 
-/** The queue as it should post now, in the order it was made. */
+/** The queue as it should post now, in the order it was made. A carry-over's
+   slot search sees the spans the earlier carry-overs just offered. */
 export function settleQueued(queued: ChatMessage[], ctx: NudgeCtx): ChatMessage[] {
   const made = queued.flatMap((m) => {
     const ended = dayKey(new Date(m.ts)) < ctx.todayKey
@@ -62,13 +63,14 @@ export function settleQueued(queued: ChatMessage[], ctx: NudgeCtx): ChatMessage[
       const now = stillNow(m, ctx)
       return now ? [now] : []
     }
+    if (m.nudgeType === 'close-loop') return [m]
     if (!ended && !MADE_AGAIN_SAME_DAY.has(m.nudgeType ?? '')) return [m]
     const again = remade(m, ctx)
     return again === undefined ? [m] : again ? [again] : []
   })
   /* one per kind and subject, the latest standing */
   const seen = new Set<string>()
-  return made
+  const kept = made
     .reverse()
     .filter((m) => {
       const id = `${m.role}:${m.nudgeType ?? ''}:${subject(m)}`
@@ -77,6 +79,25 @@ export function settleQueued(queued: ChatMessage[], ctx: NudgeCtx): ChatMessage[
       return true
     })
     .reverse()
+  const offered: Block[] = []
+  return kept.flatMap((m) => {
+    if (m.nudgeType !== 'close-loop') return [m]
+    const ended = dayKey(new Date(m.ts)) < ctx.todayKey
+    const again = ended ? remade(m, { ...ctx, blocks: [...ctx.blocks, ...offered] }) : m
+    if (!again) return []
+    const p = again.payload ?? {}
+    const b = ctx.blocks.find((item) => item.id === p.blockId)
+    if (b && typeof p.toDayKey === 'string' && typeof p.toStartMin === 'number') {
+      offered.push({
+        ...b,
+        id: `carry-offer-${again.id}`,
+        dayKey: p.toDayKey,
+        startMin: p.toStartMin,
+        endMin: p.toStartMin + (b.endMin - b.startMin),
+      })
+    }
+    return [again]
+  })
 }
 
 function subject(m: ChatMessage): string {

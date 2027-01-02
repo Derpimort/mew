@@ -131,7 +131,8 @@ export async function keepEarlier(
     )
   )
   /* a copy and its id, held here or read from its file; one that does not
-     parse is no way back (its tap says so), and it is replaced as before */
+     parse is no way back (its chip ends with one line, task 305), and it is
+     replaced as before */
   const copyOf = async (which: 'restore' | 'earlier'): Promise<Copy | null> => {
     const json =
       get()[which === 'restore' ? 'restoreSnapshot' : 'restoreEarlier']?.json ??

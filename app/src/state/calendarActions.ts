@@ -7,6 +7,7 @@
 
 import { googleAccount } from '../adapters/calendar/google'
 import { seatedAccount } from '../adapters/calendar/seated'
+import { holdSignInDoor } from '../adapters/signInLink'
 import { icsToRemoteEvents } from '../adapters/calendar/ics'
 import { dropCalendar, mergePull, syncWindow } from '../adapters/calendar/merge'
 import { ledgerDay } from '../adapters/calendar/sync'
@@ -322,14 +323,18 @@ async function cleanupCalendarEvents(
   await d.storage.deleteSyncForCalendar(calId).catch(() => {})
 }
 
-export function retryCalendarDisconnect(d: CalendarDeps, calId: string): void {
+export function retryCalendarDisconnect(d: CalendarDeps, calId: string, door?: string): void {
   if (d.get().settings.calendars.some((c) => c.id === calId)) {
     d.say(
       'This calendar is connected again, so its sync holds the record. Nothing is disconnected.'
     )
     return
   }
-  void cleanupCalendarEvents(d, calId, true)
+  /* task 296 (review M1): on the desktop with no live token, this tap opens
+     the system browser for Google's sign-in; the card it came from offers
+     that sign-in's link while the tap's work runs */
+  const letGo = door ? holdSignInDoor(door) : undefined
+  void cleanupCalendarEvents(d, calId, true).finally(() => letGo?.())
 }
 
 export async function leaveCalendarDisconnect(d: CalendarDeps, calId: string): Promise<void> {

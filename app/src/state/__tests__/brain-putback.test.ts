@@ -616,6 +616,9 @@ const RESTORED =
   "Restored. Your brain's pages for these records now match this backup. The week, captures, chat, and memory are back; keys stay per-device, so check Settings if the brain needs one."
 const PUT_BACK_LINE =
   "Put back: your data and your brain's pages are as they were before the restore."
+/* task 305: a restore's copy that does not parse, with brain records on */
+const UNPARSED =
+  'The way back from your last restore has ended: the copy I kept from before it reads as something other than a MEW copy. It stays untouched in Documents/MEW/mew-backup-before-restore.json.'
 
 /* the outbox loads on first use; a module load is real time, which fake
    timers cannot advance, so it loads once here, as a running app has it */
@@ -834,35 +837,30 @@ describe('MEMORY S6b — a restore keeps a way back', () => {
     expect((await exported()).memory).toEqual(before.local.memory)
   })
 
-  it('a snapshot that does not parse is never read as none: the chip stays and the line says the copy is out of reach (forward join J2)', async () => {
+  /* forward join J2 kept a copy that does not parse from reading as none;
+     task 305: it reads the same at every start, so the start that finds it
+     ends its way back, with one line, and the file stays where it is */
+  it('a snapshot that does not parse ends its way back at the start that finds it: one line says where the copy stays, the chip goes, and the week and the file stay as they are (task 305)', async () => {
     await boot()
     await restore()
-    const whole = h.file!
     const restoredWeek = await exported()
     /* a copy cut off partway, the way an in-place write left one */
-    h.file = whole.slice(0, Math.floor(whole.length / 2))
+    const dead = h.file!.slice(0, Math.floor(h.file!.length / 2))
+    h.file = dead
     await relaunch()
-    expect(chip()).not.toBeNull()
-    await putBack()
-    expect(chat().at(-1)!.body).toBe(
-      'Documents/MEW/mew-backup-before-restore.json is out of reach just now, so your week stays as it is, and so does that copy, ready for another try.'
-    )
-    expect(chip()).not.toBeNull()
-    expect((await exported()).memory).toEqual(restoredWeek.memory)
+    expect(mewSaid(/^The way back from your last restore has ended/).map((m) => m.body)).toEqual([
+      UNPARSED,
+    ])
+    expect(chip()).toBeNull()
+    expect(mewSaid(/out of reach just now/)).toEqual([])
     expect(mewSaid(/^Put back:/)).toEqual([])
-    /* once the file reads again, the same chip puts it back: the line above
-       is a chat message since the restore, so the tap names it and keeps a
-       copy of it first, as for any message */
-    h.file = whole
-    await putBack()
-    const ask = chat().at(-1)!
-    expect(ask.body).toMatch(
-      /^Putting it back sets aside what changed here since the restore: 1 chat message\./
-    )
-    await useMew.getState().pickChoice(ask.id, ask.choices![0].id)
-    await settle((ms) => vi.advanceTimersByTime(ms))
-    await run(5_000)
-    expect(mewSaid(/^Put back:/)).toHaveLength(1)
+    expect((await exported()).memory).toEqual(restoredWeek.memory)
+    expect(h.file).toBe(dead)
+    /* said once: a later start finds no chip to end */
+    await relaunch()
+    expect(mewSaid(/^The way back from your last restore has ended/)).toHaveLength(1)
+    expect(chip()).toBeNull()
+    expect(h.file).toBe(dead)
   })
 
   it('an interrupted put-back: the next tap or the next start finishes it, as if never cut off', async () => {
@@ -943,7 +941,7 @@ describe('MEMORY S6b — a restore keeps a way back', () => {
     expect(memory().some((e) => e.id === 'p-piano')).toBe(true)
     const ask = chat().at(-1)!
     expect(ask.body).toBe(
-      'Putting it back sets aside what changed here since the restore: 1 block, 1 capture, 1 chat message and 1 memory change. I keep a copy of that first in Documents/MEW/mew-backup-before-put-back.json, and one tap brings it back.'
+      'Putting it back sets aside what changed here since the restore: 1 block, 1 capture and 1 memory change. I keep a copy of that first in Documents/MEW/mew-backup-before-put-back.json, and one tap brings it back.'
     )
     expect(ask.choices!.map((c) => [c.id.startsWith('set-aside-'), c.label])).toEqual([
       [true, 'put it back'],
@@ -974,7 +972,7 @@ describe('MEMORY S6b — a restore keeps a way back', () => {
     expect(useMew.getState().captures.map((c) => c.title)).toEqual(['Call the dentist'])
     expect(memory().some((e) => e.id === 'p-piano')).toBe(true)
     expect(chip()!.msg.body).toBe(
-      "Brought back what the put-back set aside: 1 block, 1 capture, 1 chat message and 1 memory change. Your brain's pages for these records follow as soon as it answers, and what it holds beyond them comes back here too."
+      "Brought back what the put-back set aside: 1 block, 1 capture and 1 memory change. Your brain's pages for these records follow as soon as it answers, and what it holds beyond them comes back here too."
     )
     expect(chat().some((m) => /^Restored/.test(m.body) && m.id === chat().at(-1)!.id)).toBe(false)
   })
@@ -1040,9 +1038,8 @@ describe('MEMORY S6b — a restore keeps a way back', () => {
     await putBack()
     expect(h.imports).toBe(imports)
     expect(chat().at(-1)!.body).toBe(
-      /* the forget's receipt in chat (task 91), the forget's row, and the
-         rule's row it replaces */
-      'Putting it back sets aside what changed here since the restore: 1 chat message and 2 memory changes. I keep a copy of that first in Documents/MEW/mew-backup-before-put-back.json, and one tap brings it back.'
+      /* the forget's row, and the rule's row it replaces */
+      'Putting it back sets aside what changed here since the restore: 2 memory changes. I keep a copy of that first in Documents/MEW/mew-backup-before-put-back.json, and one tap brings it back.'
     )
   })
 
@@ -1230,7 +1227,7 @@ describe('MEMORY S6b — the round after the browser check', () => {
     await putBack()
     const ask = chat().at(-1)!
     expect(ask.body).toBe(
-      'Putting it back sets aside what changed here since the restore: 2 chat messages. I keep a copy of that first in Documents/MEW/mew-backup-before-put-back.json, and one tap brings it back.'
+      'Putting it back sets aside what changed here since the restore: 1 chat message. I keep a copy of that first in Documents/MEW/mew-backup-before-put-back.json, and one tap brings it back.'
     )
     await tap(ask, ask.choices![0].id)
     expect(await exported()).toEqual(before.local)
@@ -1254,13 +1251,12 @@ describe('MEMORY S6b — the round after the browser check', () => {
     ).toEqual(['user', 'tool', 'mew'])
 
     /* "put it back" is the chip's tap: with something said since, it asks
-       first, counting your own message too. Task 78 (M10) added the memory
-       change: the restore's reconcile adopted the brain's swim page, and
-       "undo that", with no change of the owner's own pending, took that
-       adoption back (it used to decline here) */
+       first, counting your own message but not the tool card or MEW's answer.
+       Task 78 (M10) added the memory change: the restore's reconcile adopted
+       the brain's swim page, and "undo that" took that adoption back */
     await say('put it back')
     expect(chat().at(-1)!.body).toMatch(
-      /^Putting it back sets aside what changed here since the restore: 3 chat messages and 1 memory change\. /
+      /^Putting it back sets aside what changed here since the restore: 1 chat message and 1 memory change\. /
     )
     expect(memory().some((e) => e.id === 'p-piano')).toBe(true)
     /* and once more confirms, as the ask's own chip does */
@@ -1384,7 +1380,7 @@ describe('MEMORY S6b — the round after the browser check', () => {
     }
   )
 
-  it('H: the nudges MEW posts again after a restore are no change of yours: a tap puts back at once', async () => {
+  it("H: MEW's own notes after a restore are no change of yours: a tap puts back at once", async () => {
     await restored()
     /* today's brief, posted again after the restore line (a restore or a
        put-back replaces chat, and hydrate posts a nudge whose card is gone) */
@@ -1397,6 +1393,12 @@ describe('MEMORY S6b — the round after the browser check', () => {
           role: 'nudge',
           nudgeType: 'morning-brief',
           body: 'today: 1 block',
+          ts: Date.now(),
+        },
+        {
+          id: 'm-room',
+          role: 'mew',
+          body: 'Today has room: about 8h free around your blocks.',
           ts: Date.now(),
         },
       ],
@@ -1418,13 +1420,13 @@ describe('MEMORY S6b — the round after the browser check', () => {
     await run(60_000)
     await say('hello there')
     expect(choicesActive(chat(), line)).toBe(true)
-    /* task 97 (N6): your message and MEW's answer came after the put-back,
-       so the tap names them and asks once more, as a put-back asks */
+    /* task 97 (N6): your message and MEW's answer came after the put-back;
+       only your message counts in the ask before the tap */
     await tap(line, bring.id)
     expect(useMew.getState().captures).toEqual([])
     const again = chat().at(-1)!
     expect(again.body).toBe(
-      'Bringing it back sets aside what changed here since the put-back: 2 chat messages. I keep a copy of that first in Documents/MEW/mew-backup-before-restore.json, and one tap puts it back.'
+      'Bringing it back sets aside what changed here since the put-back: 1 chat message. I keep a copy of that first in Documents/MEW/mew-backup-before-restore.json, and one tap puts it back.'
     )
     await tap(again, again.choices![0].id)
     expect(useMew.getState().captures.map((c) => c.title)).toEqual(['Call the dentist'])
@@ -1539,7 +1541,7 @@ describe('DS-1 through the one door: a put-back imports as a restore does', () =
 
   /* while a copy is owed, mew-backup.json is never written or renamed: its
      bytes and its name stay; the writes may hold today's dated copy only
-     (the manager's ruling on DS-1 ruling 7, #291's forward J4) */
+     (DS-1 item 7, #291's forward J4) */
   const expectOwedFileKept = () => {
     expect(h.backup).toBe(OWNERS)
     expect(h.ops.filter((op) => op !== 'dated')).toEqual([])
@@ -1649,7 +1651,7 @@ describe('DS-1 through the one door: a put-back imports as a restore does', () =
        At 'load' the screen never showed it, so the next start opens on the
        snapshot's settings, with its copy and offer owed: the put-back's
        landing answers that offer, so the start keeps nothing and says
-       nothing first (reviewer-mem, m1) */
+       nothing first (review m1) */
       h.failAt = step
       await confirm(ask)
       expect(h.failAt).toBeNull()
@@ -1704,7 +1706,7 @@ describe('DS-1 through the one door: a put-back imports as a restore does', () =
   })
 
   it.each([true, false])(
-    "(e) the same, cut off between the put-back import's commit and its landing on screen (brain records %s): the next start lands it as the tap does (ui-tester-putback, FAIL A)",
+    "(e) the same, cut off between the put-back import's commit and its landing on screen (brain records %s): the next start lands it as the tap does",
     async (records) => {
       const { ask, restored } = await acceptedThenChanged(records)
       /* the import commits; the app goes before the screen shows it */
@@ -1723,7 +1725,7 @@ describe('DS-1 through the one door: a put-back imports as a restore does', () =
   )
 
   it.each([true, false])(
-    "(f) cut off between the import's commit and its landing, then a start without MEW's desktop side (brain records %s): the import lands at that start, with no start-up card and the reload line once; the put-back's line waits for the start with it (ui-tester-putback, B and C)",
+    "(f) cut off between the import's commit and its landing, then a start without MEW's desktop side (brain records %s): the import lands at that start, with no start-up card and the reload line once; the put-back's line waits for the start with it",
     async (records) => {
       const { ask, restored } = await acceptedThenChanged(records)
       h.failAt = 'load'
@@ -2141,7 +2143,7 @@ describe('a put-back cut off partway keeps the copy its first tap wrote', () => 
     expect(useMew.getState().captures.map((c) => c.title)).toEqual(['Call the dentist'])
   })
 
-  /* J6 (reviewer-mem 4549): a load that fails after a put-back's import is
+  /* J6: a load that fails after a put-back's import is
      never success */
   it("the load after a put-back's import fails: no Put back line, the out-of-reach screen shows, and a tap is not silently dropped", async () => {
     const before = await restored()
@@ -2246,29 +2248,28 @@ describe('a put-back cut off partway keeps the copy its first tap wrote', () => 
   })
 
   /* #291 J2 joined with task 118: a put-back whose import never landed is
-     let go at the next start; a restore copy that no longer parses keeps the
-     chips as they are, never "ready again" */
-  it('a plan cut off before its import, then a start whose restore copy no longer parses: the plan goes, the chip stays as it was, and its tap says the copy is out of reach', async () => {
+     let go at the next start; task 305: a restore copy that no longer
+     parses ends its way back there, with one line, never "ready again" */
+  it('a plan cut off before its import, then a start whose restore copy no longer parses: the plan goes, the way back ends with one line, and the week and the file stay as they are', async () => {
     await restored()
     h.failAt = 'import' // the put-back is cut off before its import,
     h.also = ['drop'] // and its plan stays planned (one database fails both)
     await putBack()
     expect(h.kv.get('brainPutBack')).toMatchObject({ stage: 'planned' })
-    const offered = chip()!
+    expect(chip()).not.toBeNull()
     const restoredWeek = await exported()
-    const whole = h.file!
-    h.file = whole.slice(0, Math.floor(whole.length / 2))
+    const dead = h.file!.slice(0, Math.floor(h.file!.length / 2))
+    h.file = dead
     await relaunch()
     expect(h.kv.get('brainPutBack')).toBeUndefined()
     expect(chat().filter((m) => /ready again/.test(m.body))).toEqual([])
-    expect(chip()?.msg.id).toBe(offered.msg.id)
-    await putBack()
-    expect(chat().at(-1)!.body).toBe(
-      'Documents/MEW/mew-backup-before-restore.json is out of reach just now, so your week stays as it is, and so does that copy, ready for another try.'
-    )
-    expect(chip()?.msg.id).toBe(offered.msg.id)
+    expect(mewSaid(/^The way back from your last restore has ended/).map((m) => m.body)).toEqual([
+      UNPARSED,
+    ])
+    expect(chip()).toBeNull()
     expect(mewSaid(/^Put back:/)).toEqual([])
     expect((await exported()).memory).toEqual(restoredWeek.memory)
+    expect(h.file).toBe(dead)
   })
 
   it.each(['plan', 'import'] as Step[])(
@@ -2478,7 +2479,7 @@ describe('task 118 — a resume finishes only a landed import', () => {
     expect(h.kv.get(PUT_BACK_KEY)).toBeUndefined()
   })
 
-  it('putBackImported fails, then a capture on the week on screen: it stays, and nothing imports over it (reviewer-mem, 4543)', async () => {
+  it('putBackImported fails, then a capture on the week on screen: it stays, and nothing imports over it', async () => {
     const before = await restored()
     h.failAt = 'imported'
     await putBack()
@@ -2552,7 +2553,7 @@ describe('task 118 — a resume finishes only a landed import', () => {
        runners, so 30 s is about 11x the slower one */
   }, 30_000)
 
-  it("the tap's import fails and letting go of the plan fails too: one line; a minute later the plan is let go, a rule told meanwhile reaches the brain, and the chip is the newest line's (reviewer-mem, #303)", async () => {
+  it("the tap's import fails and letting go of the plan fails too: one line; a minute later the plan is let go, a rule told meanwhile reaches the brain, and the chip is the newest line's", async () => {
     await restored()
     const week = useMew.getState().blocks
     h.failAt = 'import'
@@ -2835,7 +2836,7 @@ describe("task 113 — this device's machine keys, through every door", () => {
     })
   })
 
-  /* the ruling on ui-tester-putback's browser check (R1, R2, item 9) */
+  /* from a browser check (R1, R2, item 9) */
   describe("a put-back brings back this device's offer as it was, and a copy kept is said once", () => {
     const KEPT_AS = 'Documents/MEW/mew-backup-kept-2026-06-10.json'
     const SAID_KEPT = `Your earlier backup is kept as ${KEPT_AS}, and this week's backups go on from here.`
@@ -3020,7 +3021,7 @@ describe("task 113 — this device's machine keys, through every door", () => {
 
 describe('task 141 — a way back that does not open stays, and the minute retry runs only the step that waits', () => {
   const WAITING = /the week on screen is whole/
-  /* the backup lines' words for a way back out of reach (reviewer-mem m1) */
+  /* the backup lines' words for a way back out of reach (review m1) */
   const OUT_OF_REACH = (which: 'restore' | 'put-back') =>
     `Documents/MEW/mew-backup-before-${which}.json is out of reach just now, so your week stays as it is, and so does that copy, ready for another try.`
   const storedChips = (id: string) =>

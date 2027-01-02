@@ -388,7 +388,7 @@ export function runIntent(
          newest one a tap away, and keeps the words out of the inbox */
       const newest = ctx.prefs?.[0]
       if (!newest)
-        /* the example works as typed: a window rule carries its length (ruling 5116) */
+        /* the example works as typed: a window rule carries its length */
         return `Your standing rules are open for now. Once you set one ("lunch between 11:00 and 13:30 for 45-60 min"), "forget lunch" lets it go.`
       const ask = `forget ${newest.match}${newest.kind === 'priority' ? ' as a priority' : newest.kind === 'budget' ? ' budget' : ''}`
       return quietIfChoices(
