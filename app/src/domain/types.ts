@@ -408,6 +408,10 @@ export interface ChatMessage {
 export interface SourceRef {
   url: string
   title?: string
+  /** a short line from the page, when the search itself returned one: the text
+      a keyed Claude search cited, or an evidence paper's finding. At most
+      PREVIEW_MAX characters (domain/sources.ts); never fetched. */
+  preview?: string
 }
 
 /** A standing rule the user stated, structured enough to apply later. The

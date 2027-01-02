@@ -39,7 +39,7 @@ import { createLogFollow, followStore, STICK_THRESHOLD, type LogFollow } from '.
 import { dayKey, fmtDowLong, fmtTime, minOfDay } from '../../domain/time'
 import { TOOL_ERROR_NOTE, TOOL_INTERRUPTED_NOTE } from '../../domain/toolCard'
 import { blocksForDay } from '../../domain/week'
-import { safeHref } from './markdownParser'
+import { sourceRows, type SourceRow } from './sourceList'
 import { streamAnnouncement } from './sessionAnnounce'
 import { cardCase } from './cardCase'
 import { nudgeSubject } from './nudgeSubject'
@@ -780,28 +780,23 @@ export const LogLine = memo(function LogLine({
             # {msg.observation}
           </div>
         )}
-        {/* the pages or papers the reply drew on (PLANNER 4): a minimal row of
-            links; the VIEW lane owns its final look */}
+        {/* the pages or papers the reply drew on (PLANNER 4): one chip that
+            opens in place into their list; closed, a reply stays a reply */}
         {(msg.sources?.length ?? 0) > 0 && (
           <div className="cm sources" style={{ paddingLeft: 34 }}>
             # sources:{' '}
-            {msg.sources!.map((src, i) => {
-              /* SEC 2: a link only for a web address (a restored chat can carry any) */
-              const href = safeHref(src.url)
-              const label = src.title || sourceHost(src.url)
-              return (
-                <span key={src.url}>
-                  {i > 0 && ' · '}
-                  {href ? (
-                    <a className="md-link" href={href} target="_blank" rel="noopener noreferrer">
-                      {label}
-                    </a>
-                  ) : (
-                    label
-                  )}
-                </span>
-              )
-            })}
+            {sourceRows(msg.sources!).map((row, i) => (
+              <span key={row.key}>
+                {i > 0 && ' · '}
+                {row.href ? (
+                  <a className="md-link" href={row.href} target="_blank" rel="noopener noreferrer">
+                    {row.title}
+                  </a>
+                ) : (
+                  row.title
+                )}
+              </span>
+            ))}
           </div>
         )}
         {(msg.choices?.length ?? 0) > 0 && (
@@ -1046,13 +1041,10 @@ function focusNext() {
   ;(chip ?? document.querySelector<HTMLTextAreaElement>('.prompt-card textarea'))?.focus()
 }
 
-/** A source's site name, for a link the provider sent without a title. */
-function sourceHost(url: string): string {
-  try {
-    return new URL(url).hostname.replace(/^www\./, '') || url
-  } catch {
-    return url
-  }
+/** The open list: per page its title (the link, for a web address only), its
+    site and its preview line when the search returned one. */
+export function SourcesList(_props: { id: string; rows: readonly SourceRow[] }) {
+  return null // red first: the list lands in the next commit
 }
 
 /** Middle-ellipsis for the queued row: both the head and the tail of a long
