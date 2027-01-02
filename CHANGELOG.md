@@ -22,6 +22,15 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ## [Unreleased]
 
+### Changed
+
+- The sources under a reply are one "sources · 5" chip now, closed until you want them. Tap it,
+  or press Enter or Space, and it opens in place into a list: each page's title as its link, its
+  site and path ("pmc.ncbi.nlm.nih.gov › articles › PMC6534416"), and a short line from the page
+  when the search returned one (the words a search on your Anthropic key cited, or an evidence
+  paper's finding). A page sent without a title shows its address in readable form. Escape closes
+  the list and keeps your place.
+
 ## [2026.12.1] — 2027-01-01
 
 ### Added

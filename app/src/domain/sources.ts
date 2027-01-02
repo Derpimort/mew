@@ -15,6 +15,9 @@ export const PREVIEW_MAX = 160
     PREVIEW_MAX characters with an ellipsis when cut; undefined when there is no
     text. A stored preview passes through unchanged, so a restored backup's
     longer text is cut the same way. */
-export function sourcePreview(_text: unknown): string | undefined {
-  return undefined // red first: the preview lands in the next commit
+export function sourcePreview(text: unknown): string | undefined {
+  if (typeof text !== 'string') return undefined
+  const flat = text.replace(/\s+/g, ' ').trim()
+  if (!flat) return undefined
+  return flat.length > PREVIEW_MAX ? `${flat.slice(0, PREVIEW_MAX - 1).trimEnd()}…` : flat
 }

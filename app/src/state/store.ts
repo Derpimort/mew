@@ -15362,8 +15362,9 @@ declare global {
         Settings state is shootable keylessly (the real trigger is a dead
         desktop token, which no keyless CI lane can produce). */
     __mewPauseSync?: () => void
-    /** Dev/scenario helper: push a mew reply into the log (visual/markdown proofs). */
-    __mewSay?: (body: string, role?: ChatMessage['role']) => void
+    /** Dev/scenario helper: push a mew reply into the log (visual/markdown proofs),
+        with the pages it drew on when given (the sources chip proof). */
+    __mewSay?: (body: string, role?: ChatMessage['role'], sources?: SourceRef[]) => void
     /** Dev/scenario helper (E2E): stream a scripted mew reply chunk-by-chunk,
         `gapMs` apart, through the SAME per-chunk flush path speak() uses
         (streamedReply, #281) — so the paint pin observes the real repaint
@@ -15448,8 +15449,10 @@ if (typeof window !== 'undefined') {
   window.__mewPauseSync = () => {
     useMew.setState({ needsReconnect: true })
   }
-  window.__mewSay = (body, role = 'mew') => {
-    useMew.setState((s) => ({ chat: [...s.chat, { id: uid(), role, body, ts: Date.now() }] }))
+  window.__mewSay = (body, role = 'mew', sources) => {
+    useMew.setState((s) => ({
+      chat: [...s.chat, { id: uid(), role, body, ts: Date.now(), ...(sources ? { sources } : {}) }],
+    }))
   }
   window.__mewSayStream = async (chunks, gapMs) => {
     const reply = streamedReply()
