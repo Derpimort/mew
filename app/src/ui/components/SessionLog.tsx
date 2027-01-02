@@ -26,7 +26,7 @@ import { useMew, useLive, clockNow, takesSeat, wayBackHere, wayBackWords } from 
 import { isTauri } from '../../adapters/desktop'
 import { Button } from '../primitives/Button'
 import { Markdown } from './Markdown'
-import type { ChatChoice, ChatMessage } from '../../domain/types'
+import type { ChatChoice, ChatMessage, SourceRef } from '../../domain/types'
 import { choicePicked, choicesLast, lastUserIndex, nudgesAskedAgain } from '../../domain/choices'
 import {
   clearOptionPreview,
@@ -39,12 +39,12 @@ import { createLogFollow, followStore, STICK_THRESHOLD, type LogFollow } from '.
 import { dayKey, fmtDowLong, fmtTime, minOfDay } from '../../domain/time'
 import { TOOL_ERROR_NOTE, TOOL_INTERRUPTED_NOTE } from '../../domain/toolCard'
 import { blocksForDay } from '../../domain/week'
-import { safeHref } from './markdownParser'
+import { sourceRows, sourcesKey, sourcesLabel, sourcesName, type SourceRow } from './sourceList'
 import { streamAnnouncement } from './sessionAnnounce'
 import { cardCase } from './cardCase'
 import { nudgeSubject } from './nudgeSubject'
 import { CHAT_INPUT_ID } from './chatInputId'
-import { focusAfterTap } from './focusAfterTap'
+import { focusAfterTap, landFocus } from './focusAfterTap'
 import {
   PAGE,
   historyCount,
@@ -71,7 +71,8 @@ const ScenarioCards = lazy(() =>
   import('./ScenarioPicker').then((m) => ({ default: m.ScenarioCards }))
 )
 
-export function SessionLog() {
+/** `open`: the page opened a folded chat (MainPage), so a jump that waited runs */
+export function SessionLog({ open }: { open?: boolean }) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   /* sticky-bottom state: are we pinned to the latest line, or has the user
@@ -184,7 +185,7 @@ export function SessionLog() {
           onKeyDown={releaseHold}
         >
           <DayHeader />
-          <LogList onJump={holdView} />
+          <LogList onJump={holdView} open={open} />
         </div>
         <TurnAnnouncer />
         {/* a button that says what it does (task 92): the log itself reads each
@@ -237,7 +238,7 @@ function TurnAnnouncer() {
    sentinel scrolls into view, and widens the window when a jump (scrollToMsgId)
    targets a row above it. Subscribes to chat through the memoizing window
    selector, so per-chunk stream updates never reach it (sessionWindow.ts). */
-const LogList = memo(function LogList({ onJump }: { onJump: () => void }) {
+const LogList = memo(function LogList({ onJump, open }: { onJump: () => void; open?: boolean }) {
   const chat = useMew(useMemo(() => makeWindowSourceSelector(), []))
   const thinking = useMew((s) => s.thinking)
   const scrollToMsgId = useMew((s) => s.scrollToMsgId)
@@ -370,11 +371,17 @@ const LogList = memo(function LogList({ onJump }: { onJump: () => void }) {
        holds there first, so rows landing below it in the same tick keep it */
     const row = logRef.current?.querySelector<HTMLElement>(`[data-msg="${scrollToMsgId}"]`)
     const view = logRef.current?.closest<HTMLElement>('.session-scroll')
+    /* task 294 (round 2): the chat is folded (its view lays nothing out), so
+       the jump waits; the page opens the chat on it, and `open` runs it again */
+    if (row && view && !view.getClientRects().length) return
     if (row) onJump()
+    /* round 4: a door hidden with the Week leaves focus nowhere; it lands
+       on the row, so the next Tab reaches its chips */
+    if (row) landFocus(() => row)
     if (row && view) view.scrollTo({ top: jumpTop(row, view), behavior: 'smooth' })
     else row?.scrollIntoView({ behavior: 'smooth', block: 'center' })
     clearScroll()
-  }, [scrollToMsgId, chat, start, boundary, clearScroll, onJump])
+  }, [scrollToMsgId, chat, start, boundary, clearScroll, onJump, open])
 
   return (
     <SessionWindow
@@ -782,30 +789,9 @@ export const LogLine = memo(function LogLine({
             # {msg.observation}
           </div>
         )}
-        {/* the pages or papers the reply drew on (PLANNER 4): a minimal row of
-            links; the VIEW lane owns its final look */}
-        {(msg.sources?.length ?? 0) > 0 && (
-          <div className="cm sources" style={{ paddingLeft: 34 }}>
-            # sources:{' '}
-            {msg.sources!.map((src, i) => {
-              /* SEC 2: a link only for a web address (a restored chat can carry any) */
-              const href = safeHref(src.url)
-              const label = src.title || sourceHost(src.url)
-              return (
-                <span key={src.url}>
-                  {i > 0 && ' · '}
-                  {href ? (
-                    <a className="md-link" href={href} target="_blank" rel="noopener noreferrer">
-                      {label}
-                    </a>
-                  ) : (
-                    label
-                  )}
-                </span>
-              )
-            })}
-          </div>
-        )}
+        {/* the pages or papers the reply drew on (PLANNER 4): one chip that
+            opens in place into their list; closed, a reply stays a reply */}
+        {(msg.sources?.length ?? 0) > 0 && <SourcesChip msgId={msg.id} sources={msg.sources!} />}
         {(msg.choices?.length ?? 0) > 0 && (
           <ChoiceChips msg={msg} superseded={superseded} thinking={thinking} />
         )}
@@ -1055,13 +1041,74 @@ function focusNext() {
   ;(chip ?? document.querySelector<HTMLTextAreaElement>('.prompt-card textarea'))?.focus()
 }
 
-/** A source's site name, for a link the provider sent without a title. */
-function sourceHost(url: string): string {
-  try {
-    return new URL(url).hostname.replace(/^www\./, '') || url
-  } catch {
-    return url
-  }
+/** The sources under a reply: one tinted chip, "sources · 5", closed by
+    default. Enter or Space on it opens the list in place; Escape, on the chip
+    or on a link inside, closes it and hands focus back to the chip (and goes
+    no further, so a folded chat column stays open). */
+function SourcesChip({ msgId, sources }: { msgId: string; sources: readonly SourceRef[] }) {
+  const [open, setOpen] = useState(false)
+  const chipRef = useRef<HTMLButtonElement>(null)
+  const rows = useMemo(() => sourceRows(sources), [sources])
+  const listId = `sources-${msgId}`
+  return (
+    <div
+      className="sources"
+      onKeyDown={(e) => {
+        if (sourcesKey(e.key, open) !== 'close') return
+        /* this Escape is the list's alone, as the composer's is its own */
+        e.preventDefault()
+        e.stopPropagation()
+        setOpen(false)
+        chipRef.current?.focus()
+      }}
+    >
+      <button
+        ref={chipRef}
+        type="button"
+        className="src-chip"
+        aria-expanded={open}
+        aria-controls={open ? listId : undefined}
+        aria-label={sourcesName(rows.length, rows.filter((row) => row.href).length)}
+        onClick={() => setOpen((was) => !was)}
+      >
+        {sourcesLabel(rows.length)}
+        <span className="src-caret" aria-hidden="true">
+          {open ? '▴' : '▾'}
+        </span>
+      </button>
+      {open && <SourcesList id={listId} rows={rows} />}
+    </div>
+  )
+}
+
+/** The open list: per page its title (the link, for a web address only), its
+    site (with its path when there is no preview) and its preview line when the
+    search returned one. */
+export function SourcesList({ id, rows }: { id: string; rows: readonly SourceRow[] }) {
+  return (
+    <ul id={id} className="src-list">
+      {rows.map((row) => (
+        <li key={row.key} className="src-row">
+          {row.href ? (
+            <a
+              className="md-link src-title"
+              href={row.href}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {row.title}
+            </a>
+          ) : (
+            <span className="src-title">{row.title}</span>
+          )}
+          {row.site && (
+            <span className="src-site">{row.path ? `${row.site} › ${row.path}` : row.site}</span>
+          )}
+          {row.preview && <span className="src-preview">{row.preview}</span>}
+        </li>
+      ))}
+    </ul>
+  )
 }
 
 /** Middle-ellipsis for the queued row: both the head and the tail of a long

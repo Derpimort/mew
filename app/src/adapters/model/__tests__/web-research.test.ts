@@ -25,6 +25,7 @@ import {
 } from '../webResearch'
 import { searchRefusalsVersion, subscribeSearchRefusals } from '../searchRefusals'
 import { DEFAULT_SETTINGS } from '../../../domain/types'
+import { PREVIEW_MAX } from '../../../domain/sources'
 import type { ConverseChunk, ToolExecutor, WeekContext } from '../types'
 import type { SourceRef } from '../../../domain/types'
 import {
@@ -260,8 +261,36 @@ describe('a source part yields { sources }', () => {
       (c): c is { sources: { url: string }[] } => typeof c === 'object' && 'sources' in c
     )
     expect(sources).toEqual([
-      { sources: [{ url: 'https://example.org/cited', title: 'The cited page' }] },
+      {
+        sources: [
+          {
+            url: 'https://example.org/cited',
+            title: 'The cited page',
+            preview: 'Keep focus in one stretch.',
+          },
+        ],
+      },
     ])
+  })
+
+  it("a cited page's preview is the text the search cited, folded and capped; a hit has none", () => {
+    const c = sourceCollector()
+    const hit = { sourceType: 'url', url: 'https://example.org/hit', title: 'Hit' }
+    c.add({ ...hit, providerMetadata: { anthropic: { pageAge: null } } })
+    expect(c.take()).toEqual([{ url: 'https://example.org/hit', title: 'Hit' }])
+    const page = { sourceType: 'url', url: 'https://example.org/page', title: 'Page' }
+    /* a first cite with no words takes the next cite's words; a later cite keeps the first */
+    c.add({ ...page, providerMetadata: { anthropic: { citedText: '' } } })
+    c.add({
+      ...page,
+      providerMetadata: { anthropic: { citedText: `  Said\n${'so '.repeat(80)}` } },
+    })
+    c.add({ ...page, providerMetadata: { anthropic: { citedText: 'Another line.' } } })
+    const [cited] = c.take()
+    expect(cited.url).toBe('https://example.org/page')
+    expect(cited.preview!.startsWith('Said so so')).toBe(true)
+    expect(cited.preview).toHaveLength(PREVIEW_MAX)
+    expect(c.take()).toHaveLength(1)
   })
 
   it('a search with no citation shows the pages it returned; caps at MAX_SOURCES', () => {
@@ -297,7 +326,14 @@ describe('a source part yields { sources }', () => {
     )
     const quoted = await run(ANTHROPIC('claude-sonnet-5', { webResearch: false }))
     expect(sourcesOf(quoted.chunks)).toEqual({
-      sources: [{ url: 'https://doi.org/10.1016/j.obhdp.2009.04.002', title: 'Leroy, 2009' }],
+      sources: [
+        {
+          url: 'https://doi.org/10.1016/j.obhdp.2009.04.002',
+          title: 'Leroy, 2009',
+          preview:
+            'Finishing a task before you switch keeps your full attention for the next one; switching mid-task leaves part of it behind.',
+        },
+      ],
     })
     /* a reply that names no paper pins none; another question pins none */
     captureFetch(() => anthropicSse(textTurn('Keep focus in one stretch sized to the work.')))
