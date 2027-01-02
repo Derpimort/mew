@@ -601,9 +601,17 @@ check(
   endOpened.length === endOpens + 1 && endOpened.at(-1) === thirdOpened,
   `at the log's end, with the field up, a click on the middle of the link opens it once (${endOpened.length - endOpens} opens)`
 )
-check((await endField.count()) === 1, 'a click inside the reply keeps the field')
+const keptByClick = (await endField.count()) === 1
+check(keptByClick, 'a click inside the reply keeps the field')
+await page.keyboard.press('Escape')
+await settle()
+check(
+  keptByClick &&
+    (await endField.count()) === 0 &&
+    (await endLink.evaluate((a) => a === document.activeElement)),
+  'Escape from the link takes that field away, and focus stays on the link'
+)
 await rest()
-await until(async () => (await endField.count()) === 0, 1000)
 await toEnd()
 check(await refusedTap(fresh), "at the log's end, refused again, the field is up")
 await settle()
