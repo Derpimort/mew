@@ -5,9 +5,13 @@ use std::{
     str::FromStr,
 };
 
+mod copies;
 mod hotkey;
 mod shutdown;
 
+pub use copies::{
+    copy_day, copy_folder, copy_name, save_copy, saved_path, CopyFolder, COPIES_A_DAY,
+};
 pub use hotkey::{rebind, release_refused};
 pub use shutdown::{exit_in_order, install_in_order, ExitFlags, ExitStep, KillOnClose};
 

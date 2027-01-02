@@ -29,14 +29,14 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   profile holds your account. The line beside it says until when the link works. A Google sign-in
   now waits ten minutes for you, as a ChatGPT one does, and a tap from Settings or a chat card while
   it waits joins it: one link, and one answer finishes both.
+- Settings names MEW's version on its last line ("MEW 2027.1.0"), so you can tell at a glance
+  which build you are running and say so in a bug report. The desktop app reads it from itself;
+  the web app carries the version it was built as.
 - Every other place the desktop app opens your browser offers "copy link" beside it too: a link
   in a reply, each page in its sources list, ChatGPT's usage page, Claude Code's setup page, your
   provider's keys page and the Google Cloud console. It copies exactly the address that tap opens.
   In a reply the chip stays out of the way until you point at a link or reach it with Tab, so a
   reply full of links still reads as a reply; in a list or on a card it is always there.
-- Settings names MEW's version on its last line ("MEW 2027.1.0"), so you can tell at a glance
-  which build you are running and say so in a bug report. The desktop app reads it from itself;
-  the web app carries the version it was built as.
 
 ### Changed
 
@@ -74,6 +74,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   read as the length, and MEW says why.
 - A year of history joins your brain faster: each changed day updates only its own rows, and each
   short turn lands with one memory update and one storage write, so your next send starts sooner.
+- While MEW researches, the line beside its dots says what it is doing: "searching: focus block
+  length studies…" in the search's own words, then "reading what came back · 5 pages…", then
+  "writing the answer…". A search that comes back empty, or that the provider turns away (busy,
+  this turn's searches used, unavailable), says so and what the answer is written from. The line
+  stays up under a first "let me look that up" reply until the answer is done, and it is never
+  saved with the chat.
 
 ### Fixed
 
@@ -111,6 +117,25 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   it, the keys page in the key setup, and the console links in the tour. Clicking one did nothing.
   Cmd-click and Alt-click open them too. When a link does not open, a note where you clicked it
   says so, with the address and a "copy link" chip to paste it into your browser.
+- In Focus with the chat open on a window 800 to 859 px wide, "close chat" in the top row stays
+  on one line, as it does in the Week.
+- On the desktop, "download a copy" in the chat and "download" in Settings save the copy and say
+  where it went. MEW writes the file itself into Downloads (Documents/MEW on a computer without
+  one) as `mew-backup-<day>.json`; a second copy that day becomes `mew-backup-<day> (2).json`, so a
+  file already there stays as it is. Where you tapped, a line names the file and its folder, with
+  "show in folder" to open the folder with the copy selected; Settings shows the whole path too.
+  When the system refuses the copy, the line gives its reason and the tap stays for another try.
+  Like every backup the copy carries no key, and on macOS and Linux only your account can read it.
+- In the Week, the summary's "nudge in chat" opens the nudge its words name: "thu wants a kinder
+  shape" opens the nudge about Thursday's load, even when a newer nudge waits below it. When no
+  such nudge waits, the line reads "something is waiting" and opens the newest nudge.
+
+### Under the hood
+
+- The Focus view proof reads each reveal chip once its fade has finished, not after a fixed
+  240 ms. One slow frame right after a hover or a focus had left the fade part-way in about one
+  CI run in a hundred, and the proof failed with nothing wrong on screen. The day view proof's
+  focused day step now waits for its fade the same way.
 
 ## [2026.12.1] — 2027-01-01
 

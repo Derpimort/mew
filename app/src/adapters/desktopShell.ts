@@ -423,6 +423,37 @@ export async function latestBackupDate(): Promise<string | null> {
   }
 }
 
+/** Task 307: a copy the owner asked for, as the shell wrote it. */
+export interface SavedCopy {
+  /** its name in the folder: mew-backup-<day>.json, or "… (2).json" and on
+      when that name is taken, as the shell never writes over a file */
+  file: string
+  /** the folder as stored text names it: "Downloads", or "Documents/MEW"
+      on a computer with no Downloads folder */
+  folder: string
+  /** the whole path, which carries the system user's name: for the
+      confirmation while it is on screen, never a chat line, a backup or a log */
+  path: string
+}
+
+/** Task 307: the shell writes `json` as a new file (save_backup_copy in the
+    shell's lib.rs, mew_agent::save_copy). Rejects with the shell's reason, in
+    words that name no path. */
+export async function saveBackupCopy(name: string, json: string): Promise<SavedCopy> {
+  const t = api()
+  if (!t) throw new Error('a copy the shell writes needs the desktop app')
+  return t.core.invoke<SavedCopy>('save_backup_copy', { name, json })
+}
+
+/** Task 307: "show in folder": the shell opens the folder with the copy
+    selected, for a copy it saved under `file` since MEW started. Rejects for
+    any other name. */
+export async function revealSavedCopy(file: string): Promise<void> {
+  const t = api()
+  if (!t) throw new Error('showing a copy needs the desktop app')
+  await t.core.invoke('reveal_saved_copy', { file })
+}
+
 export async function openBackupFolder(): Promise<void> {
   const t = api()
   if (!t) return
