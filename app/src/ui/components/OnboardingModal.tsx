@@ -339,6 +339,7 @@ export function OnboardingModal() {
       aria-modal="true"
       aria-labelledby={titleId}
       aria-describedby={bodyId}
+      data-link-place="tour"
     >
       <div className="ob-card">
         <button type="button" className="ob-skip" onClick={dismiss}>

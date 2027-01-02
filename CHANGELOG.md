@@ -67,6 +67,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   to 11h" still sets the range, with a chip for 11 hours long; when Focus runs 9 hours now, both
   readings are chips. A range wholly outside your hours, as in "make focus from 1h to 2h", is
   read as the length, and MEW says why.
+- A year of history joins your brain faster: each changed day updates only its own rows, and each
+  short turn lands with one memory update and one storage write, so your next send starts sooner.
 
 ### Fixed
 
@@ -100,6 +102,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   all-day and calendar blocks stay out.
 - A fresh profile restoring a backup reuses its local brain's backfill mark when that brain holds
   a page in the marked window. An empty or unreachable brain receives its history once.
+- On the desktop, links open in your default browser: a link in a reply or in the sources under
+  it, the keys page in the key setup, and the console links in the tour. Clicking one did nothing.
+  Cmd-click and Alt-click open them too. When a link does not open, a note where you clicked it
+  says so, with the address and a "copy link" chip to paste it into your browser.
 - In Focus with the chat open on a window 800 to 859 px wide, "close chat" in the top row stays
   on one line, as it does in the Week.
 

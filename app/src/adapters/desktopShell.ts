@@ -867,7 +867,21 @@ export async function openClaudeSetup(): Promise<void> {
    held back from the webview; an http or https one opens in the default
    browser, and every other scheme (file:, a custom scheme, javascript:,
    data:, mailto:, tel:) opens nothing. The capability matches it:
-   opener:allow-open-url allows http://* and https://*, default browser only. */
+   opener:allow-open-url allows http://* and https://*, default browser only.
+
+   The shell plugin (lib.rs keeps it for the brain sidecar) injects a click
+   script of its own that cannot be switched off: on document.body, for any
+   target=_blank http(s) link, it cancels the click and asks for shell.open.
+   The capability grants no shell permission, so that ask is refused and
+   opens nothing. While this hook listened in the bubble phase at the window,
+   it came after that script, found the click already cancelled and let it
+   be: on the built app no chat link opened and nothing said so (the
+   maintainer's 'Leroy, 2009'). So a target=_blank link, the kind that script
+   takes, goes to the hook in the capture phase at the window, before anything
+   in the page reads the click. Any other link (a Ctrl, Shift or Cmd click)
+   stays in the bubble phase, after the page's own handlers: a link that opens itself
+   (the Claude Code setup link) answers first, and the hook finds the click
+   handled and leaves it, so nothing opens twice. */
 const BROWSER_SCHEMES = new Set(['http:', 'https:'])
 
 /** The address a link click hands to the system browser: an absolute http or
@@ -910,38 +924,80 @@ const siteOf = (href: string): string | null => {
   }
 }
 
+/** How a link the hook took came out: the opener took it (`opened`), or
+    refused or failed (`false`), so the page can say so; `place` is the
+    data-link-place around the link (the page's place for its note), when
+    there is one. A failed open also passes `link`, the link clicked, so the
+    note's "ok" can hand focus back to it. */
+export type LinkReport = (url: string, opened: boolean, place?: string, link?: unknown) => void
+
+/* the nearest data-link-place on the click's path, the link's own first */
+const placeOf = (path: unknown[]): string | undefined => {
+  for (const node of path) {
+    const place = (node as { dataset?: { linkPlace?: unknown } } | null)?.dataset?.linkPlace
+    if (typeof place === 'string') return place
+  }
+  return undefined
+}
+
 /** The click hook: a left click on a link that asks for a new window
-    (target=_blank, or Ctrl/Shift held) opens it in the system browser when
-    `browserUrl` accepts it, and otherwise stays put. A link to the app's own
-    origin and a plain in-page click are left to the webview. */
+    (target=_blank, whatever key is held, or Ctrl, Shift or Cmd on any link)
+    opens it in the system browser when `browserUrl` accepts it, and otherwise
+    stays put. A link to the app's own origin and a plain in-page click are
+    left to the webview. Each open it asks for is reported once it settles,
+    with the link's place. */
 export function linkClickHook(
   open: (url: string) => unknown,
-  appOrigin: string
+  appOrigin: string,
+  report: LinkReport = () => {}
 ): (event: LinkClick) => void {
   return (event) => {
-    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.altKey) return
-    const link = event.composedPath().find(isLink)
+    if (event.defaultPrevented || event.button !== 0) return
+    const path = event.composedPath()
+    const link = path.find(isLink)
     if (!link || typeof link.href !== 'string' || !link.href) return
-    if (link.target !== '_blank' && !event.ctrlKey && !event.shiftKey) return
+    if (link.target !== '_blank' && !event.ctrlKey && !event.shiftKey && !event.metaKey) return
     if (siteOf(link.href) === appOrigin) return
     event.preventDefault()
     const url = browserUrl(link.href)
     if (!url) return
     void Promise.resolve()
       .then(() => open(url))
-      .catch((err) => log.warn('link/open', {}, err))
+      .then(
+        () => report(url, true, placeOf(path)),
+        (err: unknown) => {
+          log.warn('link/open', {}, err)
+          report(url, false, placeOf(path), link)
+        }
+      )
   }
 }
 
-/** Install the click hook in the desktop shell; a no-op in a browser tab,
-    where a link opens in a new tab as usual. Returns its removal. */
-export function installLinkHook(): () => void {
+/** Whether the click's link asks for a new window by its target: the links
+    the shell plugin's script cancels, which the hook takes first. */
+const newWindowLink = (event: LinkClick): boolean =>
+  event.composedPath().find(isLink)?.target === '_blank'
+
+/** Install the click hook in the desktop shell: target=_blank links in the
+    capture phase at the window, any other in the bubble phase (see above); a
+    no-op in a browser tab, where a link opens in a new tab as usual. `report`
+    hears how each open came out. Returns its removal. */
+export function installLinkHook(report?: LinkReport): () => void {
   const t = api()
   if (!t) return () => {}
-  const hook = linkClickHook((url) => t.opener.openUrl(url), window.location.origin)
-  const onClick = (event: MouseEvent) => hook(event)
-  window.addEventListener('click', onClick)
-  return () => window.removeEventListener('click', onClick)
+  const hook = linkClickHook((url) => t.opener.openUrl(url), window.location.origin, report)
+  const first = (event: MouseEvent) => {
+    if (newWindowLink(event)) hook(event)
+  }
+  const after = (event: MouseEvent) => {
+    if (!newWindowLink(event)) hook(event)
+  }
+  window.addEventListener('click', first, true)
+  window.addEventListener('click', after)
+  return () => {
+    window.removeEventListener('click', first, true)
+    window.removeEventListener('click', after)
+  }
 }
 
 /** How MEW starts Claude Code for the plan route (mew-agent PlanRoute, task 195): with the

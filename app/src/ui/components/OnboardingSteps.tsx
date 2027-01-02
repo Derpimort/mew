@@ -14,6 +14,7 @@ import { useState } from 'react'
 import { useMew } from '../../state/store'
 import { asDayDump } from '../../domain/parseWords'
 import { Button } from '../primitives'
+import { LinkNoteSlot } from './LinkNote'
 import { KeyProbeField } from './KeyProbeField'
 import { consoleUrl } from '../../adapters/model/validate'
 import { OAUTH_PORTS, isTauri } from '../../adapters/desktop'
@@ -126,6 +127,7 @@ export function OnboardingKeysStep({
           open {host} keys ↗
         </a>
       </p>
+      <LinkNoteSlot place="tour" />
       <KeyProbeField provider={provider} model={model} onValidated={save} />
       <StepFoot
         laterLabel="later — stay keyless"
@@ -190,6 +192,7 @@ export function OnboardingCalendarStep({ titleId, bodyId }: OnboardingStepProps)
         </a>
         , make an OAuth client (Web) and add these three redirect URIs:
       </p>
+      <LinkNoteSlot place="tour" />
       <ul className="ob-uris">
         {OAUTH_PORTS.map((port) => (
           <RedirectUri key={port} uri={`http://localhost:${port}`} />
