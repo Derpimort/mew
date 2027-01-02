@@ -628,6 +628,93 @@ describe('the morning after: what MEW queued overnight is true at 08:30', () => 
     expect(nudges('weekly-ritual')).toEqual([])
     expect(nudges('fresh-start')).toHaveLength(1)
   })
+
+  async function threeOpenYesterday() {
+    await wednesdayNight()
+    useMew.setState((s) => ({
+      blocks: [
+        ...s.blocks,
+        block({ id: 'personal', title: 'Personal time', dayKey: WED, startMin: 20 * 60 }),
+        block({ id: 'partner', title: 'Partner time', dayKey: WED, startMin: 21 * 60 }),
+      ],
+    }))
+    await tickAt(at(THU, 8, 30))
+  }
+
+  const carryOffer = () => st().chat.find((m) => m.choices?.some((c) => c.id === 'carry-yesterday'))
+
+  it('the morning offers all three open blocks; the tap moves them by the rules and one undo takes them back', async () => {
+    await threeOpenYesterday()
+    const offer = carryOffer()
+    expect(offer?.body).toBe(
+      'Yesterday still holds 3 open blocks: Letters, Personal time, Partner time. Bring them into today?'
+    )
+    const bring = offer?.choices?.find((c) => c.id === 'carry-yesterday')
+    expect(bring?.label).toBe('bring 3 from yesterday')
+    expect(bring?.preview?.ghosts).toHaveLength(3)
+    expect(bring?.preview?.ghosts.every((g) => g.kind === 'move' && g.dayKey === THU)).toBe(true)
+
+    const before = st().blocks
+    await st().pickChoice(offer!.id, 'carry-yesterday')
+    expect(st().blocks.find((b) => b.id === 'letters')?.dayKey).toBe(THU)
+    expect(st().blocks.find((b) => b.id === 'personal')?.dayKey).toBe(THU)
+    expect(st().blocks.find((b) => b.id === 'partner')?.dayKey).toBe(THU)
+    await st().undoLast()
+    expect(st().blocks).toEqual(before)
+  })
+
+  it('leaving yesterday’s blocks changes nothing, and the morning offer speaks once', async () => {
+    await threeOpenYesterday()
+    const offer = carryOffer()!
+    const before = st().blocks
+    await st().pickChoice(offer.id, 'carry-leave')
+    expect(st().blocks).toEqual(before)
+    await tickAt(at(THU, 8, 31))
+    expect(
+      st().chat.filter(
+        (m) => m.id !== offer.id && m.choices?.some((c) => c.id === 'carry-yesterday')
+      )
+    ).toEqual([])
+  })
+
+  it('an earlier day start offers the brief’s time once; bring it changes only the brief', async () => {
+    await freshStore(useMew, {
+      at: at(THU, 8, 30),
+      pristine,
+      settings: { sustenance: 'off' },
+      blocks: [],
+    })
+    const quiet = st().settings.quietHours
+    const earlier = { ...st().settings.plannableHours, startMin: 5 * 60 + 30 }
+    st().updateSettings({ plannableHours: earlier })
+    const offer = st().chat.find((m) => m.choices?.some((c) => c.id === 'brief-time-bring'))!
+    expect(offer.body).toBe('Your day starts at 5:30: bring the morning brief to 5:30 too?')
+    st().updateSettings({ plannableHours: earlier })
+    expect(
+      st().chat.filter((m) => m.choices?.some((c) => c.id === 'brief-time-bring'))
+    ).toHaveLength(1)
+    await st().pickChoice(offer.id, 'brief-time-bring')
+    expect(st().settings.briefMin).toBe(5 * 60 + 30)
+    expect(st().settings.plannableHours.startMin).toBe(5 * 60 + 30)
+    expect(st().settings.quietHours).toEqual(quiet)
+  })
+
+  it('keep leaves the brief at its time and quiet hours as they are', async () => {
+    await freshStore(useMew, {
+      at: at(THU, 8, 30),
+      pristine,
+      settings: { sustenance: 'off' },
+      blocks: [],
+    })
+    const quiet = st().settings.quietHours
+    st().updateSettings({
+      plannableHours: { ...st().settings.plannableHours, startMin: 5 * 60 + 30 },
+    })
+    const offer = st().chat.find((m) => m.choices?.some((c) => c.id === 'brief-time-keep'))!
+    await st().pickChoice(offer.id, 'brief-time-keep')
+    expect(st().settings.briefMin).toBe(8 * 60 + 30)
+    expect(st().settings.quietHours).toEqual(quiet)
+  })
 })
 
 describe('the same morning: a starter and the brief made in quiet hours are true at 08:30', () => {

@@ -12,7 +12,7 @@ import {
   pickMorningRisk,
 } from '../nudges/brief'
 import type { Insights } from '../insights'
-import type { Block, MemoryEvent } from '../types'
+import type { Block, MemoryEvent, PrefPayload } from '../types'
 
 const D = '2026-06-09'
 
@@ -109,6 +109,44 @@ describe('composeMorningBrief — three lines: shape, first block, the one risk'
     expect(body.split('\n')[2]).toBe(
       'one thing: a clean runway — no overlaps, nothing due. your mornings usually hold; use them well'
     )
+  })
+
+  it('names yesterday’s open blocks, highest rank first', () => {
+    const yesterday = '2026-06-08'
+    const blocks = [
+      mk({ id: 'partner', title: 'Partner time', dayKey: yesterday }),
+      mk({ id: 'personal', title: 'Personal time', dayKey: yesterday }),
+      mk({ id: 'paperwork', title: 'Paperwork', dayKey: yesterday }),
+    ]
+    const prefs: PrefPayload[] = [
+      {
+        kind: 'priority',
+        match: 'paperwork',
+        value: 'priority 2',
+        stated: 'paperwork is priority 2',
+        spec: { t: 'priority', rank: 2 },
+      },
+      {
+        kind: 'priority',
+        match: 'personal time',
+        value: 'priority 4',
+        stated: 'personal time is priority 4',
+        spec: { t: 'priority', rank: 4 },
+      },
+    ]
+    const { body } = composeMorningBrief(blocks, D, cold, { prefs })
+    expect(body.split('\n')[1]).toBe(
+      'yesterday: 3 blocks still open — Paperwork, Personal time, Partner time'
+    )
+  })
+
+  it('first up is the next block that has not started, not one already past', () => {
+    const blocks = [
+      mk({ id: 'past', title: 'Fitness', startMin: 6 * 60 + 45, endMin: 7 * 60 + 45 }),
+      mk({ id: 'next', title: 'Paperwork', startMin: 9 * 60, endMin: 10 * 60 }),
+    ]
+    const { body } = composeMorningBrief(blocks, D, cold, { nowMin: 8 * 60 + 30 })
+    expect(body.split('\n')[1]).toBe('first up: Paperwork at 9:00')
   })
 })
 
