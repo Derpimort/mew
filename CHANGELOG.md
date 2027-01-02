@@ -106,6 +106,9 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   it, the keys page in the key setup, and the console links in the tour. Clicking one did nothing.
   Cmd-click and Alt-click open them too. When a link does not open, a note where you clicked it
   says so, with the address and a "copy link" chip to paste it into your browser.
+- In the Week, the summary's "nudge in chat" opens the nudge its words name: "thu wants a kinder
+  shape" opens the nudge about Thursday's load, even when a newer nudge waits below it. When no
+  such nudge waits, the line reads "something is waiting" and opens the newest nudge.
 
 ## [2026.12.1] — 2027-01-01
 
