@@ -3186,8 +3186,9 @@ function loadReplyReader(): Promise<void> {
    hydrate starts it, the morning pass waits for it before it burns its key,
    and propose_day awaits it. */
 export let dayPlanner: typeof import('../domain/dayProposal') | null = null
-/* the morning queue's settle, loaded on its first flush (PERF 23): a failed
-   load leaves the queue intact and says a reload brings it */
+/* the morning queue's settle (PERF 23): queueing a note starts its load, and
+   a warm flush uses ready() so the caller's turn stays synchronous; a failed
+   load leaves the queue intact and says what a reload brings back */
 const morningSettle = firstUse(() => import('../domain/nudges/morningSettle'), 'settleQueued')
 /** what a failed planner load tells the owner (lazy-load rule 7, the
     manager's ruling on reviewer-gate's line): a reload is the way through,
@@ -8821,7 +8822,7 @@ export const useMew = create<MewState>((set, get) => {
     )
   }
 
-  async function runTickEngine(opts?: { skipLearn?: boolean }) {
+  function runTickEngine(opts?: { skipLearn?: boolean }) {
     /* task 103: the life pass, first, so the brief and every count below read
        the tags right; it waits while "undo that" could still act */
     if (!(preMutationSnapshot && (snapshotHolds || turnInFlight))) relabelLifeNow()
@@ -8857,6 +8858,7 @@ export const useMew = create<MewState>((set, get) => {
       const msg = nudgeMsg(n)
       if (inQuietHours(nowMin, s.settings.quietHours)) {
         set((st) => ({ queuedNudges: [...st.queuedNudges, msg] }))
+        void morningSettle.load()
       } else {
         post([msg], { mirror: s.settings.browserMirror })
       }
@@ -11301,7 +11303,7 @@ export const useMew = create<MewState>((set, get) => {
           })
         : null
       if (closed.lines.length) post(closed.lines)
-      await runTickEngine({ skipLearn: true })
+      runTickEngine({ skipLearn: true })
       /* an update announced during boot waits for chat to exist */
       if (stagedUpdateVersion) {
         offerUpdate(stagedUpdateVersion)
@@ -11477,15 +11479,22 @@ export const useMew = create<MewState>((set, get) => {
       const s = get()
       const nowMin = minOfDay(new Date(nowMs))
       if (s.queuedNudges.length && !inQuietHours(nowMin, s.settings.quietHours)) {
-        const morning = await morningSettle.load()
+        const morning = morningSettle.ready() ?? (await morningSettle.load())
         const settled = get()
         /* ticks that shared the load see the first one's flush already done */
         if (settled.queuedNudges.length) {
           if (!morning) {
             /* the queue stays queued, and the next tick tries the load again */
-            if (!settled.chat.some((m) => m.body === NOT_LOADED.morning))
+            if (
+              !settled.chat.some(
+                (m) => m.nudgeType === 'reload' && m.body === NOT_LOADED.morning && !m.resolved
+              )
+            )
               post([reloadOffer(uid(), NOT_LOADED.morning, nowFn())])
           } else {
+            for (const m of settled.chat)
+              if (m.nudgeType === 'reload' && m.body === NOT_LOADED.morning && !m.resolved)
+                resolveNudge(m.id, 'your morning notes are here')
             const due = morning.settleQueued(settled.queuedNudges, nudgeCtxNow())
             set({ queuedNudges: [] })
             /* this morning's brief, let go because its time has moved past now:
@@ -11515,7 +11524,7 @@ export const useMew = create<MewState>((set, get) => {
         void get().syncNow()
       }
 
-      await runTickEngine()
+      runTickEngine()
       pushTray()
     },
 
