@@ -640,6 +640,11 @@ pub fn run() {
         .plugin(tauri_plugin_oauth::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
+        /* the brain sidecar's spawn. Its init script cannot be switched off: on
+           document.body it cancels each target=_blank web link click and asks
+           for shell.open, which the capability never grants, so it opens
+           nothing. MEW's click hook listens in the capture phase at the window,
+           ahead of it, and opens the link (desktopShell.ts installLinkHook) */
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         /* no ambient handler: the capture hotkey is registered with its own

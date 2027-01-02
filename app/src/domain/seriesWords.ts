@@ -85,6 +85,45 @@ export function scopeMoveLine(
   return `${head} from ${dayOf(target.dayKey, todayKey)} on: ${n}${keep}.`
 }
 
+/** Task 174: a series' weekday moved in the scope its words gave: "Moved —
+    gym to Fridays from Friday on: 11 blocks through Aug 28; the earlier ones
+    stay on Thursdays." or "Moved — gym to Fridays across the whole series:
+    12 blocks through Aug 28." A new time too: "to Fridays at 19:00". `was` is
+    the day the one asked about stood on, `landed` the day it lands on. */
+export function seriesDayLine(
+  target: Block,
+  moved: Block[],
+  was: string,
+  landed: string,
+  toMin: number | undefined,
+  scope: 'following' | 'series',
+  earlier: Block[],
+  todayKey: string
+): string {
+  const last = moved.reduce((k, b) => (b.dayKey > k ? b.dayKey : k), landed)
+  const n = `${moved.length} block${moved.length === 1 ? '' : 's'} through ${fmtShortDateFrom(last, todayKey)}`
+  const head = `Moved — ${nameOf(target)} to ${fmtDowLong(landed)}s${toMin != null ? ` at ${fmtTime(toMin)}` : ''}`
+  if (scope === 'series') return `${head} across the whole series: ${n}.`
+  const keep = earlier.length ? `; the earlier ones stay on ${fmtDowLong(was)}s` : ''
+  return `${head} from ${dayOf(landed, todayKey)} on: ${n}${keep}.`
+}
+
+/** Task 174: the other reading of a series' new weekday, just this one: the
+    chip's line, and what its tap says. */
+export function seriesDayOne(
+  landed: Block,
+  was: string,
+  todayKey: string
+): { body: string; line: string } {
+  const name = nameOf(landed)
+  const day = dayOf(landed.dayKey, todayKey)
+  const back = `${fmtDowLong(was)}s`
+  return {
+    body: `If you meant just this one, one tap keeps ${name} on ${day} alone and puts the others back on ${back}.`,
+    line: `Just this one — ${name} stays on ${day} at ${fmtTime(landed.startMin)}; the rest of the series is back on ${back}.`,
+  }
+}
+
 /** Task 161: one day of a series moved; the rest says where it stays. */
 export function restKeepsLine(rest: Block[]): string {
   return rest.length ? ` The rest of the series keeps ${keptTime(rest)}.` : ''

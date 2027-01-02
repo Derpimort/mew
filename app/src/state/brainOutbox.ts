@@ -241,35 +241,66 @@ function idsPrint(events: readonly MemoryEvent[]): string {
 interface DayIndex {
   of: readonly MemoryEvent[]
   slice: (day: string) => DaySlice
+  patch: (
+    day: string,
+    before: DaySlice,
+    after: readonly MemoryEvent[],
+    of: readonly MemoryEvent[]
+  ) => DayIndex
 }
 export function indexDays(memory: readonly MemoryEvent[]): DayIndex {
   const days = new Map<string, MemoryEvent[]>()
-  const place = new Map<string, string | null>()
-  const many = new Set<string>()
+  const ids = new Map<string, Set<string>>()
+  const count = new Map<string, number>()
+  const nonDay = new Set<string>()
   for (const event of memory) {
-    const day = isDayEvent(event) ? event.dayKey : null
-    if (day !== null) {
-      const rows = days.get(day)
-      if (rows) rows.push(event)
-      else days.set(day, [event])
+    if (!isDayEvent(event)) {
+      nonDay.add(event.id)
+      continue
     }
-    if (!place.has(event.id)) place.set(event.id, day)
-    else if (place.get(event.id) !== day) many.add(event.id)
+    const rows = days.get(event.dayKey)
+    if (rows) rows.push(event)
+    else days.set(event.dayKey, [event])
+    const dayIds = ids.get(event.dayKey)
+    const had = dayIds?.has(event.id) ?? false
+    if (dayIds) dayIds.add(event.id)
+    else ids.set(event.dayKey, new Set([event.id]))
+    if (!had) count.set(event.id, (count.get(event.id) ?? 0) + 1)
   }
-  return {
-    of: memory,
+  const make = (of: readonly MemoryEvent[]): DayIndex => ({
+    of,
     slice: (day) => ({
-      of: memory,
+      of,
       rows: days.get(day) ?? [],
-      elsewhere: (id) => many.has(id) || (place.has(id) && place.get(id) !== day),
+      elsewhere: (id) =>
+        nonDay.has(id) || (count.get(id) ?? 0) - (ids.get(day)?.has(id) ? 1 : 0) > 0,
     }),
-  }
+    patch: (day, before, after, nextOf) => {
+      for (const id of new Set(before.rows.map((event) => event.id))) {
+        const left = (count.get(id) ?? 0) - 1
+        if (left > 0) count.set(id, left)
+        else count.delete(id)
+      }
+      if (after.length) {
+        days.set(day, [...after])
+        ids.set(day, new Set(after.map((event) => event.id)))
+      } else {
+        days.delete(day)
+        ids.delete(day)
+      }
+      for (const id of new Set(after.map((event) => event.id)))
+        count.set(id, (count.get(id) ?? 0) + 1)
+      return make(nextOf)
+    },
+  })
+  return make(memory)
 }
 
 /** PERF 9: a long pass gives the page a turn every so many days, so a year
     of days is no one long task. The turn is a message, not a timer: a hidden
     window's timers are slowed, its messages are not. */
 const DAYS_PER_TURN = 32
+const TURN_BUDGET_MS = 30
 function aTurn(): Promise<void> {
   if (typeof MessageChannel !== 'function') return new Promise((resolve) => setTimeout(resolve, 0))
   return new Promise((resolve) => {
@@ -296,6 +327,11 @@ export interface DayPass {
   merge?: BrainSyncDeps['mergeEvents']
   /** a day page of this device's that its page lacks a row of: send it */
   mark: (slug: string, ref: PageRef) => Promise<void>
+  /** Commit this turn's pending day merges to the store and storage once,
+      before their marks and before the next turn. */
+  flush?: () => Promise<void>
+  /** A monotonic clock for the turn's time budget; the real clock by default. */
+  now?: () => number
   /** whether the pass is still the outbox's own (the same generation, the
       same brain, the switch on): a restore or a put-back restarts the
       outbox, and the pass then merges and marks nothing more (task 151) */
@@ -304,18 +340,19 @@ export interface DayPass {
 
 /** Each day with a page, an event or a mark: the merged read goes to the
     store, and a day whose own page lacks a row of this device's is marked to
-    send. PERF 9: marks, pages and memory are grouped by day once per pass
-    (memory again only when the store's changed under it), so a day costs
-    its own rows, not the whole year's, and the page gets a turn every
-    DAYS_PER_TURN days. The outbox's lane holds every other pass back
-    meanwhile, and a restart (a restore, a put-back) waits for this one to
-    leave it: a tap can land during a turn or a merge's write, so the pass
-    asks `live()` at each day and before each mark, and once the outbox has
-    restarted it stops there, merging and marking nothing more (task 151).
-    Same days, same order, same merges and marks as reading everything per
-    day (brain-day-index.test.ts). */
+    send. PERF 9: marks, pages and memory are grouped by day once per pass;
+    a merge's own array patches its day in the index. PERF 19: with `flush`,
+    a turn of at most DAYS_PER_TURN days and TURN_BUDGET_MS commits once before
+    its marks and yields.
+    The outbox's lane holds every other pass back meanwhile, and a restart
+    (a restore, a put-back) waits for this one to leave it: a tap can land
+    during a turn or a merge's write, so the pass asks `live()` at each day
+    and before each mark, and once the outbox has restarted it stops there,
+    merging and marking nothing more (task 151). Same days, merged content
+    and marks as reading everything per day (brain-day-index.test.ts). */
 export async function mergeDays(pass: DayPass): Promise<boolean> {
   const { remote, marks, device, queued } = pass
+  const now = pass.now ?? (() => performance.now())
   let changed = false
   const days = new Set<string>([
     ...remote.flatMap((record) => (record.rec === 'events' ? [record.period] : [])),
@@ -343,39 +380,79 @@ export async function mergeDays(pass: DayPass): Promise<boolean> {
     if (record.rec === 'events' && record.by === device && !ownOf.has(record.period))
       ownOf.set(record.period, record)
   let index: DayIndex | undefined
-  let done = 0
-  for (const day of days) {
-    if (done > 0 && done % DAYS_PER_TURN === 0) await aTurn()
-    if (!pass.live()) return changed
-    done++
-    const memory = pass.memory()
-    if (index?.of !== memory) index = indexDays(memory)
-    const slice = index.slice(day)
-    const local: MemRecord = {
-      rec: 'events',
-      period: day,
-      by: device,
-      events: [...slice.rows],
-      marks: marksOf.get(day) ?? [],
+  let inTurn = 0
+  let turnStart = now()
+  let finished = false
+  let turnMarks: { slug: string; ref: PageRef }[] = []
+  const commit = async () => {
+    await pass.flush?.()
+    for (const next of turnMarks) {
+      if (!pass.live()) return
+      await pass.mark(next.slug, next.ref)
     }
-    const events = mergedEvents([...(pagesOf.get(day) ?? []), local])
-    changed = (await pass.merge?.(day, events, slice)) === true || changed
-    const own = ownOf.get(day)
-    const ownIds = new Set(own?.rec === 'events' ? own.events.map((event) => event.id) : [])
-    const ref: PageRef = { rec: 'events', day }
-    const slug = slugOfRef(ref, device)
-    /* a row of this device's that its page lacks; the demo week's history
-       is on no page (DS-1), nor is the sample history (task 185), so they
-       mark none */
-    if (
-      !queued.has(slug) &&
-      events.some((event) => event.by === device && !ownIds.has(event.id) && !onNoPage(event))
-    ) {
-      if (!pass.live()) return changed
-      await pass.mark(slug, ref)
-    }
+    turnMarks = []
   }
-  return changed
+  /* INVARIANT with flushMergedDays: a deferred turn awaits no I/O before its
+     commit; marks happen after it, so no owner write can land in that window */
+  try {
+    for (const day of days) {
+      if (inTurn > 0 && (inTurn >= DAYS_PER_TURN || now() - turnStart > TURN_BUDGET_MS)) {
+        await commit()
+        await aTurn()
+        inTurn = 0
+        turnStart = now()
+      }
+      if (!pass.live()) return changed
+      inTurn++
+      const memory = pass.memory()
+      if (index?.of !== memory) index = indexDays(memory)
+      const slice = index.slice(day)
+      const local: MemRecord = {
+        rec: 'events',
+        period: day,
+        by: device,
+        events: [...slice.rows],
+        marks: marksOf.get(day) ?? [],
+      }
+      const events = mergedEvents([...(pagesOf.get(day) ?? []), local])
+      const merged = await pass.merge?.(day, events, slice)
+      if (merged) {
+        changed = true
+        if (merged !== true && index && pass.memory() === merged)
+          index = index.patch(
+            day,
+            slice,
+            events.filter(
+              (event) => isDayEvent(event) && event.dayKey === day && !slice.elsewhere(event.id)
+            ),
+            merged
+          )
+        else index = undefined
+      }
+      const own = ownOf.get(day)
+      const ownIds = new Set(own?.rec === 'events' ? own.events.map((event) => event.id) : [])
+      const ref: PageRef = { rec: 'events', day }
+      const slug = slugOfRef(ref, device)
+      /* a row of this device's that its page lacks; the demo week's history
+         is on no page (DS-1), nor is the sample history (task 185), so they
+         mark none */
+      if (
+        !queued.has(slug) &&
+        events.some((event) => event.by === device && !ownIds.has(event.id) && !onNoPage(event))
+      ) {
+        if (pass.flush) turnMarks.push({ slug, ref })
+        else {
+          if (!pass.live()) return changed
+          await pass.mark(slug, ref)
+        }
+      }
+    }
+    await commit()
+    finished = true
+    return changed
+  } finally {
+    if (!finished) await pass.flush?.()
+  }
 }
 
 export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
@@ -703,6 +780,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
       device,
       queued,
       merge: deps.mergeEvents,
+      flush: deps.flushDays,
       mark: (slug, ref) => {
         const now = deps.now()
         return s.mark([dirtyRow(key, slug, ref, now, now + debounceFor(ref))])

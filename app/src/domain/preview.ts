@@ -52,6 +52,8 @@ export type PlacementNoteKind =
   | 'passed'
   /** a bare "at 7" read as 19:00 */
   | 'half-day'
+  /** task 174: what a way back's tap says in place of the spans it puts back */
+  | 'back-line'
 
 export interface PlacementNote {
   kind: PlacementNoteKind
