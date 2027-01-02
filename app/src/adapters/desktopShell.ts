@@ -848,15 +848,19 @@ export async function openClaudeSetup(): Promise<void> {
    data:, mailto:, tel:) opens nothing. The capability matches it:
    opener:allow-open-url allows http://* and https://*, default browser only.
 
-   The hook listens in the capture phase at the window, so it reads each
-   click before anything in the page does. The shell plugin (lib.rs keeps it
-   for the brain sidecar) injects a click script of its own that cannot be
-   switched off: on document.body, for any target=_blank http(s) link, it
-   cancels the click and asks for shell.open. The capability grants no shell
-   permission, so that ask is refused and opens nothing. While this hook
-   listened in the bubble phase at the window, it came after that script,
-   found the click already cancelled and let it be: on the built app no chat
-   link opened and nothing said so (the maintainer's 'Leroy, 2009'). */
+   The shell plugin (lib.rs keeps it for the brain sidecar) injects a click
+   script of its own that cannot be switched off: on document.body, for any
+   target=_blank http(s) link, it cancels the click and asks for shell.open.
+   The capability grants no shell permission, so that ask is refused and
+   opens nothing. While this hook listened in the bubble phase at the window,
+   it came after that script, found the click already cancelled and let it
+   be: on the built app no chat link opened and nothing said so (the
+   maintainer's 'Leroy, 2009'). So a target=_blank link, the kind that script
+   takes, goes to the hook in the capture phase at the window, before anything
+   in the page reads the click. Any other link (a Ctrl or Shift click) stays in
+   the bubble phase, after the page's own handlers: a link that opens itself
+   (the Claude Code setup link) answers first, and the hook finds the click
+   handled and leaves it, so nothing opens twice. */
 const BROWSER_SCHEMES = new Set(['http:', 'https:'])
 
 /** The address a link click hands to the system browser: an absolute http or
@@ -934,17 +938,31 @@ export function linkClickHook(
   }
 }
 
-/** Install the click hook in the desktop shell, in the capture phase at the
-    window (see above); a no-op in a browser tab, where a link opens in a new
-    tab as usual. `report` hears how each open came out. Returns its
-    removal. */
+/** Whether the click's link asks for a new window by its target: the links
+    the shell plugin's script cancels, which the hook takes first. */
+const newWindowLink = (event: LinkClick): boolean =>
+  event.composedPath().find(isLink)?.target === '_blank'
+
+/** Install the click hook in the desktop shell: target=_blank links in the
+    capture phase at the window, any other in the bubble phase (see above); a
+    no-op in a browser tab, where a link opens in a new tab as usual. `report`
+    hears how each open came out. Returns its removal. */
 export function installLinkHook(report?: LinkReport): () => void {
   const t = api()
   if (!t) return () => {}
   const hook = linkClickHook((url) => t.opener.openUrl(url), window.location.origin, report)
-  const onClick = (event: MouseEvent) => hook(event)
-  window.addEventListener('click', onClick, true)
-  return () => window.removeEventListener('click', onClick, true)
+  const first = (event: MouseEvent) => {
+    if (newWindowLink(event)) hook(event)
+  }
+  const after = (event: MouseEvent) => {
+    if (!newWindowLink(event)) hook(event)
+  }
+  window.addEventListener('click', first, true)
+  window.addEventListener('click', after)
+  return () => {
+    window.removeEventListener('click', first, true)
+    window.removeEventListener('click', after)
+  }
 }
 
 /** How MEW starts Claude Code for the plan route (mew-agent PlanRoute, task 195): with the
