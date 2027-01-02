@@ -555,7 +555,7 @@ export function driftBackOffer(
     return `${baseOf(now)} to ${day}${fmtTime(now.startMin)}`
   }
   /* each move with the new block it cleared, when the act placed several
-     (round 2, reviewer-mem m2): "Q3 deck v2 to Thursday 9:00 for report and
+     (round 2, review m2): "Q3 deck v2 to Thursday 9:00 for report and
      report to Thursday 13:00 for review", where one "to make room for
      report and review" had report make room for itself */
   const clearer = (id: string) => {

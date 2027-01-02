@@ -54,6 +54,8 @@ import {
   windowStart,
 } from './sessionWindow'
 import { collapseToolRuns } from './toolSteps'
+import { SignInLinkChip } from './SignInLinkChip'
+import { GOOGLE_SIGN_IN } from '../../adapters/signInLink'
 
 /** id the prompt's aria-describedby points at, so a screen reader reads the
     ⌘K / shift+↵ hint line after the textarea's own label. */
@@ -824,6 +826,13 @@ export const LogLine = memo(function LogLine({
         />
       )}
       {msg.resolved && <div className="ok">✓ {cardCase(msg.resolved)}</div>}
+      {/* task 296 (review M1): on the desktop with no live token, the
+          calendar cleanup card's "sign in and remove" (or "try again") opens
+          the system browser for Google's sign-in; the card offers that
+          sign-in's link while its tap's work runs */}
+      {msg.actions?.some((a) => a.id === 'retry-disconnect') && (
+        <SignInLinkChip host={GOOGLE_SIGN_IN} door={msg.id} />
+      )}
     </div>
   )
 })

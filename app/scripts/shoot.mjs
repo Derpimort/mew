@@ -1051,6 +1051,22 @@ await page.click('text=settings')
 await page.waitForSelector('.set-card h2')
 await page.screenshot({ path: `${outDir}/6-settings.png` })
 
+/* task 297: MEW's version, the page's last line, shot here in the dark theme
+   and after the retheme below in the light one. The grid goes back to its top
+   after each shot, so the shots that follow frame what they did before. */
+async function shootVersion(name) {
+  const line = page.locator('.set-version')
+  await line.scrollIntoViewIfNeeded()
+  const said = ((await line.textContent()) ?? '').trim()
+  assert(/^MEW \d{4}\.\d{1,2}\.\d+/.test(said), `the version line reads "${said}"`)
+  await page.waitForTimeout(150)
+  await page.screenshot({ path: `${outDir}/${name}.png` })
+  await page.$eval('.set-grid', (el) => {
+    el.scrollTop = 0
+  })
+}
+await shootVersion('6b-settings-version')
+
 /* 5b · the sync pause (#25): a live calendar whose sign-in expired shows an
    honest paused line and a deliberate reconnect control — the browser must
    never open on its own, so the exit is a click that lives right here. */
@@ -1105,6 +1121,7 @@ await page.click('.petopt:has-text("Fox")')
 await page.click('.segc button:has-text("Pet white")')
 await page.waitForTimeout(400)
 await page.screenshot({ path: `${outDir}/7-fox-petwhite.png` })
+await shootVersion('7b-settings-version-light')
 
 /* 6 · what mew's noticed (#287) — the insights card shows the science from
    the seeded memory (populated rides in 6-settings.png), each row carrying

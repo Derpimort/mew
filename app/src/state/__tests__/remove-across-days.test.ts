@@ -296,7 +296,7 @@ describe('#62 — keyed remove_blocks behaves the same', () => {
   })
 })
 
-/* peer review of #66 (coderpa): a weekday word inside a TITLE is not a day pin —
+/* peer review of #66: a weekday word inside a TITLE is not a day pin —
    the RC removed these, and the pin must not turn them into "couldn't find" */
 describe('#62 review — a weekday-named title is still the title', () => {
   it.each([
@@ -433,7 +433,7 @@ describe('#72 — remove by a day phrase finds the block', () => {
   })
 })
 
-/* peer review of #82 (coderpa): Lunch on Tue, Wed, Thu AND next Thursday. An
+/* peer review of #82: Lunch on Tue, Wed, Thu AND next Thursday. An
    unpinned "next <weekday>" must never turn a bulk remove into a sweep of every
    day — the P1 class #66 fixed. Keyless, asked on Tuesday. */
 describe('#72 review — "next <weekday>" never widens a bulk remove', () => {

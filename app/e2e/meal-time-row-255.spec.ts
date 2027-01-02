@@ -18,9 +18,7 @@
      button titled "cycles the duration", "<the Settings length> min", read from the stored
      settings); the window button (titled "cycles the window") is gone;
    - the theme: Appearance's "Carbon" and "Pet white" (keys-only-92.spec.ts presses them), and
-     .sys--light on the app root while white.
-
-   Written while local runs were paused: CI's e2e job is its first run. */
+     .sys--light on the app root while white. */
 
 import { test, expect, type BrowserContext, type Page } from '@playwright/test'
 import { boot } from './helpers'

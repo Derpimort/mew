@@ -14,7 +14,7 @@ const STAYS_PUT = /stays|never moves/i
 const DOWS: Dow[] = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']
 type BudgetSpec = Extract<PrefSpec, { t: 'budget' }>
 
-/** The weight the owner gave a thing (ruling 4386): it is in their
+/** The weight the owner gave a thing: it is in their
     priorities, they said it stays put, or it has a budget. A taught time with
     a length becomes a standing time only with one of these; without, it stays
     the default for the next time that thing is placed. `work` is a work
@@ -40,7 +40,7 @@ export function weightOf(match: string, prefs: readonly PrefPayload[]): Weight |
 /** The week's goal of a budget: its target, else its floor, else its cap. */
 export const goalOf = (b: BudgetSpec) => b.target ?? b.floor ?? b.cap ?? null
 
-/** Whether a standing time is on `day` (ruling 4386): a budget's days bound
+/** Whether a standing time is on `day`: a budget's days bound
     it, and its count once the week's other days hold that many; a work thing
     is on Monday to Friday; a life thing is on every day. */
 export function standsOn(
@@ -134,7 +134,7 @@ export function standingChange(before: StandingTimes, after: StandingTimes): str
     .join('')}`
 }
 
-/** The line that says why a standing time is held (ruling 4386), true first:
+/** The line that says why a standing time is held, true first:
     the budget when one bounds the days, else the priority, else "stays put". */
 export function standingLine(match: string, atMin: number, w: Weight): string {
   const at = fmtTime(atMin)
