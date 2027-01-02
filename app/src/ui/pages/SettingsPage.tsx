@@ -39,7 +39,7 @@ import { Button, Segc, Tgl } from '../primitives'
 import { SwitchLabelContext } from '../primitives/switchLabel'
 import { PETS, petById } from '../primitives/pets'
 import { backupPath, isTauri, openBackupFolder, shellVersion } from '../../adapters/desktop'
-import { keepBackupCopy, type KeptCopy } from '../../adapters/keepCopy'
+import { keepBackupCopy } from '../../adapters/keepCopy'
 import { usePetPalette } from '../components/petPalette'
 import { NoticedCard } from '../components/NoticedCard'
 import { FitInPlace, MemoryConsole } from '../components/MemoryConsole'
@@ -57,7 +57,7 @@ import { writesSettled } from '../../state/pendingWrites'
 import { memoryConsole } from '../../domain/console'
 import { MEAL_LENGTHS, taughtMeal, taughtMealNext, taughtMealText } from '../../domain/mealRule'
 import { ApiKeySetupFlow } from '../components/ApiKeySetupFlow'
-import { CopyNote } from '../components/CopyNote'
+import { CopyNoteSlot, type ShownCopy } from '../components/CopyNote'
 import { BUILD_VERSION, settleVersion } from './appVersion'
 import { OfferedKeySetup, OfferedServeKey } from '../components/KeyOfferFields'
 import { BRAIN_KEY_WAITS, settleKeyOffer } from '../components/keyOffer'
@@ -1664,7 +1664,7 @@ export function PrivacyModelCard() {
   /* task 307: on the desktop the shell writes the copy, and the note under
      the row says where (or why it did not); the browser shows its own
      download, so the web's note stays empty */
-  const [copyNote, setCopyNote] = useState<Exclude<KeptCopy, { kind: 'downloaded' }> | null>(null)
+  const [copyNote, setCopyNote] = useState<ShownCopy | null>(null)
   const downloadBackup = async () => {
     setCopyNote(null)
     const kept = await keepBackupCopy(exportData, new Date())
@@ -2082,7 +2082,7 @@ export function PrivacyModelCard() {
           />
         </span>
       </SetRow>
-      {copyNote && <CopyNote kept={copyNote} />}
+      {isTauri() && <CopyNoteSlot kept={copyNote} />}
       {!isTauri() && storageKept === false && (
         /* task 117 (2): this browser may clear MEW's copy when its disk runs
            short */

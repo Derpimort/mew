@@ -4,13 +4,17 @@ import type { KeptCopy } from '../../adapters/keepCopy'
 import { heldLines } from '../../state/heldLines'
 import { Button } from '../primitives/Button'
 
+/** A copy Settings' note speaks of: every outcome but the web's download,
+    which the browser shows itself. */
+export type ShownCopy = Exclude<KeptCopy, { kind: 'downloaded' }>
+
 /** Task 307: Settings' answer to its "download" on the desktop, under the
     button. A saved copy: its name, its folder, the whole path (shown here,
     while the note is on screen, and kept nowhere), and "show in folder". A
-    refused copy: the shell's reason, and the "download" above tries again.
-    Pure props with the reveal passed in, for the SSR rows. */
-export type ShownCopy = Exclude<KeptCopy, { kind: 'downloaded' }>
-
+    copy handed to the webview's download (the desktop side out): the name and
+    where to look. A refused copy: the shell's reason, and the "download"
+    above tries again. Pure props with the reveal passed in, for the SSR rows.
+    It speaks through CopyNoteSlot's live region. */
 export function CopyNote({
   kept,
   reveal = revealSavedCopy,
@@ -18,20 +22,23 @@ export function CopyNote({
   kept: ShownCopy
   reveal?: (file: string) => Promise<void>
 }) {
-  /* the shell kept no path of this copy: where it is, in words */
+  /* the folder stayed closed: where the copy was saved, in words */
   const [placeOnly, setPlaceOnly] = useState(false)
-  if (kept.kind === 'handed') return null // red
   if (kept.kind === 'refused')
     return (
       <div className="copy-note" data-copy="refused">
-        <span className="copy-note-text" role="status">
-          {heldLines.copyRefused(kept.reason, 'download')}
-        </span>
+        <span className="copy-note-text">{heldLines.copyRefused(kept.reason, 'download')}</span>
+      </div>
+    )
+  if (kept.kind === 'handed')
+    return (
+      <div className="copy-note" data-copy="handed">
+        <span className="copy-note-text">{heldLines.copyHanded(kept.file)}</span>
       </div>
     )
   return (
     <div className="copy-note" data-copy="saved">
-      <span className="copy-note-text" role="status">
+      <span className="copy-note-text">
         {heldLines.copySaved(kept.file, kept.folder)} <span className="copy-path">{kept.path}</span>
         {placeOnly && <> {heldLines.copyIn(kept.file, kept.folder)}</>}
       </span>
@@ -46,7 +53,10 @@ export function CopyNote({
   )
 }
 
-/* red: the note mounts with its words, as before */
+/** The note's place under Settings' Backup & restore row on the desktop: a
+    live region that stays mounted, empty until a copy is asked for, so the
+    note that arrives in it is read (review m2), as the page's other status
+    lines are. */
 export function CopyNoteSlot({
   kept,
   reveal,
@@ -54,5 +64,9 @@ export function CopyNoteSlot({
   kept: ShownCopy | null
   reveal?: (file: string) => Promise<void>
 }) {
-  return kept ? <CopyNote kept={kept} reveal={reveal} /> : null
+  return (
+    <div className="copy-slot" role="status">
+      {kept && <CopyNote kept={kept} reveal={reveal} />}
+    </div>
+  )
 }

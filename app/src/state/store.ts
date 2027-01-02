@@ -14016,8 +14016,13 @@ export const useMew = create<MewState>((set, get) => {
                 post([mewMsg(heldLines.downloaded(screen))])
                 return
               }
-              if (kept.kind === 'handed') return // red: never returned yet
               if (!payload.leave) resolveNudge(msgId, label)
+              /* review m1: the desktop side out, so the webview's download
+                 took it, as before the shell wrote copies (task 282) */
+              if (kept.kind === 'handed') {
+                post([mewMsg(heldLines.handed(screen, kept.file))])
+                return
+              }
               post([copySavedNudge(screen, kept)])
             })
           /* task 109: the reload line's copy comes first, and its "reload

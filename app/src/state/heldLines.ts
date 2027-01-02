@@ -40,9 +40,18 @@ export const heldLines = {
       ? `Saved ${saved.file} in ${saved.folder}, holding ${holds}.`
       : `The copy you just downloaded holds ${holds}.`
   },
-  /* red: the handed lines, named for the rows */
-  handed: (_screen: boolean, _file: string) => 'red stub line',
-  copyHanded: (_file: string) => 'red stub line',
+  /** task 307, review m1: the desktop window with its desktop side out: the
+      webview's download took the copy, as before the shell wrote it (task
+      282), so the line says what MEW handed over and where to look */
+  handed: (screen: boolean, file: string) =>
+    `I handed the system a copy to save as ${file}, holding ${
+      screen
+        ? 'what this window shows: the week, captures, the chat on screen, memory and settings'
+        : 'this window as it is now, your latest changes included'
+    }. Look for it in Downloads before you reload MEW.`,
+  /** task 307, review m1: Settings' note for that copy */
+  copyHanded: (file: string) =>
+    `I handed the system a copy to save as ${file}. Look for it in Downloads.`,
   /** task 307: Settings' confirmation of a copy the shell wrote; the whole
       path follows it there, on screen only */
   copySaved: (file: string, folder: string) => `Saved ${file} in ${folder}:`,
@@ -50,9 +59,10 @@ export const heldLines = {
       the tap; `chip` is the tap that tries again, still there */
   copyRefused: (reason: string, chip: string) =>
     `This device refused that copy just now (${reason}). "${chip}" tries again whenever you like.`,
-  /** task 307: "show in folder" for a copy the shell keeps no path of (one
-      saved before MEW started): where it is, in words */
-  copyIn: (file: string, folder: string) => `${file} is in ${folder}.`,
+  /** task 307: "show in folder" when the folder stays closed (a copy saved
+      before MEW started, or moved since): where it was saved, in words, a
+      fact of the save (review n1) */
+  copyIn: (file: string, folder: string) => `${file} was saved in ${folder}.`,
   /** M5: the copy is out of reach at the start; nothing is written to it */
   openFailed:
     'Your week on this device is out of reach just now, so I keep it exactly as it is and write to it once it opens.',
