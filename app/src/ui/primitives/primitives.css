@@ -1096,6 +1096,34 @@
   align-items: center;
   max-width: 100%;
 }
+/* task 307: where the shell saved a copy (or why it did not), under the
+   Backup & restore row: a tinted, rounded note with its ring inside, no
+   single-edge border, and "show in folder" beside the words */
+.copy-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: 0 0 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink);
+  background: var(--ice-soft);
+  box-shadow: inset 0 0 0 1px var(--ice-bd);
+}
+.copy-note-text {
+  flex: 1 1 18em;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.copy-path {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+  user-select: text;
+}
 /* DATA-SAFETY m2: what the restore picker said, in a tinted chip under its row */
 .restore-note {
   margin: 0 0 8px;

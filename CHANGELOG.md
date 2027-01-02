@@ -92,6 +92,13 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   all-day and calendar blocks stay out.
 - A fresh profile restoring a backup reuses its local brain's backfill mark when that brain holds
   a page in the marked window. An empty or unreachable brain receives its history once.
+- On the desktop, "download a copy" in the chat and "download" in Settings save the copy and say
+  where it went. MEW writes the file itself into Downloads (Documents/MEW on a computer without
+  one) as `mew-backup-<day>.json`; a second copy that day becomes `mew-backup-<day> (2).json`, so a
+  file already there stays as it is. Where you tapped, a line names the file and its folder, with
+  "show in folder" to open the folder with the copy selected; Settings shows the whole path too.
+  When the system refuses the copy, the line gives its reason and the tap stays for another try.
+  Like every backup the copy carries no key, and on macOS and Linux only your account can read it.
 
 ## [2026.12.1] — 2027-01-01
 

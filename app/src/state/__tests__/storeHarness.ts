@@ -236,6 +236,9 @@ export const SHELL_MISSING: Record<string, { args: unknown[]; answer: unknown }>
   endHeldCopy: { args: ['mew-backup-held-2026-07-01.json'], answer: null },
   latestBackupDate: { args: [], answer: null },
   openBackupFolder: { args: [], answer: undefined },
+  /* task 307: the copy the shell saves, and the folder it shows */
+  saveBackupCopy: { args: ['mew-backup-2026-07-01.json', '{}'], answer: 'reload' },
+  revealSavedCopy: { args: ['mew-backup-2026-07-01.json'], answer: 'reload' },
   focusMainWindow: { args: [], answer: undefined },
   oauthLoopback: { args: ['st', () => 'https://example.org'], answer: 'reload' },
   brainEndpoint: { args: [], answer: null },
