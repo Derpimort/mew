@@ -22,8 +22,51 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ## [Unreleased]
 
+### Added
+
+- Google Calendar and ChatGPT plan sign-ins finish in any browser on this computer: beside the tap
+  that opens your browser, "copy the sign-in link" copies the exact link, for whichever browser or
+  profile holds your account. The line beside it says until when the link works. A Google sign-in
+  now waits ten minutes for you, as a ChatGPT one does, and a tap from Settings or a chat card while
+  it waits joins it: one link, and one answer finishes both.
+- Settings names MEW's version on its last line ("MEW 2027.1.0"), so you can tell at a glance
+  which build you are running and say so in a bug report. The desktop app reads it from itself;
+  the web app carries the version it was built as.
+
+### Changed
+
+- Tapping or dragging a block in the Week does less work behind the scenes.
+
 ### Fixed
 
+- "Uncheck", "untick" and "remove the mew from …" open a finished block again, as "reopen" and
+  "it's not done" do: the block keeps its time, and its mew comes off. A connected model is told
+  these words too, so it can open the block again.
+- Working rows leave trailing courtesy words out of block names, and putting data back counts only
+  your own chat messages, not MEW's notes.
+- Settings reads true in four small places: the Model picker shows a model's whole name, every
+  "reload MEW" is the same quiet button, the Serve key's value reads in the key field's own look,
+  and in the desktop app the Brain row says that off means nothing leaves this device.
+- A restore's way back whose copy in Documents/MEW reads cut off, as a write stopped partway
+  leaves it, now ends at the start or tap that finds it, with one line: the way back has ended,
+  the file stays untouched where it is (named), and, with your gbrain and memory kept on this
+  device, your rules go to your brain again. A copy that is out of reach for now is read again, as
+  before, and of two way backs only the one whose copy is cut off ends.
+- A restore or "put it back" brings in exactly the copy it was asked for, even when you make a
+  change just as it begins: no row from before slips in, and none it holds goes missing. That change
+  goes with the copy being replaced, and the copy kept to go back to was taken a moment before the
+  change landed, so it lacks the change too (after a removal, it still holds the row).
+- After a restore, "bring it back", or a put-back that set something aside, MEW now also tells you
+  about a change you made as it began that is in neither copy: one saved just after the copy to go
+  back to was taken, or one still on its way as the import started. The line no longer says "after
+  3 seconds", since such a change can land sooner.
+- A memory change made just before a reload, a tab hand-over, a window close or exit, an update
+  restart, or a close journal's "bring them in" is saved on this device before MEW goes on, waiting
+  up to 3 seconds, or 1.5 seconds on a shell exit so its backup keeps the second half.
+- The last day MEW ran offers the same one open block its live close-loop would have offered at the
+  next start, once, including after a weekend. A start inside quiet hours holds it until they end;
+  a block done, moved or removed meanwhile gets none, and MEW's own meals and breathers, optional,
+  all-day and calendar blocks stay out.
 - A fresh profile restoring a backup reuses its local brain's backfill mark when that brain holds
   a page in the marked window. An empty or unreachable brain receives its history once.
 

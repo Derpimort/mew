@@ -1,4 +1,4 @@
-/* PLANNER slice 1 (manager note #1817): when a model transport knows the step
+/* PLANNER slice 1: when a model transport knows the step
    that fixes its failure (the ACCESS lane's sign-in, install and usage-limit
    lines), it writes that line on the error as `mewNote`, and the keyless floor's
    aside reads it. Every other error keeps today's wording. Through the REAL

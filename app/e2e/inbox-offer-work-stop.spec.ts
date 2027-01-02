@@ -28,7 +28,7 @@
    refused; 0 page errors, 0 console errors and 0 non-local requests asserted. The offers are
    read from the Inbox page's rows (InboxView.tsx), the tiles from the Week's [data-daykey]
    columns (weekKeys.ts blockAriaLabel), and the rules counted from the store's own memory
-   (__mewMemoryKinds). Written while local runs were paused: CI's e2e job is its first run. */
+   (__mewMemoryKinds). */
 
 import { expect, test, type BrowserContext, type Page } from '@playwright/test'
 

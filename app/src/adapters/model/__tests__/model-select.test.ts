@@ -558,7 +558,7 @@ describe('Claude Code plan selection', () => {
     /* task 95 (D-M1): these lines reach the owner after the rules floor has handled
        the turn, and a resend would act on the message twice. The stop, turn-error,
        unreadable-line and tool-server lines have no Rust twin (the app writes them);
-       the model, start and tools-off lines are Rust's too (reviewer-mem's M1). */
+       the model, start and tools-off lines are Rust's too (review M1). */
     const { CLAUDE_START_FIX, CLAUDE_MODEL_FIX, CLAUDE_MCP_FIX, CLAUDE_TOOLS_OFF } =
       await import('../claudeProbe')
     const { CLAUDE_STOPPED, CLAUDE_TURN_FAILED, CLAUDE_UNREADABLE } =

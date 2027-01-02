@@ -84,9 +84,9 @@ export async function writesSettled(): Promise<void> {
 /* Task 137: the brain outbox's memory writes on their way (its save, remove
    and fold, each from the chunk load it waits for until its rows are on
    this device; review m2: the outbox's work after that is no part of it).
-   They write past the store's storage, so only an import waits for them,
-   for at most IMPORT_WAIT_MS: the copy it keeps first then holds them.
-   `true`: the owner's change (a save or a remove); a fold only tidies */
+   They write past the store's storage, so imports and every way out wait for
+   them, for at most OUTBOX_WAIT_MS. `true`: the owner's change (a save or a
+   remove); a fold only tidies */
 const outboxWrites = new Map<Promise<unknown>, boolean>()
 
 /** Tracks one of the brain outbox's memory writes until it settles. */
@@ -97,18 +97,24 @@ export function trackOutboxWrite<T>(write: Promise<T>, change: boolean): Promise
   return write
 }
 
-/** The longest an import waits for the outbox's writes (task 137). */
-const IMPORT_WAIT_MS = 3_000
+/** The longest an import or a way out waits for the outbox's writes. */
+const OUTBOX_WAIT_MS = 3_000
+
+/** Whether any brain outbox write is still on its way. */
+export const outboxWritesInFlight = (): boolean => outboxWrites.size > 0
 
 /** Task 137: resolves once the outbox's writes on their way have settled,
-    with any begun meanwhile, or once IMPORT_WAIT_MS has passed. An idle
-    outbox adds no wait. */
-export async function outboxWritesSettled(): Promise<void> {
+    with any begun meanwhile, or once `ms` (OUTBOX_WAIT_MS by default) has
+    passed. An idle outbox adds no wait. False says the bound ran out first. */
+export async function outboxWritesSettled(ms = OUTBOX_WAIT_MS): Promise<boolean> {
+  if (!outboxWrites.size || ms <= 0) return !outboxWrites.size
   let timer: ReturnType<typeof setTimeout> | undefined
-  const bound = new Promise<void>((resolve) => (timer = setTimeout(resolve, IMPORT_WAIT_MS)))
+  const bound = new Promise<boolean>((resolve) => (timer = setTimeout(resolve, ms, false)))
   try {
     while (outboxWrites.size)
-      if (!(await Promise.race([Promise.allSettled(outboxWrites.keys()), bound]))) return
+      if (!(await Promise.race([Promise.allSettled(outboxWrites.keys()).then(() => true), bound])))
+        return false
+    return true
   } finally {
     clearTimeout(timer)
   }

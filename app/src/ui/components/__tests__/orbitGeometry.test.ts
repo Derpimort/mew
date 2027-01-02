@@ -367,7 +367,7 @@ describe('labelBudget/fitLabel — callouts never run off the svg edge', () => {
     expect(budget).toBeGreaterThan(0)
     // whatever fits must END inside the viewBox at the 13px hover size
     expect(x + budget * 13 * 0.58).toBeLessThanOrEqual(rightEdge)
-    const drawn = fitLabel('AISquare Technical Demo for Oak', budget)
+    const drawn = fitLabel('Platform Technical Demo for Sam', budget)
     expect(drawn.length).toBeLessThanOrEqual(budget)
     expect(drawn.endsWith('…')).toBe(true)
   })
@@ -376,12 +376,12 @@ describe('labelBudget/fitLabel — callouts never run off the svg edge', () => {
     const x = OG.cx - LABEL_R - 9
     const budget = labelBudget(x, false, 13)
     expect(x - budget * 13 * 0.58).toBeGreaterThanOrEqual(-OG.ox)
-    expect(fitLabel('Management Team Wednesday Sync', budget).endsWith('…')).toBe(true)
+    expect(fitLabel('Watercolor Club Wednesday Meet', budget).endsWith('…')).toBe(true)
   })
 
-  it('near 12 o clock the run is long — a real meeting name fits untouched', () => {
+  it('near 12 o clock the run is long — a usual block title fits untouched', () => {
     const budget = labelBudget(OG.cx + 40, true, 13)
-    expect(fitLabel('Hiring Candidates Reviews', budget)).toBe('Hiring Candidates Reviews')
+    expect(fitLabel('Garden Volunteers Potluck', budget)).toBe('Garden Volunteers Potluck')
   })
 
   it('the inline time-note reserve shrinks the budget, never below zero', () => {
@@ -424,8 +424,8 @@ describe('labelBudget/fitLabel — callouts never run off the svg edge', () => {
    only past three lines does a tail ellipsize. */
 describe('wrapLabel — the reveal states stack lines instead of eating characters', () => {
   it('wraps whole words and every line respects the budget', () => {
-    const lines = wrapLabel('AISquare Technical Demo for Oak', 12)
-    expect(lines).toEqual(['AISquare', 'Technical', 'Demo for Oak'])
+    const lines = wrapLabel('Platform Technical Demo for Sam', 12)
+    expect(lines).toEqual(['Platform', 'Technical', 'Demo for Sam'])
     for (const ln of lines) expect(ln.length).toBeLessThanOrEqual(12)
   })
 
@@ -435,7 +435,7 @@ describe('wrapLabel — the reveal states stack lines instead of eating characte
     expect(ax).toBeLessThan(raw) // pulled toward the centre…
     const budget = labelBudget(ax, true, 13)
     expect(budget).toBeGreaterThanOrEqual(14) // …until a line holds real words
-    for (const title of ['Management Team Wednesday Sync', 'AISquare Technical Demo for Oak']) {
+    for (const title of ['Watercolor Club Wednesday Meet', 'Platform Technical Demo for Sam']) {
       const lines = wrapLabel(title, budget)
       expect(lines.join(' ')).toBe(title) // nothing lost — the reveal READS
       for (const ln of lines) expect(ln.length).toBeLessThanOrEqual(budget)
