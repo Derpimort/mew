@@ -420,7 +420,7 @@ describe('#131 — typedRemoveAnswer (pure)', () => {
       msgId: 'n',
       choiceId: REMOVE_NAMED,
     })
-    /* a title that starts with "all" (reviewer-gate's Y2 on #316): the time
+    /* a title that starts with "all" (review Y2 on #316): the time
        chips' replies read "remove All hands …", and the named chip is still
        the one, by its id; the line keeps the title whole */
     const hands = {

@@ -42,7 +42,12 @@ const CEILING = { voice: 0, tools: 0, contextNotes: 0 } as const
 
 /** Quoted user speech, the only allowed source of negation: each phrase is
     the user's own words, quotes included. */
-const USER_SPEECH = ['"no, put it back"', '"order lunch is an errand, not the meal"'] as const
+const USER_SPEECH = [
+  '"no, put it back"',
+  '"order lunch is an errand, not the meal"',
+  /* task 298: the words that ask to open a finished block again */
+  '"it\'s not done"',
+] as const
 const withoutUserSpeech = (text: string) =>
   USER_SPEECH.reduce((t, phrase) => t.split(phrase).join('"…"'), text)
 

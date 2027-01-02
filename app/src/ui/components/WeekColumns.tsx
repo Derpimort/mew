@@ -3,7 +3,7 @@
    other days are shapes. ‹ › pages week by week; the summary line carries the
    pending-nudge teaser. */
 
-import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { Fragment, memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { aggregatesOf, livedMemory, useMew, useLive } from '../../state/store'
 import type { Block } from '../../domain/types'
 import {
@@ -278,6 +278,8 @@ export function WeekColumns() {
     tag.textContent = fmtTime(Math.round(((y / H) * 24 * 60) / 5) * 5)
   }
 
+  const [kbFocus, setKbFocus] = useState<string | null>(null)
+
   /* drag-to-reschedule (#158): grab a block, slide it across the time-true grid,
      drop it. All gesture/geometry lives in useGridDrag; the store's dragMove is
      the only mutation path. The view just wires the handlers/refs and renders the
@@ -291,14 +293,30 @@ export function WeekColumns() {
     beginPress,
     beginResize,
     consumeSuppressedClick,
-  } = useGridDrag(H, clearPreview)
+  } = useGridDrag(
+    H,
+    (id) => {
+      clearPreview()
+      setKbFocus(id)
+    },
+    byDay
+  )
+
+  /* Only the source and its noted neighbours change while the ghost moves.
+     Paint those two classes without rebuilding every tile in the week. */
+  useEffect(() => {
+    for (const el of gridRef.current?.querySelectorAll<HTMLElement>('[data-block-id]') ?? []) {
+      const id = el.dataset.blockId
+      el.classList.toggle('drag-src', id === drag?.id)
+      el.classList.toggle('noted', id != null && dragNoted.has(id))
+    }
+  })
 
   /* keyboard-first week (#303 — the dial's #253 grammar on the grid): one
      roving tab stop for all tiles, arrows walk them in visual order, Shift/Alt
      chords nudge/resize through the SAME dragMove door the drop above uses.
      All rules are pure (weekKeys.ts); this is just the wiring. */
   const dragMove = useMew((s) => s.dragMove)
-  const [kbFocus, setKbFocus] = useState<string | null>(null)
   /* what the polite live region reads after an attempt — a moved block says
      where it landed; an immovable one says why it stays (never a silent no-op).
      Task 92: a dock action says what it did too, and a line about a block
@@ -444,6 +462,7 @@ export function WeekColumns() {
   /* tile, chip and keyboard all open the same pinned card in the dock */
   const openCard = (b: Block) => {
     clearPreview()
+    setKbFocus(b.id)
     setPinnedId(pinnedId === b.id ? null : b.id)
     setCard(b)
     noteReferent(b.id) // tapping a block makes it the conversational "it" (#320)
@@ -582,258 +601,36 @@ export function WeekColumns() {
             </span>
           ))}
         </div>
-        {keys.map((k) => {
-          const isToday = k === todayKey
-          const isSel = k === selectedKey
-          const isPast = k < todayKey
-          const { day, slots } = dayLanes.get(k)!
-          const loadLevel = dayLoads.get(k)?.level
-          return (
-            <div
-              key={k}
-              data-daykey={k}
-              className={
-                'nxb-col' +
-                (isSel ? ' today' : '') +
-                (isPast ? ' past' : '') +
-                (loadLevel ? ` wk-load${loadLevel}` : '')
-              }
-              style={{ height: H }}
-              onClick={(e) => {
-                /* the click that trails a drag dropped here is the drag's: it picks no
-                   day and closes no card */
-                if (consumeSuppressedClick()) {
-                  e.stopPropagation()
-                  return
-                }
-                if (!isSel) {
-                  e.stopPropagation()
-                  focusDay(isToday ? null : k)
-                }
-              }}
-            >
-              {/* every outer grip precedes every tile: tree order, not a column
-                  stacking context, keeps the tiles and the drag ghost above them */}
-              {day.map((b) => {
-                const done = b.status === 'done'
-                const blkH = Math.max(10, nxwY(b.endMin / 60, H) - nxwY(b.startMin / 60, H) - 4)
-                if (b.external || done || blkH < GRIP_TILE_MIN) return null
-                const { lane, lanes } = slots.get(b.id) ?? { lane: 0, lanes: 1 }
-                const tileTop = nxwY(b.startMin / 60, H) + 1.5
-                const previousEnd = day.reduce(
-                  (end, o) =>
-                    o.id !== b.id && o.endMin <= b.startMin ? Math.max(end, o.endMin) : end,
-                  -Infinity
-                )
-                const nextStart = day.reduce(
-                  (start, o) =>
-                    o.id !== b.id && o.startMin >= b.endMin ? Math.min(start, o.startMin) : start,
-                  Infinity
-                )
-                const topShare =
-                  previousEnd === -Infinity
-                    ? GRIP_OUT_PX
-                    : Math.max(0, (nxwY(b.startMin / 60, H) - nxwY(previousEnd / 60, H) + 4) / 2)
-                const bottomShare =
-                  nextStart === Infinity
-                    ? GRIP_OUT_PX
-                    : Math.max(0, (nxwY(nextStart / 60, H) - nxwY(b.endMin / 60, H) + 4) / 2)
-                const outTop = Math.max(0, Math.min(GRIP_OUT_PX, tileTop, topShare))
-                const outBottom = Math.max(
-                  0,
-                  Math.min(GRIP_OUT_PX, H - tileTop - blkH, bottomShare)
-                )
-                const gripBox = {
-                  left: `calc(${(lane / lanes) * 100}% + 4px)`,
-                  width: `calc(${100 / lanes}% - ${lanes > 1 ? 6 : 8}px)`,
-                }
-                const gripClick = (e: React.MouseEvent) => {
-                  e.stopPropagation()
-                  if (consumeSuppressedClick()) return
-                  openCard(b)
-                }
-                /* each band reaches 1 px into its own tile: the matching inner grip
-                   already owns that pixel, so a subpixel seam cannot change the target */
-                return (
-                  <Fragment key={`${b.id}:grips`}>
-                    <div
-                      className="nxb-grip-out top"
-                      data-grip={`${b.id}:top`}
-                      aria-hidden="true"
-                      style={{ ...gripBox, top: tileTop - outTop, height: outTop + 1 }}
-                      onMouseDown={(e) => {
-                        if (e.button !== 0) return
-                        focusTileNow(b.id)
-                        beginResize(b, 'top', e)
-                      }}
-                      onClick={gripClick}
-                    />
-                    <div
-                      className="nxb-grip-out bottom"
-                      data-grip={`${b.id}:bottom`}
-                      aria-hidden="true"
-                      style={{ ...gripBox, top: tileTop + blkH - 1, height: outBottom + 1 }}
-                      onMouseDown={(e) => {
-                        if (e.button !== 0) return
-                        focusTileNow(b.id)
-                        beginResize(b, 'bottom', e)
-                      }}
-                      onClick={gripClick}
-                    />
-                  </Fragment>
-                )
-              })}
-              {day.map((b) => {
-                const sH = b.startMin / 60
-                const eH = Math.min(b.endMin / 60, 24)
-                const isNow = isToday && live.current?.id === b.id
-                const done = b.status === 'done'
-                const { lane, lanes } = slots.get(b.id) ?? { lane: 0, lanes: 1 }
-                // px height drives what fits, like Google: every block shows its title
-                // (clipped to its box), centred; the time gets its own line once two lines
-                // fit, else rides inline ahead of the title when a wide single line has room.
-                const blkH = Math.max(10, nxwY(eH, H) - nxwY(sH, H) - 4)
-                const twoLine = blkH >= 24
-                const tiny = blkH < 15
-                const inlineTime = !twoLine && !tiny && lanes === 1
-                const isDragSrc = drag?.id === b.id
-                const isNoted = dragNoted.has(b.id) // lands beside it, with a note (PLANNER 1b)
-                /* edge handles ride owned, open blocks with room to grab (a
-                   sliver would swallow its own body); external blocks aren't
-                   ours to resize, and a resize past the keyboard floor is the
-                   Alt+arrow alternative. */
-                const resizable = !b.external && !done && blkH >= GRIP_TILE_MIN
-                const openBlock = () => openCard(b)
-                const tileTop = nxwY(sH, H) + 1.5
-                return (
-                  <Fragment key={b.id}>
-                    <div
-                      className={
-                        'nxb-blk ' +
-                        b.tag +
-                        (isNow ? ' now' : '') +
-                        (done ? ' done' : '') +
-                        (b.optional ? ' optional' : '') +
-                        (twoLine ? '' : ' thin') +
-                        (isDragSrc ? ' drag-src' : '') +
-                        (isNoted ? ' noted' : '')
-                      }
-                      style={{
-                        top: tileTop,
-                        height: blkH,
-                        left: `calc(${(lane / lanes) * 100}% + 4px)`,
-                        width: `calc(${100 / lanes}% - ${lanes > 1 ? 6 : 8}px)`,
-                        right: 'auto',
-                      }}
-                      /* a keyboard-reachable block (#303): ONE roving tab stop for
-                       the whole grid — Tab lands on the live block (else the
-                       first in visual order), arrows walk the rest, Shift/Alt
-                       chords nudge/resize through the drag door. Enter/Space
-                       opens its detail card — the same thing a click does.
-                       aria-label speaks title, time, and nature (calendar/held)
-                       so a screen reader knows a fixed block before trying it. */
-                      role="button"
-                      tabIndex={rovingId === b.id ? 0 : -1}
-                      aria-label={blockAriaLabel(b)}
-                      ref={refFor(b.id)}
-                      onFocus={(e) => {
-                        setKbFocus(b.id)
-                        previewOnFocus(b, e.currentTarget)
-                      }}
-                      onBlur={() => {
-                        edgeArm.current = null
-                        clearPreviewOf(b.id)
-                      }}
-                      onMouseDown={(e) => {
-                        if (e.button !== 0) return // left button only
-                        beginPress(b, e)
-                      }}
-                      onMouseEnter={(e) => {
-                        if (!drag) hoverPreview(b, e.currentTarget)
-                      }}
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        if (consumeSuppressedClick()) return // this click trailed a drag — swallow it
-                        openBlock()
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault()
-                          e.stopPropagation()
-                          openBlock()
-                          return
-                        }
-                        onBlockKeyDown(b)(e)
-                      }}
-                    >
-                      {/* resize grips (#347): drag an edge to change duration. The
-                        top edge moves the start, the bottom the end; both commit
-                        through the SAME dragMove door the move gesture and the
-                        keyboard Alt+arrows use. Pointer-only + aria-hidden — the
-                        keyboard alternative owns a11y, so these add no tab stop
-                        and no text for the overlap gate to see. Each grip is one
-                        target straddling its edge (task 89): this inner part, and
-                        an outer part rendered before every tile. A click on either
-                        without a drag opens the block, as a click on it does. */}
-                      {resizable && (
-                        <>
-                          <div
-                            className="nxb-resize top"
-                            data-grip={`${b.id}:top`}
-                            aria-hidden="true"
-                            onMouseDown={(e) => beginResize(b, 'top', e)}
-                          />
-                          <div
-                            className="nxb-resize bottom"
-                            data-grip={`${b.id}:bottom`}
-                            aria-hidden="true"
-                            onMouseDown={(e) => beginResize(b, 'bottom', e)}
-                          />
-                        </>
-                      )}
-                      <div
-                        className={
-                          't' +
-                          (isSel ? '' : ' small') +
-                          (tiny ? ' tiny' : '') +
-                          (inlineTime ? ' timed' : '')
-                        }
-                      >
-                        {inlineTime ? (
-                          /* the title first in the line's order, so when the start time
-                           and the title do not both fit, the time is the one that goes
-                           (.t.timed, task 89) */
-                          <>
-                            <span className="tt">
-                              {done ? '✓ ' : ''}
-                              {b.title}
-                            </span>
-                            <span className="ti">{fmtTime(b.startMin)}</span>
-                          </>
-                        ) : (
-                          <>
-                            {done ? '✓ ' : ''}
-                            {b.title}
-                          </>
-                        )}
-                      </div>
-                      {twoLine && (
-                        <div className="m">
-                          {fmtTime(b.startMin)}–{fmtTime(b.endMin)}
-                          {b.protected ? ' · held' : ''}
-                          {isNow ? ' · now' : ''}
-                        </div>
-                      )}
-                    </div>
-                  </Fragment>
-                )
-              })}
-              {/* VIEW 5: the day a pointed-at option would make, on this day */}
-              <WeekGhosts dayKey={k} H={H} />
-              {isToday && <div className="nxb-now" style={{ top: nxwY(nowH, H) }} />}
-            </div>
-          )
-        })}
+        <WeekDays
+          keys={keys}
+          todayKey={todayKey}
+          selectedKey={selectedKey}
+          dayLanes={dayLanes}
+          dayLoads={dayLoads}
+          H={H}
+          nowH={nowH}
+          liveId={live.current?.id ?? null}
+          rovingId={rovingId}
+          navBlocks={navBlocks}
+          weekOffset={weekOffset}
+          pinnedId={pinnedId}
+          actions={{
+            gridRef,
+            focusDay,
+            consumeSuppressedClick,
+            beginPress,
+            beginResize,
+            openCard,
+            onBlockKeyDown,
+            refFor,
+            focusTileNow,
+            previewOnFocus,
+            clearPreviewOf,
+            hoverPreview,
+            setKbFocus,
+            edgeArm,
+          }}
+        />
         {/* drawn by scrubTo, hidden until the pointer is over the grid */}
         <div ref={scrubLine} className="scrub-line" style={{ display: 'none' }} />
         <span ref={scrubTag} className="scrub-tag" style={{ display: 'none' }} />
@@ -846,12 +643,12 @@ export function WeekColumns() {
         {drag &&
           ghostBox &&
           (() => {
-            const b = blocks.find((x) => x.id === drag.id)
+            const b = byDay.get(drag.fromDayKey)?.find((x) => x.id === drag.id)
             if (!b) return null
             /* it lands with a note beside held time, or for a meal outside
                its window (the drop's reply names either) */
             const noted = dragNoted.size > 0 || dragOffWindow
-            const beside = blocks
+            const beside = (byDay.get(drag.toDayKey) ?? [])
               .filter((x) => dragNoted.has(x.id))
               .map((x) => x.title.split('—')[0].trim())
             const top = nxwY(drag.toStartMin / 60, H) + 1.5
@@ -965,6 +762,333 @@ export function WeekColumns() {
     </div>
   )
 }
+
+type WeekDayActions = {
+  gridRef: React.RefObject<HTMLDivElement | null>
+  focusDay: (key: string | null) => void
+  consumeSuppressedClick: () => boolean
+  beginPress: (b: Block, e: React.MouseEvent) => void
+  beginResize: (b: Block, edge: 'top' | 'bottom', e: React.MouseEvent) => void
+  openCard: (b: Block) => void
+  onBlockKeyDown: (b: Block) => (e: React.KeyboardEvent) => void
+  refFor: (id: string) => (el: HTMLDivElement | null) => void
+  focusTileNow: (id: string) => void
+  previewOnFocus: (b: Block, el: HTMLElement) => void
+  clearPreviewOf: (id: string) => void
+  hoverPreview: (b: Block, el: HTMLElement) => void
+  setKbFocus: (id: string) => void
+  edgeArm: { current: string | null }
+}
+
+type WeekDaysProps = {
+  keys: string[]
+  todayKey: string
+  selectedKey: string
+  dayLanes: Map<string, { day: Block[]; slots: ReturnType<typeof layoutLanes> }>
+  dayLoads: Map<string, { level: 1 | 2 | 3; aria: string }>
+  H: number
+  nowH: number
+  liveId: string | null
+  rovingId: string | null
+  navBlocks: Block[]
+  weekOffset: number
+  pinnedId: string | null
+  actions: WeekDayActions
+}
+
+/* Drag state deliberately stays outside this subtree. Its two tile classes are
+   painted by the parent, so a moving ghost reconciles no unchanged day columns. */
+const WeekDays = memo(
+  function WeekDays({
+    keys,
+    todayKey,
+    selectedKey,
+    dayLanes,
+    dayLoads,
+    H,
+    nowH,
+    liveId,
+    rovingId,
+    actions,
+  }: WeekDaysProps) {
+    const {
+      gridRef,
+      focusDay,
+      consumeSuppressedClick,
+      beginPress,
+      beginResize,
+      openCard,
+      onBlockKeyDown,
+      refFor,
+      focusTileNow,
+      previewOnFocus,
+      clearPreviewOf,
+      hoverPreview,
+      setKbFocus,
+      edgeArm,
+    } = actions
+    return keys.map((k) => {
+      const isToday = k === todayKey
+      const isSel = k === selectedKey
+      const isPast = k < todayKey
+      const { day, slots } = dayLanes.get(k)!
+      const loadLevel = dayLoads.get(k)?.level
+      return (
+        <div
+          key={k}
+          data-daykey={k}
+          className={
+            'nxb-col' +
+            (isSel ? ' today' : '') +
+            (isPast ? ' past' : '') +
+            (loadLevel ? ` wk-load${loadLevel}` : '')
+          }
+          style={{ height: H }}
+          onClick={(e) => {
+            /* the click that trails a drag dropped here is the drag's: it picks no
+               day and closes no card */
+            if (consumeSuppressedClick()) {
+              e.stopPropagation()
+              return
+            }
+            if (!isSel) {
+              e.stopPropagation()
+              focusDay(isToday ? null : k)
+            }
+          }}
+        >
+          {/* every outer grip precedes every tile: tree order, not a column
+              stacking context, keeps the tiles and the drag ghost above them */}
+          {day.map((b) => {
+            const done = b.status === 'done'
+            const blkH = Math.max(10, nxwY(b.endMin / 60, H) - nxwY(b.startMin / 60, H) - 4)
+            if (b.external || done || blkH < GRIP_TILE_MIN) return null
+            const { lane, lanes } = slots.get(b.id) ?? { lane: 0, lanes: 1 }
+            const tileTop = nxwY(b.startMin / 60, H) + 1.5
+            const previousEnd = day.reduce(
+              (end, o) => (o.id !== b.id && o.endMin <= b.startMin ? Math.max(end, o.endMin) : end),
+              -Infinity
+            )
+            const nextStart = day.reduce(
+              (start, o) =>
+                o.id !== b.id && o.startMin >= b.endMin ? Math.min(start, o.startMin) : start,
+              Infinity
+            )
+            const topShare =
+              previousEnd === -Infinity
+                ? GRIP_OUT_PX
+                : Math.max(0, (nxwY(b.startMin / 60, H) - nxwY(previousEnd / 60, H) + 4) / 2)
+            const bottomShare =
+              nextStart === Infinity
+                ? GRIP_OUT_PX
+                : Math.max(0, (nxwY(nextStart / 60, H) - nxwY(b.endMin / 60, H) + 4) / 2)
+            const outTop = Math.max(0, Math.min(GRIP_OUT_PX, tileTop, topShare))
+            const outBottom = Math.max(0, Math.min(GRIP_OUT_PX, H - tileTop - blkH, bottomShare))
+            const gripBox = {
+              left: `calc(${(lane / lanes) * 100}% + 4px)`,
+              width: `calc(${100 / lanes}% - ${lanes > 1 ? 6 : 8}px)`,
+            }
+            const gripClick = (e: React.MouseEvent) => {
+              e.stopPropagation()
+              if (consumeSuppressedClick()) return
+              openCard(b)
+            }
+            /* each band reaches 1 px into its own tile: the matching inner grip
+               already owns that pixel, so a subpixel seam cannot change the target */
+            return (
+              <Fragment key={`${b.id}:grips`}>
+                <div
+                  className="nxb-grip-out top"
+                  data-grip={`${b.id}:top`}
+                  aria-hidden="true"
+                  style={{ ...gripBox, top: tileTop - outTop, height: outTop + 1 }}
+                  onMouseDown={(e) => {
+                    if (e.button !== 0) return
+                    focusTileNow(b.id)
+                    beginResize(b, 'top', e)
+                  }}
+                  onClick={gripClick}
+                />
+                <div
+                  className="nxb-grip-out bottom"
+                  data-grip={`${b.id}:bottom`}
+                  aria-hidden="true"
+                  style={{ ...gripBox, top: tileTop + blkH - 1, height: outBottom + 1 }}
+                  onMouseDown={(e) => {
+                    if (e.button !== 0) return
+                    focusTileNow(b.id)
+                    beginResize(b, 'bottom', e)
+                  }}
+                  onClick={gripClick}
+                />
+              </Fragment>
+            )
+          })}
+          {day.map((b) => {
+            const sH = b.startMin / 60
+            const eH = Math.min(b.endMin / 60, 24)
+            const isNow = isToday && liveId === b.id
+            const done = b.status === 'done'
+            const { lane, lanes } = slots.get(b.id) ?? { lane: 0, lanes: 1 }
+            // px height drives what fits, like Google: every block shows its title
+            // (clipped to its box), centred; the time gets its own line once two lines
+            // fit, else rides inline ahead of the title when a wide single line has room.
+            const blkH = Math.max(10, nxwY(eH, H) - nxwY(sH, H) - 4)
+            const twoLine = blkH >= 24
+            const tiny = blkH < 15
+            const inlineTime = !twoLine && !tiny && lanes === 1
+            /* edge handles ride owned, open blocks with room to grab (a
+               sliver would swallow its own body); external blocks aren't
+               ours to resize, and a resize past the keyboard floor is the
+               Alt+arrow alternative. */
+            const resizable = !b.external && !done && blkH >= GRIP_TILE_MIN
+            const openBlock = () => openCard(b)
+            const tileTop = nxwY(sH, H) + 1.5
+            return (
+              <Fragment key={b.id}>
+                <div
+                  className={
+                    'nxb-blk ' +
+                    b.tag +
+                    (isNow ? ' now' : '') +
+                    (done ? ' done' : '') +
+                    (b.optional ? ' optional' : '') +
+                    (twoLine ? '' : ' thin')
+                  }
+                  data-block-id={b.id}
+                  style={{
+                    top: tileTop,
+                    height: blkH,
+                    left: `calc(${(lane / lanes) * 100}% + 4px)`,
+                    width: `calc(${100 / lanes}% - ${lanes > 1 ? 6 : 8}px)`,
+                    right: 'auto',
+                  }}
+                  /* a keyboard-reachable block (#303): ONE roving tab stop for
+                   the whole grid — Tab lands on the live block (else the
+                   first in visual order), arrows walk the rest, Shift/Alt
+                   chords nudge/resize through the drag door. Enter/Space
+                   opens its detail card — the same thing a click does.
+                   aria-label speaks title, time, and nature (calendar/held)
+                   so a screen reader knows a fixed block before trying it. */
+                  role="button"
+                  tabIndex={rovingId === b.id ? 0 : -1}
+                  aria-label={blockAriaLabel(b)}
+                  ref={refFor(b.id)}
+                  onFocus={(e) => {
+                    if (e.currentTarget.matches(':focus-visible')) setKbFocus(b.id)
+                    previewOnFocus(b, e.currentTarget)
+                  }}
+                  onBlur={() => {
+                    edgeArm.current = null
+                    clearPreviewOf(b.id)
+                  }}
+                  onMouseDown={(e) => {
+                    if (e.button !== 0) return // left button only
+                    beginPress(b, e)
+                  }}
+                  onMouseEnter={(e) => {
+                    if (!gridRef.current?.classList.contains('dragging'))
+                      hoverPreview(b, e.currentTarget)
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    if (consumeSuppressedClick()) return // this click trailed a drag — swallow it
+                    openBlock()
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      openBlock()
+                      return
+                    }
+                    onBlockKeyDown(b)(e)
+                  }}
+                >
+                  {/* resize grips (#347): drag an edge to change duration. The
+                    top edge moves the start, the bottom the end; both commit
+                    through the SAME dragMove door the move gesture and the
+                    keyboard Alt+arrows use. Pointer-only + aria-hidden — the
+                    keyboard alternative owns a11y, so these add no tab stop
+                    and no text for the overlap gate to see. Each grip is one
+                    target straddling its edge (task 89): this inner part, and
+                    an outer part rendered before every tile. A click on either
+                    without a drag opens the block, as a click on it does. */}
+                  {resizable && (
+                    <>
+                      <div
+                        className="nxb-resize top"
+                        data-grip={`${b.id}:top`}
+                        aria-hidden="true"
+                        onMouseDown={(e) => beginResize(b, 'top', e)}
+                      />
+                      <div
+                        className="nxb-resize bottom"
+                        data-grip={`${b.id}:bottom`}
+                        aria-hidden="true"
+                        onMouseDown={(e) => beginResize(b, 'bottom', e)}
+                      />
+                    </>
+                  )}
+                  <div
+                    className={
+                      't' +
+                      (isSel ? '' : ' small') +
+                      (tiny ? ' tiny' : '') +
+                      (inlineTime ? ' timed' : '')
+                    }
+                  >
+                    {inlineTime ? (
+                      /* the title first in the line's order, so when the start time
+                       and the title do not both fit, the time is the one that goes
+                       (.t.timed, task 89) */
+                      <>
+                        <span className="tt">
+                          {done ? '✓ ' : ''}
+                          {b.title}
+                        </span>
+                        <span className="ti">{fmtTime(b.startMin)}</span>
+                      </>
+                    ) : (
+                      <>
+                        {done ? '✓ ' : ''}
+                        {b.title}
+                      </>
+                    )}
+                  </div>
+                  {twoLine && (
+                    <div className="m">
+                      {fmtTime(b.startMin)}–{fmtTime(b.endMin)}
+                      {b.protected ? ' · held' : ''}
+                      {isNow ? ' · now' : ''}
+                    </div>
+                  )}
+                </div>
+              </Fragment>
+            )
+          })}
+          {/* VIEW 5: the day a pointed-at option would make, on this day */}
+          <WeekGhosts dayKey={k} H={H} />
+          {isToday && <div className="nxb-now" style={{ top: nxwY(nowH, H) }} />}
+        </div>
+      )
+    })
+  },
+  (a, b) =>
+    /* Handlers are omitted: every value their closures read is compared here. */
+    a.keys === b.keys &&
+    a.todayKey === b.todayKey &&
+    a.selectedKey === b.selectedKey &&
+    a.dayLanes === b.dayLanes &&
+    a.dayLoads === b.dayLoads &&
+    a.H === b.H &&
+    a.nowH === b.nowH &&
+    a.liveId === b.liveId &&
+    a.rovingId === b.rovingId &&
+    a.navBlocks === b.navBlocks &&
+    a.weekOffset === b.weekOffset &&
+    a.pinnedId === b.pinnedId
+)
 
 /** The hover preview card (read-only, beside the block, never over it). It
     reads the preview from its slot, so a hover re-renders this card alone

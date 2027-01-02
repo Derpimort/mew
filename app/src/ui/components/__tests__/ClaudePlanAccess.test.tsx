@@ -251,7 +251,7 @@ describe('Claude plan Settings card', () => {
     expect(onModel).toHaveBeenCalledWith('opus')
   })
 
-  /* task 195, the manager's ruling on review round 2: nothing is set aside without the
+  /* task 195, review round 2: nothing is set aside without the
      owner's tap. The card says what Claude Code reports for the environment MEW starts it
      in, and offers the plan here, by one chip, only when a key or token in that environment
      sits above a plan sign-in; one chip takes the tap back */

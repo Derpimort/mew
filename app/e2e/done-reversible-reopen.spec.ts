@@ -8,8 +8,7 @@
    seed anchors to that "now": Monday 14 and Tuesday 15 each hold Sprint planning 9:00 (done),
    Feature work — deep work 10:00 (done), Code review 14:00 (rolled) and Run 17:00 (done); today
    holds Q3 deck — deep work 9:00–11:30 (the live block, open), Team standup 11:30–12:00, Reply to
-   Sam 14:30–15:00 and three more. Every host but this one is refused. Written by ui-tester-putback
-   while local runs were paused: CI's e2e job is its first run. */
+   Sam 14:30–15:00 and three more. Every host but this one is refused. */
 
 import { test, expect, type BrowserContext, type Locator, type Page } from '@playwright/test'
 import { boot } from './helpers'

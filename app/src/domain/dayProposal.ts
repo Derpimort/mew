@@ -145,7 +145,7 @@ export interface DayProposal {
   dayStart?: number
   /** why each standing time in the recommended day is held ("fitness is in
       your priorities, so I hold 5:45 for it each day"); the store says each
-      the first time (ruling 4386) */
+      the first time */
   standing?: string[]
   /** an anchor the day holds something else on, at the nearest room for it:
       one tap places it there (round of #298, check 8) */
@@ -557,7 +557,7 @@ export function proposeDay(
   ctx: DayCtx
 ): DayProposal | null {
   /* the owner's records as the planner reads them: a taught time with a
-     length is an anchor on the days it stands (task 100, ruling 4386) */
+     length is an anchor on the days it stands (task 100) */
   const prefs = asPlannerPrefs(stored, { dayKey, blocks })
   const today = dayKey === ctx.todayKey
   const fit = fitCheck(blocks, dayKey, prefs, ctx.hours, today ? ctx.nowMin : undefined)
@@ -715,8 +715,8 @@ export function proposeDay(
               text: `${(ctx.title ?? asWritten)(b)} runs to ${fmtTime(b.endMin)}, ${spanText(b.endMin - stop)} past your ${fmtTime(stop)} stop${after.length ? `; ${after.map((x) => `${x.title.toLowerCase()} starts ${fmtTime(x.startMin)}`).join(', ')} after it` : ''}`,
             }
           })
-  /* why a standing time is held, for the store to say the first time
-     (ruling 4386): only a taught time made one; a model-written anchor is
+  /* why a standing time is held, for the store to say the first time:
+     only a taught time made one; a model-written anchor is
      the owner's own rule as written */
   const standing = rules.flatMap(({ p, spec }) => {
     if (p.kind !== 'time-default' || spec.t !== 'anchor') return []

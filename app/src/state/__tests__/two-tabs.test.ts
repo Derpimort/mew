@@ -644,7 +644,7 @@ async function wayBackRoundTrip(open: () => Promise<Store>) {
   ).toBe(true)
   expect(mewSaid(after.chat, /^Brought back/), 'said once').toHaveLength(1)
   expect(mewSaid(after.chat, /^Brought back/)[0]).toBe(
-    'Brought back what the put-back set aside: 1 block and 3 chat messages.'
+    'Brought back what the put-back set aside: 1 block and 1 chat message.'
   )
   expect(
     after.chat.filter((m) => m.role === 'user' && m.body === 'block paperwork at 15:00 today'),
@@ -1802,11 +1802,11 @@ describe('two-tabs: with brain records on, one tab keeps the brain', () => {
     ).toHaveLength(1)
   })
 
-  /* task 111: a start counts the copy as new, so a save read before it lands
-     nothing after it; a tab that starts to follow replaces no copy (the
-     seat refuses its writes), so its owner's save on its way still meets
-     the seat, and the line says the change is not in the week */
-  it("an owner's memory save on its way when the tab starts to follow meets the seat, and the tab says so (task 111)", async () => {
+  /* task 271: a tab that starts to follow waits for the owner's outbox save.
+     In time, the row meets the seat and no loss line is needed; past the
+     bound, task 111's settled claims stand: the late row meets the moved
+     seat, and the following tab's owner line says it is not in the week. */
+  it('"use MEW here" waits for an owner\'s memory save on its way, and the row meets the seat', async () => {
     vi.stubGlobal('window', new EventTarget())
     const { a } = await writerWithRule()
     /* the owner ticks a block done in A: its save waits at its read of the
@@ -1818,9 +1818,38 @@ describe('two-tabs: with brain records on, one tab keeps the brain', () => {
     await until(() => br.marksHold?.reached === true, "A's save waits at its read")
 
     const b = await openTab()
-    await b.getState().takeOverHere()
-    await until(() => a.getState().writerSeat === 'follower', 'A follows')
+    const taking = b.getState().takeOverHere()
     await landed()
+    expect(a.getState().writerSeat, 'the seat waits for the outbox save').not.toBe('follower')
+    expect(a.getState().seatLostWrite, 'SPEC: A has said nothing yet').toBe(false)
+
+    answer()
+    await taking
+    await landed()
+    const kept = await stored()
+    expect(
+      kept.memory.map((e) => e.id),
+      'the row landed before the hand-over'
+    ).toContain(row.id)
+    expect(a.getState().writerSeat).toBe('follower')
+    expect(a.getState().seatLostWrite, 'the save landed, so A says nothing of a loss').toBe(false)
+  })
+
+  it("an owner's memory save past the hand-over's bound meets the seat, and the tab says so (task 111)", async () => {
+    vi.stubGlobal('window', new EventTarget())
+    const { a } = await writerWithRule()
+    let answer = () => {}
+    br.marksHold = { until: new Promise<void>((r) => (answer = r)), reached: false }
+    a.getState().toggleComplete('review')
+    const row = a.getState().memory.findLast((e) => e.kind === 'completed')!
+    await until(() => br.marksHold?.reached === true, "A's save waits at its read")
+
+    const b = await openTab()
+    const taking = b.getState().takeOverHere()
+    await new Promise((r) => setTimeout(r, 3_100))
+    await taking
+    await landed()
+    expect(a.getState().writerSeat, 'the bound lets the seat move').toBe('follower')
     expect(a.getState().seatLostWrite, 'SPEC: A has said nothing yet').toBe(false)
 
     answer()
@@ -1831,7 +1860,7 @@ describe('two-tabs: with brain records on, one tab keeps the brain', () => {
       'SPEC: the row is not in the week'
     ).not.toContain(row.id)
     expect(a.getState().seatLostWrite, "the owner's tick did not land: A says so").toBe(true)
-  })
+  }, 15_000)
 })
 
 /* ── a restore and its way back are the writer's (H8, H9, H6) ─────────── */
@@ -2170,7 +2199,7 @@ describe('two-tabs: a restore and its way back are the writer’s', () => {
   })
 
   /* #303's minute: a step of a put-back that waits is tried again a minute
-     later. Only the writer says so and tries (H9, ruling 4703) */
+     later. Only the writer says so and tries (H9) */
   it("a put-back step that waits is tried again by the writer only: the old writer's minute does nothing", async () => {
     const { a } = await restoredInA()
     const b = await openTab()
@@ -2459,13 +2488,12 @@ describe('two-tabs: on the web, a way back is offered in the tab that holds its 
       'What the put-back set aside is kept in the tab where you put it back, until that tab is reloaded or closed: one tap there brings it back.'
     )
     /* typed in A. Task 97 (N6): B's line and its answer came after the
-       put-back, so A names them and asks once more; typed again, it is the
-       ask's chip */
+       put-back, so A asks once more, counting only B's own message */
     await a.getState().speak('bring it back')
     await until(() => a.getState().writerSeat === 'writer', 'A writes again')
     await until(() => /^Bringing it back/.test(a.getState().chat.at(-1)?.body ?? ''), 'A asks')
     expect(a.getState().chat.at(-1)?.body).toBe(
-      'Bringing it back sets aside what changed here since the put-back: 2 chat messages. I keep a copy of that first, until this tab is reloaded or closed, and one tap puts it back.'
+      'Bringing it back sets aside what changed here since the put-back: 1 chat message. I keep a copy of that first, until this tab is reloaded or closed, and one tap puts it back.'
     )
     expect(mewSaid(a.getState().chat, /^Brought back/)).toEqual([])
     await a.getState().speak('bring it back')

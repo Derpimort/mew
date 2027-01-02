@@ -1,4 +1,4 @@
-/* Task 139: the last edit before a close is kept. ui-tester-drag's c9 run
+/* Task 139: the last edit before a close is kept. The c9 browser run
    (640 closes): an edit whose IndexedDB transaction was still open at
    pagehide was lost 91 of 129 times, silently. Here a close is pagehide
    with the store's writes still open (they never land: the page is gone),
