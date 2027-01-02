@@ -1,0 +1,620 @@
+/* Task 312: "copy link" beside every door MEW opens to the system browser.
+
+   The desktop app, against the built preview: the Tauri stub records every
+   address handed to the system browser (window.__tauri.openedUrls), and the
+   clipboard is the browser's own, read back after each tap. For each door the
+   proof taps the door, then its chip, and checks the clipboard holds exactly
+   the address the door opened:
+   1. a reply with three links, the owner's look: at rest no chip shows and
+      none takes room; a hover on a link shows its chip alone, and it stays
+      while the pointer moves onto it; keyboard focus on a link shows its chip,
+      Tab reaches the chip right after its link, Enter copies and it says so;
+      a refused clipboard leaves the address in a field that takes focus and
+      selects it; in a 320-wide window each chip stays inside its reply;
+   2. the sources list: each web row's chip, always shown, and none on a row
+      that opens nothing;
+   3. the cards: the ChatGPT plan's Manage usage, the Claude Code setup line,
+      the key setup flow's keys page;
+   4. the onboarding cards: the keys link and the Google Cloud console.
+   Each chip is a button named "copy link: <what it opens>", reads at 4.5:1
+   or more, and no copy reaches the chat, a log line, the stored state or a
+   backup. Carbon and white.
+   Writes to shots/latest (shotsDir), so a run leaves the tracked canon as it is.
+   Usage: node scripts/shoot-copy-link.mjs [baseUrl]  (default http://localhost:5199) */
+
+import path from 'node:path'
+import { configure } from './lib/configure.mjs'
+import {
+  assertBuild,
+  baseUrl,
+  boot,
+  checks,
+  launch,
+  shot,
+  shotsDir,
+  until,
+} from './lib/harness.mjs'
+import { installTauriStub } from './lib/tauri-stub.mjs'
+
+const base = baseUrl()
+await assertBuild(base)
+const out = shotsDir()
+const { browser, ctx, page, pageErrors } = await launch()
+const { check, finish } = checks()
+await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(base).origin })
+
+/* every console line, to show no copied address reaches a log */
+const consoleLines = []
+page.on('console', (m) => consoleLines.push(m.text()))
+/* a link the hook let through would open a second window */
+let popups = 0
+ctx.on('page', () => popups++)
+/* nothing leaves the box */
+await page.route(/^https?:\/\/(?!localhost|127\.0\.0\.1)/, (route) => route.abort())
+
+await page.addInitScript(installTauriStub)
+/* the plan cards' shell answers: a ChatGPT plan in use, and Claude Code not
+   installed, so each card shows its door */
+await page.addInitScript(() => {
+  const invoke = window.__TAURI__.core.invoke
+  window.__TAURI__.core.invoke = async (cmd, args) => {
+    if (cmd === 'chatgpt_status')
+      return { email: null, planUsage: true, storage: 'OS secret store' }
+    if (cmd === 'claude_probe')
+      return {
+        installed: false,
+        path: null,
+        version: null,
+        supported: false,
+        loggedIn: false,
+        authMethod: null,
+      }
+    return invoke(cmd, args)
+  }
+})
+await boot(page, base)
+/* the demo morning posts its nudge a few seconds after boot; it lands first,
+   so no message scrolls the log under the pointer mid-check */
+await until(async () => (await page.locator('.tui-nudge').count()) > 0, 15000)
+await page.waitForTimeout(500)
+
+/* a theme change, once the chips' colour transitions (0.18 s) have run */
+const theme = async (themeMode) => {
+  await configure(page, { themeMode })
+  await page.waitForTimeout(400)
+}
+const clip = () => page.evaluate(() => navigator.clipboard.readText())
+const opened = () => page.evaluate(() => window.__tauri.openedUrls.slice())
+
+/** Tap a door: the address the system browser is handed. */
+async function opens(door) {
+  const before = (await opened()).length
+  await door.click()
+  return await until(async () => {
+    const all = await opened()
+    return all.length > before ? all[all.length - 1] : null
+  }, 3000)
+}
+
+/** Tap a chip (or press Enter on it): what the clipboard then holds. */
+async function copies(chip, how = 'click') {
+  await page.evaluate(() => navigator.clipboard.writeText(''))
+  if (how === 'enter') await page.keyboard.press('Enter')
+  else await chip.click()
+  return await until(async () => (await clip()) || null, 3000)
+}
+
+/* every address a chip copied, for the checks that nothing kept one */
+const copied = new Set()
+/** A door and its chip: the chip copies what the door opens. */
+async function doorCopies(where, door, chip) {
+  const url = await opens(door)
+  const got = await copies(chip)
+  if (got) copied.add(got)
+  check(
+    !!url && got === url,
+    `${where}: the chip copies what the door opens (${url ?? 'nothing opened'})`
+  )
+  return url
+}
+
+/** The lowest contrast of the shown chips' words on their own ground. The
+    compact chip's ground is its tint over the raised surface; the card
+    chip's is its tint over the nearest solid ground behind it. */
+const chipContrast = (scope) =>
+  scope.evaluate((root) => {
+    const probe = (prop, value) => {
+      const s = document.createElement('span')
+      s.style[prop] = value
+      root.appendChild(s)
+      const c = getComputedStyle(s)[prop]
+      s.remove()
+      return c
+    }
+    /* rgb()/rgba(), or color(srgb r g b / a) with channels from 0 to 1 (what
+       a color-mix() computes to) */
+    const rgba = (c) => {
+      const [r, g, b, a = 1] = (c.match(/[\d.]+/g) ?? []).map(Number)
+      const k = c.startsWith('color(srgb') ? 255 : 1
+      return { r: r * k, g: g * k, b: b * k, a }
+    }
+    const over = (top, under) => ({
+      r: top.r * top.a + under.r * (1 - top.a),
+      g: top.g * top.a + under.g * (1 - top.a),
+      b: top.b * top.a + under.b * (1 - top.a),
+      a: 1,
+    })
+    /* the grounds behind an element: its nearest painted ancestor's colour
+       over what is behind that, or each stop of its gradient (a card is a
+       gradient from top to bottom; the worst stop counts) */
+    const groundsBehind = (el) => {
+      const layers = []
+      const under = (c) => layers.reduceRight((acc, l) => over(l, acc), c)
+      for (let e = el.parentElement; e; e = e.parentElement) {
+        const css = getComputedStyle(e)
+        const stops = css.backgroundImage.startsWith('linear-gradient')
+          ? (css.backgroundImage.match(/rgba?\([^)]*\)/g) ?? []).map(rgba)
+          : []
+        if (stops.length && stops.every((c) => c.a >= 1)) return stops.map(under)
+        const c = rgba(css.backgroundColor)
+        if (c.a >= 1) return [under(c)]
+        if (c.a > 0) layers.push(c)
+      }
+      return [under({ r: 255, g: 255, b: 255, a: 1 })]
+    }
+    const lum = ({ r, g, b }) => {
+      const [R, G, B] = [r, g, b].map((v) => {
+        v /= 255
+        return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4
+      })
+      return 0.2126 * R + 0.7152 * G + 0.0722 * B
+    }
+    const tint = rgba(probe('backgroundColor', 'var(--ice-soft)'))
+    const raised = rgba(probe('backgroundColor', 'var(--panel2)'))
+    const ratios = [...root.querySelectorAll('button[aria-label^="copy link: "]')]
+      .filter((b) => getComputedStyle(b.closest('.link-copy-pop') ?? b).opacity === '1')
+      .flatMap((b) => {
+        const grounds = b.classList.contains('link-copy')
+          ? [over(tint, raised)]
+          : groundsBehind(b).map((g) => over(rgba(getComputedStyle(b).backgroundColor), g))
+        const fg = lum(rgba(getComputedStyle(b).color))
+        return grounds.map((ground) => {
+          const bg = lum(ground)
+          return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05)
+        })
+      })
+    /* floored, so a line printed at 4.5 is at 4.5 or more */
+    return ratios.length ? Math.floor(Math.min(...ratios) * 100) / 100 : 0
+  })
+
+/* ── 1 · a reply with three links, the owner's look ─────────────────────── */
+const LINKS = [
+  ['Leroy, 2009', 'https://doi.org/10.1016/j.obhdp.2009.04.002'],
+  ['a study of ultradian rhythms', 'https://pmc.ncbi.nlm.nih.gov/articles/PMC6534416/'],
+  ['a review of breaks', 'https://research.example.com/focus?topic=breaks&year=2024'],
+]
+const REPLY = `Three reads on focus blocks: [${LINKS[0][0]}](${LINKS[0][1]}) on what switching mid-task leaves behind, [${LINKS[1][0]}](${LINKS[1][1]}) on the 90-minute rhythm, and [${LINKS[2][0]}](${LINKS[2][1]}) on how long a pause should be.`
+
+const before = await page.locator('[data-msg]').count()
+await page.evaluate((b) => window.__mewSay?.(b, 'mew'), REPLY)
+await until(async () => (await page.locator('[data-msg]').count()) > before)
+const replyId = await page.locator('[data-msg]').last().getAttribute('data-msg')
+const reply = page.locator(`[data-msg="${replyId}"]`)
+const link = (i) => reply.locator('.md-link-at > a').nth(i)
+const chipOf = (i) => reply.locator('.md-link-at .link-copy').nth(i)
+
+/** Each link's chip: shown or not, whether the pointer passes it, its name,
+    whether it sits inside the reply and where the link ends. */
+const chipsNow = () =>
+  reply.evaluate((el) => {
+    const art = el.getBoundingClientRect()
+    return [...el.querySelectorAll('.md-link-at')].map((w) => {
+      const a = w.querySelector('a')
+      const pop = w.querySelector('.link-copy-pop')
+      const btn = pop.querySelector('button')
+      const css = getComputedStyle(pop)
+      const p = pop.getBoundingClientRect()
+      const ends = [...a.getClientRects()].at(-1)
+      return {
+        shown: css.opacity === '1',
+        passes: css.pointerEvents === 'none',
+        name: btn.getAttribute('aria-label'),
+        inside: p.left >= art.left - 0.5 && p.right <= art.right + 0.5,
+        atEnd:
+          p.left >= ends.right - 3 &&
+          p.left <= ends.right + 1 &&
+          p.top < ends.bottom &&
+          p.bottom > ends.top,
+        focused: btn === document.activeElement,
+      }
+    })
+  })
+const shownNow = async () => (await chipsNow()).map((c) => c.shown)
+const settle = () => page.waitForTimeout(220)
+const rest = async () => {
+  await page.evaluate(() => document.activeElement?.blur?.())
+  await page.mouse.move(1, 1)
+  await settle()
+}
+
+/* where every link sits, with the chips in and with them taken out */
+const linkRects = () =>
+  reply.evaluate((el) =>
+    [...el.querySelectorAll('.md-link-at > a')].map((a) =>
+      [...a.getClientRects()].map((r) => [r.left, r.top, r.width, r.height].map(Math.round))
+    )
+  )
+
+for (const mode of ['carbon', 'white']) {
+  await theme(mode)
+  await rest()
+  await reply.scrollIntoViewIfNeeded()
+
+  /* at rest: no chip shows, the pointer passes through, and none takes room */
+  const still = await chipsNow()
+  check(
+    still.length === 3 && still.every((c) => !c.shown && c.passes),
+    `${mode}: at rest none of the three chips shows, and the pointer passes through`
+  )
+  const withChips = await linkRects()
+  const hideChips = (hide) =>
+    reply.evaluate((el, h) => {
+      for (const pop of el.querySelectorAll('.link-copy-pop')) pop.style.display = h ? 'none' : ''
+    }, hide)
+  await hideChips(true)
+  const without = await linkRects()
+  await hideChips(false)
+  check(
+    JSON.stringify(withChips) === JSON.stringify(without),
+    `${mode}: the chips take no room: every link sits where it would with none`
+  )
+  await shot(page, path.join(out, `copy-link-1-reply-rest-${mode}.png`))
+
+  /* hover: the hovered link's chip alone, at the link's end, inside the reply */
+  await link(1).hover()
+  await settle()
+  const hovered = await chipsNow()
+  check(
+    hovered.map((c) => c.shown).join() === 'false,true,false',
+    `${mode}: a hover on the second link shows its chip alone`
+  )
+  check(
+    hovered[1].atEnd && hovered[1].inside,
+    `${mode}: the chip sits where the link ends, inside the reply`
+  )
+  await shot(page, path.join(out, `copy-link-2-reply-hover-${mode}.png`))
+  /* the pointer moves from the link's end onto the chip: it stays */
+  const box = await chipOf(1).boundingBox()
+  const end = await link(1).evaluate((a) => {
+    const r = [...a.getClientRects()].at(-1)
+    return { x: r.right - 2, y: r.top + r.height / 2 }
+  })
+  let stayed = true
+  for (let step = 0; step <= 6; step++) {
+    const x = end.x + ((box.x + box.width / 2 - end.x) * step) / 6
+    await page.mouse.move(x, end.y)
+    await page.waitForTimeout(40)
+    stayed &&= (await shownNow())[1]
+  }
+  check(stayed, `${mode}: the chip stays while the pointer moves from the link onto it`)
+  await rest()
+
+  /* keyboard focus: the link's chip shows; Tab reaches it right after its link */
+  await link(0).focus()
+  await settle()
+  check(
+    (await shownNow()).join() === 'true,false,false',
+    `${mode}: keyboard focus on the first link shows its chip alone`
+  )
+  await page.keyboard.press('Tab')
+  await settle()
+  const onChip = await chipsNow()
+  check(
+    onChip[0].focused && onChip[0].shown,
+    `${mode}: Tab from the link lands on its chip, which stays shown`
+  )
+  check(
+    onChip.map((c) => c.name).join(' | ') ===
+      LINKS.map(([label]) => `copy link: ${label}`).join(' | '),
+    `${mode}: each chip is named "copy link: <the link's words>"`
+  )
+  await shot(page, path.join(out, `copy-link-3-reply-focus-${mode}.png`))
+  await page.keyboard.press('Tab')
+  await settle()
+  check(
+    (await shownNow()).join() === 'false,true,false',
+    `${mode}: Tab on to the next link hides the first chip and shows the next`
+  )
+  check(
+    (await chipContrast(reply)) >= 4.5,
+    `${mode}: a shown chip's words read at ${await chipContrast(reply)}:1 (4.5 or more)`
+  )
+  await rest()
+}
+
+/* each link's chip copies exactly what the link opens */
+const chatBefore = await page.locator('[data-msg]').count()
+for (const i of [0, 1, 2]) {
+  await link(i).hover()
+  await settle()
+  await doorCopies(`the reply's link ${i + 1}`, link(i), chipOf(i))
+  await rest()
+}
+/* Enter on a focused chip copies too, and it says so */
+const firstOpened = (await opened()).find((u) => u.startsWith('https://doi.org/'))
+await link(0).focus()
+await page.keyboard.press('Tab')
+const byKey = await copies(chipOf(0), 'enter')
+check(byKey === firstOpened, `Enter on a focused chip copies its link (${byKey})`)
+const said = await reply.locator('.md-link-at').nth(0).locator('[role="status"]').textContent()
+check(said === 'Copied.', `a screen reader hears "Copied." (${said})`)
+check((await chipOf(0).textContent()) === 'copied', 'the chip reads "copied" after it copies')
+
+/* a refused clipboard: the address in a field that takes focus and selects it */
+await rest()
+await page.evaluate(() => {
+  window.__clipboard = navigator.clipboard
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: {
+      writeText: async () => {
+        throw new DOMException('refused', 'NotAllowedError')
+      },
+    },
+  })
+})
+const thirdOpened = (await opened()).find((u) => u.startsWith('https://research.example.com/'))
+await link(2).hover()
+await settle()
+await chipOf(2).click()
+const field = reply.locator('.md-link-at').nth(2).locator('input.link-copy-field')
+check(
+  !!(await until(async () => (await field.count()) === 1, 3000)),
+  'a refused clipboard leaves the address in a read-only field'
+)
+const byHand = await field.evaluate((f) => ({
+  value: f.value,
+  readOnly: f.readOnly,
+  focused: f === document.activeElement,
+  selected: f.selectionStart === 0 && f.selectionEnd === f.value.length,
+  name: f.getAttribute('aria-label'),
+}))
+check(byHand.value === thirdOpened, `the field holds the address the link opens (${byHand.value})`)
+check(
+  byHand.readOnly && byHand.focused && byHand.selected,
+  'the field is read-only, takes focus and selects the address, so Ctrl+C copies it'
+)
+check(byHand.name === 'link: a review of breaks', `the field is named (${byHand.name})`)
+await page.mouse.move(1, 1)
+await settle()
+const heldOpen = await chipsNow()
+check(
+  heldOpen[2].shown && heldOpen[2].inside,
+  'the field keeps its chip shown while it holds focus, inside the reply'
+)
+check(
+  (await reply.locator('.md-link-at').nth(2).locator('[role="status"]').textContent()) ===
+    'Select the link below and copy it.',
+  'a screen reader hears "Select the link below and copy it."'
+)
+await shot(page, path.join(out, 'copy-link-4-reply-refused-carbon.png'))
+await page.evaluate(() =>
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: window.__clipboard })
+)
+await rest()
+
+/* 320 wide: every chip stays inside its reply, the one at a line's end too */
+await page.setViewportSize({ width: 320, height: 840 })
+const toggle = page.locator('.main-chat-toggle')
+await toggle.waitFor()
+if (!(await page.locator('.main-page.chat-open').count())) await toggle.click()
+await reply.scrollIntoViewIfNeeded()
+const narrow = []
+for (const i of [0, 1, 2]) {
+  await link(i).hover()
+  await settle()
+  narrow.push((await chipsNow())[i])
+}
+check(
+  narrow.every((c) => c.shown && c.inside),
+  `at 320 wide every chip shows inside its reply (${narrow.map((c) => c.inside).join(', ')})`
+)
+await link(2).hover()
+await settle()
+await shot(page, path.join(out, 'copy-link-5-reply-320-carbon.png'))
+await page.setViewportSize({ width: 1280, height: 840 })
+await rest()
+const added = await page.evaluate(
+  (n) => [...document.querySelectorAll('[data-msg]')].slice(n).map((m) => m.textContent),
+  chatBefore
+)
+/* a nudge may come on its own clock meanwhile; no message holds a copied address */
+check(
+  added.every((text) => ![...copied].some((u) => text.includes(u))),
+  `the copies add nothing to the chat (${added.length} message(s) came meanwhile, none holding a copied address)`
+)
+
+/* ── 2 · the sources list: each web row's chip, always shown ─────────────── */
+const SOURCES = [
+  {
+    url: 'https://www.example.org/studies/walks-and-mood',
+    title: 'Short walks and mood across a working day',
+    preview: 'A ten-minute walk between tasks lifted mood for the hour that followed.',
+  },
+  { url: 'https://pmc.ncbi.nlm.nih.gov/articles/PMC6534416/' },
+  { url: 'file:///restored/notes.txt', title: 'A note from a restored backup' },
+  { url: 'https://research.example.com/focus', title: 'Focus and breaks: a review' },
+]
+await page.evaluate(
+  (s) => window.__mewSay?.('Short breaks between focus blocks help most people.', 'mew', s),
+  SOURCES
+)
+const sources = await until(async () => {
+  const all = page.locator('.sources')
+  return (await all.count()) ? all.last() : null
+})
+await sources.locator('.src-chip').click()
+const list = sources.locator('.src-list')
+const rowsNow = () =>
+  list.evaluate((el) =>
+    [...el.querySelectorAll('.src-row')].map((row) => {
+      const btn = row.querySelector('button.link-copy')
+      const r = row.getBoundingClientRect()
+      const b = btn?.getBoundingClientRect()
+      return {
+        link: !!row.querySelector('a.src-title'),
+        chip: btn?.getAttribute('aria-label') ?? null,
+        shown: !!btn && getComputedStyle(btn).opacity === '1' && b.width > 0,
+        inRow: !!b && b.left >= r.left - 0.5 && b.right <= r.right + 0.5,
+      }
+    })
+  )
+for (const mode of ['carbon', 'white']) {
+  await theme(mode)
+  await page.mouse.move(1, 1)
+  await list.scrollIntoViewIfNeeded()
+  const rows = await rowsNow()
+  check(
+    rows.filter((r) => r.link).every((r) => r.chip && r.shown && r.inRow),
+    `${mode}: each web row shows its chip at rest, inside its row`
+  )
+  check(
+    rows.filter((r) => !r.link).every((r) => !r.chip),
+    `${mode}: a row that opens nothing has no chip`
+  )
+  check(
+    (await chipContrast(list)) >= 4.5,
+    `${mode}: the rows' chips read at ${await chipContrast(list)}:1 (4.5 or more)`
+  )
+  await shot(page, path.join(out, `copy-link-6-sources-${mode}.png`))
+}
+const titles = list.locator('a.src-title')
+const rowChips = list.locator('button.link-copy')
+check(
+  (await rowChips.evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-label')))).join(' | ') ===
+    'copy link: Short walks and mood across a working day | copy link: Articles › PMC6534416 | copy link: Focus and breaks: a review',
+  'each row chip is named for its title'
+)
+for (let i = 0; i < 3; i++) await doorCopies(`sources row ${i + 1}`, titles.nth(i), rowChips.nth(i))
+await titles.nth(0).focus()
+await page.keyboard.press('Tab')
+check(
+  await rowChips.nth(0).evaluate((b) => b === document.activeElement),
+  'Tab from a row title lands on its chip'
+)
+await page.keyboard.press('Escape')
+
+/* ── 3 · the cards in Settings ──────────────────────────────────────────── */
+await page.click('.navlink:has-text("settings")')
+await page.waitForSelector('.set-card h2')
+
+const cardChip = (name) => page.locator(`button[aria-label="copy link: ${name}"]`)
+async function cardDoor(where, door, name, file) {
+  await door.scrollIntoViewIfNeeded()
+  const chip = cardChip(name)
+  check((await chip.count()) === 1, `${where}: one chip, named "copy link: ${name}"`)
+  const url = await doorCopies(where, door, chip)
+  const line = chip.locator('xpath=following-sibling::*[@role="status"][1]')
+  if ((await line.count()) === 1)
+    check(
+      (await line.textContent()) === 'Copied.',
+      `${where}: the line beside the chip says "Copied."`
+    )
+  for (const mode of ['carbon', 'white']) {
+    await theme(mode)
+    await page.mouse.move(1, 1)
+    check(
+      (await chipContrast(chip.locator('xpath=..'))) >= 4.5,
+      `${where}, ${mode}: the chip reads at ${await chipContrast(chip.locator('xpath=..'))}:1 (4.5 or more)`
+    )
+    await shot(page, path.join(out, `${file}-${mode}.png`))
+  }
+  await theme('carbon')
+  return url
+}
+
+await configure(page, { modelLocation: 'remote', remoteProvider: 'openai', modelAccess: 'plan' })
+const manage = page.locator('button', { hasText: 'Manage usage' })
+check(
+  !!(await until(async () => (await manage.count()) === 1, 5000)),
+  'the ChatGPT plan card shows Manage usage'
+)
+const usage = await cardDoor(
+  'the ChatGPT plan card',
+  manage,
+  'the ChatGPT usage page',
+  'copy-link-7-chatgpt-card'
+)
+
+await configure(page, { remoteProvider: 'anthropic', modelAccess: 'plan' })
+const setup = page.locator('.plan-fix a.md-link')
+check(
+  !!(await until(async () => (await setup.count()) === 1, 5000)),
+  'the Claude plan card shows its install line'
+)
+const setupUrl = await cardDoor(
+  'the Claude plan card',
+  setup,
+  'the Claude Code setup page',
+  'copy-link-8-claude-card'
+)
+
+await configure(page, { modelAccess: 'key' })
+await page.locator('button', { hasText: 'Set up AI' }).click()
+await page.locator('[role="dialog"] button', { hasText: 'next →' }).click()
+const keys = page.locator('[role="dialog"] a', { hasText: 'Open Anthropic keys' })
+const keysUrl = await cardDoor(
+  'the key setup flow',
+  keys,
+  'the Anthropic keys page',
+  'copy-link-9-keys'
+)
+await page.keyboard.press('Escape')
+
+/* ── 4 · the onboarding cards ───────────────────────────────────────────── */
+await page.locator('button, a', { hasText: 'back to your week' }).first().click()
+await page.waitForSelector('.nx-stage')
+await configure(page, { hasSeenOnboarding: false })
+await page.waitForSelector('.ob-scrim[role="dialog"]', { timeout: 8000 })
+for (let i = 0; i < 6 && !(await page.locator('.ob-later').count()); i++)
+  await page.click('.ob-nav .btn-primary')
+const obKeys = page.locator('.ob-card a', { hasText: 'open Anthropic keys' })
+const obKeysUrl = await cardDoor(
+  'the onboarding key card',
+  obKeys,
+  'the Anthropic keys page',
+  'copy-link-10-onboarding-keys'
+)
+await page.click('.ob-later')
+const cloud = page.locator('.ob-card a', { hasText: 'Google Cloud console' })
+await cloud.waitFor({ timeout: 5000 })
+const cloudUrl = await cardDoor(
+  'the onboarding calendar card',
+  cloud,
+  'the Google Cloud console',
+  'copy-link-11-onboarding-calendar'
+)
+await page.keyboard.press('Escape')
+
+/* ── 5 · nothing kept ───────────────────────────────────────────────────── */
+const fixed = [usage, setupUrl, keysUrl, obKeysUrl, cloudUrl].filter(Boolean)
+check(fixed.length === 5, `every card door opened (${fixed.length} of 5)`)
+await page.evaluate(() => window.__tauri.requestClose())
+await page.waitForTimeout(300)
+const kept = await page.evaluate(() => ({
+  stored: JSON.stringify({ ...localStorage }),
+  files: [...window.__tauri.files.values()].join('\n'),
+  written: window.__tauri.writes,
+}))
+check(kept.written > 0, `a backup was written after the copies (${kept.written} writes)`)
+check(
+  fixed.every((u) => !kept.stored.includes(u) && !kept.files.includes(u)),
+  'no card address copied reaches the stored state or the backup'
+)
+check(
+  [...copied].every((u) => !consoleLines.some((line) => line.includes(u))),
+  `no copied address reaches a log line (${copied.size} addresses, ${consoleLines.length} lines)`
+)
+check(popups === 0, 'no door opened a second window: every one went to the system browser')
+
+await finish(browser, pageErrors, 'copy link: every door copies what it opens, in both themes')

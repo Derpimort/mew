@@ -249,6 +249,10 @@
   font-size: 11.5px;
   font-weight: 600;
   padding: 6px 14px;
+  /* task 312: the accent with a share of ink, so the words read at 4.5:1 or
+     more on the chip's tint in every pet and theme (the accent alone read
+     4.05:1 on a white card) */
+  color: color-mix(in srgb, var(--ice) 70%, var(--ink));
 }
 
 /* "copy link" (task 312), beside each door to the system browser. On a card
@@ -292,7 +296,7 @@
   align-items: center;
   border-radius: 7px;
   white-space: nowrap;
-  color: var(--ice);
+  color: color-mix(in srgb, var(--ice) 70%, var(--ink));
   background: linear-gradient(var(--ice-soft), var(--ice-soft)), var(--panel2);
   box-shadow: inset 0 0 0 1px var(--ice-bd);
   transition: background 0.18s ease;
@@ -312,8 +316,13 @@
 /* In a reply's running text the chip takes no room: it sits where the link
    ends (its static place, over the text after it) and shows while the link
    or the chip is hovered or holds focus. At rest it is see-through and lets
-   the pointer pass, and Tab still reaches it right after its link. Its left
-   padding meets the link's last letter, so the pointer crosses no gap. */
+   the pointer pass, and Tab still reaches it right after its link. */
+.md-link-at {
+  /* the chip's containing block: inside the log's scroller, so it scrolls
+     with its link (a positioned box outside the scroller would hold it where
+     the link was) */
+  position: relative;
+}
 .md-link-at .link-copy-pop {
   position: absolute;
   z-index: 2;
@@ -321,7 +330,10 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 4px;
-  padding-left: 3px;
+  /* it starts 2 px inside the link's last letter: the pointer never crosses
+     a gap between the two, where the hover would drop */
+  margin-left: -2px;
+  padding-left: 7px;
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.12s ease;

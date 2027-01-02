@@ -33,6 +33,7 @@
     "shoot:dayview": "node scripts/shoot-dayview.mjs",
     "shoot:desktop": "node scripts/shoot-desktop.mjs",
     "shoot:chatgpt-plan": "node scripts/shoot-chatgpt-plan.mjs",
+    "shoot:copy-link": "node scripts/shoot-copy-link.mjs",
     "shoot:claude-plan": "node scripts/shoot-claude-plan.mjs",
     "shoot:oauth": "node scripts/shoot-oauth.mjs",
     "shoot:one-writer": "node scripts/shoot-one-writer.mjs",
