@@ -4,7 +4,7 @@
    imports no SDK, so the plan route carries the same rules without the keyed
    route's provider packages. */
 
-import { evidenceFor, evidenceLine } from '../../domain/evidence'
+import { evidenceFor, evidenceLine, evidenceSource } from '../../domain/evidence'
 import type { SourceRef } from '../../domain/types'
 import type { ChatTurn } from './types'
 
@@ -49,6 +49,6 @@ export function evidenceCited(thread: readonly ChatTurn[], reply: string): Sourc
       const esc = author.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
       return new RegExp(`\\b${esc}\\b[^\\n]{0,24}?\\b${year}\\b`).test(reply)
     })
-    .map((e) => ({ url: e.url, title: e.cite }))
+    .map(evidenceSource)
     .slice(0, MAX_SOURCES)
 }

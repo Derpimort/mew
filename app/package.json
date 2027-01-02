@@ -39,6 +39,7 @@
     "shoot:review": "node scripts/shoot-review.mjs",
     "shoot:readable": "node scripts/shoot-readable.mjs",
     "shoot:rescue": "node scripts/shoot-rescue.mjs",
+    "shoot:sources": "node scripts/shoot-sources.mjs",
     "shoot:sustenance": "node scripts/shoot-sustenance.mjs",
     "shoot:threads": "node scripts/shoot-threads.mjs",
     "shoot:update": "node scripts/shoot-update.mjs",
