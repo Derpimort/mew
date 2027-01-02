@@ -167,8 +167,8 @@ export function putBackDisk(
 
 /** Task 113, by the ruling on review M1: the backfill ledger
     (brainBackfillAt) is each brain's, keyed by the brain it names, and a
-    restore never lowers a mark this profile holds (an older mark would make
-    the backfill read and skip what the brain already holds).
+    restore never lowers a mark this profile holds (an older mark re-sends
+    the window, and the pinned brain drops its repeated entries).
     - An endpoint ('endpoint:<url>') is the same brain from any profile: it
       keeps the higher of this profile's mark and the backup's, so a new or
       reinstalled profile on that brain offers it nothing again.

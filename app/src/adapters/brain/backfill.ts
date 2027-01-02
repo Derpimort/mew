@@ -29,7 +29,6 @@ export async function sidecarHoldsBackfill(
 }
 
 export async function replayBackfill(opts: {
-  port: BrainPort
   events: MemoryEvent[]
   knownProjects: string[]
   live: () => boolean

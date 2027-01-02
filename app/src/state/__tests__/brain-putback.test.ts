@@ -2904,6 +2904,7 @@ describe("task 113 — this device's machine keys, through every door", () => {
       void importing.then(() => (landed = true))
       await run(5_000)
       const beforeRelease = landed
+      expect(h.getPageHold, 'the probe reached the held page read').toBeNull()
       release()
       await importing
       expect(beforeRelease).toBe(true)

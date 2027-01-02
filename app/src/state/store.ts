@@ -6559,11 +6559,9 @@ export const useMew = create<MewState>((set, get) => {
          (brainBack) or on the next start. A stack already in goes on in this
          turn, so the first claim lands with the call. */
       const stack = brainChunk.stack() ?? (await brainChunk.load())
-      const port = brainChunk.loaded()
-      if (!stack || !port) return
+      if (!stack) return
       const sendBackfill = (page: BrainPage) => brainChunk.ingestClaimed(() => page)
       await stack.replayBackfill({
-        port,
         events,
         knownProjects: known,
         live: () =>
