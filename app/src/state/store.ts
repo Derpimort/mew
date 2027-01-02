@@ -3924,29 +3924,15 @@ export function driftReply(
     ? mover.driftCollisions(blocks, placed, todayKey, nowMin, prefs, holdProtected, hours)
     : staysAll(blocks, placed, prefs)
   let next = blocks
-  const driftedIds: string[] = []
-  const moved: string[] = []
+  let driftedIds: string[] = []
+  let driftPart = ''
   const placedBase = placed.title.split('—')[0].trim()
-  for (const d of res.drifts) {
-    next = week.move(next, d.block.id, d.toDayKey, d.toStartMin)
-    driftedIds.push(d.block.id)
-    const name = d.block.title.split('—')[0].trim()
-    const where = d.toDayKey === placed.dayKey ? '' : `${dayInWords(d.toDayKey, todayKey)} `
-    /* task 105 round 1: a move that bends the block's own rule says so */
-    const bent = d.offUsual != null ? `off its usual ${fmtTime(d.offUsual)}` : (d.bent ?? '')
-    const bend = bent ? ` (${bent})` : ''
-    /* task 107: the block keeps why MEW moved it, and from where */
-    next = withWhy(next, d.block.id, {
-      by: 'mew',
-      act: 'moved',
-      on: todayKey,
-      cleared: placedBase,
-      from: { day: d.block.dayKey, start: d.block.startMin },
-      ...(bent ? { notes: [bent] } : {}),
-    })
-    moved.push(`${name} to ${where}${fmtTime(d.toStartMin)}${bend}`)
+  if (res.drifts.length) {
+    const words = mover!.driftReplyWords(next, res.drifts, placedBase, placed.dayKey, todayKey)
+    next = words.blocks
+    driftedIds = words.driftedIds
+    driftPart = words.note
   }
-  const driftPart = moved.length ? ` — moved ${moved.join(', ')} to clear ${placedBase}` : ''
   // external/fixed never move — the same honest note clashNote has always given
   const fixedPart = clashNote(res.fixed, prefs)
   /* #12: no clean slot to drift to — the note states the fact only; the
@@ -3963,7 +3949,7 @@ export function driftReply(
   const restPart = restRunsOver(res.rests)
   /* PLANNER 5: a block the owner ranks above the new work keeps its time */
   const kept = res.kept ?? []
-  const keptPart = kept.length ? ` — ${keptLine(kept, placedBase)}` : ''
+  const keptPart = kept.length && mover ? ` — ${mover.keptLine(kept, placedBase)}` : ''
   return {
     blocks: next,
     note: `${driftPart}${fixedPart}${stuckPart}${heldPart}${keptPart}${restPart}`,
@@ -3973,16 +3959,6 @@ export function driftReply(
     keptIds: kept.map((b) => b.id),
     keptNote: keptPart,
   }
-}
-
-/** "Personal time comes before Paperwork in your priorities, so it keeps
-    14:00–15:00": why a block stays where the new work wanted to be */
-function keptLine(kept: Block[], placedBase: string): string {
-  const names = kept.map((b) => b.title.split('—')[0].trim())
-  const spans = kept.map((b) => `${fmtTime(b.startMin)}–${fmtTime(b.endMin)}`)
-  const list = (xs: string[]) =>
-    xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}` : xs[0]
-  return `${list(names)} ${kept.length === 1 ? 'comes' : 'come'} before ${placedBase} in your priorities, so ${kept.length === 1 ? 'it keeps' : 'they keep'} ${list(spans)}`
 }
 
 /** Task 105: what moving block `id` to `to` would move out of its way, read
@@ -4001,13 +3977,8 @@ function clearingFor(
   prefs: PrefPayload[],
   hours: PlannableHours
 ): { ghosts: GhostBlock[]; note: PlacementNote | null } {
-  const moved = week.move(blocks, id, to.dayKey, to.startMin)
-  const landed = moved.find((b) => b.id === id)
-  if (!landed || landed.tag !== 'work' || week.isBackground(landed))
-    return { ghosts: [], note: null }
   if (!dayPlanner) return { ghosts: [], note: null }
-  const d = driftReply(moved, landed, todayKey, nowMin, prefs, false, hours)
-  return dayPlanner.clearingOf(blocks, d, id, to, todayKey)
+  return dayPlanner.clearingFor(blocks, id, to, todayKey, nowMin, prefs, hours, driftReply)
 }
 
 function weekContext(
@@ -5189,11 +5160,11 @@ export const useMew = create<MewState>((set, get) => {
      replay the recent events it never saw through the same sense
      (blockEventPage). The ledger is a per-brain watermark
      (settings.brainBackfillAt): an event ts ≤ the mark has had its ONE offer
-     — live dispatch or replay — because add_timeline_entry cannot be deduped
-     from this side (the gbrain server is an external pin; page upserts are
-     safe, timeline appends are not). Each event is claimed BEFORE it is
-     sent, one at a time: a quit mid-replay costs at most the event in
-     flight, and the next connect resumes at the mark instead of forfeiting
+     — live dispatch or replay. The pinned gbrain drops a repeated timeline
+     entry on (page, date, summary, source), so a fresh profile's re-offer
+     adds nothing. Each event is claimed
+     BEFORE it is sent, one at a time: a quit mid-replay costs at most the event
+     in flight, and the next connect resumes at the mark instead of forfeiting
      the tail — while a sent-but-unclaimed event (the duplicate window) can
      never exist. The claim persists per event for the same reason: batching
      the writes would reopen that window across a quit. */
@@ -5204,6 +5175,10 @@ export const useMew = create<MewState>((set, get) => {
      supersedes the old loop, which aborts at its next event — between them,
      every event is offered exactly once */
   const backfillPass = new Map<string, number>()
+  /* a restore's backup sidecar mark, held until the ready sidecar says whether
+     it already holds that window */
+  let restoredSidecarMark: number | undefined
+  let restoredSidecarProbe: Promise<void> | null = null
 
   /** Advance one brain's offer mark — monotonic, persisted. The key is the
       caller's truth: live dispatch claims for the brain it dispatches to,
@@ -5944,8 +5919,17 @@ export const useMew = create<MewState>((set, get) => {
         return null
       }
       importUnshown = true
-      await landImport(owed)
-      return { report }
+      restoredSidecarMark = opts.restore
+        ? (JSON.parse(json) as { settings?: Settings | null }).settings?.brainBackfillAt?.sidecar
+        : undefined
+      let landed = false
+      try {
+        await landImport(owed)
+        landed = true
+        return { report }
+      } finally {
+        if (!landed) restoredSidecarMark = undefined
+      }
     })
   }
 
@@ -6639,6 +6623,43 @@ export const useMew = create<MewState>((set, get) => {
       a page can't be honest about a block it can't describe. */
   function maybeBackfillBrain() {
     const s = get()
+    /* A restore's one sidecar ask waits for the gate, then answers beside the
+       boot's other work. A restore before the sidecar is ready keeps its mark
+       for this same call when the gate opens. Empty or no answer means none. */
+    if (restoredSidecarMark !== undefined) {
+      if (!currentBrain(s.settings).on || !brainHears()) return
+      restoredSidecarProbe ??= (async () => {
+        const mark = restoredSidecarMark!
+        const stack = await brainChunk.load()
+        const port = brainChunk.loaded()
+        if (
+          stack &&
+          port &&
+          restoredSidecarMark === mark &&
+          brainHears() &&
+          effectiveBrainKey(get().settings) === 'sidecar' &&
+          get().settings.brainBackfillAt?.sidecar === undefined &&
+          (await stack.sidecarHoldsBackfill(
+            port,
+            get().memory,
+            mark,
+            nowFn() - BACKFILL_WINDOW_MS
+          )) &&
+          restoredSidecarMark === mark &&
+          effectiveBrainKey(get().settings) === 'sidecar' &&
+          get().settings.brainBackfillAt?.sidecar === undefined
+        )
+          await claimBrainOffer('sidecar', mark)
+        restoredSidecarMark = undefined
+        restoredSidecarProbe = null
+        maybeBackfillBrain()
+      })().catch(() => {
+        restoredSidecarMark = undefined
+        restoredSidecarProbe = null
+        maybeBackfillBrain()
+      })
+      return
+    }
     /* task 108: a shut gate claims nothing; its opening runs this again */
     if (!brainHears() || !currentBrain(s.settings).on) return
     void sendDebriefs()
@@ -6672,47 +6693,19 @@ export const useMew = create<MewState>((set, get) => {
          claims nothing, so the history is offered again when it lands
          (brainBack) or on the next start. A stack already in goes on in this
          turn, so the first claim lands with the call. */
-      if (!brainChunk.loaded() && !(await brainChunk.load())) return
-      for (const ev of events) {
-        /* abort while the loop holds the thread, before claiming or sending:
-           — a newer pass owns this brain (it re-selected from the advanced
-             mark, so stopping here is what keeps the handover overlap-free);
-           — the effective brain is no longer the one this replay claimed
-             for: the port reads config live, so the remainder would land on
-             the NEW brain while claimed under the old key — and the new
-             brain's own pass offers these same events. Its ledger stops at
-             the last event actually offered, so switching back resumes
-             exactly there; at most the event in flight straddles a switch. */
-        if (backfillPass.get(key) !== pass || effectiveBrainKey(get().settings) !== key) return
-        if (!brainHears()) return // the gate shut mid-pass: the rest waits under the mark
-        /* F3: a claim the seat refused sends nothing: the rest waits under
-           the mark for the writer */
-        if (!(await claimBrainOffer(key, ev.ts))) return
-        /* the sense reads only title/tag/times — the rest is shape filler */
-        const b: Block = {
-          id: ev.id,
-          title: ev.title!,
-          tag: ev.tag!,
-          dayKey: ev.dayKey,
-          startMin: ev.startMin!,
-          endMin: ev.endMin ?? ev.startMin! + (ev.plannedMin ?? 30),
-          protected: false,
-          status: 'open',
-          calendarRefs: [],
-          estimateSource: 'user',
-        }
-        const kind: BlockEventKind = ev.kind === 'completed' ? 'completed' : 'rolled'
-        await brainChunk.ingestClaimed((k) =>
-          k.blockEventPage(
-            b,
-            kind,
-            ev.dayKey,
-            minOfDay(new Date(ev.ts)),
-            known,
-            dayKey(new Date(ev.ts))
-          )
-        )
-      }
+      const stack = brainChunk.stack() ?? (await brainChunk.load())
+      if (!stack) return
+      const sendBackfill = (page: BrainPage) => brainChunk.ingestClaimed(() => page)
+      await stack.replayBackfill({
+        events,
+        knownProjects: known,
+        live: () =>
+          backfillPass.get(key) === pass &&
+          effectiveBrainKey(get().settings) === key &&
+          brainHears(),
+        claim: (ts) => claimBrainOffer(key, ts),
+        send: sendBackfill,
+      })
     })()
   }
 
@@ -7425,72 +7418,54 @@ export const useMew = create<MewState>((set, get) => {
         else queueMicrotask(() => post([msg]))
         continue
       }
-      const choices: ChatChoice[] = []
-
-      /* shift the work: its next clean slot at or after where it asked to be */
-      const slot = week.nextSlotAfter(s.blocks, placed, placed.startMin, hours)
-      const toDay = slot ? dayWord(slot.dayKey, todayKey) : null
-      if (slot && toDay) {
-        const reply = `move the ${base(placed)} at ${fmtTime(placed.startMin)} to ${toDay} at ${fmtTime(slot.startMin)}`
-        /* PERF 8: the grammar rides the keyless floor's chunk; with it out,
-           the shift chip waits, since its reply cannot be checked */
-        const ask = keyless.ready()?.parseCommand(reply, now)
-        const hit =
-          ask?.kind === 'move' && ask.at
-            ? week.findTarget(s.blocks, ask.query ?? '', todayKey, {
-                at: parseTimeValue(ask.at),
-              })
+      const msg = dayPlanner.driftChoice(
+        s.blocks,
+        placed,
+        flex,
+        rec.keptIds,
+        todayKey,
+        hours,
+        choicesMsg,
+        (placed, slot, day) => {
+          const toDay = dayWord(slot.dayKey, day)
+          if (!toDay) return null
+          const reply = `move the ${base(placed)} at ${fmtTime(placed.startMin)} to ${toDay} at ${fmtTime(slot.startMin)}`
+          /* PERF 8: the grammar rides the keyless floor's chunk; with it out,
+             the shift chip waits, since its reply cannot be checked */
+          const ask = keyless.ready()?.parseCommand(reply, now)
+          const hit =
+            ask?.kind === 'move' && ask.at
+              ? week.findTarget(s.blocks, ask.query ?? '', todayKey, {
+                  at: parseTimeValue(ask.at),
+                })
+              : null
+          const landsOn =
+            ask?.toDayKey != null && /^\d+$/.test(ask.toDayKey)
+              ? addDaysKey(todayKey, Number(ask.toDayKey))
+              : null
+          return hit?.status === 'ok' &&
+            hit.block.id === placed.id &&
+            landsOn === slot.dayKey &&
+            ask?.toStartMin === slot.startMin
+            ? {
+                id: 'shift',
+                label: `move ${base(placed)} to ${toDay === 'today' ? '' : `${toDay} `}${fmtTime(slot.startMin)}`,
+                reply,
+              }
             : null
-        const landsOn =
-          ask?.toDayKey != null && /^\d+$/.test(ask.toDayKey)
-            ? addDaysKey(todayKey, Number(ask.toDayKey))
+        },
+        (b, day) => {
+          /* only a one-off its own reply singles out, named by its DAY (#62) */
+          const word = dayWord(b.dayKey, day)
+          const onDay =
+            word == null ? '' : word === 'today' || word === 'tomorrow' ? ` ${word}` : ` on ${word}`
+          const reply = `remove the ${base(b)}${onDay} at ${fmtTime(b.startMin)}`
+          return dropReplySinglesOut(s.blocks, reply, now, todayKey, b.id)
+            ? { id: `drop-${b.id}`, label: `drop ${base(b)}`, reply }
             : null
-        if (
-          hit?.status === 'ok' &&
-          hit.block.id === placed.id &&
-          landsOn === slot.dayKey &&
-          ask?.toStartMin === slot.startMin
-        )
-          choices.push({
-            id: 'shift',
-            label: `move ${base(placed)} to ${toDay === 'today' ? '' : `${toDay} `}${fmtTime(slot.startMin)}`,
-            reply,
-          })
-      }
-
-      /* drop the flexible block: only a one-off (a series asks this/following/
-         series first) that its own reply singles out. The reply names its DAY
-         (#62's day pin: "today", "tomorrow", "on thursday"), so a same-titled
-         block at the same time on another day no longer hides the chip. Past the
-         day words (a week or more out) it stays day-less, and the exactness guard
-         below withholds it whenever that could reach another day. */
-      for (const b of flex.slice(0, 3)) {
-        if (b.recurringBlockId) continue
-        const word = dayWord(b.dayKey, todayKey)
-        const onDay =
-          word == null ? '' : word === 'today' || word === 'tomorrow' ? ` ${word}` : ` on ${word}`
-        const reply = `remove the ${base(b)}${onDay} at ${fmtTime(b.startMin)}`
-        if (dropReplySinglesOut(s.blocks, reply, now, todayKey, b.id))
-          choices.push({ id: `drop-${b.id}`, label: `drop ${base(b)}`, reply })
-      }
-
-      if (!choices.length) continue // no exact way to act — the plain note stands
-      choices.push({ id: 'keep', label: 'keep both', reply: 'ok, keep both as they are' })
-      /* PLANNER 5: a block ranked above the new work keeps its time for that
-         reason, so it is named apart from the ones with no clean slot */
-      const ranked = flex.filter((b) => rec.keptIds?.includes(b.id))
-      const loose = flex.filter((b) => !rec.keptIds?.includes(b.id))
-      const parts: string[] = []
-      if (loose.length) {
-        const overlapStart = Math.max(placed.startMin, Math.min(...loose.map((b) => b.startMin)))
-        const overlapEnd = Math.min(placed.endMin, Math.max(...loose.map((b) => b.endMin)))
-        const names = [...loose.map(base), base(placed)] // "a, b and c", however many are stuck
-        parts.push(
-          `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]} share ${fmtTime(overlapStart)}\u2013${fmtTime(overlapEnd)} for now, since the nearby slots are all held.`
-        )
-      }
-      if (ranked.length) parts.push(`${keptLine(ranked, base(placed))}.`)
-      msgs.push(choicesMsg(`${parts.join(' ')} How should it go?`, choices))
+        }
+      )
+      if (msg) msgs.push(msg)
     }
     if (!msgs.length) return false
     postOffer('overlap', msgs, pendingDriftMsgs)
@@ -7906,25 +7881,11 @@ export const useMew = create<MewState>((set, get) => {
   ): { body: string; tail: string; chip: ChatChoice } | null {
     /* its words and ghosts are the planner chunk's (domain/mover.ts); a drift
        happened, so the mover, and with it the chunk, is in */
-    const offer = dayPlanner?.driftBackOffer(
-      was.values(),
-      get().blocks,
-      placedIds,
-      todayKey,
-      (id) => driftedFor.get(id)
+    return (
+      dayPlanner?.driftBackWay(was.values(), get().blocks, placedIds, todayKey, (id) =>
+        driftedFor.get(id)
+      ) ?? null
     )
-    if (!offer) return null
-    return {
-      body: offer.body,
-      tail: offer.tail,
-      chip: {
-        id: DRIFT_BACK,
-        label: offer.label,
-        reply: offer.reply,
-        preview: previewOf(todayKey, offer.ghosts),
-        appliesPreview: true,
-      },
-    }
   }
 
   /** task 101 (round 3): a piece that gave its time comes back, so what
@@ -11587,18 +11548,16 @@ export const useMew = create<MewState>((set, get) => {
         offerUpdate(stagedUpdateVersion)
         stagedUpdateVersion = null
       }
+      const brainStack = brainChunk.load()
       refreshBrainPrefs(true)
       /* a brain already on at boot (persisted Settings opt-in, or a sidecar
          adopted before memory loaded) gets its offer now that memory exists */
       maybeBackfillBrain()
       maybeAskBrainRecords()
       void resumePutBack().catch(() => {})
-      /* PERF 2: with the brain on, its chunk loads now, off the first paint;
-         the brain calls above (the rules' read, the backfill, the tick's
-         person recall) wait for it in its one queue, ahead of this load's
-         own place in it. With the brain off it resolves at once and loads
-         nothing. */
-      const brainStack = brainChunk.load()
+      /* PERF 2: with the brain on, its chunk load began above, off the first
+         paint; the brain calls share its one queue. With the brain off the
+         same promise resolves at once and loads nothing. */
       /* PERF 25 (task 204): the tool executors' chunk, once the week is on
          screen and the page is idle, so first paint goes first. A line or a
          tap that runs an executor waits on this same load; nothing of theirs
