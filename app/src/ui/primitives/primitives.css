@@ -700,8 +700,10 @@
 .link-note .link-note-text {
   flex: 1 1 16em;
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
+/* the address wraps at its <wbr> points (after / . ? & = #), and inside a
+   piece only when that piece is wider than the line */
 .link-note .link-addr {
   color: var(--ink);
   user-select: text;

@@ -927,8 +927,9 @@ const siteOf = (href: string): string | null => {
 /** How a link the hook took came out: the opener took it (`opened`), or
     refused or failed (`false`), so the page can say so; `place` is the
     data-link-place around the link (the page's place for its note), when
-    there is one. */
-export type LinkReport = (url: string, opened: boolean, place?: string) => void
+    there is one. A failed open also passes `link`, the link clicked, so the
+    note's "ok" can hand focus back to it. */
+export type LinkReport = (url: string, opened: boolean, place?: string, link?: unknown) => void
 
 /* the nearest data-link-place on the click's path, the link's own first */
 const placeOf = (path: unknown[]): string | undefined => {
@@ -966,7 +967,7 @@ export function linkClickHook(
         () => report(url, true, placeOf(path)),
         (err: unknown) => {
           log.warn('link/open', {}, err)
-          report(url, false, placeOf(path))
+          report(url, false, placeOf(path), link)
         }
       )
   }

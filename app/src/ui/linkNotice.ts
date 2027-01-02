@@ -27,9 +27,16 @@ export interface Focusable {
   isConnected?: boolean
 }
 
+/** The link clicked, when it is one focus can land on. */
+export const focusableOf = (node: unknown): Focusable | undefined =>
+  typeof (node as { focus?: unknown } | null)?.focus === 'function'
+    ? (node as Focusable)
+    : undefined
+
 export interface LinkNote {
   url: string
   place: LinkPlace
+  /** the link clicked: a page element, held for this note alone, never stored */
   link?: Focusable
 }
 
@@ -41,8 +48,9 @@ const publish = () => {
 
 /** The address that did not open, at the place it was clicked, shown until
     the owner closes the note, another link opens, or that place goes. */
-export function showLinkNotOpened(url: string, place: LinkPlace = 'chat', _link?: unknown): void {
-  shown = { url, place }
+export function showLinkNotOpened(url: string, place: LinkPlace = 'chat', link?: unknown): void {
+  const back = focusableOf(link)
+  shown = back ? { url, place, link: back } : { url, place }
   publish()
 }
 
@@ -70,25 +78,55 @@ export function useLinkNotice(): LinkNote | null {
   return useSyncExternalStore(subscribeLinkNotice, getLinkNotice, getLinkNotice)
 }
 
-/* red: the address stays whole; "ok" only clears */
+/** The address in pieces, each of which may end a line: after a slash, a dot,
+    or a query's ? & = #, never inside the scheme's "//". A long address then
+    wraps where it reads, not inside a word; it still copies whole. */
 export function addressParts(url: string): string[] {
-  return [url]
+  const scheme = /^[a-z][a-z0-9+.-]*:\/\//i.exec(url)?.[0] ?? ''
+  const parts = url
+    .slice(scheme.length)
+    .replace(/([/.?&=#])/g, '$1\u0000')
+    .split('\u0000')
+    .filter(Boolean)
+  return parts.length ? [scheme + parts[0], ...parts.slice(1)] : [url]
 }
 
+/** What "ok" reads of itself to find where focus goes next. */
 export interface NoteEdge {
   closest(selector: string): { querySelectorAll(selector: string): ArrayLike<NoteControl> } | null
 }
 type NoteControl = Focusable & { closest(selector: string): unknown }
 
+const CONTROLS =
+  'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
+/** Where focus lands when the note closes: on the link that did not open,
+    while it is on the page; else on the first control of the dialog the note
+    sits in (the tour, the key setup), outside the note itself; else on the
+    composer. Never the page itself. */
 export function focusAfterNote(
-  _note: LinkNote | null,
-  _from: NoteEdge,
-  _composer: () => Focusable | null
+  note: LinkNote | null,
+  from: NoteEdge,
+  composer: () => Focusable | null
 ): Focusable | null {
-  return null
+  if (note?.link && note.link.isConnected !== false) return note.link
+  const dialog = from.closest('[role="dialog"]')
+  if (dialog)
+    return (
+      Array.from(dialog.querySelectorAll(CONTROLS)).find((c) => !c.closest('.link-note')) ?? null
+    )
+  return composer()
 }
 
-export function closeLinkNote(_from: NoteEdge, _composer?: () => Focusable | null): void {
+const composerOnPage = (): Focusable | null =>
+  typeof document === 'undefined'
+    ? null
+    : document.querySelector<HTMLTextAreaElement>('.prompt-card textarea')
+
+/** The note's "ok": focus goes back first (focusAfterNote), then the note
+    closes, so it never falls to the page with the chip that held it. */
+export function closeLinkNote(from: NoteEdge, composer = composerOnPage): void {
+  focusAfterNote(getLinkNotice(), from, composer)?.focus()
   clearLinkNotice()
 }
 

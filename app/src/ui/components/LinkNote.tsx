@@ -1,13 +1,15 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { copySignInLink } from '../../adapters/signInLink'
 import {
-  clearLinkNotice,
+  addressParts,
   clearLinkNoticeAt,
+  closeLinkNote,
   LINK_COPIED,
   LINK_COPY_BY_HAND,
   LINK_NOT_OPENED,
   useLinkNotice,
   type LinkPlace,
+  type NoteEdge,
 } from '../linkNotice'
 import { Button } from '../primitives/Button'
 
@@ -22,7 +24,7 @@ export function LinkNoteRow({
   copy = copySignInLink,
 }: {
   url: string
-  onClose: () => void
+  onClose: (from: NoteEdge) => void
   copy?: (url: string) => Promise<boolean>
 }) {
   /* the last copy's outcome, for this address */
@@ -30,7 +32,15 @@ export function LinkNoteRow({
   return (
     <div className="link-note" onClick={(e) => e.stopPropagation()}>
       <span className="link-note-text" role="status">
-        {LINK_NOT_OPENED} <span className="link-addr">{url}</span>
+        {LINK_NOT_OPENED}{' '}
+        <span className="link-addr">
+          {addressParts(url).map((part, i) => (
+            <Fragment key={i}>
+              {i > 0 && <wbr />}
+              {part}
+            </Fragment>
+          ))}
+        </span>
         {copied != null && <> {copied ? LINK_COPIED : LINK_COPY_BY_HAND}</>}
       </span>
       <span className="link-note-acts">
@@ -41,7 +51,12 @@ export function LinkNoteRow({
         >
           copy link
         </button>
-        <Button variant="chip" size="sm" onClick={onClose} aria-label="ok, close the link note">
+        <Button
+          variant="chip"
+          size="sm"
+          onClick={(e) => onClose(e.currentTarget)}
+          aria-label="ok, close the link note"
+        >
           ok
         </Button>
       </span>
@@ -56,5 +71,5 @@ export function LinkNoteSlot({ place }: { place: LinkPlace }) {
   const note = useLinkNotice()
   useEffect(() => () => clearLinkNoticeAt(place), [place])
   if (note?.place !== place) return null
-  return <LinkNoteRow key={note.url} url={note.url} onClose={clearLinkNotice} />
+  return <LinkNoteRow key={note.url} url={note.url} onClose={closeLinkNote} />
 }

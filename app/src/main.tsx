@@ -14,8 +14,8 @@ import { clearLinkNotice, linkPlaceOf, showLinkNotOpened } from './ui/linkNotice
 /* on the desktop, a link clicked in chat opens in the system browser (http
    and https only), and one that does not open says so under the chat box;
    in a browser tab this adds nothing */
-installLinkHook((url, opened, place) =>
-  opened ? clearLinkNotice() : showLinkNotOpened(url, linkPlaceOf(place))
+installLinkHook((url, opened, place, link) =>
+  opened ? clearLinkNotice() : showLinkNotOpened(url, linkPlaceOf(place), link)
 )
 
 if (isTauri()) {
