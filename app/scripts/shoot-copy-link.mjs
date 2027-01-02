@@ -509,7 +509,9 @@ await page.click('.navlink:has-text("settings")')
 await page.waitForSelector('.set-card h2')
 
 const cardChip = (name) => page.locator(`button[aria-label="copy link: ${name}"]`)
-async function cardDoor(where, door, name, file) {
+/* `again` brings the door back after a theme change, for a dialog that keeps
+   the theme it opened in */
+async function cardDoor(where, door, name, file, again) {
   await door.scrollIntoViewIfNeeded()
   const chip = cardChip(name)
   check((await chip.count()) === 1, `${where}: one chip, named "copy link: ${name}"`)
@@ -522,6 +524,7 @@ async function cardDoor(where, door, name, file) {
     )
   for (const mode of ['carbon', 'white']) {
     await theme(mode)
+    if (again && mode === 'white') await again()
     await page.mouse.move(1, 1)
     check(
       (await chipContrast(chip.locator('xpath=..'))) >= 4.5,
@@ -560,14 +563,21 @@ const setupUrl = await cardDoor(
 )
 
 await configure(page, { modelAccess: 'key' })
-await page.locator('button', { hasText: 'Set up AI' }).click()
-await page.locator('[role="dialog"] button', { hasText: 'next →' }).click()
+const openSetup = async () => {
+  await page.locator('button', { hasText: 'Set up AI' }).click()
+  await page.locator('[role="dialog"] button', { hasText: 'next →' }).click()
+}
+await openSetup()
 const keys = page.locator('[role="dialog"] a', { hasText: 'Open Anthropic keys' })
 const keysUrl = await cardDoor(
   'the key setup flow',
   keys,
   'the Anthropic keys page',
-  'copy-link-9-keys'
+  'copy-link-9-keys',
+  async () => {
+    await page.keyboard.press('Escape')
+    await openSetup()
+  }
 )
 await page.keyboard.press('Escape')
 
