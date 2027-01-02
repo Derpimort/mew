@@ -194,6 +194,21 @@ fn system_path(path: &str, platform: Platform) -> bool {
     }
 }
 
+/// The system user's name: the home folder's last part.
+fn user_name(home: &str, platform: Platform) -> Option<&str> {
+    parts(home, platform).last().copied()
+}
+
+/// True when none of `said` is the user's name (without case on Windows). A place or a
+/// command is said as it is only then: a system tree can hold a folder of the user's own
+/// (a per-user Nix profile, a folder in ProgramData), and a home folder can hold one named
+/// like the user, and either would carry the name into the card and the stored chat line.
+fn names_nobody(said: &[&str], home: &str, platform: Platform) -> bool {
+    user_name(home, platform).map_or(true, |name| {
+        !said.iter().any(|part| same_part(part, name, platform))
+    })
+}
+
 /// A unix path part a shell takes as it is, with no quoting.
 fn plain(part: &str) -> bool {
     part.chars()
@@ -216,21 +231,35 @@ fn powershell_quote(text: &str) -> String {
 }
 
 /// Where a file or folder is, in words that carry no user name: home-relative, a system
-/// folder as it is, or none for a folder outside both.
-pub fn folder_place(path: &str, home: &str, platform: Platform) -> Option<String> {
+/// folder as it is, or none for a folder outside both or one whose path names the user.
+/// For an install, its own file name (one of Claude Code's) is left out of that check: it
+/// says nothing of the user, even one named "claude".
+fn said_place(path: &str, home: &str, platform: Platform, install: bool) -> Option<String> {
+    let names = |all: &[&str]| {
+        let folders = match all.split_last() {
+            Some((file, folders)) if install && platform.claude_names().contains(file) => folders,
+            _ => all,
+        };
+        names_nobody(folders, home, platform)
+    };
     let sep = platform.separator();
     if let Some(rest) = inside(path, home, platform) {
-        return Some(format!("~{sep}{}", rest.join(sep)));
+        return names(&rest).then(|| format!("~{sep}{}", rest.join(sep)));
     }
-    if system_path(path, platform) {
+    if system_path(path, platform) && names(&parts(path, platform)) {
         return Some(path.to_string());
     }
     None
 }
 
+/// Where a folder is, in words that carry no user name, or none (see said_place).
+pub fn folder_place(path: &str, home: &str, platform: Platform) -> Option<String> {
+    said_place(path, home, platform, false)
+}
+
 /// Where the install is, in words that carry no user name.
 pub fn place_of(path: &str, home: &str, platform: Platform) -> String {
-    folder_place(path, home, platform).unwrap_or_else(|| {
+    said_place(path, home, platform, true).unwrap_or_else(|| {
         let name = parts(path, platform).last().copied().unwrap_or("claude");
         format!("{name} in a folder outside your home folder")
     })
@@ -240,8 +269,11 @@ pub fn place_of(path: &str, home: &str, platform: Platform) -> String {
 /// in a POSIX shell elsewhere. A home-relative path names the home through the shell
 /// (`$env:USERPROFILE`, `~`), so the command carries no user name. A folder outside the home
 /// and the system's is said by name only, so its command is the bare `claude`, as the owner's
-/// terminal finds it on its PATH.
+/// terminal finds it on its PATH. So is one whose path names the user.
 pub fn command_of(path: &str, home: &str, platform: Platform) -> String {
+    if said_place(path, home, platform, true).is_none() {
+        return "claude".to_string();
+    }
     let rest = inside(path, home, platform);
     match platform {
         Platform::Windows => match rest {

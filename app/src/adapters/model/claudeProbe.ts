@@ -107,10 +107,8 @@ export const CLAUDE_OUTSIDE_HOME = ' in a folder outside your home folder'
 
 /** A place as the words say it: a path as code, or the file as code with Rust's words for a
     folder it leaves unnamed, so only the file reads as code. */
-/* RED (task 314, the privacy read): the place as one piece of code, until the fix */
-const OLD_PLACE = true as boolean
 function placeSaid(place: string): ClaudeSaid {
-  return !OLD_PLACE && place.endsWith(CLAUDE_OUTSIDE_HOME)
+  return place.endsWith(CLAUDE_OUTSIDE_HOME)
     ? [{ code: place.slice(0, -CLAUDE_OUTSIDE_HOME.length) }, CLAUDE_OUTSIDE_HOME]
     : [{ code: place }]
 }
