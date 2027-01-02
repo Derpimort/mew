@@ -449,11 +449,15 @@ describe('task 173 (round 3) — a tap that gives a piece back short of its whol
     was: readonly Block[],
     blocks: readonly Block[],
     todayKey: string
-  ) => { body: string; chip: ChatChoice } | null
+  ) => Offer[] | Offer | null
+  type Offer = { body: string; chip: ChatChoice }
   /* cast and optional call: on code without it the rows fail at their
-     claims (null), not at a TypeError (round 3: ci 53226170826 died there) */
-  const backAgain = (...a: Parameters<Again>) =>
-    (askOrder as unknown as { backAgain?: Again }).backAgain?.(...a) ?? null
+     claims (none), not at a TypeError (round 3: ci 53226170826 died there);
+     a lone offer or null reads as a list, so the rows read either shape */
+  const backAgain = (...a: Parameters<Again>): Offer[] => {
+    const out = (askOrder as unknown as { backAgain?: Again }).backAgain?.(...a)
+    return Array.isArray(out) ? out : out ? [out] : []
+  }
   const R = block('reading', at(14), at(16), { dayKey: WED, tag: 'private' })
   const review = block('budget review', at(14), at(15), { dayKey: WED })
   const report = block('report', at(15), at(15, 30), { dayKey: WED })
@@ -485,7 +489,7 @@ describe('task 173 (round 3) — a tap that gives a piece back short of its whol
   it('a trimmed piece grown only part way: the way back again, from where it stands to its whole span', () => {
     const chat = chatOf([], [{ block: R, keep: { startMin: at(15, 30), endMin: at(16) } }], left)
     const now = [review, as(R, at(15), at(16))] // report took its other option
-    const again = backAgain(chat, 'yield-back', left, now, TUE)
+    const [again] = backAgain(chat, 'yield-back', left, now, TUE)
     expect(again?.body).toBe(
       'Putting reading back returns it to tomorrow 14:00–16:00; it then shares 14:00–15:00 with budget review.'
     )
@@ -498,20 +502,69 @@ describe('task 173 (round 3) — a tap that gives a piece back short of its whol
       true,
     ])
     /* CONTROL: the piece whole, or the way back untouched: nothing again */
-    expect(backAgain(chat, 'yield-back', left, [review, report, R], TUE)).toBeNull()
-    expect(backAgain(chat, 'yield-back', left, left, TUE)).toBeNull()
+    expect(backAgain(chat, 'yield-back', left, [review, report, R], TUE)).toEqual([])
+    expect(backAgain(chat, 'yield-back', left, left, TUE)).toEqual([])
   })
 
   it('a rested piece put back at part of its span: the way back again grows it, with no inbox to leave', () => {
     const rested = [review, report, block('notes', at(15, 30), at(16), { dayKey: WED })]
     const chat = chatOf([R], [], rested)
     const now = [review, report, as(R, at(15, 30), at(16))] // notes took its other option
-    const again = backAgain(chat, 'yield-back', rested, now, TUE)
+    const [again] = backAgain(chat, 'yield-back', rested, now, TUE)
     expect(again?.body).toBe(
       'Putting reading back returns it to tomorrow 14:00–16:00; it then shares 14:00–15:30 with budget review and report.'
     )
     expect(again?.chip.preview?.ghosts.map(grows)).toEqual([
       ['resize', 'reading', at(15, 30), at(14), at(16)],
     ])
+  })
+
+  /* round 4 (m1): the reply posts one way back per first-taking ask; ask 1
+     first took reading and ask 2 sketch, and ask 3 cut both again. Ask 3's
+     other option gives each back only what ask 3 took, so both stand short
+     and both way backs go stale: each comes again, one message per chip, in
+     the order the reply posted them */
+  it('two pieces first taken by two asks, both cut by a third: its other option leaves both short, and both way backs come again', () => {
+    const S = block('sketch', at(16), at(17), { dayKey: WED, tag: 'private' })
+    const call = block('call', at(16, 30), at(17), { dayKey: WED })
+    const over = block('report', at(15, 30), at(16, 15), { dayKey: WED })
+    const cut = [review, as(R, at(15), at(15, 30)), over, as(S, at(16, 15), at(16, 30)), call]
+    const chip = (m: string, t: Trim): ChatMessage => ({
+      ...chatOf([], [t], cut)[0],
+      id: m,
+    })
+    const chat = [
+      chip('m1', { block: R, keep: { startMin: at(15), endMin: at(15, 30) } }),
+      chip('m2', { block: S, keep: { startMin: at(16, 15), endMin: at(16, 30) } }),
+    ]
+    /* report took its other option: reading and sketch grow back part way */
+    const now = [review, as(R, at(15), at(16)), as(S, at(16), at(16, 30)), call]
+    const again = backAgain(chat, 'yield-back', cut, now, TUE)
+    expect
+      .soft(
+        again.map((a) => a.chip.preview?.ghosts.map(grows)),
+        'CLAIM: both way backs come again, each from where its piece stands'
+      )
+      .toEqual([
+        [['resize', 'reading', at(15), at(14), at(16)]],
+        [['resize', 'sketch', at(16), at(16), at(17)]],
+      ])
+    expect
+      .soft(
+        again.map((a) => a.body),
+        'CLAIM: each says its own piece'
+      )
+      .toEqual([
+        'Putting reading back returns it to tomorrow 14:00–16:00; it then shares 14:00–15:00 with budget review.',
+        'Putting sketch back returns it to tomorrow 16:00–17:00; it then shares 16:30–17:00 with call.',
+      ])
+    /* CONTROL: reading grown whole, sketch still short: sketch's alone */
+    const whole = [review, R, as(S, at(16), at(16, 30)), call]
+    expect(
+      backAgain(chat, 'yield-back', cut, whole, TUE).map((a) =>
+        a.chip.preview?.ghosts.map((g) => g.title)
+      ),
+      'CONTROL: only the piece still short comes again'
+    ).toEqual([['sketch']])
   })
 })
