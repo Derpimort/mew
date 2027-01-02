@@ -59,6 +59,16 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   waited in your inbox, a series skipped that day. The reply says how much it gave and what it
   keeps; one tap gives it back whole, and "undo that" takes it all back. A piece that would keep
   less still gives all its time, as before.
+- "Move gym to friday from now on" (or "to fridays across the whole series") moves a weekly
+  series to its new weekday, with a receipt that says from when and how many; "undo that" takes
+  it back, and a "just this one" chip keeps only the one you named on the new day. "Update
+  standup to 9h30" could be a length or a time: where both fit, MEW changes nothing and offers
+  both as chips; where only one fits, it acts on that one and says why. "Change focus from 9h
+  to 11h" still sets the range, with a chip for 11 hours long; when Focus runs 9 hours now, both
+  readings are chips. A range wholly outside your hours, as in "make focus from 1h to 2h", is
+  read as the length, and MEW says why.
+- A year of history joins your brain faster: each changed day updates only its own rows, and each
+  short turn lands with one memory update and one storage write, so your next send starts sooner.
 
 ### Fixed
 
