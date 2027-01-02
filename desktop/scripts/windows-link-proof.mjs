@@ -50,9 +50,10 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /** The question and the reply the stand-in model gives. The question is one the evidence table
-    (app/src/domain/evidence.ts, 'focus-length') covers, and the reply names its author and year,
-    so the app puts that paper under the reply as a source. */
-export const QUESTION = 'How long should my focus blocks be?'
+    (app/src/domain/evidence.ts, 'focus-length') covers: question-shaped, with a research cue and
+    the topic. The reply names the paper's author and year, so the app puts that paper under the
+    reply as a source. */
+export const QUESTION = 'What does the research say about how long my focus blocks should be?'
 export const SOURCE = { title: 'Leroy, 2009', url: 'https://doi.org/10.1016/j.obhdp.2009.04.002' }
 export const REPLY_LINK = { title: 'a short summary', url: 'https://example.org/mew-link-proof/reply' }
 export const DIRECT_URL = 'https://example.org/mew-link-proof/direct'
@@ -74,6 +75,9 @@ export const LANDMARKS = [
   { needle: 'className="md-link"', file: 'app/src/ui/components/Markdown.tsx', why: 'a reply’s markdown link' },
   { needle: 'data-msg', file: 'app/src/ui/components/SessionLog.tsx', why: 'each message row' },
   { needle: 'ariaLabel="MEW loading"', file: 'app/src/App.tsx', why: 'the boot curtain' },
+  { needle: 'className="ob-scrim"', file: 'app/src/ui/components/OnboardingModal.tsx', why: 'the first-run tour, skipped before any click' },
+  { needle: 'Skip all', file: 'app/src/ui/components/OnboardingModal.tsx', why: 'the tour’s skip button' },
+  { needle: 'main-chat-toggle', file: 'app/src/ui/pages/MainPage.tsx', why: 'the folded chat column’s toggle' },
   { needle: 'window.__mewConfigure = ', file: 'app/src/state/store.ts', why: 'the scenario hook that sets the stand-in model' },
   { needle: "cite: 'Leroy, 2009'", file: 'app/src/domain/evidence.ts', why: 'the paper the reply names' },
   { needle: "url: 'https://doi.org/10.1016/j.obhdp.2009.04.002'", file: 'app/src/domain/evidence.ts', why: 'its address, the one the click must open' },
@@ -115,16 +119,7 @@ export function openedAddresses(recordText, processes, urls) {
   return [...new Set(out)]
 }
 
-/* ── everything below runs only as a script ─────────────────────────────── */
-
-const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-if (isMain) {
-  const code = await main(process.argv.slice(2)).catch((err) => {
-    console.error(`windows-link-proof: could not test: ${err?.stack ?? err}`)
-    return 3
-  })
-  process.exit(code)
-}
+/* ── the run ────────────────────────────────────────────────────────────── */
 
 function parseArgs(argv) {
   const opts = { out: 'link-proof', port: 9333, timeout: 90, cleanVm: false }
@@ -174,6 +169,8 @@ async function main(argv) {
   let server = null
   let cdp = null
   try {
+    // a port that already answers is another app's page: the proof would read the wrong one
+    if (await devtoolsAnswers(opts.port)) throw new Error(`port ${opts.port} already answers DevTools before MEW starts: end what holds it`)
     server = await standInModel(log)
     const record = standInBrowser(out, log, report)
     app = startApp(opts, out, log)
@@ -189,6 +186,7 @@ async function main(argv) {
     const all = [...CASES.map((c) => c.url), DIRECT_URL]
     for (const c of CASES) {
       const before = processes()
+      await skipTour(cdp, log)
       await evaluate(cdp, 'window.__linkProof.trace.length = 0')
       const at = await evaluate(cdp, locate(c))
       if (!at) {
@@ -209,7 +207,11 @@ async function main(argv) {
     const before = processes()
     const direct = await evaluate(
       cdp,
-      `window.__TAURI__.opener.openUrl(${JSON.stringify(DIRECT_URL)}).then(() => ({ outcome: 'resolved' }), (e) => ({ outcome: 'rejected', error: String(e && e.message || e) }))`
+      `(() => {
+        const open = window.__TAURI__ && window.__TAURI__.opener && window.__TAURI__.opener.openUrl
+        if (typeof open !== 'function') return { outcome: 'no opener in the page' }
+        return window.__TAURI__.opener.openUrl(${JSON.stringify(DIRECT_URL)}).then(() => ({ outcome: 'resolved' }), (e) => ({ outcome: 'rejected', error: String((e && e.message) || e) }))
+      })()`
     )
     const openedDirect = await waitOpened(record, before, all, DIRECT_URL)
     report.direct = { url: DIRECT_URL, ...direct, opened: openedDirect.includes(DIRECT_URL) }
@@ -227,7 +229,10 @@ async function main(argv) {
       cdp.close()
     }
     screen(join(out, 'screen-last.png'))
-    if (app?.pid) spawnSync('taskkill', ['/PID', String(app.pid), '/T', '/F'], { stdio: 'ignore' })
+    if (app?.pid && app.exitCode === null) {
+      if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(app.pid), '/T', '/F'], { stdio: 'ignore' })
+      if (app.exitCode === null) app.kill()
+    }
     server?.close()
   }
   writeFileSync(join(out, 'link-proof.json'), JSON.stringify(report, null, 2))
@@ -427,12 +432,7 @@ async function boot(cdp, log, opts) {
   await waitFor(cdp, `!!document.querySelector('[aria-label="compose message to MEW"]') && !document.querySelector('[aria-label="MEW loading"]')`, 'the chat box', opts.timeout)
   // a first start shows the tour over the page; it comes a moment after the chat box
   await waitFor(cdp, `!!document.querySelector('.ob-scrim')`, 'the first-run tour', 10).catch(() => log('no first-run tour'))
-  const skip = await evaluate(cdp, CENTER_OF(`[...document.querySelectorAll('.ob-scrim button')].find((b) => /skip all/i.test(b.textContent + ' ' + (b.getAttribute('aria-label') ?? '')))`))
-  if (skip) {
-    log('first-run tour: Skip all')
-    await click(cdp, skip)
-    await waitFor(cdp, `!document.querySelector('.ob-scrim')`, 'the tour to close', 15)
-  }
+  await skipTour(cdp, log)
   // under 860 px wide the chat column is folded behind its toggle
   const fold = await evaluate(cdp, CENTER_OF(`[...document.querySelectorAll('.main-chat-toggle')].find((b) => getComputedStyle(b).display !== 'none' && b.getAttribute('aria-expanded') === 'false')`))
   if (fold) {
@@ -441,7 +441,25 @@ async function boot(cdp, log, opts) {
   }
 }
 
+/** The first-run tour's "Skip all", when the tour shows (its scrim takes every click). */
+async function skipTour(cdp, log) {
+  const skip = await evaluate(cdp, CENTER_OF(`[...document.querySelectorAll('.ob-scrim button')].find((b) => /skip all/i.test(b.textContent + ' ' + (b.getAttribute('aria-label') ?? '')))`))
+  if (!skip) return
+  log('first-run tour: Skip all')
+  await click(cdp, skip)
+  await waitFor(cdp, `!document.querySelector('.ob-scrim')`, 'the tour to close', 15)
+}
+
+async function devtoolsAnswers(port) {
+  try {
+    return (await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(2000) })).ok
+  } catch {
+    return false
+  }
+}
+
 async function ask(cdp, log) {
+  await skipTour(cdp, log)
   const box = await evaluate(cdp, CENTER_OF(`document.querySelector('[aria-label="compose message to MEW"]')`))
   await click(cdp, box)
   await cdp.send('Input.insertText', { text: QUESTION })
@@ -518,7 +536,7 @@ function powershell(script) {
 function processes() {
   const r = powershell('Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine | ConvertTo-Json -Compress')
   try {
-    return [].concat(JSON.parse(r.stdout))
+    return [].concat(JSON.parse(r.stdout || '[]')).filter(Boolean)
   } catch {
     return []
   }
@@ -558,4 +576,15 @@ function screen(file) {
       `$bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height; $g = [System.Drawing.Graphics]::FromImage($bmp); ` +
       `$g.CopyFromScreen($b.Left, $b.Top, 0, 0, $bmp.Size); $bmp.Save('${file.replace(/'/g, "''")}', 'Png')`
   )
+}
+
+/* Last, so every declaration above is in place before the run starts: a top-level await
+   above them would reach one still in its temporal dead zone. */
+const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+if (isMain) {
+  const code = await main(process.argv.slice(2)).catch((err) => {
+    console.error(`windows-link-proof: could not test: ${err?.stack ?? err}`)
+    return 3
+  })
+  process.exit(code)
 }
