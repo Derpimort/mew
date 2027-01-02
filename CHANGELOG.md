@@ -30,7 +30,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   standup to 9h30" could be a length or a time: where both fit, MEW changes nothing and offers
   both as chips; where only one fits, it acts on that one and says why. "Change focus from 9h
   to 11h" still sets the range, with a chip for 11 hours long; when Focus runs 9 hours now, both
-  readings are chips.
+  readings are chips. A range outside your hours, as in "make focus from 1h to 2h", is read as
+  the length, and MEW says why.
 
 ## [2026.12.1] — 2027-01-01
 

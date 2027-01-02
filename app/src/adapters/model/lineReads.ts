@@ -282,24 +282,25 @@ function twoReadings(
 }
 
 /** Task 174 (C'): "change focus from 9h to 11h" is the range (task 144).
-    Focus at 9:00 already says the range: no chip. Focus 9h long now says
-    the length as much: the week stays as it is and both are chips, as in
-    twoReadings (from the day's start on; before it, the pair reads as
-    reword reads it). Otherwise the range, and one chip holds the length
-    where 11h fits the day from where Focus starts. */
+    Focus at 9:00 already says the range: no chip. A range outside the
+    owner's hours ("make focus from 1h to 2h": 1:00–2:00) leaves the length:
+    MEW acts on it and says why, as twoReadings does. Focus 9h long now says
+    the length as much as the range: the week stays as it is and both are
+    chips. Otherwise the range, and one chip holds the length where 11h fits
+    the day from where Focus starts. */
 function pairLength(
   last: string,
   now: Date,
   exec: ToolExecutor,
   ctx: WeekContext,
-  dayStart: number,
+  hours: { startMin: number; endMin: number },
   run: (intent: ScheduleIntent, text: string) => string | Promise<string>
 ): string | Promise<string> | null {
   const p = RESIZE.test(last) ? PAIR.exec(last) : null
   if (!p || p[3] != null || p[6] != null || +p[4] > 12) return null
   const from = +p[1] * 60 + Number(p[2] ?? 0)
   const to = +p[4] * 60 + Number(p[5] ?? 0)
-  const line = reword(last, now, dayStart)
+  const line = reword(last, now, hours.startMin)
   const intent = ruleParse(line, now)
   if (intent.kind !== 'edit' || intent.edit?.startMin !== from || intent.edit?.endMin !== to)
     return null
@@ -311,18 +312,18 @@ function pairLength(
     label: `${fmtTime(from)}–${fmtTime(to)}`,
     reply: `${intent.query} at ${fmtTime(b.startMin)} should be ${fmtTime(from)}-${fmtTime(to)}`,
   }
-  /* a pair before the day's start reads as reword reads it */
-  if (b.endMin - b.startMin === from && from >= dayStart)
+  const said = `"${p[0].replace(/^from\s+/i, '')}" reads as`
+  const asLength = `make ${intent.query} at ${fmtTime(b.startMin)} ${to} min`
+  if (from < hours.startMin || to > hours.endMin)
+    return saying(
+      `${said} a length here: ${range.label} is outside your hours (${fmtTime(hours.startMin)}–${fmtTime(hours.endMin)}).`,
+      run(ruleParse(asLength, now), asLength)
+    )
+  if (b.endMin - b.startMin === from)
     return quiet(
       exec.offerChoices({
-        prompt: `"${p[0].replace(/^from\s+/i, '')}" reads as two things for ${name}: ${range.label}, or ${hm(to)} long. One tap sets it.`,
-        options: [
-          range,
-          {
-            label: `${hm(to)} long`,
-            reply: `make ${intent.query} at ${fmtTime(b.startMin)} ${to} min`,
-          },
-        ],
+        prompt: `${said} two things for ${name}: ${range.label}, or ${hm(to)} long. One tap sets it.`,
+        options: [range, { label: `${hm(to)} long`, reply: asLength }],
       })
     )
   const offer = (out: string) => {
@@ -386,7 +387,7 @@ export function readLine(
   const line = reword(last, now, hours.startMin)
   const reply =
     twoReadings(last, now, exec, ctx, hours, run) ??
-    pairLength(last, now, exec, ctx, hours.startMin, run) ??
+    pairLength(last, now, exec, ctx, hours, run) ??
     timeChoice(line, now, exec) ??
     ifFree(line, now, exec, ctx, run)
   return reply != null
