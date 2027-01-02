@@ -956,9 +956,9 @@ describe('task 173 — a piece that yields keeps what is left of it, through the
       'CLAIM: report’s option grows it from 15:30–16:00 to 15:00–16:00'
     ).toEqual([['resize', at(15, 30), at(16), at(15), at(16)]])
     /* round 3 (n1): the option says what the piece then shares, as the way back does */
-    expect(option('budget review').line, 'CLAIM: what reading then shares').toContain(
-      'reading back at 14:00–16:00, where it then shares 15:00–15:30 with report'
-    )
+    expect
+      .soft(option('budget review').line, 'CLAIM: what reading then shares')
+      .toContain('reading back at 14:00–16:00, where it then shares 15:00–15:30 with report')
     expect(option('report').line, 'CLAIM: and nothing where it shares nothing').toContain(
       'reading back at 15:00–16:00'
     )
@@ -1018,9 +1018,9 @@ describe('task 173 — a piece that yields keeps what is left of it, through the
       fridayReadings(blocks()).map((b) => [b.id, ...spanOf(b)!]),
       '(premise) the same block grows to 15:00–16:00'
     ).toEqual([[was.id, FRI, at(15), at(16)]])
-    expect(backLine(), 'CLAIM: the line names where it is back, not "as it was"').toContain(
-      `Reading is back at ${dayInWords(FRI, MON)} 15:00–16:00.`
-    )
+    expect
+      .soft(backLine(), 'CLAIM: the line names where it is back, not "as it was"')
+      .toContain(`Reading is back at ${dayInWords(FRI, MON)} 15:00–16:00.`)
     expect(
       wayBacks().map((m) => m.body),
       'CLAIM: the way back comes again, from where reading stands'
@@ -1054,9 +1054,9 @@ describe('task 173 — a piece that yields keeps what is left of it, through the
       fridayReadings(blocks()).map((b) => [b.id, ...spanOf(b)!]),
       '(premise) the same block is back at 15:30–16:00'
     ).toEqual([[was.id, FRI, at(15, 30), at(16)]])
-    expect(backLine(), 'CLAIM: the line names where it is back').toContain(
-      `Reading is back at ${dayInWords(FRI, MON)} 15:30–16:00.`
-    )
+    expect
+      .soft(backLine(), 'CLAIM: the line names where it is back')
+      .toContain(`Reading is back at ${dayInWords(FRI, MON)} 15:30–16:00.`)
     expect(wayBacks().at(-1)!.body, 'CLAIM: the way back comes again, from where it stands').toBe(
       'Putting reading back returns it to Friday 14:00–16:00; it then shares 14:00–15:30 with budget review and report.'
     )
@@ -1073,7 +1073,7 @@ describe('task 173 — a piece that yields keeps what is left of it, through the
     await say('plan friday: budget review 1h, report 30m')
     await tapOption('budget review')
     expect(fridayReadings(blocks()), '(premise) the same block whole').toEqual([was])
-    expect(backLine()).toContain(`Reading is back at ${dayInWords(FRI, MON)} 14:00–16:00.`)
+    expect.soft(backLine()).toContain(`Reading is back at ${dayInWords(FRI, MON)} 14:00–16:00.`)
     expect(wayBacks().length, 'CONTROL: one way back, as the reply left it').toBe(1)
   })
 })
