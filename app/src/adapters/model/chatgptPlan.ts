@@ -51,12 +51,14 @@ const READ_PER_REQUEST = 'read-per-request'
 
 /* Task 313: what a failed plan turn says, by what failed. The store puts a
    transport's own line (mewNote) where its catch-all would be, so each line
-   names the class in plain words and the step that fixes it. Lines end
-   without a full stop: the store closes the sentence. The classes follow
-   OpenAI's plan-usage errors ("Errors and recovery", Sign in with ChatGPT),
-   and the shell's own refusals (mew-chatgpt), which reach the webview as
-   plain strings. */
+   names the class in plain words and one next step, with no promise about
+   when. Lines end without a full stop: the store closes the sentence. The
+   classes follow OpenAI's plan-usage errors ("Errors and recovery", Sign in
+   with ChatGPT), and the shell's own refusals (mew-chatgpt), which reach the
+   webview as plain strings. */
 const SIGN_IN = 'Choose Continue with ChatGPT in Settings to sign in'
+/* a refusal the plan gives again and again: the way round it that Settings has */
+const TO_KEY = 'Settings can switch MEW to a key of your own'
 export const PLAN_LINES = {
   notSignedIn: `Your ChatGPT plan isn't signed in on this device. ${SIGN_IN}`,
   expired: `Your ChatGPT sign-in has expired. ${SIGN_IN} again`,
@@ -64,18 +66,21 @@ export const PLAN_LINES = {
     "MEW couldn't reach OpenAI to renew your ChatGPT sign-in. Check this device's connection, then try again",
   unreadable: `MEW couldn't read your saved ChatGPT sign-in on this device. ${SIGN_IN} again`,
   offline: "MEW couldn't reach OpenAI. Check this device's connection, then try again",
+  /* OpenAI's pages: the code alone gives no reset time, and the limit can be
+     this app's own, so the line names neither a time nor an empty plan */
   limit:
-    "Your ChatGPT plan has reached its usage limit for MEW for now. ChatGPT's settings show it under Usage",
-  notEligible: "OpenAI says this ChatGPT account or workspace can't use its plan in other apps",
-  unavailable: "OpenAI couldn't take ChatGPT plan requests just now. Try again in a moment",
-  slowDown: 'OpenAI asked MEW to slow down just now. Try again in a moment',
+    "Your ChatGPT plan has reached its usage limit for MEW. Wait for it to reset; ChatGPT's settings show it under Usage",
+  notEligible: `OpenAI says this ChatGPT account or workspace can't use its plan in other apps. ${TO_KEY}`,
+  unavailable: "OpenAI couldn't take ChatGPT plan requests just now. Try again",
+  slowDown: 'OpenAI asked MEW to slow down just now. Try again',
   notAccepted: (reason: string) =>
     `OpenAI didn't accept your ChatGPT sign-in${reason ? ` (${reason})` : ''}. ${SIGN_IN} again`,
-  refused: (reason: string) => `OpenAI refused the request: ${reason}`,
-  stopped: (reason: string) => `OpenAI stopped the reply: ${reason}`,
-  unreadableReply: "OpenAI's reply came in a shape MEW can't read",
+  refused: (reason: string) => `OpenAI refused the request: ${reason}. ${TO_KEY}`,
+  stopped: (reason: string) => `OpenAI stopped the reply: ${reason}. Try again`,
+  unreadableReply: "OpenAI's reply came in a shape MEW can't read. Try again",
+  /* the shell's sentences end in their own step ("; try again", "; sign in again") */
   shell: (reason: string) => `Your ChatGPT sign-in could not be used: ${reason}`,
-  other: (reason: string) => `The request to your ChatGPT plan failed: ${reason}`,
+  other: (reason: string) => `The request to your ChatGPT plan failed: ${reason}. Try again`,
 } as const
 
 /** A reason from OpenAI or the shell, made safe to show and log: one line,
