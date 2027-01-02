@@ -1039,3 +1039,169 @@ fn a_registration_the_os_refuses_keeps_its_own_words() {
     assert_eq!(out, Err("taken".to_string()));
     assert_eq!(current, Some(1), "the old binding is put back");
 }
+
+/* task 307: "download a copy" writes through the shell. The webview names the day's file and
+   nothing else; a copy never opens a file that is there; the folder's words are fixed. */
+
+/// A folder of its own for one row, empty at the start.
+fn copies_dir(row: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("mew-copies-{}-{row}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// The names in a folder, sorted.
+fn names_in(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_copy_is_named_for_its_day_and_the_webview_names_no_other_file() {
+    assert_eq!(copy_day("mew-backup-2027-01-02.json"), Some("2027-01-02"));
+    for name in [
+        "../mew-backup-2027-01-02.json",
+        "C:\\Users\\someone\\mew-backup-2027-01-02.json",
+        "/srv/mew-backup-2027-01-02.json",
+        "mew-backup-2027-01-02 (2).json",
+        "mew-backup-held-2027-01-02.json",
+        "mew-backup-2027-1-2.json",
+        "mew-backup-2027-01-02.json.exe",
+        "mew-backup-2027/01/02.json",
+        "mew-backup.json",
+        "",
+    ] {
+        assert_eq!(copy_day(name), None, "{name}");
+    }
+    assert_eq!(copy_name("2027-01-02", 1), "mew-backup-2027-01-02.json");
+    assert_eq!(copy_name("2027-01-02", 2), "mew-backup-2027-01-02 (2).json");
+    assert_eq!(copy_name("2027-01-02", 12), "mew-backup-2027-01-02 (12).json");
+}
+
+#[test]
+fn a_second_copy_the_same_day_takes_its_own_name_and_the_first_stays_whole() {
+    let dir = copies_dir("second");
+    let first = save_copy(&dir, "2027-01-02", "{\"copy\":1}").unwrap();
+    let second = save_copy(&dir, "2027-01-02", "{\"copy\":2}").unwrap();
+    assert_eq!(first, dir.join("mew-backup-2027-01-02.json"));
+    assert_eq!(second, dir.join("mew-backup-2027-01-02 (2).json"));
+    assert_eq!(std::fs::read_to_string(&first).unwrap(), "{\"copy\":1}");
+    assert_eq!(std::fs::read_to_string(&second).unwrap(), "{\"copy\":2}");
+    assert_eq!(
+        names_in(&dir),
+        ["mew-backup-2027-01-02 (2).json", "mew-backup-2027-01-02.json"]
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_file_that_is_there_is_never_written_over() {
+    let dir = copies_dir("there");
+    std::fs::write(dir.join("mew-backup-2027-01-02.json"), "the owner's own").unwrap();
+    std::fs::write(dir.join("mew-backup-2027-01-02 (2).json"), "an older copy").unwrap();
+    let saved = save_copy(&dir, "2027-01-02", "{\"copy\":3}").unwrap();
+    assert_eq!(saved, dir.join("mew-backup-2027-01-02 (3).json"));
+    assert_eq!(
+        std::fs::read_to_string(dir.join("mew-backup-2027-01-02.json")).unwrap(),
+        "the owner's own"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("mew-backup-2027-01-02 (2).json")).unwrap(),
+        "an older copy"
+    );
+    assert_eq!(std::fs::read_to_string(&saved).unwrap(), "{\"copy\":3}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_day_with_every_name_taken_writes_nothing_and_says_why() {
+    let dir = copies_dir("full");
+    for n in 1..=COPIES_A_DAY {
+        std::fs::write(dir.join(copy_name("2027-01-02", n)), "taken").unwrap();
+    }
+    let err = save_copy(&dir, "2027-01-02", "{}").unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(err.to_string(), "the folder holds 99 copies from that day already");
+    assert_eq!(names_in(&dir).len(), COPIES_A_DAY as usize);
+    for name in names_in(&dir) {
+        assert_eq!(std::fs::read_to_string(dir.join(&name)).unwrap(), "taken", "{name}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_folder_that_is_missing_refuses_the_copy_and_makes_nothing() {
+    let dir = copies_dir("missing").join("gone");
+    let err = save_copy(&dir, "2027-01-02", "{}").unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+    assert!(!dir.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_copy_is_readable_by_the_owner_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = copies_dir("private");
+    let saved = save_copy(&dir, "2027-01-02", "{}").unwrap();
+    assert_eq!(
+        std::fs::metadata(&saved).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn copies_go_to_downloads_or_else_to_documents_mew_named_in_fixed_words() {
+    let dir = copies_dir("folders");
+    let downloads = dir.join("Downloads");
+    let documents = dir.join("Documents");
+    std::fs::create_dir_all(&downloads).unwrap();
+    std::fs::create_dir_all(&documents).unwrap();
+    assert_eq!(
+        copy_folder(Some(downloads.clone()), Some(documents.clone())).unwrap(),
+        CopyFolder { path: downloads.clone(), words: "Downloads" }
+    );
+    /* a Downloads folder that is not on disk, or none at all: the backups' own folder */
+    std::fs::remove_dir_all(&downloads).unwrap();
+    for asked in [Some(downloads.clone()), None] {
+        assert_eq!(
+            copy_folder(asked, Some(documents.clone())).unwrap(),
+            CopyFolder { path: documents.join("MEW"), words: "Documents/MEW" }
+        );
+        assert!(documents.join("MEW").is_dir());
+    }
+    assert!(!downloads.exists(), "Downloads is never made");
+    let err = copy_folder(None, None).unwrap_err();
+    assert_eq!(err.to_string(), "the Downloads and Documents folders are out of reach");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn show_in_folder_finds_only_a_path_this_run_saved() {
+    let saved = vec![
+        PathBuf::from("/Users/someone/Downloads/mew-backup-2027-01-02.json"),
+        PathBuf::from("/Users/someone/Documents/MEW/mew-backup-2027-01-02.json"),
+        PathBuf::from("/Users/someone/Downloads/mew-backup-2027-01-02 (2).json"),
+    ];
+    assert_eq!(
+        saved_path(&saved, "mew-backup-2027-01-02 (2).json"),
+        Some(&saved[2])
+    );
+    /* the same name twice in a run: the newest */
+    assert_eq!(saved_path(&saved, "mew-backup-2027-01-02.json"), Some(&saved[1]));
+    for asked in [
+        "mew-backup-2027-01-03.json",
+        "/Users/someone/Downloads/mew-backup-2027-01-02.json",
+        "Downloads/mew-backup-2027-01-02.json",
+        "../mew-backup-2027-01-02.json",
+        "",
+    ] {
+        assert_eq!(saved_path(&saved, asked), None, "{asked}");
+    }
+    assert_eq!(saved_path(&[], "mew-backup-2027-01-02.json"), None);
+}

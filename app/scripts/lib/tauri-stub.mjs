@@ -15,13 +15,24 @@
      refuseRelease  boolean        while true, set_capture_hotkey answers as the
                                    shell does when the OS refuses to release the
                                    key it holds (task 117)
+     copies      [name]            each copy save_backup_copy saved (task 307),
+                                   in Downloads, a taken name becoming "(2)"
+     refuseCopy  string | null     while set, save_backup_copy refuses with it
    options: { files?: Record<string,string>, oauthPort?: number } */
 
 export function installTauriStub(options = {}) {
   const files = new Map(Object.entries(options.files ?? {}))
   const listeners = new Map() // name -> Set<cb>
   const closeHandlers = []
-  const rec = { invokes: [], openedUrls: [], writes: 0, files, refuseRelease: false }
+  const rec = {
+    invokes: [],
+    openedUrls: [],
+    writes: 0,
+    files,
+    refuseRelease: false,
+    copies: [],
+    refuseCopy: null,
+  }
   rec.emit = (name, payload) => {
     for (const cb of listeners.get(name) ?? []) cb({ payload })
   }
@@ -98,6 +109,16 @@ export function installTauriStub(options = {}) {
               code_challenge_method: 'S256',
               code_challenge: args.challenge,
             })}`
+          /* task 307: the shell writes a copy the owner asks for */
+          case 'save_backup_copy': {
+            if (rec.refuseCopy) throw rec.refuseCopy
+            const n = rec.copies.filter((c) => c === args.name).length + 1
+            rec.copies.push(args.name)
+            const file = n === 1 ? args.name : args.name.replace(/\.json$/, ` (${n}).json`)
+            return { file, folder: 'Downloads', path: `/Users/you/Downloads/${file}` }
+          }
+          case 'reveal_saved_copy':
+            return null
           case 'brain_endpoint':
             return null
           case 'brain_status':
