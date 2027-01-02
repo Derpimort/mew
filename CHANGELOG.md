@@ -29,7 +29,7 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   profile holds your account. The line beside it says until when the link works. A Google sign-in
   now waits ten minutes for you, as a ChatGPT one does, and a tap from Settings or a chat card while
   it waits joins it: one link, and one answer finishes both.
-- Settings names MEW's version on its last line ("MEW 2026.12.1"), so you can tell at a glance
+- Settings names MEW's version on its last line ("MEW 2027.1.0"), so you can tell at a glance
   which build you are running and say so in a bug report. The desktop app reads it from itself;
   the web app carries the version it was built as.
 
