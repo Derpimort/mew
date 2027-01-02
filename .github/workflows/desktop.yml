@@ -331,6 +331,33 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           compression-level: 0 # installers are already compressed
+      # Dry-run only, Windows only: a link in a reply opens in the default browser, in the
+      # built app. desktop/scripts/windows-link-proof.mjs starts the release exe this leg just
+      # built (the file the installers carry), gets a real reply with a source under it from a
+      # stand-in model on localhost, clicks the source and the reply's own link with trusted
+      # input, and fails unless Windows started a stand-in default browser with exactly each
+      # address. Off CI it refuses, which is checked first. See .github/RELEASES.md.
+      - name: Link proof (Windows, the built app)
+        id: linkproof
+        if: runner.os == 'Windows' && github.event_name == 'workflow_dispatch'
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $refused = pwsh -NoProfile -Command '$env:GITHUB_ACTIONS = $null; node desktop/scripts/windows-link-proof.mjs --app x --out refused-run 2>&1; exit $LASTEXITCODE'
+          $code = $LASTEXITCODE
+          if ($code -ne 2 -or (Test-Path refused-run) -or "$refused" -notmatch 'clean-vm') { throw "off CI the proof did not refuse: exit $code, '$refused'" }
+          $exe = 'desktop/src-tauri/target/release/mew-desktop.exe'
+          if (-not (Test-Path $exe)) { Get-ChildItem desktop/src-tauri/target/release/*.exe | Format-Table Name, Length; throw "no $exe" }
+          node desktop/scripts/windows-link-proof.mjs --app $exe --out link-proof
+      # what the proof saw, pass or fail: its log, the trace per click and the shots
+      - name: Keep the link proof's trace and shots
+        if: ${{ !cancelled() && steps.linkproof.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.dryrun.outputs.name }}-link-proof
+          path: link-proof/
+          if-no-files-found: warn
+          retention-days: 7
       # Dry-run only, Linux only: a build is not a run. Install the .deb just built into a
       # clean container (only its declared dependencies) and launch it; fail unless MEW's
       # window and webview come up showing the week (desktop/scripts/launch-smoke.mjs reads

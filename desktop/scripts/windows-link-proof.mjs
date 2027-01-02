@@ -1,0 +1,561 @@
+#!/usr/bin/env node
+// Windows link proof: start the BUILT desktop app, get a real reply with links into its chat,
+// click them the way a person does, and fail unless Windows started the default browser with
+// exactly the address each link points at. Until this, every check that clicked a chat link ran
+// against a stand-in shell; none clicked one inside the real app, where the maintainer clicked
+// the 'Leroy, 2009' source under a reply and nothing happened.
+//
+// HOW IT SEES INSIDE THE APP. WebView2 reads WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS when the app
+// makes its webview and appends it to the arguments the app passes (wry's own
+// --disable-features list stays), so --remote-debugging-port opens the Chrome DevTools Protocol
+// on 127.0.0.1 for this run. The script talks that protocol directly over Node's WebSocket: no
+// dependencies, nothing added to the app. The clicks are Input.dispatchMouseEvent, which Blink
+// takes as trusted input (isTrusted is true), so every listener sees what a mouse would give it.
+//
+// HOW A REPLY WITH LINKS GETS THERE. A stand-in Ollama on localhost:11434, an address the app's
+// CSP allows, answers the chat's model turn. The question is one MEW's evidence table covers, so
+// the reply names 'Leroy, 2009' and the app itself puts that paper under it as a source (the row
+// the maintainer clicked); the reply also carries a markdown link of its own. The model settings
+// are set through the app's own scenario hook (__mewConfigure), the way the e2e specs do.
+//
+// HOW IT SEES THE BROWSER START. A stand-in default browser: for this Windows user, the http and
+// https handlers (and the handler the user's https choice names, when there is one) run a small
+// recorder that writes down the address Windows gave it. Windows starts it the way it starts a
+// browser, so the record is the address the default browser would have opened. New processes
+// whose command line carries the address count too, in case the runner keeps a choice this
+// cannot override.
+//
+// WHAT IT RECORDS PER CLICK, so a red names its cause: a window-level trace (the click's path,
+// and whether it was handled by the time it bubbled past MEW's hook), every call to the
+// opener's openUrl and how it ended, the IPC requests the webview sent, console warnings and
+// errors, the recorder's addresses, new processes, a shot of the webview and of the screen.
+// A direct openUrl call to a third address comes last: it tells "the click never reached the
+// opener" from "the opener refuses".
+//
+// Only on a throwaway machine: it replaces this user's http and https handlers and starts and
+// ends MEW. So it refuses (exit 2, before it writes anything) unless GITHUB_ACTIONS=true or
+// --clean-vm says it is on a clean virtual machine made for it.
+//
+// Usage: node desktop/scripts/windows-link-proof.mjs --app <built exe> [--out <dir>]
+//          [--port <devtools port>] [--timeout <seconds>] [--clean-vm]
+// Writes to --out (default ./link-proof): link-proof.json, summary.md, link-proof.log, the
+// app's own output (app.log) and the shots. Exit 0 = each link opened its address, 1 = a link
+// did not (each named), 2 = refused or bad usage, 3 = could not test (the app never gave a
+// webview, or the reply never came), so nothing was proven either way.
+
+import { spawn, spawnSync } from 'node:child_process'
+import { appendFileSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+/** The question and the reply the stand-in model gives. The question is one the evidence table
+    (app/src/domain/evidence.ts, 'focus-length') covers, and the reply names its author and year,
+    so the app puts that paper under the reply as a source. */
+export const QUESTION = 'How long should my focus blocks be?'
+export const SOURCE = { title: 'Leroy, 2009', url: 'https://doi.org/10.1016/j.obhdp.2009.04.002' }
+export const REPLY_LINK = { title: 'a short summary', url: 'https://example.org/mew-link-proof/reply' }
+export const DIRECT_URL = 'https://example.org/mew-link-proof/direct'
+export const REPLY = `Keep focus in one unbroken stretch, sized to the work: finishing before you switch keeps your attention whole (${SOURCE.title}). There is [${REPLY_LINK.title}](${REPLY_LINK.url}) too.`
+
+/** The two clicks, in order: the source under the reply, then the link inside it. */
+export const CASES = [
+  { name: 'source', what: `the '${SOURCE.title}' source under the reply`, url: SOURCE.url, selector: '.cm.sources a.md-link', text: SOURCE.title },
+  { name: 'reply', what: 'the markdown link in the reply', url: REPLY_LINK.url, selector: '[data-msg] a.md-link', text: REPLY_LINK.title },
+]
+
+/** Every selector or hook this proof relies on, and the app source it must still be found in
+    (the cases read the files, so a rename fails release-guard instead of this proof going
+    quietly blind). Paths are relative to the repo root. */
+export const LANDMARKS = [
+  { needle: 'aria-label="compose message to MEW"', file: 'app/src/ui/components/SessionLog.tsx', why: 'the chat box the question is typed into' },
+  { needle: 'className="cm sources"', file: 'app/src/ui/components/SessionLog.tsx', why: 'the sources row under a reply' },
+  { needle: 'className="md-link"', file: 'app/src/ui/components/SessionLog.tsx', why: 'a source is a link' },
+  { needle: 'className="md-link"', file: 'app/src/ui/components/Markdown.tsx', why: 'a reply’s markdown link' },
+  { needle: 'data-msg', file: 'app/src/ui/components/SessionLog.tsx', why: 'each message row' },
+  { needle: 'ariaLabel="MEW loading"', file: 'app/src/App.tsx', why: 'the boot curtain' },
+  { needle: 'window.__mewConfigure = ', file: 'app/src/state/store.ts', why: 'the scenario hook that sets the stand-in model' },
+  { needle: "cite: 'Leroy, 2009'", file: 'app/src/domain/evidence.ts', why: 'the paper the reply names' },
+  { needle: "url: 'https://doi.org/10.1016/j.obhdp.2009.04.002'", file: 'app/src/domain/evidence.ts', why: 'its address, the one the click must open' },
+  { needle: 'http://localhost:11434', file: 'desktop/src-tauri/tauri.conf.json', why: 'the CSP lets the app reach the stand-in model' },
+]
+
+/** Pure: what one click came to, from what was recorded around it. `opened` is the addresses
+    the stand-in browser (or a new process) was started with; `calls` the opener's openUrl calls. */
+export function judgeCase({ url, trace = [], calls = [], opened = [] }) {
+  const reasons = []
+  const reached = trace.filter((t) => t.phase === 'capture')
+  const after = trace.filter((t) => t.phase === 'after')
+  const call = calls.find((c) => c.url === url)
+  const ok = opened.includes(url)
+  if (!reached.length) reasons.push('the click never reached the page (no click event at the window)')
+  else if (!reached.some((t) => t.link === url)) reasons.push(`the click reached the page but not on the link (its path held ${reached.map((t) => t.link ?? 'no link').join(', ')})`)
+  else if (!after.length) reasons.push('the click stopped before it bubbled to the window, where MEW’s hook listens')
+  else if (!after.some((t) => t.handled)) reasons.push('nothing handled the click by the time it bubbled past MEW’s hook, so the webview’s own new-window request took it')
+  if (!call) reasons.push('the opener was never asked for this address')
+  else if (call.outcome !== 'resolved') reasons.push(`the opener refused: ${call.error ?? call.outcome}`)
+  if (!ok) reasons.push('Windows did not start the default browser with this address')
+  return { url, opened: ok, reasons: ok ? [] : reasons }
+}
+
+/** Pure: the addresses the recorder wrote (one JSON line per start) and the new processes'
+    command lines that carry one of `urls`. */
+export function openedAddresses(recordText, processes, urls) {
+  const out = []
+  for (const line of recordText.split(/\r?\n/)) {
+    if (!line.trim()) continue
+    try {
+      const { args } = JSON.parse(line)
+      for (const a of args ?? []) out.push(String(a))
+    } catch {
+      /* a torn line: the next start writes a whole one */
+    }
+  }
+  for (const p of processes) for (const u of urls) if ((p.CommandLine ?? '').includes(u)) out.push(u)
+  return [...new Set(out)]
+}
+
+/* ── everything below runs only as a script ─────────────────────────────── */
+
+const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+if (isMain) {
+  const code = await main(process.argv.slice(2)).catch((err) => {
+    console.error(`windows-link-proof: could not test: ${err?.stack ?? err}`)
+    return 3
+  })
+  process.exit(code)
+}
+
+function parseArgs(argv) {
+  const opts = { out: 'link-proof', port: 9333, timeout: 90, cleanVm: false }
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]
+    if (a === '--app') opts.app = argv[++i]
+    else if (a === '--out') opts.out = argv[++i]
+    else if (a === '--port') opts.port = Number(argv[++i])
+    else if (a === '--timeout') opts.timeout = Number(argv[++i])
+    else if (a === '--clean-vm') opts.cleanVm = true
+    else throw new Error(`unknown argument ${a}`)
+  }
+  return opts
+}
+
+async function main(argv) {
+  let opts
+  try {
+    opts = parseArgs(argv)
+  } catch (err) {
+    console.error(`windows-link-proof: ${err.message}`)
+    return 2
+  }
+  // only on a machine made for it, before anything is written or started
+  if (process.env.GITHUB_ACTIONS !== 'true' && !opts.cleanVm) {
+    console.error(
+      'windows-link-proof: refused. It replaces this user’s http and https handlers and starts and ends MEW, ' +
+        'so it runs only on a GitHub Actions runner (GITHUB_ACTIONS=true) or, with --clean-vm, on a clean virtual machine made for it.'
+    )
+    return 2
+  }
+  if (process.platform !== 'win32' || !opts.app || !existsSync(opts.app)) {
+    console.error('windows-link-proof: needs Windows and --app <the built exe>')
+    return 2
+  }
+  const out = resolve(opts.out)
+  mkdirSync(out, { recursive: true })
+  const logFile = join(out, 'link-proof.log')
+  const log = (line) => {
+    const s = `[${new Date().toISOString()}] ${line}`
+    console.log(s)
+    appendFileSync(logFile, s + '\n')
+  }
+  const report = { app: resolve(opts.app), browser: null, facts: {}, cases: [], direct: null, ipc: [], console: [] }
+  const shots = []
+  let app = null
+  let server = null
+  let cdp = null
+  try {
+    server = await standInModel(log)
+    const record = standInBrowser(out, log, report)
+    app = startApp(opts, out, log)
+    cdp = await attach(opts, log, app)
+    await watch(cdp, report)
+    await boot(cdp, log, opts)
+    report.facts = await evaluate(cdp, FACTS, { commandLine: true })
+    log(`facts: ${JSON.stringify(report.facts)}`)
+    await evaluate(cdp, INSTRUMENT)
+    await evaluate(cdp, `window.__mewConfigure({ modelLocation: 'local', ollamaUrl: 'http://localhost:11434', ollamaModel: 'llama3.2' })`)
+    await ask(cdp, log)
+    shots.push(await shoot(cdp, out, 'reply'))
+    const all = [...CASES.map((c) => c.url), DIRECT_URL]
+    for (const c of CASES) {
+      const before = processes()
+      await evaluate(cdp, 'window.__linkProof.trace.length = 0')
+      const at = await evaluate(cdp, locate(c))
+      if (!at) {
+        report.cases.push({ ...c, opened: false, reasons: [`${c.what} is not on the page`] })
+        log(`${c.name}: not on the page`)
+        continue
+      }
+      log(`click ${c.name}: ${c.what} at ${Math.round(at.x)},${Math.round(at.y)} (${at.href}, target ${at.target})`)
+      await click(cdp, at)
+      const opened = await waitOpened(record, before, all, c.url)
+      const seen = await evaluate(cdp, 'JSON.parse(JSON.stringify(window.__linkProof))')
+      const verdict = judgeCase({ url: c.url, trace: seen.trace, calls: seen.calls, opened })
+      report.cases.push({ ...c, ...verdict, trace: seen.trace, calls: seen.calls, newProcesses: fresh(before, processes()) })
+      log(`${c.name}: ${verdict.opened ? 'OPENED' : 'NOT OPENED'}${verdict.reasons.length ? ' — ' + verdict.reasons.join('; ') : ''}`)
+      shots.push(await shoot(cdp, out, c.name))
+    }
+    // the opener asked directly, without a click: tells "never reached the opener" from "refused"
+    const before = processes()
+    const direct = await evaluate(
+      cdp,
+      `window.__TAURI__.opener.openUrl(${JSON.stringify(DIRECT_URL)}).then(() => ({ outcome: 'resolved' }), (e) => ({ outcome: 'rejected', error: String(e && e.message || e) }))`
+    )
+    const openedDirect = await waitOpened(record, before, all, DIRECT_URL)
+    report.direct = { url: DIRECT_URL, ...direct, opened: openedDirect.includes(DIRECT_URL) }
+    log(`direct openUrl: ${JSON.stringify(report.direct)}`)
+  } catch (err) {
+    report.error = String(err?.stack ?? err)
+    log(`could not test: ${report.error}`)
+  } finally {
+    if (cdp) {
+      try {
+        shots.push(await shoot(cdp, out, 'last'))
+      } catch {
+        /* the webview is gone: the screen shot below still says what showed */
+      }
+      cdp.close()
+    }
+    screen(join(out, 'screen-last.png'))
+    if (app?.pid) spawnSync('taskkill', ['/PID', String(app.pid), '/T', '/F'], { stdio: 'ignore' })
+    server?.close()
+  }
+  writeFileSync(join(out, 'link-proof.json'), JSON.stringify(report, null, 2))
+  const code = report.error ? 3 : report.cases.every((c) => c.opened) ? 0 : 1
+  const summary = summarize(report, code)
+  writeFileSync(join(out, 'summary.md'), summary)
+  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + '\n')
+  return code
+}
+
+/** Pure: the job summary. */
+export function summarize(report, code) {
+  const head = code === 0 ? 'every link opened its address in the default browser' : code === 1 ? 'a link did not open' : 'could not test'
+  const lines = [`## Windows link proof: ${head}`, '']
+  for (const c of report.cases) {
+    lines.push(`- ${c.opened ? 'opened' : '**not opened**'}: ${c.what} → ${c.url}`)
+    for (const r of c.reasons) lines.push(`  - ${r}`)
+  }
+  if (report.direct) lines.push(`- the opener asked directly (${report.direct.url}): ${report.direct.outcome}${report.direct.error ? ` (${report.direct.error})` : ''}, ${report.direct.opened ? 'opened' : 'not opened'}`)
+  if (report.error) lines.push('', '```', report.error, '```')
+  return lines.join('\n') + '\n'
+}
+
+/* ── the stand-ins ───────────────────────────────────────────────────────── */
+
+/** A stand-in Ollama (OpenAI-compatible, streamed) on localhost:11434 that gives every turn REPLY. */
+function standInModel(log) {
+  const cors = {
+    'access-control-allow-origin': '*',
+    'access-control-allow-headers': '*',
+    'access-control-allow-methods': 'GET, POST, OPTIONS',
+  }
+  const chunk = (delta, finish) =>
+    `data: ${JSON.stringify({ id: 'c1', object: 'chat.completion.chunk', created: 1, model: 'llama3.2', choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`
+  const server = createServer((req, res) => {
+    log(`model: ${req.method} ${req.url}`)
+    if (req.method === 'OPTIONS') return res.writeHead(204, cors).end()
+    if (/chat\/completions/.test(req.url)) {
+      req.resume()
+      res.writeHead(200, { ...cors, 'content-type': 'text/event-stream' })
+      return res.end(chunk({ role: 'assistant', content: REPLY }, null) + chunk({}, 'stop') + 'data: [DONE]\n\n')
+    }
+    res.writeHead(200, { ...cors, 'content-type': 'application/json' })
+    res.end(JSON.stringify({ models: [{ name: 'llama3.2' }], data: [{ id: 'llama3.2' }] }))
+  })
+  return new Promise((ok, fail) => {
+    server.once('error', fail)
+    // '::' takes IPv4 too on Windows, so localhost answers whichever family it resolves to
+    server.listen(11434, '::', () => ok(server))
+  })
+}
+
+const reg = (...args) => spawnSync('reg', args, { encoding: 'utf8' })
+
+/** The stand-in default browser: this user's http and https handlers (and the ProgId the
+    user's https choice names, if any) run a recorder that writes down the address it got. */
+function standInBrowser(out, log, report) {
+  const recorder = join(out, 'stand-in-browser.mjs')
+  const record = join(out, 'stand-in-browser.jsonl')
+  writeFileSync(
+    recorder,
+    "import { appendFileSync } from 'node:fs'\n" +
+      'appendFileSync(process.argv[2], JSON.stringify({ at: Date.now(), args: process.argv.slice(3) }) + "\\n")\n'
+  )
+  writeFileSync(record, '')
+  const command = `"${process.execPath}" "${recorder}" "${record}" "%1"`
+  const choice = (scheme) => {
+    const q = reg('query', `HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\${scheme}\\UserChoice`, '/v', 'ProgId')
+    return /ProgId\s+REG_SZ\s+(\S+)/.exec(q.stdout ?? '')?.[1] ?? null
+  }
+  const before = {
+    httpChoice: choice('http'),
+    httpsChoice: choice('https'),
+    httpsCommand: (reg('query', 'HKCR\\https\\shell\\open\\command', '/ve').stdout ?? '').trim(),
+  }
+  report.browser = before
+  log(`default browser before: ${JSON.stringify(before)}`)
+  const keys = new Set(['http', 'https', before.httpChoice, before.httpsChoice].filter(Boolean))
+  for (const key of keys) {
+    const base = `HKCU\\Software\\Classes\\${key}`
+    if (key === 'http' || key === 'https') {
+      reg('add', base, '/ve', '/d', `URL:${key}`, '/f')
+      reg('add', base, '/v', 'URL Protocol', '/d', '', '/f')
+    }
+    const r = reg('add', `${base}\\shell\\open\\command`, '/ve', '/d', command, '/f')
+    log(`stand-in browser on ${key}: ${r.status === 0 ? 'set' : `not set (${(r.stderr ?? '').trim()})`}`)
+  }
+  return record
+}
+
+/* ── the app ─────────────────────────────────────────────────────────────── */
+
+function startApp(opts, out, log) {
+  const fd = openSync(join(out, 'app.log'), 'a')
+  const env = { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${opts.port}` }
+  const child = spawn(resolve(opts.app), [], { env, stdio: ['ignore', fd, fd], windowsHide: false })
+  child.on('exit', (code) => log(`app exited: ${code}`))
+  log(`app started: ${resolve(opts.app)} (pid ${child.pid})`)
+  return child
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+async function attach(opts, log, app) {
+  const until = Date.now() + opts.timeout * 1000
+  let last = ''
+  while (Date.now() < until) {
+    if (app.exitCode !== null) throw new Error(`the app exited (${app.exitCode}) before it gave a webview`)
+    try {
+      const list = await (await fetch(`http://127.0.0.1:${opts.port}/json/list`)).json()
+      const page = list.find((t) => t.type === 'page' && /^https?:\/\/tauri\.localhost/.test(t.url))
+      last = JSON.stringify(list.map((t) => `${t.type} ${t.url}`))
+      if (page) {
+        log(`webview: ${page.url}`)
+        return await connect(page.webSocketDebuggerUrl)
+      }
+    } catch (err) {
+      last = String(err?.message ?? err)
+    }
+    await sleep(500)
+  }
+  throw new Error(`the app never gave a webview on port ${opts.port} (${last})`)
+}
+
+function connect(url) {
+  return new Promise((ok, fail) => {
+    const ws = new WebSocket(url)
+    let id = 0
+    const pending = new Map()
+    const listeners = []
+    ws.onmessage = (m) => {
+      const msg = JSON.parse(m.data)
+      if (msg.id && pending.has(msg.id)) {
+        const { res, rej } = pending.get(msg.id)
+        pending.delete(msg.id)
+        if (msg.error) rej(new Error(`${msg.error.message} ${msg.error.data ?? ''}`))
+        else res(msg.result)
+      } else if (msg.method) for (const l of listeners) l(msg)
+    }
+    ws.onerror = () => fail(new Error(`no DevTools connection at ${url}`))
+    ws.onopen = () =>
+      ok({
+        send: (method, params = {}) =>
+          new Promise((res, rej) => {
+            pending.set(++id, { res, rej })
+            ws.send(JSON.stringify({ id, method, params }))
+          }),
+        on: (fn) => listeners.push(fn),
+        close: () => ws.close(),
+      })
+  })
+}
+
+/** What the page logs and the IPC it sends, into the report. */
+function watch(cdp, report) {
+  const reqs = new Map()
+  cdp.on(async (msg) => {
+    const p = msg.params
+    if (msg.method === 'Runtime.consoleAPICalled' && ['warning', 'error'].includes(p.type))
+      report.console.push({ type: p.type, text: p.args.map((a) => a.value ?? a.description ?? '').join(' ').slice(0, 400) })
+    else if (msg.method === 'Runtime.exceptionThrown')
+      report.console.push({ type: 'exception', text: String(p.exceptionDetails?.exception?.description ?? p.exceptionDetails?.text).slice(0, 400) })
+    else if (msg.method === 'Network.requestWillBeSent' && /ipc\.localhost|^ipc:/.test(p.request.url)) {
+      const entry = { url: decodeURIComponent(p.request.url), body: (p.request.postData ?? '').slice(0, 400) }
+      reqs.set(p.requestId, entry)
+      report.ipc.push(entry)
+    } else if (msg.method === 'Network.responseReceived' && reqs.has(p.requestId)) reqs.get(p.requestId).status = p.response.status
+    else if (msg.method === 'Network.loadingFinished' && reqs.has(p.requestId)) {
+      const entry = reqs.get(p.requestId)
+      try {
+        entry.answer = (await cdp.send('Network.getResponseBody', { requestId: p.requestId })).body.slice(0, 400)
+      } catch {
+        /* a body the webview did not keep */
+      }
+    } else if (msg.method === 'Network.loadingFailed' && reqs.has(p.requestId)) reqs.get(p.requestId).failed = p.errorText
+  })
+  return Promise.all([cdp.send('Runtime.enable'), cdp.send('Network.enable'), cdp.send('Page.enable')])
+}
+
+async function evaluate(cdp, expression, { commandLine = false } = {}) {
+  const r = await cdp.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, includeCommandLineAPI: commandLine })
+  if (r.exceptionDetails) throw new Error(`in the page: ${r.exceptionDetails.exception?.description ?? r.exceptionDetails.text}`)
+  return r.result.value
+}
+
+async function waitFor(cdp, expression, what, seconds) {
+  const until = Date.now() + seconds * 1000
+  while (Date.now() < until) {
+    if (await evaluate(cdp, expression).catch(() => false)) return
+    await sleep(250)
+  }
+  throw new Error(`waited ${seconds}s for ${what}`)
+}
+
+/** Up, past the boot curtain and the first-run tour, with the chat box showing. */
+async function boot(cdp, log, opts) {
+  await waitFor(cdp, `!!document.querySelector('[aria-label="compose message to MEW"]') && !document.querySelector('[aria-label="MEW loading"]')`, 'the chat box', opts.timeout)
+  // a first start shows the tour over the page; it comes a moment after the chat box
+  await waitFor(cdp, `!!document.querySelector('.ob-scrim')`, 'the first-run tour', 10).catch(() => log('no first-run tour'))
+  const skip = await evaluate(cdp, CENTER_OF(`[...document.querySelectorAll('.ob-scrim button')].find((b) => /skip all/i.test(b.textContent + ' ' + (b.getAttribute('aria-label') ?? '')))`))
+  if (skip) {
+    log('first-run tour: Skip all')
+    await click(cdp, skip)
+    await waitFor(cdp, `!document.querySelector('.ob-scrim')`, 'the tour to close', 15)
+  }
+  // under 860 px wide the chat column is folded behind its toggle
+  const fold = await evaluate(cdp, CENTER_OF(`[...document.querySelectorAll('.main-chat-toggle')].find((b) => getComputedStyle(b).display !== 'none' && b.getAttribute('aria-expanded') === 'false')`))
+  if (fold) {
+    log('chat column folded: opening it')
+    await click(cdp, fold)
+  }
+}
+
+async function ask(cdp, log) {
+  const box = await evaluate(cdp, CENTER_OF(`document.querySelector('[aria-label="compose message to MEW"]')`))
+  await click(cdp, box)
+  await cdp.send('Input.insertText', { text: QUESTION })
+  const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 }
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', ...enter, text: '\r' })
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...enter })
+  log(`asked: ${QUESTION}`)
+  await waitFor(cdp, `[...document.querySelectorAll('.cm.sources a.md-link')].some((a) => a.textContent.includes(${JSON.stringify(SOURCE.title)}))`, 'the reply’s sources row', 60)
+  await sleep(500)
+}
+
+/** An expression that scrolls the element into view and answers its centre (or null). */
+const CENTER_OF = (find) => `(() => {
+  const el = ${find}
+  if (!el) return null
+  el.scrollIntoView({ block: 'center' })
+  const r = el.getBoundingClientRect()
+  return { x: r.left + r.width / 2, y: r.top + r.height / 2, href: el.href ?? null, target: el.getAttribute('target') }
+})()`
+
+const locate = (c) => CENTER_OF(`[...document.querySelectorAll(${JSON.stringify(c.selector)})].find((a) => a.textContent.includes(${JSON.stringify(c.text)}))`)
+
+async function click(cdp, { x, y }) {
+  const at = { x, y, button: 'left', clickCount: 1 }
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', buttons: 1, ...at })
+  await sleep(60)
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', buttons: 0, ...at })
+}
+
+/** Facts about the shell, read in the page (with DevTools' getEventListeners). */
+const FACTS = `(() => ({
+  origin: location.origin,
+  shell: '__TAURI_INTERNALS__' in window,
+  globals: Object.keys(window.__TAURI__ ?? {}).sort(),
+  openUrl: typeof window.__TAURI__?.opener?.openUrl,
+  clickListeners: (getEventListeners(window).click ?? []).map((l) => ({ capture: l.useCapture, source: String(l.listener).slice(0, 160) })),
+}))()`
+
+/** The window-level trace and the openUrl record. The capture listener on window runs before
+    anything else; the bubbling one is added after MEW's hook (already in at boot), so it runs
+    after it and reads whether the click was handled. openUrl keeps its own behaviour. */
+const INSTRUMENT = `(() => {
+  const proof = (window.__linkProof = { trace: [], calls: [] })
+  const linkOf = (e) => e.composedPath().find((n) => n && n.nodeName === 'A')
+  const note = (phase) => (e) => {
+    const a = linkOf(e)
+    proof.trace.push({ phase, trusted: e.isTrusted, handled: e.defaultPrevented, link: a ? a.href : null, target: a ? a.getAttribute('target') : null, on: e.target && e.target.nodeName })
+  }
+  window.addEventListener('click', note('capture'), true)
+  window.addEventListener('click', note('after'))
+  document.addEventListener('securitypolicyviolation', (e) => proof.trace.push({ phase: 'csp', on: e.effectiveDirective + ' ' + e.blockedURI }))
+  const opener = window.__TAURI__ && window.__TAURI__.opener
+  if (opener && typeof opener.openUrl === 'function') {
+    const real = opener.openUrl
+    opener.openUrl = function (url, ...rest) {
+      const call = { url: String(url), outcome: 'pending' }
+      proof.calls.push(call)
+      return Promise.resolve(real.call(this, url, ...rest)).then(
+        (v) => { call.outcome = 'resolved'; return v },
+        (e) => { call.outcome = 'rejected'; call.error = String((e && e.message) || e); throw e }
+      )
+    }
+  }
+  return true
+})()`
+
+/* ── Windows ─────────────────────────────────────────────────────────────── */
+
+function powershell(script) {
+  return spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+}
+
+function processes() {
+  const r = powershell('Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine | ConvertTo-Json -Compress')
+  try {
+    return [].concat(JSON.parse(r.stdout))
+  } catch {
+    return []
+  }
+}
+
+const fresh = (before, after) => {
+  const had = new Set(before.map((p) => p.ProcessId))
+  return after.filter((p) => !had.has(p.ProcessId)).map((p) => ({ name: p.Name, command: (p.CommandLine ?? '').slice(0, 300) }))
+}
+
+/** The addresses opened since `before`, once `url` is among them or about 15 s pass. The
+    recorder's file is read first; the process list (slower) only when it lacks `url`. */
+async function waitOpened(record, before, urls, url) {
+  let opened = []
+  for (let i = 0; i < 10; i++) {
+    await sleep(1000)
+    opened = openedAddresses(readFileSync(record, 'utf8'), [], urls)
+    if (opened.includes(url)) break
+    const started = fresh(before, processes()).map((p) => ({ CommandLine: p.command }))
+    opened = openedAddresses(readFileSync(record, 'utf8'), started, urls)
+    if (opened.includes(url)) break
+  }
+  return opened
+}
+
+async function shoot(cdp, out, name) {
+  const file = join(out, `webview-${name}.png`)
+  const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' })
+  writeFileSync(file, Buffer.from(data, 'base64'))
+  screen(join(out, `screen-${name}.png`))
+  return file
+}
+
+function screen(file) {
+  powershell(
+    `Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $b = [System.Windows.Forms.SystemInformation]::VirtualScreen; ` +
+      `$bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height; $g = [System.Drawing.Graphics]::FromImage($bmp); ` +
+      `$g.CopyFromScreen($b.Left, $b.Top, 0, 0, $bmp.Size); $bmp.Save('${file.replace(/'/g, "''")}', 'Png')`
+  )
+}

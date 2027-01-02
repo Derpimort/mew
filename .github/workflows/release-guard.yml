@@ -40,6 +40,7 @@ jobs:
       - run: node desktop/scripts/check-changelog.mjs CHANGELOG.md
       - run: node --test desktop/scripts/__tests__/check-changelog.test.mjs
       - run: node --test desktop/scripts/__tests__/launch-smoke.test.mjs
+      - run: node --test desktop/scripts/__tests__/windows-link-proof.test.mjs
       # the updater signature check's cases: desktop.yml runs the check itself after each
       # signed build; its cases (key pairs made per case, never a real key) run here
       - run: node --test desktop/scripts/__tests__/verify-updater-signatures.test.mjs
