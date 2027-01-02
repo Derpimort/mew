@@ -567,9 +567,9 @@ const pristine = useMew.getState()
 /** Tuesday, June 9 2026 — the canonical seeded week. */
 const TUE = (h: number, m = 0) => new Date(2026, 5, 9, h, m)
 
-async function at(d: Date) {
+function at(d: Date) {
   vi.setSystemTime(d)
-  await useMew.getState().tick()
+  useMew.getState().tick()
 }
 
 async function fresh(start: Date) {
@@ -669,7 +669,7 @@ describe('a seeded Tuesday morning', () => {
     /* the boot tick belongs to the morning brief (#285) — the ritual opener;
        right-sizing follows on the next minute, exactly one nudge per tick */
     expect(lastNudge('morning-brief')).toBeDefined()
-    await at(TUE(9, 41))
+    at(TUE(9, 41))
     const rs = lastNudge('right-size')
     expect(rs).toBeDefined()
     expect(rs.body).toMatch(/8 hours of deep work/i)
@@ -1388,7 +1388,7 @@ describe('drift and the guard', () => {
   it('catches 12 idle minutes, guards on request, and stays quiet behind the guard', async () => {
     await fresh(TUE(9, 40))
     useMew.setState({ lastActivityMs: TUE(9, 28).getTime() })
-    await at(TUE(9, 41))
+    at(TUE(9, 41))
     const drift = lastNudge('drift')
     expect(drift).toBeDefined()
     expect(drift.body).toMatch(/Still on Q3 deck/)
@@ -1396,7 +1396,7 @@ describe('drift and the guard', () => {
     act(drift, 'guard')
     expect(useMew.getState().guardUntilMin).toBe(11.5 * 60)
     useMew.setState({ lastActivityMs: TUE(9, 30).getTime() })
-    await at(TUE(10, 0))
+    at(TUE(10, 0))
     expect(nudges('drift')).toHaveLength(1) // guarded — no second check-in
   })
 })
@@ -1404,7 +1404,7 @@ describe('drift and the guard', () => {
 describe('the end of the day', () => {
   it('closes the loop in the wind-down, rolls gracefully, and logs the roll', async () => {
     await fresh(TUE(9, 40))
-    await at(TUE(18, 5)) // 18:00 wind-down before 18:30 quiet hours
+    at(TUE(18, 5)) // 18:00 wind-down before 18:30 quiet hours
     const cl = lastNudge('close-loop')
     expect(cl).toBeDefined()
     expect(cl.body).toMatch(/isn't done — shall it live/)
@@ -1431,7 +1431,7 @@ describe('the end of the day', () => {
     expect(nudges('right-size')).toHaveLength(0)
     expect(useMew.getState().queuedNudges.length).toBeGreaterThanOrEqual(1)
 
-    await at(new Date(2026, 5, 10, 8, 45)) // Wednesday morning
+    at(new Date(2026, 5, 10, 8, 45)) // Wednesday morning
     expect(nudges().length).toBeGreaterThanOrEqual(1) // flushed into chat
     expect(useMew.getState().queuedNudges).toHaveLength(0)
     /* rollover logged yesterday's rest honestly (seed leaves work open at 19:00) */
@@ -1474,12 +1474,12 @@ describe('the end of the day', () => {
       completed('c3', '2026-03-26', 3)
     )
 
-    await at(new Date(2026, 5, 10, 8, 45)) // night 1
+    at(new Date(2026, 5, 10, 8, 45)) // night 1
     await settle()
     expect(week()?.summary?.completed).toBe(3)
 
     add(completed('c4', '2026-03-27', 4))
-    await at(new Date(2026, 5, 11, 8, 45)) // night 2: the summary absorbs its own row
+    at(new Date(2026, 5, 11, 8, 45)) // night 2: the summary absorbs its own row
     await settle()
     expect(week()?.summary).toMatchObject({ completed: 4, deepMin: 120 })
     expect(['legacy-w13', 'c3', 'c4'].filter((id) => fakeDb.memory.has(id))).toEqual([])
@@ -1516,7 +1516,7 @@ describe('clear → fresh start → replan (the restart journey)', () => {
 
   it('Monday morning opens the fresh-start window on its own', async () => {
     await fresh(new Date(2026, 5, 8, 9, 0)) // Monday 9:00
-    await at(new Date(2026, 5, 8, 9, 1)) // the boot tick carried the morning brief (#285)
+    at(new Date(2026, 5, 8, 9, 1)) // the boot tick carried the morning brief (#285)
     const fs = lastNudge('fresh-start')
     expect(fs).toBeDefined()
     /* with seeded history the opener now leads with last week's story (#36);
@@ -1531,8 +1531,8 @@ describe('the brain at work', () => {
     await fresh(TUE(9, 40))
     /* the seed itself contains the pattern: "Inbox sweep" rolled 6× over 3 weeks,
        with an open Inbox sweep block on Thursday — the brain should notice */
-    await at(TUE(9, 44)) // the boot tick carried the morning brief (#285) …
-    await at(TUE(9, 45)) // … right-size took the next; this one belongs to the roller
+    at(TUE(9, 44)) // the boot tick carried the morning brief (#285) …
+    at(TUE(9, 45)) // … right-size took the next; this one belongs to the roller
     const bs = lastNudge('break-smaller')
     expect(bs).toBeDefined()
     expect(bs.body).toMatch(/"inbox sweep" has rolled forward six times/i)
@@ -1549,7 +1549,7 @@ describe('the brain at work', () => {
 
   it('kinder plan: four heavy weeks → a concrete, applicable shape', async () => {
     await fresh(TUE(9, 40))
-    await at(TUE(9, 41)) // boot tick = morning brief (#285); right-size fires here instead
+    at(TUE(9, 41)) // boot tick = morning brief (#285); right-size fires here instead
     const todayKey = dayKey(TUE(0))
     /* four trailing weeks at >30% carry */
     const heavy: MemoryEvent[] = []
@@ -1574,7 +1574,7 @@ describe('the brain at work', () => {
       blocks: s.blocks.filter((b) => !/inbox sweep/i.test(b.title) || b.status !== 'open'),
       lastActivityMs: TUE(10, 29).getTime(),
     }))
-    await at(TUE(10, 30))
+    at(TUE(10, 30))
     const kp = lastNudge('kinder-plan')
     expect(kp).toBeDefined()
 
@@ -1596,7 +1596,7 @@ describe('the brain at work', () => {
   it('outcome learning: two declined drifts stretch the next check-in to 3× the cooldown', async () => {
     await fresh(TUE(9, 40))
     useMew.setState({ lastActivityMs: TUE(9, 28).getTime() })
-    await at(TUE(9, 41))
+    at(TUE(9, 41))
     expect(nudges('drift')).toHaveLength(1)
 
     /* the user declines twice (no accepts) → multiplier 3 → 30min base becomes 90 */
@@ -1614,14 +1614,14 @@ describe('the brain at work', () => {
       lastActivityMs: TUE(9, 45).getTime(),
       engine: { ...s.engine, lastDriftBlockId: null },
     }))
-    await at(TUE(10, 41)) // 60 min after the first — inside the stretched window
+    at(TUE(10, 41)) // 60 min after the first — inside the stretched window
     expect(nudges('drift')).toHaveLength(1)
 
     useMew.setState((s) => ({
       lastActivityMs: TUE(10, 55).getTime(),
       engine: { ...s.engine, lastDriftBlockId: null },
     }))
-    await at(TUE(11, 12)) // 91 min after the first — the stretched window has passed
+    at(TUE(11, 12)) // 91 min after the first — the stretched window has passed
     expect(nudges('drift')).toHaveLength(2)
   })
 })
@@ -1635,7 +1635,7 @@ describe('the mirror', () => {
     expect(mirrors[0].title).toBe('mew — morning brief')
     expect(mirrors[0].body).toMatch(/^today: /)
     /* every other nudge keeps the companion's own title */
-    await at(TUE(9, 41)) // right-size
+    at(TUE(9, 41)) // right-size
     expect(mirrors.length).toBeGreaterThanOrEqual(2)
     expect(mirrors[mirrors.length - 1].title).toContain('Pixie')
   })
@@ -1664,7 +1664,7 @@ describe('the daily rituals (#285)', () => {
     expect(fakeDb.settings?.nudgeLastFired?.['morning-brief']?.key).toBe(dayKey(TUE(0)))
 
     await restartAt(TUE(10, 30))
-    await at(TUE(10, 31))
+    at(TUE(10, 31))
     expect(nudges('morning-brief')).toHaveLength(1) // the persisted key held
   })
 
@@ -1672,7 +1672,7 @@ describe('the daily rituals (#285)', () => {
     await fresh(TUE(8, 29)) // one minute inside quiet hours: the brief is not yet due
     expect(nudges('morning-brief')).toHaveLength(0)
     expect(queuedBriefs()).toHaveLength(0) // not fired at all — nothing parked
-    await at(TUE(8, 30)) // the boundary: quiet is over AND the brief is due — straight to chat
+    at(TUE(8, 30)) // the boundary: quiet is over AND the brief is due — straight to chat
     expect(nudges('morning-brief')).toHaveLength(1)
     expect(queuedBriefs()).toHaveLength(0)
   })
@@ -1680,15 +1680,15 @@ describe('the daily rituals (#285)', () => {
   it('a brief due inside quiet hours parks and posts once at the morning flush — never twice', async () => {
     await fresh(TUE(6, 0))
     useMew.getState().updateSettings({ briefMin: 7 * 60 })
-    await at(TUE(7, 0)) // due, but 7:00 is quiet: fired into the queue, chat untouched
+    at(TUE(7, 0)) // due, but 7:00 is quiet: fired into the queue, chat untouched
     expect(nudges('morning-brief')).toHaveLength(0)
     expect(queuedBriefs()).toHaveLength(1)
-    await at(TUE(7, 30)) // still quiet — the once-per-day key holds the queue to one
+    at(TUE(7, 30)) // still quiet — the once-per-day key holds the queue to one
     expect(queuedBriefs()).toHaveLength(1)
-    await at(TUE(8, 30)) // quiet ends: the flush delivers exactly one card
+    at(TUE(8, 30)) // quiet ends: the flush delivers exactly one card
     expect(nudges('morning-brief')).toHaveLength(1)
-    await at(TUE(8, 31))
-    await at(TUE(9, 0))
+    at(TUE(8, 31))
+    at(TUE(9, 0))
     expect(nudges('morning-brief')).toHaveLength(1) // engine key + queue never double-post
     expect(queuedBriefs()).toHaveLength(0)
   })
@@ -1696,7 +1696,7 @@ describe('the daily rituals (#285)', () => {
   it('restart while parked: a burned key with no delivered card heals — one brief, never zero, never two', async () => {
     await fresh(TUE(6, 0))
     useMew.getState().updateSettings({ briefMin: 7 * 60 })
-    await at(TUE(7, 0)) // parks: key burned, queue holds 1, chat 0
+    at(TUE(7, 0)) // parks: key burned, queue holds 1, chat 0
     expect(queuedBriefs()).toHaveLength(1)
     expect(nudges('morning-brief')).toHaveLength(0)
     expect(fakeDb.settings?.nudgeLastFired?.['morning-brief']?.key).toBe(dayKey(TUE(0)))
@@ -1705,18 +1705,18 @@ describe('the daily rituals (#285)', () => {
        the source of truth: hydrate sees today's key with no delivered card
        and drops it, so the ritual can fire again (still into the queue). */
     await restartAt(TUE(7, 40))
-    await at(TUE(7, 45)) // still quiet — re-fired into the queue, chat untouched
+    at(TUE(7, 45)) // still quiet — re-fired into the queue, chat untouched
     expect(nudges('morning-brief')).toHaveLength(0)
     expect(queuedBriefs()).toHaveLength(1)
-    await at(TUE(8, 30)) // quiet ends: the flush delivers exactly one card
+    at(TUE(8, 30)) // quiet ends: the flush delivers exactly one card
     expect(nudges('morning-brief')).toHaveLength(1)
-    await at(TUE(9, 0))
+    at(TUE(9, 0))
     expect(nudges('morning-brief')).toHaveLength(1) // once — never twice
 
     /* and the heal never over-corrects: a DELIVERED brief keeps its key
        across yet another restart */
     await restartAt(TUE(9, 30))
-    await at(TUE(9, 31))
+    at(TUE(9, 31))
     expect(nudges('morning-brief')).toHaveLength(1)
   })
 
@@ -1725,10 +1725,10 @@ describe('the daily rituals (#285)', () => {
     expect(nudges('morning-brief')).toHaveLength(1)
     expect(nudges('evening-wrap')).toHaveLength(0)
     useMew.setState({ lastActivityMs: TUE(17, 30).getTime() })
-    await at(TUE(17, 30))
+    at(TUE(17, 30))
     expect(nudges('evening-wrap')).toHaveLength(1)
     expect(lastNudge('evening-wrap').body.split('\n')).toHaveLength(3)
-    await at(TUE(17, 45))
+    at(TUE(17, 45))
     expect(nudges('evening-wrap')).toHaveLength(1) // once a day, the wrap too
   })
 
@@ -1747,7 +1747,7 @@ describe('the daily rituals (#285)', () => {
     await fresh(TUE(17, 45)) // evening boot: the wrap outranks the (late) brief this tick
     expect(mirrors.filter((m) => m.title === 'mew — evening wrap')).toHaveLength(1)
     expect(mirrors[0].body).toBe(lastNudge('evening-wrap').body.split('\n')[0])
-    await at(TUE(17, 46)) // the day never got its brief — late is honest, next tick is its
+    at(TUE(17, 46)) // the day never got its brief — late is honest, next tick is its
     expect(nudges('morning-brief')).toHaveLength(1)
   })
 
@@ -1756,8 +1756,8 @@ describe('the daily rituals (#285)', () => {
     useMew.getState().updateSettings({ briefMin: 11 * 60 })
     expect(fakeDb.settings?.briefMin).toBe(11 * 60) // persisted
     useMew.setState({ lastActivityMs: TUE(11, 0).getTime() })
-    await at(TUE(11, 0))
-    await at(TUE(11, 1))
+    at(TUE(11, 0))
+    at(TUE(11, 1))
     expect(nudges('morning-brief')).toHaveLength(1)
   })
 
@@ -1768,11 +1768,11 @@ describe('the daily rituals (#285)', () => {
     /* stay active through the morning so a drift check-in (higher priority,
        one nudge per tick) never takes the brief's tick */
     useMew.setState({ lastActivityMs: TUE(9, 0).getTime() })
-    await at(TUE(9, 0)) // past the old default, before the new time — silent
+    at(TUE(9, 0)) // past the old default, before the new time — silent
     expect(nudges('morning-brief')).toHaveLength(0)
     expect(queuedBriefs()).toHaveLength(0)
     useMew.setState({ lastActivityMs: TUE(10, 0).getTime() })
-    await at(TUE(10, 0))
+    at(TUE(10, 0))
     expect(nudges('morning-brief')).toHaveLength(1)
   })
 })
@@ -1854,7 +1854,7 @@ describe('the sustenance scaffold (#299), offered through the day proposal', () 
   it('once per day across a restart: the persisted key holds, the one proposal stays one', async () => {
     await fresh(TUE(9, 40))
     await restartAt(TUE(10, 30))
-    await at(TUE(10, 31))
+    at(TUE(10, 31))
     expect(proposals()).toHaveLength(1) // the stored message, not a fresh one
     expect(titled('Dinner')).toHaveLength(0) // still waiting for the tap
   })
@@ -1862,7 +1862,7 @@ describe('the sustenance scaffold (#299), offered through the day proposal', () 
   it('heal, direction one: a burned key with no proposal in chat re-arms — one pass, never zero', async () => {
     await fresh(TUE(8, 0)) // pre-brief boot: nothing fired yet
     await say('clear today') // the day empties — no meal-class block remains
-    await at(TUE(8, 31))
+    at(TUE(8, 31))
     expect(proposals()).toHaveLength(1)
     /* the crash window the heal exists for: the key persisted, the message
        never made it to disk */
@@ -1880,7 +1880,7 @@ describe('the sustenance scaffold (#299), offered through the day proposal', () 
     await say('clear today') // the user unwinds the day; the proposal stays in chat
     expect(titled('Dinner')).toHaveLength(0)
     await restartAt(TUE(11, 0))
-    await at(TUE(11, 1))
+    at(TUE(11, 1))
     expect(proposals()).toHaveLength(1) // chat as truth: it already spoke today
     expect(titled('Dinner')).toHaveLength(0)
   })
@@ -1890,7 +1890,7 @@ describe('the sustenance scaffold (#299), offered through the day proposal', () 
     useMew.getState().updateSettings({ sustenance: 'off' })
     const weekBefore = JSON.stringify(useMew.getState().blocks)
     const chatBefore = chat().length
-    await at(TUE(8, 31))
+    at(TUE(8, 31))
     expect(JSON.stringify(useMew.getState().blocks)).toBe(weekBefore)
     expect(proposals()).toHaveLength(0)
     expect(planCards()).toHaveLength(0)
@@ -1905,7 +1905,7 @@ describe('the sustenance scaffold (#299), offered through the day proposal', () 
     await say('block 1h for dinner today at 7pm') // lunch is seeded; dinner is yours now
     const cardsBefore = planCards().length // the turn's own receipt
     const blocksBefore = useMew.getState().blocks.length
-    await at(TUE(8, 31))
+    at(TUE(8, 31))
     expect(useMew.getState().blocks.length).toBe(blocksBefore) // no meals, no breathers
     expect(proposals()).toHaveLength(0)
     expect(planCards()).toHaveLength(cardsBefore)
@@ -1916,7 +1916,7 @@ describe('the sustenance scaffold (#299), offered through the day proposal', () 
     await fresh(TUE(8, 0))
     await say('remember that lunch is always at 1pm')
     await say('clear today')
-    await at(TUE(8, 31))
+    at(TUE(8, 31))
     expect(proposals()[0].body).toContain('lunch 13:00–')
     await useTheDay()
     expect(titled('Lunch')).toHaveLength(1)
@@ -2204,7 +2204,7 @@ describe('brain backfill on connect (#249 fix 4)', () => {
     const afterConnect = brainFake.ingests.length
     /* the shell spends its restart budget — the brain is off for the session */
     desktopFake.brainBeat?.('unavailable')
-    await at(TUE(9, 41))
+    at(TUE(9, 41))
     const deck = useMew
       .getState()
       .blocks.find((b) => /Q3 deck/.test(b.title) && b.dayKey === dayKey(TUE(9, 41)))!
@@ -2212,7 +2212,7 @@ describe('brain backfill on connect (#249 fix 4)', () => {
     await settle()
     expect(brainFake.ingests).toHaveLength(afterConnect) // live ingest no-ops, event NOT claimed
     /* next launch's shell spawns fresh: exactly the missed mew is replayed */
-    await at(TUE(9, 42))
+    at(TUE(9, 42))
     desktopFake.brainReady?.({ url: 'http://127.0.0.1:50001', token: 'gbrain_z' })
     await settle()
     expect(brainFake.ingests).toHaveLength(afterConnect + 1)
@@ -2231,7 +2231,7 @@ describe('brain backfill on connect (#249 fix 4)', () => {
     desktopFake.brainReady?.({ url: 'http://127.0.0.1:43217', token: 'gbrain_x' })
     await settle()
     expect(brainFake.ingests).toHaveLength(SEEDED_REPLAYABLE)
-    await at(TUE(9, 41))
+    at(TUE(9, 41))
     /* the user points MEW at their own brain — it has seen NONE of this */
     useMew
       .getState()
@@ -2559,12 +2559,12 @@ describe('delegate (handoff candidates)', () => {
     useMew.getState().updateSettings({ brainEnabled: true })
     brainFake.links['task/doc-review'] = ['person/robin', 'week/2026-06-04']
     seedHistory()
-    await at(MON(9, 1)) // first window tick: links fetch kicks off; fresh-start owns the nudge
+    at(MON(9, 1)) // first window tick: links fetch kicks off; fresh-start owns the nudge
     await drain()
     expect(nudges('fresh-start').length).toBeGreaterThan(0)
     expect(nudges('delegate')).toHaveLength(0)
 
-    await at(MON(9, 2)) // links cached now; the opener is cooling — delegate's turn
+    at(MON(9, 2)) // links cached now; the opener is cooling — delegate's turn
     const dlg = nudges('delegate')
     expect(dlg).toHaveLength(1)
     expect(dlg[0].body).toContain('doc review has run with Robin three times this month')
@@ -2580,7 +2580,7 @@ describe('delegate (handoff candidates)', () => {
     /* suggest, don't seize: nothing was placed or reassigned by the accept itself */
     expect(useMew.getState().blocks.some((b) => /hand the doc review/i.test(b.title))).toBe(false)
 
-    await at(MON(9, 4)) // same pair, same week — once is once
+    at(MON(9, 4)) // same pair, same week — once is once
     expect(nudges('delegate')).toHaveLength(1)
   })
 
@@ -2588,9 +2588,9 @@ describe('delegate (handoff candidates)', () => {
     await fresh(MON(9, 0))
     brainFake.links['task/doc-review'] = ['person/robin']
     seedHistory()
-    await at(MON(9, 1))
+    at(MON(9, 1))
     await drain()
-    await at(MON(9, 2))
+    at(MON(9, 2))
     expect(nudges('delegate')).toHaveLength(0)
   })
 })
@@ -2599,10 +2599,10 @@ describe('delegate (handoff candidates)', () => {
 
 describe('day debrief', () => {
   const TUE_KEY = '2026-06-09'
-  const awake = async (d: Date) => {
+  const awake = (d: Date) => {
     /* idle resets so drift can't outrank the wind-down nudges (one per tick) */
     useMew.setState({ lastActivityMs: d.getTime() })
-    await at(d)
+    at(d)
   }
 
   it('TUE 18:15: close-loop gets the open thread first, then the story — exact two lines', async () => {
@@ -2611,20 +2611,20 @@ describe('day debrief', () => {
     brainFake.reset()
     brainFake.healthy = true // the brain is there: the evening's page goes at once
     /* the day happens: deck done on time, Sam reply slips 40 */
-    await at(TUE(11, 30))
+    at(TUE(11, 30))
     const deck = useMew
       .getState()
       .blocks.find((b) => /Q3 deck/.test(b.title) && b.dayKey === TUE_KEY)!
     useMew.getState().toggleComplete(deck.id)
-    await at(TUE(15, 40))
+    at(TUE(15, 40))
     const sam = useMew.getState().blocks.find((b) => /Reply to Sam/.test(b.title))!
     useMew.getState().toggleComplete(sam.id)
 
-    await awake(TUE(18, 15)) // wind-down opens: the open standup gets its plan first
+    awake(TUE(18, 15)) // wind-down opens: the open standup gets its plan first
     expect(nudges('close-loop').length).toBeGreaterThan(0)
     expect(nudges('debrief')).toHaveLength(0)
 
-    await awake(TUE(18, 16)) // loop is cooling — the story lands
+    awake(TUE(18, 16)) // loop is cooling — the story lands
     const db = nudges('debrief')
     expect(db).toHaveLength(1)
     expect(db[0].body).toBe(
@@ -2642,7 +2642,7 @@ describe('day debrief', () => {
     expect(page).toBeDefined()
     expect(useMew.getState().settings.brainDebriefOwed).toEqual([])
 
-    await awake(TUE(18, 20)) // once per evening
+    awake(TUE(18, 20)) // once per evening
     expect(nudges('debrief')).toHaveLength(1)
     await vi.advanceTimersByTimeAsync(60_000) // drain the chat batcher
   })
@@ -2658,17 +2658,17 @@ describe('day debrief', () => {
   /* the owner's day on the week (deck done on time, Sam reply 40 late),
      then the evening's story */
   async function ownersEvening() {
-    await at(TUE(11, 30))
+    at(TUE(11, 30))
     const deck = useMew
       .getState()
       .blocks.find((b) => /Q3 deck/.test(b.title) && b.dayKey === TUE_KEY)!
     useMew.getState().toggleComplete(deck.id)
-    await at(TUE(15, 40))
+    at(TUE(15, 40))
     useMew
       .getState()
       .toggleComplete(useMew.getState().blocks.find((b) => /Reply to Sam/.test(b.title))!.id)
-    await awake(TUE(18, 15))
-    await awake(TUE(18, 16))
+    awake(TUE(18, 15))
+    awake(TUE(18, 16))
     expect(nudges('debrief')).toHaveLength(1)
     await vi.advanceTimersByTimeAsync(0)
   }
@@ -2734,8 +2734,8 @@ describe('day debrief', () => {
     useMew.getState().updateSettings({ brainEnabled: true })
     brainFake.reset()
     brainFake.healthy = true
-    await awake(TUE(18, 15))
-    await awake(TUE(18, 16))
+    awake(TUE(18, 15))
+    awake(TUE(18, 16))
     await vi.advanceTimersByTimeAsync(0)
     expect(nudges('debrief')).toHaveLength(1)
     expect(owed()).toEqual([])
@@ -2776,8 +2776,8 @@ describe('day debrief', () => {
 
   it('inside quiet hours the story waits in the queue like every other nudge', async () => {
     await fresh(TUE(9, 40))
-    await awake(TUE(18, 45)) // quiet hours began 18:30 — close-loop queues
-    await awake(TUE(18, 46)) // debrief queues behind it
+    awake(TUE(18, 45)) // quiet hours began 18:30 — close-loop queues
+    awake(TUE(18, 46)) // debrief queues behind it
     const queued = useMew.getState().queuedNudges
     expect(queued.some((m) => m.nudgeType === 'debrief')).toBe(true)
     expect(nudges('debrief')).toHaveLength(0) // chat stays quiet
@@ -2791,7 +2791,7 @@ describe('week-in-review (fresh-start upgraded)', () => {
 
   it('seeded Monday: the opener leads with last week and keeps its actions', async () => {
     await fresh(MON(9, 0))
-    await at(MON(9, 1)) // the boot tick carried the morning brief (#285)
+    at(MON(9, 1)) // the boot tick carried the morning brief (#285)
     const fs = lastNudge('fresh-start')
     expect(fs).toBeDefined()
     /* the seed's three prior weeks put 7 completions and 3 rolls in last week */
@@ -2816,7 +2816,7 @@ describe('week-in-review (fresh-start upgraded)', () => {
       },
       lastActivityMs: MON(9, 5).getTime(),
     }))
-    await at(MON(9, 5))
+    at(MON(9, 5))
     const fs = lastNudge('fresh-start')
     expect(fs).toBeDefined()
     expect(fs.body).toMatch(/^Monday — a new accounting period/)
@@ -2840,14 +2840,14 @@ describe('heads-up (pre-meeting recall)', () => {
       'task/q3-deck — last 1:1 ran over +20m',
       'person/dana — asked for the roadmap pre-read',
     ]
-    await at(THU(12, 46)) // 14 min out: inside the fetch window, before the speak window
+    at(THU(12, 46)) // 14 min out: inside the fetch window, before the speak window
     await drain()
     const danaQueries = brainFake.recalls.filter((q) => q.includes('dana'))
     expect(danaQueries).toHaveLength(1)
     expect(danaQueries[0]).toContain('person dana')
     expect(nudges('heads-up')).toHaveLength(0) // information waits for its moment
 
-    await at(THU(12, 50)) // 10 min out — the heads-up window
+    at(THU(12, 50)) // 10 min out — the heads-up window
     await drain()
     expect(brainFake.recalls.filter((q) => q.includes('dana'))).toHaveLength(1) // cached, not re-asked
     const hu = nudges('heads-up')
@@ -2856,7 +2856,7 @@ describe('heads-up (pre-meeting recall)', () => {
     expect(hu[0].body).toContain('person/dana — asked for the roadmap pre-read')
     expect(hu[0].body).not.toMatch(/missed|overdue|failed/)
 
-    await at(THU(12, 52)) // still in the window — the per-block key holds it to once
+    at(THU(12, 52)) // still in the window — the per-block key holds it to once
     expect(nudges('heads-up')).toHaveLength(1)
   })
 
@@ -2868,9 +2868,9 @@ describe('heads-up (pre-meeting recall)', () => {
     brainFake.recallImpl = () => {
       throw new Error('brain unreachable')
     }
-    await at(THU(12, 46))
+    at(THU(12, 46))
     await drain()
-    await at(THU(12, 50))
+    at(THU(12, 50))
     await drain()
     expect(brainFake.recalls.length).toBeGreaterThan(0) // it did ask
     expect(nudges('heads-up')).toHaveLength(0) // and said nothing
@@ -2880,7 +2880,7 @@ describe('heads-up (pre-meeting recall)', () => {
   it('brain off: the brain is never asked and the nudge never exists', async () => {
     await fresh(TUE(9, 40))
     brainFake.reset()
-    await at(THU(12, 50))
+    at(THU(12, 50))
     await drain()
     expect(brainFake.recalls).toHaveLength(0)
     expect(nudges('heads-up')).toHaveLength(0)
@@ -3371,13 +3371,13 @@ describe('background attention through the keyless floor', () => {
     await say('clear today')
     /* 2h job due 13:00 → latest start 11:00; warning opens after 10:50 */
     await say('data export 2h in the background due 1pm')
-    await at(TUE(10, 45))
+    at(TUE(10, 45))
     expect(nudges('start-by')).toHaveLength(0)
-    await at(TUE(10, 55))
+    at(TUE(10, 55))
     const fired = nudges('start-by')
     expect(fired).toHaveLength(1)
     expect(fired[0].body).toMatch(/start data export by 11:00 or it misses 13:00/)
-    await at(TUE(10, 58)) // ticks again inside the window — once means once
+    at(TUE(10, 58)) // ticks again inside the window — once means once
     expect(nudges('start-by')).toHaveLength(1)
 
     act(fired[0], 'start')
@@ -3390,7 +3390,7 @@ describe('background attention through the keyless floor', () => {
     await fresh(TUE(9, 40))
     await say('clear today')
     await say('data export 2h in the background due 1pm')
-    await at(TUE(10, 55))
+    at(TUE(10, 55))
     const offer = nudges('start-by')[0]
     act(offer, 'ack')
     const b = useMew.getState().blocks.find((x) => /data export/i.test(x.title))!
@@ -3708,7 +3708,7 @@ describe('DATA-SAFETY: storage trouble is seen and survived (M5, M6, m2, m5)', (
     expect(useMew.getState().openFailed).toBe(true) // App shows the line, not the curtain
     expect(useMew.getState().hydrated).toBe(false)
     /* the clock, a capture, a close: nothing lands over the copy */
-    await useMew.getState().tick()
+    useMew.getState().tick()
     useMew.getState().updateSettings({ mewName: 'Default' })
     await vi.advanceTimersByTimeAsync(60_000)
     expect(onDisk()).toBe(was)
@@ -3743,7 +3743,7 @@ describe('DATA-SAFETY: storage trouble is seen and survived (M5, M6, m2, m5)', (
     const onDisk = () => JSON.stringify([[...fakeDb.blocks.keys()].sort(), fakeDb.settings])
     const was = onDisk()
     expect([...fakeDb.blocks.keys()].sort()).toEqual(backupIds)
-    await useMew.getState().tick()
+    useMew.getState().tick()
     useMew.getState().updateSettings({ mewName: 'Default' })
     await vi.advanceTimersByTimeAsync(60_000)
     expect(onDisk()).toBe(was)
@@ -3942,7 +3942,7 @@ describe("DS-1: a seeded boot keeps the owner's backup", () => {
     desktopFake.backup = backup
     await fresh(TUE(9, 40))
     await drain()
-    await useMew.getState().tick()
+    useMew.getState().tick()
     await drain()
   }
 
@@ -3987,7 +3987,7 @@ describe("DS-1: a seeded boot keeps the owner's backup", () => {
 
     /* the next launch: the offer is still open, so the disk stays held */
     await useMew.getState().hydrate()
-    await useMew.getState().tick()
+    useMew.getState().tick()
     await vi.advanceTimersByTimeAsync(31_000)
     await closeWindow()
     expect(desktopFake.written).toHaveLength(0)
@@ -4598,11 +4598,11 @@ describe('pref-drift validation', () => {
        per tick, priority order). The boot tick carried the morning brief
        (#285), so right-size, the roller, then the rulebook each take one. */
     useMew.setState({ lastActivityMs: TUE(10, 29).getTime() })
-    await at(TUE(10, 30)) // right-size
+    at(TUE(10, 30)) // right-size
     useMew.setState({ lastActivityMs: TUE(10, 59).getTime() })
-    await at(TUE(11, 0)) // break-smaller (the seeded roller)
+    at(TUE(11, 0)) // break-smaller (the seeded roller)
     useMew.setState({ lastActivityMs: TUE(11, 29).getTime() })
-    await at(TUE(11, 30)) // pref-drift
+    at(TUE(11, 30)) // pref-drift
   }
 
   it('three contradictions → exactly one nudge with live update/keep actions', async () => {
@@ -4629,9 +4629,9 @@ describe('pref-drift validation', () => {
     act(offer, 'keep')
     expect(chat().find((m) => m.id === offer.id)?.resolved).toBeTruthy()
     useMew.setState({ lastActivityMs: TUE(11, 29).getTime() })
-    await at(TUE(11, 30))
+    at(TUE(11, 30))
     useMew.setState({ lastActivityMs: TUE(11, 59).getTime() })
-    await at(TUE(12, 0))
+    at(TUE(12, 0))
     expect(nudges('pref-drift')).toHaveLength(1) // no re-fire inside the cooldown
   })
 })
@@ -4977,7 +4977,7 @@ describe('nudges defer until the turn completes', () => {
     // then the seeded Tuesday-morning right-size on the next minute
     await fresh(TUE(9, 40))
     expect(lastNudge('morning-brief')).toBeDefined()
-    await at(TUE(9, 41))
+    at(TUE(9, 41))
     expect(lastNudge('right-size')).toBeDefined()
     expect(useMew.getState().queuedNudges).toHaveLength(0)
   })
@@ -6035,9 +6035,9 @@ describe('chat condensation at the debrief (#250 phase 2)', () => {
   const settle = async (turns = 60) => {
     for (let i = 0; i < turns; i++) await Promise.resolve()
   }
-  const awake = async (d: Date) => {
+  const awake = (d: Date) => {
     useMew.setState({ lastActivityMs: d.getTime() })
-    await at(d)
+    at(d)
   }
   /** plant a past day's chat directly in storage (the boot window doesn't
       reach it — exactly the shape of a long-lived profile) */
@@ -6060,16 +6060,16 @@ describe('chat condensation at the debrief (#250 phase 2)', () => {
       { id: `n-${dayOffset}`, role: 'nudge', body: 'time for a breather', ts: ts0 + 2 },
     ])
   /** the day must have a story for the debrief to fire: one completed block */
-  const liveDayStory = async () => {
-    await at(TUE(11, 30))
+  const liveDayStory = () => {
+    at(TUE(11, 30))
     const deck = useMew
       .getState()
       .blocks.find((b) => /Q3 deck/.test(b.title) && b.dayKey === TUE_KEY)!
     useMew.getState().toggleComplete(deck.id)
   }
   const debriefMoment = async () => {
-    await awake(TUE(18, 15)) // close-loop takes the first wind-down slot
-    await awake(TUE(18, 16)) // the story lands — and the condensation pass runs
+    awake(TUE(18, 15)) // close-loop takes the first wind-down slot
+    awake(TUE(18, 16)) // the story lands — and the condensation pass runs
     await settle()
   }
 
@@ -6079,7 +6079,7 @@ describe('chat condensation at the debrief (#250 phase 2)', () => {
     brainFake.reset()
     const oldIds = storyDay(-15) // beyond the horizon — condenses
     const edgeIds = storyDay(-14) // the first kept day — must NOT condense
-    await liveDayStory()
+    liveDayStory()
     await debriefMoment()
 
     /* the digest landed: one recallable page, story only (nudges out) */
@@ -6106,7 +6106,7 @@ describe('chat condensation at the debrief (#250 phase 2)', () => {
     brainFake.reset()
     brainFake.dropIngests = true // the port swallows failures; the page never lands
     const oldIds = storyDay(-15)
-    await liveDayStory()
+    liveDayStory()
     await debriefMoment()
     for (const id of oldIds) expect(fakeDb.chat.has(id)).toBe(true) // still here, un-condensed
     await vi.advanceTimersByTimeAsync(60_000)
@@ -6118,7 +6118,7 @@ describe('chat condensation at the debrief (#250 phase 2)', () => {
     brainFake.reset()
     brainFake.dropIngests = true
     const oldIds = storyDay(-15)
-    await liveDayStory()
+    liveDayStory()
     await debriefMoment()
     expect(fakeDb.chat.has(oldIds[0])).toBe(true)
 
@@ -6126,15 +6126,15 @@ describe('chat condensation at the debrief (#250 phase 2)', () => {
     brainFake.dropIngests = false
     const WED = (h: number, m = 0) => new Date(2026, 5, 10, h, m)
     useMew.setState({ lastActivityMs: WED(11, 0).getTime() })
-    await at(WED(11, 0))
+    at(WED(11, 0))
     const wedBlock = useMew
       .getState()
       .blocks.find((b) => b.dayKey === addDaysKey(TUE_KEY, 1) && b.status === 'open' && !b.external)
     if (wedBlock) useMew.getState().toggleComplete(wedBlock.id)
     useMew.setState({ lastActivityMs: WED(18, 15).getTime() })
-    await at(WED(18, 15))
+    at(WED(18, 15))
     useMew.setState({ lastActivityMs: WED(18, 16).getTime() })
-    await at(WED(18, 16))
+    at(WED(18, 16))
     await settle()
     for (const id of oldIds) expect(fakeDb.chat.has(id)).toBe(false) // condensed this time
     await vi.advanceTimersByTimeAsync(60_000)
@@ -6143,7 +6143,7 @@ describe('chat condensation at the debrief (#250 phase 2)', () => {
   it('brain off: the debrief still speaks, but nothing condenses and nothing prunes — ever', async () => {
     await fresh(TUE(9, 40))
     const oldIds = storyDay(-15)
-    await liveDayStory()
+    liveDayStory()
     await debriefMoment()
     expect(nudges('debrief')).toHaveLength(1) // the story still lands in chat
     expect(brainFake.ingests).toHaveLength(0)
@@ -6157,7 +6157,7 @@ describe('chat condensation at the debrief (#250 phase 2)', () => {
     const nudgeIds = plantDay(-20, (ts0) => [
       { id: 'n-only', role: 'nudge', body: 'stretch break?', ts: ts0 },
     ])
-    await liveDayStory()
+    liveDayStory()
     await debriefMoment()
     expect(fakeDb.chat.has(nudgeIds[0])).toBe(false)
     expect(brainFake.ingests.some((p) => p.slug === `week/${addDaysKey(TUE_KEY, -20)}-chat`)).toBe(
@@ -6171,7 +6171,7 @@ describe('chat condensation at the debrief (#250 phase 2)', () => {
     useMew.getState().updateSettings({ brainEnabled: true })
     brainFake.reset()
     const oldIds = storyDay(-15)
-    await liveDayStory()
+    liveDayStory()
     await debriefMoment()
     const backup = JSON.parse(await useMew.getState().exportData()) as { chat: ChatMessage[] }
     const exported = new Set(backup.chat.map((m) => m.id))
@@ -6537,17 +6537,17 @@ describe('the tray companion (#283)', () => {
   it('tray pushes are diff-gated: countdown-minute flips repaint, raw ticks do not', async () => {
     desktopFake.tauri = true
     await fresh(TUE(9, 40))
-    await at(TUE(9, 43)) // deck live 9:00–11:30 → 107 min left
+    at(TUE(9, 43)) // deck live 9:00–11:30 → 107 min left
     expect(lastPush()).toEqual({ state: 'focus', tooltip: 'Q3 deck — 107 min left' })
 
     /* two more ticks inside the same minute — same shape, zero repaints */
     const n = desktopFake.trayPushes.length
-    await at(new Date(2026, 5, 9, 9, 43, 5))
-    await at(new Date(2026, 5, 9, 9, 43, 20))
+    at(new Date(2026, 5, 9, 9, 43, 5))
+    at(new Date(2026, 5, 9, 9, 43, 20))
     expect(desktopFake.trayPushes.length).toBe(n)
 
     /* the countdown flips a minute → exactly one repaint */
-    await at(TUE(9, 44))
+    at(TUE(9, 44))
     expect(desktopFake.trayPushes.length).toBe(n + 1)
     expect(lastPush().tooltip).toBe('Q3 deck — 106 min left')
   })
@@ -6555,12 +6555,12 @@ describe('the tray companion (#283)', () => {
   it('the dot walks the day: focus while a block holds you, idle-with-next between, rest in rest', async () => {
     desktopFake.tauri = true
     await fresh(TUE(12, 10)) // standup ended 12:00; lunch at 13:00
-    await at(TUE(12, 10))
+    at(TUE(12, 10))
     expect(lastPush()).toEqual({
       state: 'idle',
       tooltip: 'next: Lunch, away from screen at 13:00',
     })
-    await at(TUE(18, 5)) // Rest — earned, 18:00–19:00
+    at(TUE(18, 5)) // Rest — earned, 18:00–19:00
     expect(lastPush()).toEqual({ state: 'rest', tooltip: 'Rest — 55 min left' })
   })
 
@@ -6630,8 +6630,8 @@ describe('the tray companion (#283)', () => {
     desktopFake.tauri = false
     await fresh(TUE(9, 40))
     const n = desktopFake.trayPushes.length
-    await at(TUE(9, 41))
-    await at(TUE(9, 42))
+    at(TUE(9, 41))
+    at(TUE(9, 42))
     expect(desktopFake.trayPushes.length).toBe(n)
   })
 })
@@ -7098,13 +7098,13 @@ describe('#349 — gbrain week-scaffolding', () => {
   it('offers to rough out the coming week once, dedupes, and the chip only opens the preview', async () => {
     await fresh(TUE(9, 40))
     useMew.getState().confirmTaskRule(REVIEW)
-    await at(TUE(10, 0)) // a regular tick: the coming week is empty AND a rhythm is learned
+    at(TUE(10, 0)) // a regular tick: the coming week is empty AND a rhythm is learned
     const offers = nudges('scaffold-week')
     expect(offers).toHaveLength(1)
     expect(offers[0].actions!.map((a) => a.id)).toEqual(['draft', 'later'])
 
     // deduped: another tick the same coming week does not re-offer (nudgeLastFired)
-    await at(TUE(11, 0))
+    at(TUE(11, 0))
     expect(nudges('scaffold-week')).toHaveLength(1)
 
     // the offer itself places nothing — the chip only opens the preview
@@ -7151,7 +7151,7 @@ describe('#304 — the weekly planning ritual', () => {
 
   it('fires once on Sunday at the set time — key persisted, restarts held, next ticks silent', async () => {
     await fresh(SUN(17, 5)) // boot tick belongs to the (late) morning brief
-    await at(SUN(17, 6))
+    at(SUN(17, 6))
     expect(nudges('weekly-ritual')).toHaveLength(1)
     const card = lastNudge('weekly-ritual')
     expect(card.body).toMatch(/shape the coming week/)
@@ -7161,13 +7161,13 @@ describe('#304 — the weekly planning ritual', () => {
     /* it announces itself by name in the mirror, like the daily rituals */
     expect(mirrors.some((m) => m.title === 'mew — weekly ritual')).toBe(true)
 
-    await at(SUN(17, 7))
-    await at(SUN(17, 20))
+    at(SUN(17, 7))
+    at(SUN(17, 20))
     expect(nudges('weekly-ritual')).toHaveLength(1) // once — the key holds
 
     /* a mid-evening relaunch: the delivered card keeps its key */
     await restartAt(SUN(17, 40))
-    await at(SUN(17, 41))
+    at(SUN(17, 41))
     expect(nudges('weekly-ritual')).toHaveLength(1)
   })
 
@@ -7179,7 +7179,7 @@ describe('#304 — the weekly planning ritual', () => {
        the minute-ticker cadence production runs on */
     for (let m = 0; m <= 3 && !queuedRituals().length; m++) {
       useMew.setState({ lastActivityMs: SUN(19, m).getTime() })
-      await at(SUN(19, m)) // due, but quiet: fired into the queue, chat untouched
+      at(SUN(19, m)) // due, but quiet: fired into the queue, chat untouched
     }
     expect(nudges('weekly-ritual')).toHaveLength(0)
     expect(queuedRituals()).toHaveLength(1)
@@ -7190,7 +7190,7 @@ describe('#304 — the weekly planning ritual', () => {
     await restartAt(SUN(19, 30))
     for (let m = 31; m <= 34 && !queuedRituals().length; m++) {
       useMew.setState({ lastActivityMs: SUN(19, m).getTime() })
-      await at(SUN(19, m))
+      at(SUN(19, m))
     }
     expect(nudges('weekly-ritual')).toHaveLength(0)
     expect(queuedRituals()).toHaveLength(1)
@@ -7202,7 +7202,7 @@ describe('#304 — the weekly planning ritual', () => {
        Monday itself can never re-fire a Sunday ritual. */
     for (const m of [30, 31, 32]) {
       useMew.setState({ lastActivityMs: new Date(2026, 5, 15, 8, m).getTime() })
-      await at(new Date(2026, 5, 15, 8, m))
+      at(new Date(2026, 5, 15, 8, m))
     }
     expect(nudges('weekly-ritual')).toHaveLength(0)
     expect(nudges('fresh-start')).toHaveLength(1)
@@ -7211,7 +7211,7 @@ describe('#304 — the weekly planning ritual', () => {
 
   it("the chip's words become an ordinary user turn — the nudge invites, the turn works", async () => {
     await fresh(SUN(17, 5))
-    await at(SUN(17, 6))
+    at(SUN(17, 6))
     const card = lastNudge('weekly-ritual')
     const blocksBefore = useMew.getState().blocks
 
@@ -7513,7 +7513,7 @@ describe('conversational multi-turn editing (#320, keyless floor)', () => {
     })
     useMew.getState().noteReferent('x')
     expect(useMew.getState().lastReferent?.blockId).toBe('x')
-    await at(new Date(2026, 5, 10, 9, 0)) // next day tick
+    at(new Date(2026, 5, 10, 9, 0)) // next day tick
     expect(useMew.getState().lastReferent).toBeNull()
   })
 })
@@ -7542,7 +7542,7 @@ describe('gbrain Pillar 1 — learn from doing (#327)', () => {
   async function offerFrom(history: MemoryEvent[]) {
     await fresh(TUE(9, 40))
     useMew.setState({ memory: history })
-    await at(TUE(9, 41))
+    at(TUE(9, 41))
     return lastNudge('learn-offer')
   }
 
@@ -7565,10 +7565,10 @@ describe('gbrain Pillar 1 — learn from doing (#327)', () => {
     ])
 
     /* offer-once-then-silent: no second offer later the same day … */
-    await at(TUE(9, 42))
+    at(TUE(9, 42))
     expect(nudges('learn-offer')).toHaveLength(1)
     /* … and a confirmed pattern is never re-offered the next day */
-    await at(new Date(2026, 5, 10, 9, 40))
+    at(new Date(2026, 5, 10, 9, 40))
     expect(nudges('learn-offer')).toHaveLength(1)
   })
 
@@ -7593,7 +7593,7 @@ describe('gbrain Pillar 1 — learn from doing (#327)', () => {
     expect(confirmedRulesFrom(useMew.getState().memory)).toHaveLength(0)
 
     /* the next day the dismissed pattern stays silent — still just the one offer */
-    await at(new Date(2026, 5, 10, 9, 40))
+    at(new Date(2026, 5, 10, 9, 40))
     expect(nudges('learn-offer').filter((m) => m.payload?.match === 'gym')).toHaveLength(1)
   })
 
@@ -7618,7 +7618,7 @@ describe('gbrain Pillar 1 — learn from doing (#327)', () => {
     useMew.getState().updateSettings({ brainEnabled: true })
     await settle()
     useMew.setState({ memory: deckHistory() })
-    await at(TUE(9, 41))
+    at(TUE(9, 41))
     const offer = lastNudge('learn-offer')
     expect(offer).toBeDefined()
 
@@ -7922,14 +7922,14 @@ describe('#346 — weekly review + roll-forward', () => {
     })
     const offers = () => chat().filter((m) => m.nudgeType === 'weekly-review')
 
-    await at(FRI(10)) // Friday morning, before the wrap → silent
+    at(FRI(10)) // Friday morning, before the wrap → silent
     expect(offers()).toHaveLength(0)
 
-    await at(FRI(17, 35)) // Friday evening → the offer fires, exactly once
+    at(FRI(17, 35)) // Friday evening → the offer fires, exactly once
     expect(offers()).toHaveLength(1)
 
-    await at(FRI(18))
-    await at(FRI(19, 30)) // re-ticks add nothing — once per ISO week
+    at(FRI(18))
+    at(FRI(19, 30)) // re-ticks add nothing — once per ISO week
     expect(offers()).toHaveLength(1)
 
     // positive voice + it opens the review, it doesn't roll anything itself
@@ -7975,19 +7975,19 @@ describe('task 221: quiet hours hold the offers a tick makes', () => {
   it('a learn offer found inside quiet hours waits, and is offered once when they end', async () => {
     await fresh(TUE(19, 0))
     useMew.setState({ memory: deckHistory() })
-    await at(TUE(19, 1))
-    await at(TUE(23, 0))
+    at(TUE(19, 1))
+    at(TUE(23, 0))
     expect(nudges('learn-offer')).toEqual([])
-    await at(WED(8, 31))
+    at(WED(8, 31))
     expect(nudges('learn-offer')).toHaveLength(1)
-    await at(WED(9, 0))
+    at(WED(9, 0))
     expect(nudges('learn-offer')).toHaveLength(1)
   })
 
   it('outside quiet hours, a learn offer posts at the tick that finds it, as before', async () => {
     await fresh(TUE(9, 40))
     useMew.setState({ memory: deckHistory() })
-    await at(TUE(9, 41))
+    at(TUE(9, 41))
     expect(nudges('learn-offer')).toHaveLength(1)
   })
 
@@ -8027,24 +8027,24 @@ describe('task 221: quiet hours hold the offers a tick makes', () => {
 
   it("the weekly review, due on a Friday evening inside quiet hours, waits for Saturday's morning and is offered once", async () => {
     await reviewWeek()
-    await at(FRI(19, 0))
-    await at(FRI(22, 0))
+    at(FRI(19, 0))
+    at(FRI(22, 0))
     expect(nudges('weekly-review')).toEqual([])
-    await at(SAT(8, 31))
+    at(SAT(8, 31))
     expect(nudges('weekly-review')).toHaveLength(1)
-    await at(SAT(9, 0))
+    at(SAT(9, 0))
     expect(nudges('weekly-review')).toHaveLength(1)
   })
 
   it('a weekly review held from a Friday evening outlives a restart before the morning: it is offered once on Saturday', async () => {
     await reviewWeek()
-    await at(FRI(19, 0))
+    at(FRI(19, 0))
     await restartAt(FRI(23, 0))
-    await at(FRI(23, 1))
+    at(FRI(23, 1))
     expect(nudges('weekly-review')).toEqual([])
-    await at(SAT(8, 31))
+    at(SAT(8, 31))
     expect(nudges('weekly-review')).toHaveLength(1)
-    await at(SAT(9, 0))
+    at(SAT(9, 0))
     expect(nudges('weekly-review')).toHaveLength(1)
   })
 
@@ -8056,53 +8056,53 @@ describe('task 221: quiet hours hold the offers a tick makes', () => {
 
   it('a hold that runs into the next week makes none, and its mark is gone', async () => {
     await reviewWeek()
-    await at(FRI(19, 0))
-    await at(new Date(2026, 5, 15, 8, 31)) // Monday: MEW was asleep all weekend
-    await at(new Date(2026, 5, 15, 9, 0))
+    at(FRI(19, 0))
+    at(new Date(2026, 5, 15, 8, 31)) // Monday: MEW was asleep all weekend
+    at(new Date(2026, 5, 15, 9, 0))
     expect(nudges('weekly-review')).toEqual([])
     expect(heldMark()).toEqual([undefined, undefined])
   })
 
   it('no double: a review made after a hold is not made again that week, across a restart', async () => {
     await reviewWeek()
-    await at(FRI(19, 0))
-    await at(SAT(8, 31))
+    at(FRI(19, 0))
+    at(SAT(8, 31))
     expect(nudges('weekly-review')).toHaveLength(1)
     expect(heldMark()).toEqual([undefined, undefined])
     await restartAt(SAT(12, 0))
-    await at(SAT(12, 1))
-    await at(new Date(2026, 5, 14, 10, 0)) // Sunday
+    at(SAT(12, 1))
+    at(new Date(2026, 5, 14, 10, 0)) // Sunday
     expect(nudges('weekly-review')).toHaveLength(1)
   })
 
   it('the week-scaffold offer found inside quiet hours waits for the morning', async () => {
     await fresh(TUE(19, 0))
     useMew.getState().confirmTaskRule(RHYTHM)
-    await at(TUE(19, 1))
+    at(TUE(19, 1))
     expect(nudges('scaffold-week')).toEqual([])
-    await at(WED(8, 31))
+    at(WED(8, 31))
     expect(nudges('scaffold-week')).toHaveLength(1)
   })
 
   it('an inbox offer found inside quiet hours waits, and is offered once in the morning', async () => {
     await fresh(TUE(19, 0))
     useMew.getState().capture('call the bank')
-    await at(TUE(19, 1))
+    at(TUE(19, 1))
     expect(nudges('inbox-offer')).toEqual([])
-    await at(WED(8, 31))
+    at(WED(8, 31))
     expect(nudges('inbox-offer')).toHaveLength(1)
   })
 
   it('an inbox item placed overnight is not offered in the morning: an offer gone stale is never made', async () => {
     await fresh(TUE(19, 0))
     const { item } = useMew.getState().capture('call the bank')
-    await at(TUE(19, 1))
+    at(TUE(19, 1))
     const offer = useMew
       .getState()
       .inboxOffers()
       .find((o) => o.itemId === item!.id)!
     expect(useMew.getState().placeFromInbox(item!.id, offer)).toBe(true)
-    await at(WED(8, 31))
+    at(WED(8, 31))
     expect(nudges('inbox-offer')).toEqual([])
   })
 })

@@ -43,14 +43,14 @@ const at = (day: string, h: number, m = 0) => {
   return d
 }
 /** one tick of the store's clock at `d`, the owner at the screen */
-async function tickAt(d: Date) {
+function tickAt(d: Date) {
   vi.setSystemTime(d)
   useMew.setState({ lastActivityMs: d.getTime() })
-  await st().tick()
+  st().tick()
 }
 /** a run of ticks a minute apart: the engine fires one nudge a tick */
-async function minutes(day: string, h: number, from: number, to: number) {
-  for (let m = from; m <= to; m++) await tickAt(at(day, h, m))
+function minutes(day: string, h: number, from: number, to: number) {
+  for (let m = from; m <= to; m++) tickAt(at(day, h, m))
 }
 
 const block = (over: Partial<Block> & Pick<Block, 'id' | 'title' | 'dayKey'>): Block => ({
@@ -121,7 +121,7 @@ describe('the morning after: what MEW queued overnight is true at 08:30', () => 
         }),
       ],
     })
-    await minutes(WED, 23, 55, 59)
+    minutes(WED, 23, 55, 59)
     /* everything made tonight waits for the morning */
     expect(nudges()).toEqual([])
     expect(st().queuedNudges.length).toBeGreaterThan(0)
@@ -134,9 +134,9 @@ describe('the morning after: what MEW queued overnight is true at 08:30', () => 
       expect.arrayContaining(['debrief', 'evening-wrap', 'morning-brief'])
     )
 
-    await tickAt(at(THU, 8, 29))
-    await tickAt(at(THU, 8, 30))
-    await tickAt(at(THU, 8, 31))
+    tickAt(at(THU, 8, 29))
+    tickAt(at(THU, 8, 30))
+    tickAt(at(THU, 8, 31))
     for (const type of ['morning-brief', 'evening-wrap', 'debrief']) {
       expect(nudges(type).filter((m) => madeOn(m) === WED)).toEqual([])
     }
@@ -156,16 +156,16 @@ describe('the morning after: what MEW queued overnight is true at 08:30', () => 
       ],
     })
     /* the planner rides its own chunk: the day's pass runs once it is in */
-    await tickAt(at(WED, 19, 1))
+    tickAt(at(WED, 19, 1))
     await vi.dynamicImportSettled()
-    await tickAt(at(WED, 19, 2))
+    tickAt(at(WED, 19, 2))
     /* inside quiet hours the pass waits: nothing queued, the key unburned */
     expect(st().queuedNudges.filter((m) => m.role !== 'nudge')).toEqual([])
     expect(st().engine.lastFired['day-proposal']).toBeUndefined()
     expect(nudges()).toEqual([])
 
-    await tickAt(at(THU, 8, 30))
-    await tickAt(at(THU, 8, 31))
+    tickAt(at(THU, 8, 30))
+    tickAt(at(THU, 8, 31))
     expect(st().chat.filter((m) => madeOn(m) === WED)).toEqual([])
     /* Thursday's own proposal, made when quiet hours end */
     expect(proposals().map((m) => minuteOf(m.ts))).toEqual([at(THU, 8, 30).getTime()])
@@ -180,14 +180,14 @@ describe('the morning after: what MEW queued overnight is true at 08:30', () => 
       memory: history,
       settings: { briefMin: 7 * 60 + 30 },
     })
-    await tickAt(at(THU, 7, 30))
+    tickAt(at(THU, 7, 30))
     await vi.dynamicImportSettled()
-    await tickAt(at(THU, 7, 31))
-    await tickAt(at(THU, 7, 45))
+    tickAt(at(THU, 7, 31))
+    tickAt(at(THU, 7, 45))
     expect(st().queuedNudges.filter((m) => m.role !== 'nudge')).toEqual([])
     expect(st().engine.lastFired['day-proposal']).toBeUndefined()
 
-    await tickAt(at(THU, 8, 30))
+    tickAt(at(THU, 8, 30))
     expect(proposals().map((m) => minuteOf(m.ts))).toEqual([at(THU, 8, 30).getTime()])
     expect(st().engine.lastFired['day-proposal']?.key).toBe(THU)
   })
@@ -195,9 +195,9 @@ describe('the morning after: what MEW queued overnight is true at 08:30', () => 
   it('one offer of a kind per subject: the right-size made at 23:55 and the one made at 08:29 speak once, about today', async () => {
     await wednesdayNight()
     expect(st().queuedNudges.filter((m) => m.nudgeType === 'right-size')).toHaveLength(1)
-    await tickAt(at(THU, 8, 29))
-    await tickAt(at(THU, 8, 30))
-    await tickAt(at(THU, 8, 31))
+    tickAt(at(THU, 8, 29))
+    tickAt(at(THU, 8, 30))
+    tickAt(at(THU, 8, 31))
     const sized = nudges('right-size')
     expect(sized).toHaveLength(1)
     expect(sized[0].body).toMatch(/deep work today;/)
@@ -223,8 +223,8 @@ describe('the morning after: what MEW queued overnight is true at 08:30', () => 
         }),
       ],
     })
-    await tickAt(at(THU, 8, 30))
-    await tickAt(at(THU, 8, 31))
+    tickAt(at(THU, 8, 30))
+    tickAt(at(THU, 8, 31))
 
     const offers = nudges('close-loop')
     expect(offers).toHaveLength(1) // made once
@@ -255,8 +255,8 @@ describe('the morning after: what MEW queued overnight is true at 08:30', () => 
         }),
       ],
     })
-    await tickAt(at(THU, 8, 30))
-    await tickAt(at(THU, 8, 31))
+    tickAt(at(THU, 8, 30))
+    tickAt(at(THU, 8, 31))
     const [offer] = nudges('close-loop')
     expect(offer.payload).toEqual({ blockId: 'letters', toDayKey: THU, toStartMin: 16 * 60 })
     return offer
@@ -265,7 +265,7 @@ describe('the morning after: what MEW queued overnight is true at 08:30', () => 
 
   it('the chip is read at its tap: "Today at 16:00" tapped at 16:05 moves nothing and offers the next free time, today', async () => {
     const offer = await morningOffer()
-    await tickAt(at(THU, 16, 5))
+    tickAt(at(THU, 16, 5))
     const from = st().chat.length
     await st().nudgeAction(offer.id, 'roll')
     expect(lettersOnWed()).toMatchObject({ startMin: 21 * 60, status: 'open' })
@@ -296,7 +296,7 @@ describe('the morning after: what MEW queued overnight is true at 08:30', () => 
   it('the chip is read at its tap: taken since, tapped at 13:00 with the late afternoon open, offers today', async () => {
     const offer = await morningOffer()
     callAtFour()
-    await tickAt(at(THU, 13, 0))
+    tickAt(at(THU, 13, 0))
     const from = st().chat.length
     await st().nudgeAction(offer.id, 'roll')
     const again = st()
@@ -309,7 +309,7 @@ describe('the morning after: what MEW queued overnight is true at 08:30', () => 
 
   it('the chip is read at its tap: after the day ends (18:00, half an hour before quiet hours), the next free time is tomorrow, and the evening lets go', async () => {
     const offer = await morningOffer()
-    await tickAt(at(THU, 18, 10))
+    tickAt(at(THU, 18, 10))
     const from = st().chat.length
     await st().nudgeAction(offer.id, 'roll')
     const again = st()
@@ -333,7 +333,7 @@ describe('the morning after: what MEW queued overnight is true at 08:30', () => 
         full('2026-06-14', 'w3', 8 * 60),
       ],
     })
-    await tickAt(at(THU, 13, 0))
+    tickAt(at(THU, 13, 0))
     const from = st().chat.length
     await st().nudgeAction(offer.id, 'roll')
     expect(lettersOnWed()).toMatchObject({ startMin: 21 * 60, status: 'open' })
@@ -386,7 +386,7 @@ describe('the morning after: what MEW queued overnight is true at 08:30', () => 
             : x
         ),
       })
-      await tickAt(at(THU, h, m))
+      tickAt(at(THU, h, m))
       await st().nudgeAction(offer.id, 'roll')
       expect(st().chat.at(-1)?.body).toBe(`Held — Letters lives tomorrow at 9:00.${tail}`)
     }
@@ -398,8 +398,8 @@ describe('the morning after: what MEW queued overnight is true at 08:30', () => 
     useMew.setState({
       blocks: st().blocks.map((b) => (b.id === 'letters' ? { ...b, status: 'done' as const } : b)),
     })
-    await tickAt(at(THU, 8, 30))
-    await tickAt(at(THU, 8, 31))
+    tickAt(at(THU, 8, 30))
+    tickAt(at(THU, 8, 31))
     expect(nudges('close-loop')).toEqual([])
   })
 
@@ -619,12 +619,12 @@ describe('the morning after: what MEW queued overnight is true at 08:30', () => 
         block({ id: 'plan', title: 'Planning', dayKey: MON, startMin: 10 * 60, endMin: 11 * 60 }),
       ],
     })
-    await minutes(SUN, 23, 50, 59)
+    minutes(SUN, 23, 50, 59)
     expect(st().queuedNudges.map((m) => m.nudgeType)).toContain('weekly-ritual')
-    await minutes(MON, 8, 0, 3) // the fresh start is made at 08:00, inside quiet hours
+    minutes(MON, 8, 0, 3) // the fresh start is made at 08:00, inside quiet hours
     expect(st().queuedNudges.map((m) => m.nudgeType)).toContain('fresh-start')
-    await tickAt(at(MON, 8, 30))
-    await tickAt(at(MON, 8, 31))
+    tickAt(at(MON, 8, 30))
+    tickAt(at(MON, 8, 31))
     expect(nudges('weekly-ritual')).toEqual([])
     expect(nudges('fresh-start')).toHaveLength(1)
   })
@@ -669,26 +669,26 @@ describe('the same morning: a starter and the brief made in quiet hours are true
 
   it('a starter offered at 7:00 for a block removed at 7:01 posts nothing at 8:30', async () => {
     await thursdayAtSeven()
-    await minutes(THU, 7, 0, 0)
+    minutes(THU, 7, 0, 0)
     expect(st().queuedNudges.map((m) => m.nudgeType)).toContain('break-smaller')
     st().removeBlock('sweep')
-    await tickAt(at(THU, 8, 30))
+    tickAt(at(THU, 8, 30))
     expect(starters()).toEqual([])
   })
 
   it('a starter offered at 7:00 for 8:00 offers a time still ahead when it posts at 8:30', async () => {
     await thursdayAtSeven()
-    await minutes(THU, 7, 0, 0)
+    minutes(THU, 7, 0, 0)
     const made = st().queuedNudges.find((m) => m.nudgeType === 'break-smaller')!
     expect(chips(made)).toEqual(['Starter today 8:00', 'Leave it whole'])
-    await tickAt(at(THU, 8, 30))
+    tickAt(at(THU, 8, 30))
     /* 8:45 runs into the Q3 deck at 9:00: the first free 25 minutes are at 11:00 */
     expect(starters().map(chips)).toEqual([['Starter today 11:00', 'Leave it whole']])
   })
 
   it('the brief made at 7:35 counts the block added at 7:40 when it posts at 8:30', async () => {
     await thursdayAtSeven({ briefMin: 7 * 60 + 30 })
-    await minutes(THU, 7, 30, 35)
+    minutes(THU, 7, 30, 35)
     expect(st().queuedNudges.map((m) => m.nudgeType)).toContain('morning-brief')
     useMew.setState((s) => ({
       blocks: [
@@ -696,7 +696,7 @@ describe('the same morning: a starter and the brief made in quiet hours are true
         block({ id: 'dentist', title: 'Dentist', dayKey: THU, startMin: 10 * 60, endMin: 11 * 60 }),
       ],
     }))
-    await tickAt(at(THU, 8, 30))
+    tickAt(at(THU, 8, 30))
     const [brief] = nudges('morning-brief')
     expect(brief.body).toContain('today: 3 blocks')
     expect(brief.body).not.toContain('no overlaps')
@@ -704,12 +704,12 @@ describe('the same morning: a starter and the brief made in quiet hours are true
 
   it('the brief made at 7:35, its time moved to 9:00 at 7:40: nothing at 8:30, and the brief at 9:00', async () => {
     await thursdayAtSeven({ briefMin: 7 * 60 + 30 })
-    await minutes(THU, 7, 30, 35)
+    minutes(THU, 7, 30, 35)
     expect(st().queuedNudges.map((m) => m.nudgeType)).toContain('morning-brief')
     st().updateSettings({ briefMin: 9 * 60 })
-    await tickAt(at(THU, 8, 30))
+    tickAt(at(THU, 8, 30))
     expect(nudges('morning-brief')).toEqual([])
-    await minutes(THU, 9, 0, 5)
+    minutes(THU, 9, 0, 5)
     const briefs = nudges('morning-brief')
     expect(briefs.map(madeOn)).toEqual([THU])
     expect(new Date(briefs[0].ts).getHours()).toBe(9)

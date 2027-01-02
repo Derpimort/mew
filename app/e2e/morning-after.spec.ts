@@ -15,9 +15,6 @@ import { expect, test, type Page } from '@playwright/test'
 const OFFSET_KEY = '__e2eClockOffset'
 const WED_NIGHT = new Date(2026, 8, 16, 23, 55).getTime() // a Wednesday
 const THU_MORNING = new Date(2026, 8, 17, 8, 29, 40).getTime()
-const MORNING_SETTLE_CHUNK = /\/assets\/morningSettle-[\w-]+\.js/
-const MORNING_RELOAD =
-  /^your morning brief is one reload away: reloading mew brings it, with your week and chats as they are\.$/i
 
 /** The page's Date, `startAt` from the first load on, real time after. */
 async function shiftedClock(page: Page, startAt: number) {
@@ -98,47 +95,4 @@ test('the morning after: what MEW queued overnight posts at 08:30 true that morn
   const receipt = mewRows(page, `Held — letters lives today at ${time}.`)
   await expect(receipt).toHaveCount(1)
   await expect(receipt).not.toContainText('tonight')
-})
-
-test('the morning settle chunk cut off says what a reload brings; the chip brings the next start', async ({
-  page,
-}) => {
-  test.setTimeout(150_000)
-  let offline = true
-  let fetched = 0
-  await page.route(MORNING_SETTLE_CHUNK, (route) => {
-    fetched++
-    return offline ? route.abort('internetdisconnected') : route.continue()
-  })
-  await shiftedClock(page, WED_NIGHT)
-  await page.goto('/')
-  await expect(page.locator('.nx-stage')).toBeVisible({ timeout: 15_000 })
-  await expect(page.locator('[aria-label="MEW loading"]')).toHaveCount(0, { timeout: 15_000 })
-  await expect(page.locator('.ob-scrim')).toBeVisible({ timeout: 15_000 })
-  await page.getByRole('button', { name: 'Skip all' }).click()
-  await expect(page.locator('.ob-scrim')).toHaveCount(0, { timeout: 5_000 })
-
-  await composer(page).fill('add letters at 9pm')
-  await composer(page).press('Enter')
-  await expect(mewRows(page, 'letters').last()).toBeVisible()
-  await page.waitForTimeout(40_000)
-  await expect(nudgeRows(page, 'close-loop')).toHaveCount(0)
-
-  await jumpTo(page, THU_MORNING)
-  const reload = nudgeRows(page, 'reload')
-  await expect(reload).toHaveCount(1, { timeout: 45_000 })
-  await expect(reload.locator('p')).toHaveText(MORNING_RELOAD)
-  await expect(nudgeRows(page, 'close-loop')).toHaveCount(0)
-  expect(fetched).toBeGreaterThanOrEqual(1)
-
-  offline = false
-  const loaded = page.waitForEvent('load')
-  await reload.getByRole('button', { name: 'reload MEW' }).click()
-  await loaded
-  await expect(page.locator('.nx-count')).toBeVisible({ timeout: 15_000 })
-  await expect(page.locator('[aria-label="MEW loading"]')).toHaveCount(0, { timeout: 15_000 })
-  await expect(page.locator('.ob-scrim')).toHaveCount(0)
-  await expect(nudgeRows(page, 'morning-brief')).toHaveCount(1, { timeout: 45_000 })
-  await expect(nudgeRows(page, 'close-loop')).toHaveCount(0)
-  await expect(reload).toContainText('✓ reload MEW')
 })

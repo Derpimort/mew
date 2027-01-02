@@ -273,7 +273,7 @@ describe('task 247: a card that waited out the quiet hours keeps the day it was 
   const tickAt = async (d: Date) => {
     vi.setSystemTime(d)
     useMew.setState({ lastActivityMs: d.getTime() })
-    await useMew.getState().tick()
+    useMew.getState().tick()
     await flush()
   }
   /** the quiet hours end, then the owner taps the card's chip */
