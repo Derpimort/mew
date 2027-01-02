@@ -101,6 +101,13 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - A fresh profile restoring a backup reuses its local brain's backfill mark when that brain holds
   a page in the marked window. An empty or unreachable brain receives its history once.
 
+### Under the hood
+
+- The Focus view proof reads each reveal chip once its fade has finished, not after a fixed
+  240 ms. One slow frame right after a hover or a focus had left the fade part-way in about one
+  CI run in a hundred, and the proof failed with nothing wrong on screen. The day view proof's
+  focused day step now waits for its fade the same way.
+
 ## [2026.12.1] — 2027-01-01
 
 ### Added
