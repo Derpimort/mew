@@ -77,11 +77,52 @@ const fillTheDisk = (page: Page) =>
 const refused = (page: Page) =>
   page.evaluate(() => (window as unknown as { __refused: string[] }).__refused)
 
-/** One Week move through the keys (Shift+↓, 15 min later), read on its tile. */
+/** What holds focus now: the tile itself when its label starts with `label`,
+    else the focused element's tag, class and label, for the failure line. */
+const focusHolder = (page: Page, label: string) =>
+  page.evaluate((l) => {
+    const el = document.activeElement
+    if (!el || el === document.body) return 'nothing (the page itself)'
+    const named = el.getAttribute('aria-label') ?? ''
+    if (el.classList.contains('nxb-blk') && named.startsWith(l)) return 'the tile'
+    const cls = [...el.classList].map((c) => `.${c}`).join('')
+    return `${el.tagName.toLowerCase()}${cls}${named ? ` "${named}"` : ''}`
+  }, label)
+
+const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/** `label`'s tile is the focused element; else the case fails naming what is */
+const holdsFocus = (page: Page, label: string, when: string) =>
+  expect
+    .poll(() => focusHolder(page, label), {
+      message: `focus is on "${label}" ${when}; this holds it instead`,
+    })
+    .toBe('the tile')
+
+/** a frame asked for now runs after every frame the page asked for before it */
+const nextFrame = (page: Page) =>
+  page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => done())))
+
+/** One Week move through the keys (Shift+↓, 15 min later), read on its tile.
+    The key goes in only once `from`'s tile is the focused element. After the
+    key, the status line must name that block's move, so a key that reached
+    another block fails here and names the block it moved. The key also asks
+    for a frame that gives focus to the moved tile (WeekColumns' focusBlock);
+    a tile moved within its day keeps focus meanwhile, so its focus alone does
+    not show that frame has run. The move ends one frame on, with the moved
+    tile holding focus, so the next move's focus() comes after the Week's.
+    Each focus wait fails naming what holds focus. */
 async function moveDown(page: Page, from: string, to: string) {
   await tile(page, from).first().focus()
+  await holdsFocus(page, from, 'before the key')
   await page.keyboard.press('Shift+ArrowDown')
+  const start = /, (\d{1,2}:\d{2}) to /.exec(to)?.[1] ?? to
+  await expect(page.locator('[data-wk-live]'), `the status line names "${from}"'s move`).toHaveText(
+    new RegExp(`^${escaped(from)} to \\d{1,2}:\\d{2}, moved to ${escaped(start)}$`)
+  )
   await expect(tile(page, to)).toHaveCount(1)
+  await nextFrame(page)
+  await holdsFocus(page, to, 'after its move')
 }
 
 test('"reload MEW" with the writes and the close journal refused: the chip waits, a copy holds the changes, then the line\'s own chip reloads', async ({
