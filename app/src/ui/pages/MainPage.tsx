@@ -7,6 +7,7 @@ import { FocusView } from '../focus/FocusView'
 import { CompanionStage } from '../components/CompanionStage'
 import { SessionLog } from '../components/SessionLog'
 import { CHAT_INPUT_ID } from '../components/chatInputId'
+import { landFocus } from '../components/focusAfterTap'
 import { ErrorBoundary } from '../components/ErrorBoundary'
 import { Button, Segc } from '../primitives'
 import { CommandPaletteHost } from '../components/CommandPaletteHost'
@@ -112,6 +113,9 @@ export function MainPage() {
   useEffect(() => {
     const folded = !!toggleRef.current?.offsetParent
     if (folded && (chatOpen || !jump)) return
+    /* round 4: the toggle left the screen with the chat it opened, which
+       now shows beside: focus lost with the toggle lands on the composer */
+    if (!folded && chatOpen) landFocus(() => document.getElementById(CHAT_INPUT_ID))
     setSeenAt(latestTs(useMew.getState().chat))
     setChatOpen(folded)
   }, [chatLen, stageW, view, jump, chatOpen])
@@ -243,7 +247,14 @@ export function MainPage() {
                   variant="ghost"
                   size="sm"
                   onClick={() => {
-                    if (!foldGives) return setView('focus')
+                    /* round 4: the tap leaves with the Week; focus lands on
+                       the Focus view's first stop */
+                    if (!foldGives) {
+                      setView('focus')
+                      return landFocus(() =>
+                        stageRef.current?.querySelector<HTMLElement>('.focus-view button')
+                      )
+                    }
                     toggleChat()
                     toggleRef.current?.focus()
                   }}

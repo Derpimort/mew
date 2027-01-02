@@ -44,7 +44,7 @@ import { streamAnnouncement } from './sessionAnnounce'
 import { cardCase } from './cardCase'
 import { nudgeSubject } from './nudgeSubject'
 import { CHAT_INPUT_ID } from './chatInputId'
-import { focusAfterTap } from './focusAfterTap'
+import { focusAfterTap, landFocus } from './focusAfterTap'
 import {
   PAGE,
   historyCount,
@@ -373,6 +373,9 @@ const LogList = memo(function LogList({ onJump, open }: { onJump: () => void; op
        the jump waits; the page opens the chat on it, and `open` runs it again */
     if (row && view && !view.getClientRects().length) return
     if (row) onJump()
+    /* round 4: a door hidden with the Week leaves focus nowhere; it lands
+       on the row, so the next Tab reaches its chips */
+    if (row) landFocus(() => row)
     if (row && view) view.scrollTo({ top: jumpTop(row, view), behavior: 'smooth' })
     else row?.scrollIntoView({ behavior: 'smooth', block: 'center' })
     clearScroll()

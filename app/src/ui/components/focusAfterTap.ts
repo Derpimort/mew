@@ -21,3 +21,18 @@ export function focusAfterTap(from: Element | null, frames = 60): void {
     if (frames > 0) focusAfterTap(from, frames - 1)
   })
 }
+
+/** Task 294 (round 4): a door that leaves the screen with what it stood in
+    (hidden with the Week under its line, or gone with its view) lands focus
+    on what it opened, where focus is lost at the next frame: on the page
+    itself, or on an element that lays out nothing. Focus the owner has
+    elsewhere stays. */
+export function landFocus(to: () => HTMLElement | null | undefined): void {
+  requestAnimationFrame(() => {
+    const active = document.activeElement
+    if (active && active !== document.body && active.getClientRects().length) return
+    const el = to()
+    if (el && el.tabIndex < 0) el.tabIndex = -1
+    el?.focus({ preventScroll: true })
+  })
+}
