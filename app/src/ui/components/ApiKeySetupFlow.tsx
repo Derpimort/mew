@@ -16,6 +16,7 @@ import { Button } from '../primitives'
 import { LinkNoteSlot } from './LinkNote'
 import { useLayer } from '../layers'
 import { KeyProbeField } from './KeyProbeField'
+import { keysPageOpens } from './apiKeySetup'
 import { CopyLinkChip } from './CopyLinkChip'
 import { isTauri } from '../../adapters/desktop'
 import type { RemoteProvider } from '../../adapters/model'
@@ -184,9 +185,7 @@ export function ApiKeySetupFlow({
                 </div>
                 {/* a keys page the desktop could not open says so here, in the dialog */}
                 <LinkNoteSlot place="keys" door={copyDoor} />
-                <p className="aks-copy aks-floor">
-                  It opens in a new tab — come back here when you have the key.
-                </p>
+                <p className="aks-copy aks-floor">{keysPageOpens(isTauri())}</p>
               </div>
             )}
 

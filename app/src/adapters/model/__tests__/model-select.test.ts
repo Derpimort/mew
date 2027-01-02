@@ -90,7 +90,6 @@ const ctx = {
 const exec = {} as ToolExecutor
 const READY = {
   installed: true,
-  path: '/test/claude',
   version: '2.1.336 (Claude Code)',
   supported: true,
   loggedIn: true,
@@ -326,26 +325,47 @@ describe('Claude Code plan selection', () => {
   })
 
   it('keeps a missing install on the floor with the install step and where it comes from', async () => {
-    shell.probe.mockResolvedValue({ ...READY, installed: false, path: null })
+    shell.probe.mockResolvedValue({ ...READY, installed: false })
     await expectFallback(
       {},
       'Install Claude Code from code.claude.com/docs/en/setup, then come back to MEW.'
     )
   })
 
+  /* task 314: the shell names the install it found, and the line gives that install's own
+     command, as the owner runs it */
+  const NATIVE_MAC = {
+    system: 'mac' as const,
+    install: {
+      kind: 'native' as const,
+      place: '~/.local/bin/claude',
+      run: '~/.local/bin/claude',
+      update: '~/.local/bin/claude update',
+      signIn: '~/.local/bin/claude auth login',
+      powershell: false,
+    },
+    others: [],
+    looked: ['~/.local/bin', '/opt/homebrew/bin', '/usr/local/bin'],
+  }
+
   it('keeps a signed-out install on the floor with the sign-in command', async () => {
-    shell.probe.mockResolvedValue({ ...READY, loggedIn: false })
+    shell.probe.mockResolvedValue({ ...READY, ...NATIVE_MAC, loggedIn: false })
     await expectFallback(
       {},
-      'Sign in to Claude Code: run claude auth login in a terminal, then come back to MEW.'
+      'Claude Code 2.1.336 at `~/.local/bin/claude` is signed out. Sign in with `~/.local/bin/claude auth login` in a terminal, then come back to MEW.'
     )
   })
 
   it('keeps a version below the MCP wait support on the floor with the update command', async () => {
-    shell.probe.mockResolvedValue({ ...READY, version: '2.1.220', supported: false })
+    shell.probe.mockResolvedValue({
+      ...READY,
+      ...NATIVE_MAC,
+      version: '2.1.220',
+      supported: false,
+    })
     await expectFallback(
       {},
-      'Update Claude Code to 2.1.221 or newer: run claude update in a terminal, then come back to MEW.'
+      'Claude Code 2.1.220 at `~/.local/bin/claude` is older than MEW needs: 2.1.221 or newer. Update it with `~/.local/bin/claude update` in a terminal, then come back to MEW.'
     )
   })
 
@@ -527,7 +547,8 @@ describe('Claude Code plan selection', () => {
   it.each([
     'Choose a model under Use your Claude plan in Settings, and your next message uses it.',
     'Turn on Local tool server in Settings, and your next message uses it.',
-    'Sign in to Claude Code: run claude auth login in a terminal, then come back to MEW.',
+    'Sign in to Claude Code with the command under Use your Claude plan in Settings, then come back to MEW.',
+    'Update Claude Code to 2.1.221 or newer with the command under Use your Claude plan in Settings, then come back to MEW.',
   ])('passes Rust’s start fix line through as written: %s', async (fix) => {
     // Tauri rejects a command's Err(String) with the bare string.
     shell.start.mockRejectedValue(fix)
