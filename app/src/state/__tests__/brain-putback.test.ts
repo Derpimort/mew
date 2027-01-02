@@ -50,7 +50,10 @@ const h = vi.hoisted(() => ({
   stamp: 0,
   /* every call that changed the brain, and the snapshot and imports, in order */
   calls: [] as string[],
+  /* gbrain's day-page timelines, which add_timeline_entry appends */
+  timelines: new Map<string, { entries: { date: string; summary: string }[]; updatedAt: number }>(),
   tauri: true,
+  sidecarEndpoint: null as null | ((e: { url: string; token: string }) => void),
   /* the snapshot file on the desktop, and the one a put-back keeps */
   file: null as string | null,
   asideFile: null as string | null,
@@ -108,6 +111,7 @@ const h = vi.hoisted(() => ({
      brain does not answer (its address stays the same, unlike a brain
      switched off, whose pages wait under another key) */
   putHold: null as { slug: string; until: Promise<void>; reached: boolean } | null,
+  getPageHold: null as Promise<void> | null,
   brainDown: false,
   /* task 272: the next write of the restore's way back waits at the disk
      here, once, with what it carries; the id of each copy of it written,
@@ -264,6 +268,9 @@ vi.mock('../../adapters/desktop', () => {
     {
       ...desktopMock(),
       isTauri: () => h.tauri,
+      onBrainEndpoint: (cb: (e: { url: string; token: string }) => void) => {
+        h.sidecarEndpoint = cb
+      },
       restoreSnapshotPath: (which: Snapshot = 'restore') => `Documents/MEW/${FILES[which]}`,
       /* one file of each kind, replaced by the next; no disk on the web */
       writeRestoreSnapshot: async (json: string, which = 'restore') => {
@@ -413,10 +420,21 @@ vi.mock('../../adapters/brain/gbrainHttp', () => {
     createGbrainHttp: (cfg: { enabled: () => boolean }) => ({
       ...brainMock().createGbrainHttp(),
       async ingest(page: BrainPage) {
-        if (cfg.enabled())
-          h.ingests.push(
-            `${page.slug} ${JSON.stringify((page as { timeline?: unknown }).timeline ?? null)}`
-          )
+        if (!cfg.enabled()) return false
+        h.ingests.push(
+          `${page.slug} ${JSON.stringify((page as { timeline?: unknown }).timeline ?? null)}`
+        )
+        for (const entry of page.timeline ?? []) {
+          const day = h.timelines.get(entry.slug) ?? { entries: [], updatedAt: 0 }
+          /* the pin: ON CONFLICT (page, date, summary, source) DO NOTHING.
+             MEW sends no source, so it is the empty string on every entry */
+          if (!day.entries.some((e) => e.date === entry.date && e.summary === entry.summary)) {
+            day.entries.push({ date: entry.date, summary: entry.summary })
+            day.updatedAt = now()
+          }
+          h.timelines.set(entry.slug, day)
+        }
+        return true
       },
       async putRecord(page: BrainRecordPage) {
         if (!cfg.enabled()) throw new Error('brain is not enabled')
@@ -438,9 +456,19 @@ vi.mock('../../adapters/brain/gbrainHttp', () => {
       async getPage(slug: string): Promise<BrainPage | null> {
         if (!cfg.enabled()) throw new Error('brain is not enabled')
         if (h.brainDown) throw new Error('brain is not answering')
+        if (h.getPageHold) {
+          const hold = h.getPageHold
+          h.getPageHold = null
+          await hold
+        }
         const p = h.pages.get(slug)
-        if (!p || p.deletedAt !== null) return null
-        return { slug, body: p.body, updatedAt: iso(p.updatedAt) }
+        const day = h.timelines.get(slug)
+        if ((!p || p.deletedAt !== null) && !day) return null
+        return {
+          slug,
+          body: p?.body ?? '',
+          updatedAt: iso(day?.updatedAt ?? p!.updatedAt),
+        }
       },
       async listChanged(after?: string, opts?: { includeDeleted?: boolean }) {
         if (!cfg.enabled()) throw new Error('brain is not enabled')
@@ -636,6 +664,7 @@ beforeEach(() => {
   h.base.clear()
   for (const k of [...h.kv.keys()]) if (k !== 'deviceId') h.kv.delete(k)
   h.pages.clear()
+  h.timelines.clear()
   h.calls.length = 0
   h.stamp = 0
   h.tauri = true
@@ -666,6 +695,7 @@ beforeEach(() => {
   h.writeGates = []
   h.ingests = []
   h.putHold = null
+  h.getPageHold = null
   h.brainDown = false
   h.restoreGate = null
   h.restoreWaiting = 0
@@ -2833,6 +2863,68 @@ describe("task 113 — this device's machine keys, through every door", () => {
       expect(sent()).toHaveLength(2)
       /* the offers claim this sidecar's own mark */
       expect(useMew.getState().settings.brainBackfillAt).toEqual({ sidecar: at(12) })
+    })
+
+    it('a fresh profile whose sidecar holds a page in the backup mark’s window keeps the mark and sends no timeline entries', async () => {
+      setSidecarBrain({ url: 'http://127.0.0.1:3199', token: 'sidecar-token' })
+      h.timelines.set('week/2026-06-09', {
+        entries: [{ date: '2026-06-09', summary: 'the history this sidecar already holds' }],
+        updatedAt: 1,
+      })
+      await newProfile({ brainEnabled: false })
+      await useMew.getState().importData(backupWith({ sidecar: at(12) }))
+      await run(5_000)
+      expect(sent()).toEqual([])
+      expect(useMew.getState().settings.brainBackfillAt).toEqual({ sidecar: at(12) })
+    })
+
+    it('a restore before the sidecar is ready asks once it is ready', async () => {
+      setSidecarBrain(null)
+      await newProfile({ brainEnabled: false })
+      await useMew.getState().importData(backupWith({ sidecar: at(12) }))
+      await run(5_000)
+      expect(sent()).toEqual([])
+
+      h.timelines.set('week/2026-06-09', {
+        entries: [{ date: '2026-06-09', summary: 'held before the restore' }],
+        updatedAt: 1,
+      })
+      h.sidecarEndpoint!({ url: 'http://127.0.0.1:3199', token: 'sidecar-token' })
+      await run(5_000)
+      expect(sent()).toEqual([])
+      expect(useMew.getState().settings.brainBackfillAt).toEqual({ sidecar: at(12) })
+    })
+
+    it('a held sidecar page answer does not hold the restore’s hydrate tail', async () => {
+      setSidecarBrain({ url: 'http://127.0.0.1:3199', token: 'sidecar-token' })
+      await newProfile({ brainEnabled: false })
+      let release = () => {}
+      h.getPageHold = new Promise<void>((done) => (release = done))
+      let landed = false
+      const importing = useMew.getState().importData(backupWith({ sidecar: at(12) }))
+      void importing.then(() => (landed = true))
+      await run(5_000)
+      const beforeRelease = landed
+      expect(h.getPageHold, 'the probe reached the held page read').toBeNull()
+      release()
+      await importing
+      expect(beforeRelease).toBe(true)
+    })
+
+    it('a second backfill over days the brain already holds appends no timeline entries', async () => {
+      setSidecarBrain({ url: 'http://127.0.0.1:3199', token: 'sidecar-token' })
+      const entries = () => h.timelines.get('week/2026-06-09')?.entries ?? []
+      await newProfile({ brainEnabled: false })
+      await useMew.getState().importData(backupWith({}))
+      await run(5_000)
+      expect(sent()).toHaveLength(2)
+      expect(entries()).toHaveLength(2)
+
+      /* a reinstall has no mark of its own; the sidecar's pages survive it */
+      await newProfile({ brainEnabled: false })
+      await useMew.getState().importData(backupWith({}))
+      await run(5_000)
+      expect(entries()).toHaveLength(2)
     })
   })
 

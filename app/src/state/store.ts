@@ -5199,11 +5199,11 @@ export const useMew = create<MewState>((set, get) => {
      replay the recent events it never saw through the same sense
      (blockEventPage). The ledger is a per-brain watermark
      (settings.brainBackfillAt): an event ts ≤ the mark has had its ONE offer
-     — live dispatch or replay — because add_timeline_entry cannot be deduped
-     from this side (the gbrain server is an external pin; page upserts are
-     safe, timeline appends are not). Each event is claimed BEFORE it is
-     sent, one at a time: a quit mid-replay costs at most the event in
-     flight, and the next connect resumes at the mark instead of forfeiting
+     — live dispatch or replay. The pinned gbrain drops a repeated timeline
+     entry on (page, date, summary, source), so a fresh profile's re-offer
+     adds nothing. Each event is claimed
+     BEFORE it is sent, one at a time: a quit mid-replay costs at most the event
+     in flight, and the next connect resumes at the mark instead of forfeiting
      the tail — while a sent-but-unclaimed event (the duplicate window) can
      never exist. The claim persists per event for the same reason: batching
      the writes would reopen that window across a quit. */
@@ -5214,6 +5214,10 @@ export const useMew = create<MewState>((set, get) => {
      supersedes the old loop, which aborts at its next event — between them,
      every event is offered exactly once */
   const backfillPass = new Map<string, number>()
+  /* a restore's backup sidecar mark, held until the ready sidecar says whether
+     it already holds that window */
+  let restoredSidecarMark: number | undefined
+  let restoredSidecarProbe: Promise<void> | null = null
 
   /** Advance one brain's offer mark — monotonic, persisted. The key is the
       caller's truth: live dispatch claims for the brain it dispatches to,
@@ -5954,8 +5958,17 @@ export const useMew = create<MewState>((set, get) => {
         return null
       }
       importUnshown = true
-      await landImport(owed)
-      return { report }
+      restoredSidecarMark = opts.restore
+        ? (JSON.parse(json) as { settings?: Settings | null }).settings?.brainBackfillAt?.sidecar
+        : undefined
+      let landed = false
+      try {
+        await landImport(owed)
+        landed = true
+        return { report }
+      } finally {
+        if (!landed) restoredSidecarMark = undefined
+      }
     })
   }
 
@@ -6649,6 +6662,43 @@ export const useMew = create<MewState>((set, get) => {
       a page can't be honest about a block it can't describe. */
   function maybeBackfillBrain() {
     const s = get()
+    /* A restore's one sidecar ask waits for the gate, then answers beside the
+       boot's other work. A restore before the sidecar is ready keeps its mark
+       for this same call when the gate opens. Empty or no answer means none. */
+    if (restoredSidecarMark !== undefined) {
+      if (!currentBrain(s.settings).on || !brainHears()) return
+      restoredSidecarProbe ??= (async () => {
+        const mark = restoredSidecarMark!
+        const stack = await brainChunk.load()
+        const port = brainChunk.loaded()
+        if (
+          stack &&
+          port &&
+          restoredSidecarMark === mark &&
+          brainHears() &&
+          effectiveBrainKey(get().settings) === 'sidecar' &&
+          get().settings.brainBackfillAt?.sidecar === undefined &&
+          (await stack.sidecarHoldsBackfill(
+            port,
+            get().memory,
+            mark,
+            nowFn() - BACKFILL_WINDOW_MS
+          )) &&
+          restoredSidecarMark === mark &&
+          effectiveBrainKey(get().settings) === 'sidecar' &&
+          get().settings.brainBackfillAt?.sidecar === undefined
+        )
+          await claimBrainOffer('sidecar', mark)
+        restoredSidecarMark = undefined
+        restoredSidecarProbe = null
+        maybeBackfillBrain()
+      })().catch(() => {
+        restoredSidecarMark = undefined
+        restoredSidecarProbe = null
+        maybeBackfillBrain()
+      })
+      return
+    }
     /* task 108: a shut gate claims nothing; its opening runs this again */
     if (!brainHears() || !currentBrain(s.settings).on) return
     void sendDebriefs()
@@ -6682,47 +6732,19 @@ export const useMew = create<MewState>((set, get) => {
          claims nothing, so the history is offered again when it lands
          (brainBack) or on the next start. A stack already in goes on in this
          turn, so the first claim lands with the call. */
-      if (!brainChunk.loaded() && !(await brainChunk.load())) return
-      for (const ev of events) {
-        /* abort while the loop holds the thread, before claiming or sending:
-           — a newer pass owns this brain (it re-selected from the advanced
-             mark, so stopping here is what keeps the handover overlap-free);
-           — the effective brain is no longer the one this replay claimed
-             for: the port reads config live, so the remainder would land on
-             the NEW brain while claimed under the old key — and the new
-             brain's own pass offers these same events. Its ledger stops at
-             the last event actually offered, so switching back resumes
-             exactly there; at most the event in flight straddles a switch. */
-        if (backfillPass.get(key) !== pass || effectiveBrainKey(get().settings) !== key) return
-        if (!brainHears()) return // the gate shut mid-pass: the rest waits under the mark
-        /* F3: a claim the seat refused sends nothing: the rest waits under
-           the mark for the writer */
-        if (!(await claimBrainOffer(key, ev.ts))) return
-        /* the sense reads only title/tag/times — the rest is shape filler */
-        const b: Block = {
-          id: ev.id,
-          title: ev.title!,
-          tag: ev.tag!,
-          dayKey: ev.dayKey,
-          startMin: ev.startMin!,
-          endMin: ev.endMin ?? ev.startMin! + (ev.plannedMin ?? 30),
-          protected: false,
-          status: 'open',
-          calendarRefs: [],
-          estimateSource: 'user',
-        }
-        const kind: BlockEventKind = ev.kind === 'completed' ? 'completed' : 'rolled'
-        await brainChunk.ingestClaimed((k) =>
-          k.blockEventPage(
-            b,
-            kind,
-            ev.dayKey,
-            minOfDay(new Date(ev.ts)),
-            known,
-            dayKey(new Date(ev.ts))
-          )
-        )
-      }
+      const stack = brainChunk.stack() ?? (await brainChunk.load())
+      if (!stack) return
+      const sendBackfill = (page: BrainPage) => brainChunk.ingestClaimed(() => page)
+      await stack.replayBackfill({
+        events,
+        knownProjects: known,
+        live: () =>
+          backfillPass.get(key) === pass &&
+          effectiveBrainKey(get().settings) === key &&
+          brainHears(),
+        claim: (ts) => claimBrainOffer(key, ts),
+        send: sendBackfill,
+      })
     })()
   }
 
@@ -11597,18 +11619,16 @@ export const useMew = create<MewState>((set, get) => {
         offerUpdate(stagedUpdateVersion)
         stagedUpdateVersion = null
       }
+      const brainStack = brainChunk.load()
       refreshBrainPrefs(true)
       /* a brain already on at boot (persisted Settings opt-in, or a sidecar
          adopted before memory loaded) gets its offer now that memory exists */
       maybeBackfillBrain()
       maybeAskBrainRecords()
       void resumePutBack().catch(() => {})
-      /* PERF 2: with the brain on, its chunk loads now, off the first paint;
-         the brain calls above (the rules' read, the backfill, the tick's
-         person recall) wait for it in its one queue, ahead of this load's
-         own place in it. With the brain off it resolves at once and loads
-         nothing. */
-      const brainStack = brainChunk.load()
+      /* PERF 2: with the brain on, its chunk load began above, off the first
+         paint; the brain calls share its one queue. With the brain off the
+         same promise resolves at once and loads nothing. */
       /* PERF 25 (task 204): the tool executors' chunk, once the week is on
          screen and the page is idle, so first paint goes first. A line or a
          tap that runs an executor waits on this same load; nothing of theirs

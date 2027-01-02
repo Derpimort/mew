@@ -5,6 +5,12 @@
    install, or a hosted engine. Every implementation must degrade
    gracefully: a dead brain can never block the week. */
 
+export interface BrainTimelineEntry {
+  slug: string
+  date: string
+  summary: string
+}
+
 export interface BrainPage {
   slug: string
   /** page taxonomy: task | person | week | pref | … (brains may auto-type) */
@@ -16,7 +22,7 @@ export interface BrainPage {
   /** slugs this page links to (person/<name>, week/<dayKey>, …) */
   links?: string[]
   /** timeline entries to attach: date is YYYY-MM-DD */
-  timeline?: { slug: string; date: string; summary: string }[]
+  timeline?: BrainTimelineEntry[]
   title?: string
   /** server-stamped metadata, present on pages read from the brain */
   updatedAt?: string

@@ -83,7 +83,7 @@ const NAMED: { file: string; fn: string; call: string; why: string }[] = [
   },
   {
     file: 'state/store.ts',
-    fn: 'maybeBackfillBrain',
+    fn: 'sendBackfill',
     call: 'ingestClaimed',
     why: 'the backfill, which starts only with the gate open, asks it again before each claim, and leaves seed rows out (isSeedRow)',
   },
