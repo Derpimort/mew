@@ -29,6 +29,8 @@ test('the life-line chunk cut off keeps the put-back for a later tap', async ({ 
   await boot(page)
   const log = page.locator('.session-scroll .log')
 
+  await say(page, 'block 17:00 to 17:45 for gaming')
+  await expect(log.getByText(/held for gaming/i)).toBeVisible()
   await say(page, 'at least 3h of gaming a week')
   const receipt = log.getByText('I count gaming apart from work now: Gaming.', { exact: true })
   await expect(receipt).toBeVisible()
