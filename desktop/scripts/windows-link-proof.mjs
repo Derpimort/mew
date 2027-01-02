@@ -86,7 +86,7 @@ export const REPLY = `Keep focus in one unbroken stretch, sized to the work: fin
 /** The two clicks, in order: the source under the reply, then the link inside it. */
 export const CASES = [
   // the sources row, or the sources chip's open list once the chip replaces that row
-  { name: 'source', what: `the '${SOURCE.title}' source under the reply`, url: SOURCE.url, selector: '.cm.sources a.md-link, .src-list a.md-link', text: SOURCE.title, opens: '.sources .src-chip[aria-expanded="false"]' },
+  { name: 'source', what: `the '${SOURCE.title}' source under the reply`, url: SOURCE.url, selector: '.src-list a.md-link', text: SOURCE.title, opens: '.sources .src-chip[aria-expanded="false"]' },
   { name: 'reply', what: 'the markdown link in the reply', url: REPLY_LINK.url, selector: '[data-msg] a.md-link', text: REPLY_LINK.title },
 ]
 
@@ -95,8 +95,9 @@ export const CASES = [
     quietly blind). Paths are relative to the repo root. */
 export const LANDMARKS = [
   { needle: 'aria-label="compose message to MEW"', file: 'app/src/ui/components/SessionLog.tsx', why: 'the chat box the question is typed into' },
-  { needle: 'className="cm sources"', file: 'app/src/ui/components/SessionLog.tsx', why: 'the sources row under a reply' },
-  { needle: 'className="md-link"', file: 'app/src/ui/components/SessionLog.tsx', why: 'a source is a link' },
+  { needle: 'className="sources"', file: 'app/src/ui/components/SessionLog.tsx', why: 'the sources under a reply' },
+  { needle: 'className="src-chip"', file: 'app/src/ui/components/SessionLog.tsx', why: 'the chip that opens them' },
+  { needle: 'className="md-link src-title"', file: 'app/src/ui/components/SessionLog.tsx', why: 'a source’s link in the open list' },
   { needle: 'className="md-link"', file: 'app/src/ui/components/Markdown.tsx', why: 'a reply’s markdown link' },
   { needle: 'data-msg', file: 'app/src/ui/components/SessionLog.tsx', why: 'each message row' },
   { needle: 'ariaLabel="MEW loading"', file: 'app/src/App.tsx', why: 'the boot curtain' },
@@ -664,7 +665,7 @@ async function ask(cdp, log) {
   await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', ...enter, text: '\r' })
   await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...enter })
   log(`asked: ${QUESTION}`)
-  await waitFor(cdp, `!!document.querySelector('.cm.sources a.md-link, .sources .src-chip')`, 'the reply’s sources', 60)
+  await waitFor(cdp, `!!document.querySelector('.sources .src-chip')`, 'the reply’s sources', 60)
   await sleep(500)
 }
 
