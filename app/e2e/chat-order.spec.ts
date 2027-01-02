@@ -22,9 +22,7 @@
 
    Expected on the release tip 07c1bef, which lacks the fix: CLAIMS 1 and 2 red (the offer reads
    back above its receipt), CLAIMS 3 and 4 red (the turn's lines read back in their ids' order,
-   the owner's line last). Every SPEC line green there too. On the PR's head: all green.
-
-   Written while local runs were paused: CI's e2e job is its first run. */
+   the owner's line last). Every SPEC line green there too. On the PR's head: all green. */
 
 import { test, expect, type BrowserContext, type Page } from '@playwright/test'
 import { boot } from './helpers'

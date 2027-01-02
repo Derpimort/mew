@@ -80,9 +80,7 @@
    (one page load per case: the restore, Settings and the views are in-page); no element found
    by text another carries (chips inside their row or their status, by exact name; the Settings
    rows by their exact title; the console's rules by their data-match; each Week column by its
-   day).
-
-   Written while local runs were paused: CI's e2e job is its first run. */
+   day). */
 
 import { readFile } from 'node:fs/promises'
 import { test, expect, type BrowserContext, type Locator, type Page } from '@playwright/test'

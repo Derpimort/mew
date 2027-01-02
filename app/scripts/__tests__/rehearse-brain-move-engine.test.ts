@@ -18,6 +18,7 @@ import {
   fencePerTest,
   fenceStorage,
   notifyMock,
+  suiteClockPerTest,
 } from '../../src/state/__tests__/storeHarness'
 import {
   desktopFakes,
@@ -66,6 +67,8 @@ vi.mock('../../src/adapters/brain/gbrainHttp', async (importOriginal) => ({
 const FAST: Timing = { quietMs: 300, moveCapMs: 60_000, launchCapMs: 30_000 }
 
 fencePerTest()
+/* task 134: real timers and the real database, Date from the suite clock */
+suiteClockPerTest()
 beforeEach(async () => {
   /* a fresh machine for each run: no profile, no brain */
   h.world = null
@@ -149,7 +152,7 @@ describe('the rehearsal engine, on the in-memory brain', () => {
     expect(vetReport(report)).not.toBeNull()
   }, 120_000)
 
-  /* Found by this case: an S6 fault (notes 3366, 3340), fixed by task 72.
+  /* Found by this case: an S6 fault, fixed by task 72.
      With more than 30 preference pages and the switch off, the older replay
      rewrote rule pages the listing left out in the rc1 format, and on again
      left them unreadable (before the fix: checks 4 and 5 failed, 8 pages

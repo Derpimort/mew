@@ -21,6 +21,7 @@ import {
   fencePerTest,
   fenceStorage,
   notifyMock,
+  suiteClockPerTest,
 } from './storeHarness'
 
 vi.mock('../../adapters/desktop', () => desktopMock())
@@ -92,6 +93,8 @@ const cleared = () =>
 let left: Started | null = null
 
 fencePerTest()
+/* task 134: real timers and the real database, Date from the suite clock */
+suiteClockPerTest()
 beforeEach(async () => {
   vi.spyOn(console, 'warn')
   await deleteMew()

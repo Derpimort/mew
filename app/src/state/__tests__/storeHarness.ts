@@ -41,7 +41,7 @@
    fixtures, its own clock and its own `beforeEach` — this replaces the copied
    plumbing, not the test's own setup. */
 
-import { beforeEach, vi } from 'vitest'
+import { afterEach, beforeEach, vi } from 'vitest'
 import { chatOrder, type StoragePort } from '../../adapters/storage-port'
 import { dayKey } from '../../domain/time'
 import { isSeedRow, SEED_ROW } from '../../domain/seedRow'
@@ -64,6 +64,22 @@ export function clearTimersKeepClock(): void {
   vi.clearAllTimers()
   vi.setSystemTime(now)
   if (Date.now() !== now) throw new Error('a relaunch lost the test clock')
+}
+
+/** Task 134: a store suite on real timers boots at the suite clock. Each
+    test fakes Date alone, from the suite clock (vitest.config.ts
+    fakeTimers.now, TEST_NOW in testClock.ts), moving with real time, so its
+    timers, the database and its waits stay real and its day and hour are the
+    same in every zone and at every hour. Call it at the top of the file, above
+    the hooks that build a profile or start the store; a date a suite builds
+    at import is TEST_NOW's. */
+export function suiteClockPerTest(): void {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: true })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
 }
 
 /* ── a store left running by an earlier test (task 275) ──────────────── */
@@ -188,6 +204,7 @@ export const desktopMock = () => ({
   applyUpdate: async () => {},
   brainEndpoint: async () => null,
   brainStatus: async () => null,
+  shellVersion: async () => null,
   onBrainEndpoint: () => {},
   onBrainStatus: () => {},
   onShellTick: () => {},
@@ -223,6 +240,7 @@ export const SHELL_MISSING: Record<string, { args: unknown[]; answer: unknown }>
   oauthLoopback: { args: ['st', () => 'https://example.org'], answer: 'reload' },
   brainEndpoint: { args: [], answer: null },
   brainStatus: { args: [], answer: null },
+  shellVersion: { args: [], answer: null },
   applyUpdate: { args: [], answer: 'reload' },
   setCaptureHotkey: { args: ['CmdOrCtrl+Shift+Space'], answer: true },
   updateTray: { args: ['idle', 'MEW'], answer: undefined },

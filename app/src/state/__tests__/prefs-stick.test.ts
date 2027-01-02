@@ -298,7 +298,7 @@ describe('#15 — told while the brain was away, it applies and replays once', (
     expect(prefIngests('pref/time-default-lunch')).toBe(1)
   })
 
-  /* peer review of #68 (coderpa): a write the brain never took must not stay
+  /* peer review of #68: a write the brain never took must not stay
      claimed — the ledger means "landed", not "attempted" */
   it('a brain that goes away mid-replay releases the claim; the next reachable connect replays each once', async () => {
     await fresh([said(LUNCH), said(DECK)], false, 'http://brain-3.test')

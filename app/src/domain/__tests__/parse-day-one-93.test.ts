@@ -1,7 +1,7 @@
 /* Task 93, groups 1-3 (the day-one sentences, the task's table 1/2): the
    keyless grammar reads what a new owner types first into kinds that exist.
    Group 3 (fitness, workout, exercise, partner and personal time are not
-   work) is in the RC (parse.test.ts, ruling 3988's root tags). From NOW,
+   work) is in the RC (parse.test.ts, the root tags). From NOW,
    Tuesday, June 9, 9:40: tomorrow is 1, friday 3. */
 
 import { describe, expect, it } from 'vitest'
@@ -80,7 +80,7 @@ describe('task 93 group 2: a stated time with no verb places the block', () => {
     expect(read(text)).toMatchObject(want)
   })
 
-  /* ruling 3988 holds: a bare hour from 1 to 7 is the afternoon, a guess */
+  /* a bare hour from 1 to 7 is the afternoon, a guess */
   it('"fitness at 6" is 18:00, marked as a guess', () => {
     expect(read('fitness at 6')).toMatchObject({
       kind: 'plan',

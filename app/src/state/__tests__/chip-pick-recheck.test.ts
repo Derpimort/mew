@@ -337,7 +337,7 @@ describe('#94 — a chip that still means what it offered acts as before', () =>
   })
 })
 
-/* ── peer review of #98 (coderpa): which-block and series-scope chips ── */
+/* ── peer review of #98: which-block and series-scope chips ──────────── */
 
 describe('#94 — which-block (#334) and series-scope (#343) chips re-check too: their target lookup counts from the pick day', () => {
   const gym = (id: string, dayKey: string, startMin = 18 * 60) =>

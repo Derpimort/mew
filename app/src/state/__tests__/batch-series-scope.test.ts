@@ -359,7 +359,7 @@ describe('#75 slice 3 — a sweep over a repeating block asks first', () => {
     expect(offer).toContain('Gym tomorrow 18:30 would share time with Client call 18:30–19:00.')
   })
   it('the days that cross can be the ones that STAY: skipped rows carry their day too (#150 review, optional green)', async () => {
-    /* coderpa's mutant: spansDays deliberately counts the SKIPPED blocks' days
+    /* a peer's mutant: spansDays deliberately counts the SKIPPED blocks' days
          as well as the moves', and nothing held that half. This is the shape that
          needs it — Wednesday's and Thursday's occurrences sit late enough that
          half an hour on would leave the day, so only Tuesday's moves. The MOVES

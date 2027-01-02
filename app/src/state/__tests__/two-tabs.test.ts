@@ -644,7 +644,7 @@ async function wayBackRoundTrip(open: () => Promise<Store>) {
   ).toBe(true)
   expect(mewSaid(after.chat, /^Brought back/), 'said once').toHaveLength(1)
   expect(mewSaid(after.chat, /^Brought back/)[0]).toBe(
-    'Brought back what the put-back set aside: 1 block and 3 chat messages.'
+    'Brought back what the put-back set aside: 1 block and 1 chat message.'
   )
   expect(
     after.chat.filter((m) => m.role === 'user' && m.body === 'block paperwork at 15:00 today'),
@@ -2170,7 +2170,7 @@ describe('two-tabs: a restore and its way back are the writer’s', () => {
   })
 
   /* #303's minute: a step of a put-back that waits is tried again a minute
-     later. Only the writer says so and tries (H9, ruling 4703) */
+     later. Only the writer says so and tries (H9) */
   it("a put-back step that waits is tried again by the writer only: the old writer's minute does nothing", async () => {
     const { a } = await restoredInA()
     const b = await openTab()
@@ -2459,13 +2459,12 @@ describe('two-tabs: on the web, a way back is offered in the tab that holds its 
       'What the put-back set aside is kept in the tab where you put it back, until that tab is reloaded or closed: one tap there brings it back.'
     )
     /* typed in A. Task 97 (N6): B's line and its answer came after the
-       put-back, so A names them and asks once more; typed again, it is the
-       ask's chip */
+       put-back, so A asks once more, counting only B's own message */
     await a.getState().speak('bring it back')
     await until(() => a.getState().writerSeat === 'writer', 'A writes again')
     await until(() => /^Bringing it back/.test(a.getState().chat.at(-1)?.body ?? ''), 'A asks')
     expect(a.getState().chat.at(-1)?.body).toBe(
-      'Bringing it back sets aside what changed here since the put-back: 2 chat messages. I keep a copy of that first, until this tab is reloaded or closed, and one tap puts it back.'
+      'Bringing it back sets aside what changed here since the put-back: 1 chat message. I keep a copy of that first, until this tab is reloaded or closed, and one tap puts it back.'
     )
     expect(mewSaid(a.getState().chat, /^Brought back/)).toEqual([])
     await a.getState().speak('bring it back')
