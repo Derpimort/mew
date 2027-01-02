@@ -100,6 +100,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   all-day and calendar blocks stay out.
 - A fresh profile restoring a backup reuses its local brain's backfill mark when that brain holds
   a page in the marked window. An empty or unreachable brain receives its history once.
+- In Focus with the chat open on a window 800 to 859 px wide, "close chat" in the top row stays
+  on one line, as it does in the Week.
 
 ## [2026.12.1] — 2027-01-01
 
