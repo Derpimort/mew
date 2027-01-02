@@ -77,10 +77,37 @@ const fillTheDisk = (page: Page) =>
 const refused = (page: Page) =>
   page.evaluate(() => (window as unknown as { __refused: string[] }).__refused)
 
-/** One Week move through the keys (Shift+↓, 15 min later), read on its tile. */
+/** What holds focus now: the tile itself when its label starts with `label`,
+    else the focused element's tag, class and label, for the failure line. */
+const focusHolder = (page: Page, label: string) =>
+  page.evaluate((l) => {
+    const el = document.activeElement
+    if (!el || el === document.body) return 'nothing (the page itself)'
+    const named = el.getAttribute('aria-label') ?? ''
+    if (el.classList.contains('nxb-blk') && named.startsWith(l)) return 'the tile'
+    const cls = [...el.classList].map((c) => `.${c}`).join('')
+    return `${el.tagName.toLowerCase()}${cls}${named ? ` "${named}"` : ''}`
+  }, label)
+
+const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/** One Week move through the keys (Shift+↓, 15 min later), read on its tile.
+    The key goes in only once `from`'s tile is the focused element; when it
+    does not hold focus, the case fails naming what does. After the key, the
+    status line must name that block's move, so a key that reached another
+    block fails here and names the block it moved. */
 async function moveDown(page: Page, from: string, to: string) {
   await tile(page, from).first().focus()
+  await expect
+    .poll(() => focusHolder(page, from), {
+      message: `focus is on "${from}" before the key; this holds it instead`,
+    })
+    .toBe('the tile')
   await page.keyboard.press('Shift+ArrowDown')
+  const start = /, (\d{1,2}:\d{2}) to /.exec(to)?.[1] ?? to
+  await expect(page.locator('[data-wk-live]'), `the status line names "${from}"'s move`).toHaveText(
+    new RegExp(`^${escaped(from)} to \\d{1,2}:\\d{2}, moved to ${escaped(start)}$`)
+  )
   await expect(tile(page, to)).toHaveCount(1)
 }
 
