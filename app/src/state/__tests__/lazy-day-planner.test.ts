@@ -224,7 +224,7 @@ describe('PLANNER slice 6 — the day planner loads after first paint', () => {
     }
   })
 
-  /* task 101 round 3 (reviewer-mem's M3): the bend's words live in main */
+  /* task 101 round 3 (review M3): the bend's words live in main */
   it("with the planner out, a time past the day's end still says its bend", async () => {
     vi.doMock('../../domain/dayProposal', () => {
       throw new Error('chunk load failed')

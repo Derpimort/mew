@@ -239,6 +239,17 @@
   cursor: progress;
   opacity: 0.6;
 }
+/* "copy the sign-in link" (task 296) is a button chip. The app's
+   `.stl button` reset (tokens.css) outranks a lone .vis-chip and takes its
+   font and padding, which left the text against the chip's edge; this rule
+   outranks the reset and puts them back. The calendar card's other button
+   chips still lose theirs: they are left as they are here. */
+.stl button.link-chip {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 6px 14px;
+}
 
 .keyfield {
   font-family: 'JetBrains Mono', monospace;
