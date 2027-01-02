@@ -136,12 +136,51 @@ describe('PERF 19: the store commits one turn of day merges', () => {
     const initial = Array.from({ length: 33 }, (_, i) => event(i + 1))
     useMew.setState({ memory: initial })
     updates = 0
-    await mergeDays(batched(initial))
+    const pass = batched(initial)
+    pass.now = () => 0
+    await mergeDays(pass)
     expect(updates).toBe(2)
     expect(h.folds).toHaveLength(2)
     expect(h.puts).toBe(0)
     expect(h.deletes).toBe(0)
     expect(useMew.getState().memory.every((event) => event.title?.startsWith('Merged '))).toBe(true)
+  })
+
+  it('a turn commits when its time budget is spent', async () => {
+    const initial = Array.from({ length: 10 }, (_, i) => event(i + 1))
+    useMew.setState({ memory: initial })
+    const pass = batched(initial)
+    let now = 0
+    pass.now = () => now
+    const merge = pass.merge!
+    pass.merge = async (day, events, slice) => {
+      const merged = await merge(day, events, slice)
+      now += 12
+      return merged
+    }
+    const flush = pass.flush!
+    let flushes = 0
+    pass.flush = async () => {
+      flushes++
+      await flush()
+    }
+    await mergeDays(pass)
+    expect(flushes).toBe(4)
+  })
+
+  it('a frozen clock keeps the same ten days in one turn', async () => {
+    const initial = Array.from({ length: 10 }, (_, i) => event(i + 1))
+    useMew.setState({ memory: initial })
+    const pass = batched(initial)
+    pass.now = () => 0
+    const flush = pass.flush!
+    let flushes = 0
+    pass.flush = async () => {
+      flushes++
+      await flush()
+    }
+    await mergeDays(pass)
+    expect(flushes).toBe(1)
   })
 
   it('a stop mid-pass commits completed merges and writes no later marks', async () => {
