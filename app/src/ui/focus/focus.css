@@ -600,6 +600,28 @@
     display: inline;
   }
 }
+/* task 294: in the Week (MainPage's week-view), a window under 1236 px folds
+   the chat the same way, so the Week's 730 px block shows whole: 1236 is the
+   chat's 452 px and the 784 px stage that holds the block and the nav's one
+   row (241 px, .stage-nav) clear of the week's ‹ this week › control. Focus
+   keeps its chat beside it down to 860 px; leaving the Week gives it back as
+   it was. The folded column stays mounted, so a typed line and an open offer
+   wait in it. Opened, it takes its column beside the stage; a stage too
+   narrow for the Week then shows the Week's line in its place (weekRoom.ts) */
+@media (max-width: 1235px) {
+  .main-page.week-view {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .main-page.week-view:not(.chat-open) .right-col {
+    display: none;
+  }
+  .main-page.week-view.chat-open {
+    grid-template-columns: minmax(0, 1fr) minmax(300px, 452px);
+  }
+  .main-page.week-view .main-chat-toggle {
+    display: inline;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .focus-row {
     transition: none;

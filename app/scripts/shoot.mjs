@@ -1250,11 +1250,16 @@ phase = 'web-research'
   await page.waitForSelector('.seg2')
   await page.fill(composer, 'is a 90-minute focus block better?')
   await page.press(composer, 'Enter')
-  const sources = page.locator('.cm.sources').last()
+  const sources = page.locator('.sources').last()
   await sources.waitFor({ timeout: 4000 })
   assert(
-    /# sources:.*Leroy, 2009/.test((await sources.textContent()) ?? ''),
-    'the evidence answer must pin its paper in a sources row'
+    (await sources.locator('.src-chip').textContent())?.startsWith('sources · 1'),
+    'the evidence answer must pin its paper behind a sources chip'
+  )
+  await sources.locator('.src-chip').click()
+  assert(
+    /Leroy, 2009/.test((await sources.locator('.src-list').textContent()) ?? ''),
+    'the open sources list names the paper'
   )
   const reply = (await page.$$eval('.log', (els) => els.map((e) => e.textContent).join('\n')))
     .split("Here's what the research supports")
@@ -1270,7 +1275,7 @@ phase = 'web-research'
   await sources.scrollIntoViewIfNeeded()
   await page.waitForTimeout(300)
   await page.screenshot({ path: `${outDir}/17-sources-row.png` }) // gitignored — proof
-  console.log('web research: the Settings row and a keyless sources row asserted')
+  console.log('web research: the Settings row and a keyless sources list asserted')
 }
 
 /* task 117 (2): a browser that keeps MEW's copy only as space allows (its

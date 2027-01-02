@@ -6,9 +6,11 @@
      (a) a free slot on the asked day inside the owner's hours, and for work
          ending by the work stop;
      (b) a lower-ranked or skippable flexible piece on that day gives its time:
-         a series day is skipped and a one-off waits in the inbox, never
-         deleted; the line says which, and the reply's own lasting chip gives
-         it back (the ask's alternative gives it back too);
+         only the time the ask needs when what it keeps is at least its least
+         length (task 173: it keeps the rest where it is, trimmed); otherwise
+         all of it: a series day is skipped and a one-off waits in the inbox,
+         never deleted; the line says which, and the reply's own lasting chip
+         gives it back (the ask's alternative gives it back too);
      (c) the nearest other day with a slot like (a), clear of the anchors;
    and only when none of those has room, the late slot (past the work stop,
    past the day's end) or time shared with own flexible work, in the order
@@ -30,14 +32,15 @@ import {
   type Placement,
   type PlanCtx,
 } from './placement'
+import { spanText } from './ledger'
 import { outranks, rankFor, workStopMin } from './plannerTerms'
 import { matchesPref, parseTimeValue } from './prefs'
-import type { GhostBlock, PlacementNote } from './preview'
+import { previewFresh, previewOf, type GhostBlock, type PlacementNote } from './preview'
 import { scoreSlots, type SlotCandidate, type SlotQuery } from './scheduler'
 import { asPlannerPrefs } from './standing'
 import { mealClassOf, olderMealRule } from './sustenance'
 import { dayWord, fmtDowLong, fmtTime, fromDayKey } from './time'
-import type { Block, PlannableHours, PrefPayload, Tag } from './types'
+import type { Block, ChatChoice, ChatMessage, PlannableHours, PrefPayload, Tag } from './types'
 import { freeWindows, isAllDay, isBackground, isFixedTime } from './week'
 
 export interface AskOrder {
@@ -46,6 +49,15 @@ export interface AskOrder {
   alternative: Placement | null
   /** the pieces that rest on the asked day so the ask fits there (b) */
   yields: Block[]
+  /** the pieces that give part of their time and keep the rest (b, task 173) */
+  trims: Trim[]
+}
+
+/** A piece that gives only part of its time (task 173): `block` as it stood,
+    `keep` the one span of it that stays where it is. */
+export interface Trim {
+  block: Block
+  keep: { startMin: number; endMin: number }
 }
 
 /** a span the alternative keeps clear of: a placement or offer of the same reply */
@@ -96,13 +108,21 @@ export function bendsFor(
 }
 
 /** One offer of a reply: the placed block, its alternative, the pieces that
-    rested for it, and the ask to place again when its offer is taken. */
+    rested or were trimmed for it, and the ask to place again when its offer
+    is taken. */
 export interface Offer {
   placedId: string
   alternative: Placement | null
   yields?: Block[]
+  trims?: Trim[]
   redo?: SlotQuery
 }
+
+/** The pieces an offer gives back, each as it stood: the rested and the trimmed. */
+const givenBack = (a: Pick<Offer, 'yields' | 'trims'>): Block[] => [
+  ...(a.yields ?? []),
+  ...(a.trims ?? []).map((t) => t.block),
+]
 
 /** The reply's offers made real, in order (each alternative is set again, or
     to null): an offer that sits on what the reply placed (`mine`) or offered
@@ -127,9 +147,11 @@ export function realOffers(
       !(x.dayKey === self.dayKey && x.startMin === self.startMin) &&
       isReal(x, { title: self.title }, ctx, taken, blocks)
     if (a.alternative && !clear(a.alternative)) {
+      /* the week as it stood for the ask: a trimmed piece whole again (task 173) */
+      const whole = (b: Block) => a.trims?.find((t) => t.block.id === b.id)?.block ?? b
       const o = a.redo
         ? orderAsk(
-            [...blocks.filter((b) => b.id !== self.id), ...(a.yields ?? [])],
+            [...blocks.filter((b) => b.id !== self.id).map(whole), ...(a.yields ?? [])],
             a.redo,
             { dayKey: self.dayKey },
             ctx,
@@ -138,11 +160,15 @@ export function realOffers(
         : null
       a.alternative = [o?.best, o?.alternative].find((x): x is Placement => !!x && clear(x)) ?? null
     }
-    if (a.alternative && a.yields?.length) {
-      /* its tap gives the rested pieces back too, and the line says so (M1) */
+    const backs = givenBack(a)
+    if (a.alternative && backs.length) {
+      /* its tap gives the rested pieces back too, and the line says so (M1);
+         a trimmed piece comes back whole (task 173), and the line says what
+         it then shares, as the reply's way back does (round 3) */
+      const shares = sharesOf(backs, blocks, self.id)
       const back: PlacementNote = {
         kind: 'yields',
-        text: `${andList(a.yields.map((b) => base(b.title)))} back at ${andList(a.yields.map(span))}`,
+        text: `${andList(backs.map((b) => base(b.title)))} back at ${andList(backs.map(span))}${shares.length ? `, where ${andList(shares)}` : ''}`,
       }
       if (!a.alternative.notes.some((n) => n.text === back.text))
         a.alternative = { ...a.alternative, notes: [...a.alternative.notes, back] }
@@ -151,29 +177,14 @@ export function realOffers(
   }
 }
 
-/** The reply's own way back for the pieces that gave their time (round 3):
-    one lasting chip that puts them back as they were, a one-off out of the
-    inbox, and says what each then shares its time with in `blocks` (the week
-    the reply left). */
-export function yieldBackOffer(
-  rested: readonly Block[],
-  blocks: readonly Block[],
-  todayKey: string
-): { body: string; label: string; reply: string; ghosts: GhostBlock[] } | null {
-  if (!rested.length) return null
-  const one = rested.length === 1
-  const name = one ? base(rested[0].title) : 'them'
-  const where = andList(
-    rested.map((b) => {
-      const w = dayWord(b.dayKey, todayKey)
-      return `${w === 'today' || w === 'tomorrow' ? w : fmtDowLong(b.dayKey)} ${span(b)}`
-    })
-  )
-  const inbox = rested.some((b) => !b.recurringBlockId)
-  const shares = rested.flatMap((b) => {
+/** What each piece, back at the span it gave, then shares its time with in
+    `blocks` (leaving out `skip`, the ask an other option moves away). */
+function sharesOf(all: readonly Block[], blocks: readonly Block[], skip?: string): string[] {
+  return all.flatMap((b) => {
     const with_ = blocks.filter(
       (o) =>
         o.id !== b.id &&
+        o.id !== skip &&
         o.status === 'open' &&
         o.dayKey === b.dayKey &&
         o.startMin < b.endMin &&
@@ -183,22 +194,177 @@ export function yieldBackOffer(
     const from = Math.max(b.startMin, Math.min(...with_.map((o) => o.startMin)))
     const to = Math.min(b.endMin, Math.max(...with_.map((o) => o.endMin)))
     return [
-      `${one ? 'it' : base(b.title)} then shares ${span({ startMin: from, endMin: to })} with ${andList(with_.map((o) => base(o.title)))}`,
+      `${all.length === 1 ? 'it' : base(b.title)} then shares ${span({ startMin: from, endMin: to })} with ${andList(with_.map((o) => base(o.title)))}`,
     ]
   })
+}
+
+/** The reply's own way back for the pieces that gave their time (round 3):
+    one lasting chip that puts them back as they were, a one-off out of the
+    inbox, and says what each then shares its time with in `blocks` (the week
+    the reply left). A trimmed piece (task 173) comes back to its whole span:
+    its ghost grows the block the reply left, which never went to the inbox. */
+export function yieldBackOffer(
+  rested: readonly Block[],
+  blocks: readonly Block[],
+  todayKey: string,
+  trims: readonly Trim[] = []
+): { body: string; label: string; reply: string; ghosts: GhostBlock[] } | null {
+  const all = givenBack({ yields: [...rested], trims: [...trims] })
+  if (!all.length) return null
+  const one = all.length === 1
+  const name = one ? base(all[0].title) : 'them'
+  const where = andList(
+    all.map((b) => {
+      const w = dayWord(b.dayKey, todayKey)
+      return `${w === 'today' || w === 'tomorrow' ? w : fmtDowLong(b.dayKey)} ${span(b)}`
+    })
+  )
+  const inbox = rested.some((b) => !b.recurringBlockId)
+  const shares = sharesOf(all, blocks)
   return {
     body: `Putting ${name} back returns ${one ? 'it' : 'them'} to ${where}${inbox ? ` and takes ${one ? 'it' : 'what waits there'} out of your inbox` : ''}${shares.length ? `; ${shares.join('; ')}` : ''}.`,
     label: `put ${name} back`,
     reply: one ? `put the ${name} back` : 'put them back',
-    ghosts: rested.map((b) => ({
-      kind: 'add',
-      title: b.title,
-      tag: b.tag,
-      dayKey: b.dayKey,
-      startMin: b.startMin,
-      endMin: b.endMin,
-      restores: b,
-    })),
+    ghosts: [
+      ...rested.map((b): GhostBlock => ({
+        kind: 'add',
+        title: b.title,
+        tag: b.tag,
+        dayKey: b.dayKey,
+        startMin: b.startMin,
+        endMin: b.endMin,
+        restores: b,
+      })),
+      ...trims.map((t) => regrowGhost(t, blocks)),
+    ],
+  }
+}
+
+/** What one ask of a reply took: the pieces that rested, and the trimmed. */
+export interface Given {
+  rested: readonly Block[]
+  trims: readonly Trim[]
+}
+
+/** The reply's takings folded per piece (task 173, round 2). A later ask may
+    cut again, or rest, a piece an earlier ask trimmed, so each piece is read
+    at the end of the reply: at the latest keep, or rested.
+    - `offers[i]`, ask i's other option: it gives back what that ask took,
+      from where the reply left the piece (so it is never stale when offered):
+      grown to its span before ask i, or put back as it stood then.
+    - `back[i]`, the reply's lasting way back: each piece once, at the first
+      ask that took from it, whole as the owner had it. A piece a later ask
+      rested goes to the inbox at that whole length. */
+export function foldGiven(gave: readonly Given[]): {
+  offers: { rested: Block[]; trims: Trim[] }[]
+  back: { rested: Block[]; trims: Trim[] }[]
+} {
+  const first = new Map<string, { at: number; block: Block }>()
+  const last = new Map<string, Trim['keep'] | null>() // null: rested
+  gave.forEach((g, at) => {
+    for (const x of [...g.rested.map((b) => ({ block: b, keep: null })), ...g.trims]) {
+      if (!first.has(x.block.id)) first.set(x.block.id, { at, block: x.block })
+      last.set(x.block.id, x.keep)
+    }
+  })
+  const shape = (pieces: readonly Block[]) => {
+    const rested: Block[] = []
+    const trims: Trim[] = []
+    for (const b of pieces) {
+      const keep = last.get(b.id)
+      if (keep) trims.push({ block: b, keep })
+      else rested.push(b)
+    }
+    return { rested, trims }
+  }
+  return {
+    offers: gave.map((g) => shape([...g.rested, ...g.trims.map((t) => t.block)])),
+    back: gave.map((_, at) =>
+      shape([...first.values()].filter((f) => f.at === at).map((f) => f.block))
+    ),
+  }
+}
+
+/** The reply's lasting way backs again (task 173, rounds 3 and 4). When
+    several asks took from one piece, an ask's other option gives back only
+    what that ask took, so its tap leaves the piece short of its whole span
+    and the way back (`id`) stale. Every way back that tap left stale (fresh
+    in `was`, the week before it) comes again, one per chip, in the order the
+    reply posted them: from where each piece now stands inside its whole
+    span, a piece still at rest from the inbox as before. A piece two stale
+    chips hold comes again once, on the newer. None when no piece stands
+    short of its span. */
+export function backAgain(
+  chat: readonly ChatMessage[],
+  id: string,
+  was: readonly Block[],
+  blocks: readonly Block[],
+  todayKey: string
+): { body: string; chip: ChatChoice }[] {
+  const fresh = (week: readonly Block[], c: ChatChoice) =>
+    !!c.preview && previewFresh([...week], c.preview, todayKey)
+  const seen = new Set<string>()
+  return chat
+    .flatMap((m) => m.choices ?? [])
+    .filter((c) => c.id === id && fresh(was, c) && !fresh(blocks, c))
+    .reverse()
+    .flatMap((old) => {
+      const rested: Block[] = []
+      const trims: Trim[] = []
+      for (const g of old.preview?.ghosts ?? []) {
+        const w = g.restores
+        const b = w && blocks.find((x) => x.id === w.id)
+        if (!w || seen.has(w.id)) continue
+        seen.add(w.id)
+        if (!b && g.kind === 'add') rested.push(w)
+        else if (
+          b &&
+          b.status === 'open' &&
+          b.dayKey === w.dayKey &&
+          w.startMin <= b.startMin &&
+          b.endMin <= w.endMin &&
+          b.endMin - b.startMin < w.endMin - w.startMin
+        )
+          trims.push({ block: w, keep: { startMin: b.startMin, endMin: b.endMin } })
+      }
+      const back = trims.length ? yieldBackOffer(rested, blocks, todayKey, trims) : null
+      return back
+        ? [
+            {
+              body: back.body,
+              chip: {
+                id,
+                label: back.label,
+                reply: back.reply,
+                preview: previewOf(todayKey, back.ghosts),
+                appliesPreview: true,
+                lasting: true,
+              },
+            },
+          ]
+        : []
+    })
+    .reverse()
+}
+
+/** The ghost that gives a trimmed piece its whole span back (task 173): a
+    resize of the block the reply left (`left`, from `blocks`), fresh while it
+    still stands at what it kept; the pick goes back field by field
+    (mover.ts wayBack), so an edit the owner made since stays. */
+export function regrowGhost(t: Trim, blocks: readonly Block[]): GhostBlock {
+  const b = t.block
+  return {
+    kind: 'resize',
+    blockId: b.id,
+    title: b.title,
+    tag: b.tag,
+    dayKey: b.dayKey,
+    startMin: b.startMin,
+    endMin: b.endMin,
+    from: { dayKey: b.dayKey, startMin: t.keep.startMin, endMin: t.keep.endMin },
+    restores: b,
+    left: blocks.find((x) => x.id === b.id) ?? { ...b, ...t.keep },
   }
 }
 
@@ -243,9 +409,40 @@ export function isReal(
   })
 }
 
+/** Task 173: the least length a piece keeps when it gives part of its time:
+    its flex rule's minimum, or half an hour when no rule gives one. */
+export const TRIM_FLOOR_MIN = 30
+function leastOf(b: Block, prefs: readonly PrefPayload[]): number {
+  const r = prefs.find((p) => p.spec?.t === 'flex' && matchesPref(b.title, p.match))
+  return r?.spec?.t === 'flex' && r.spec.minMin > 0 ? r.spec.minMin : TRIM_FLOOR_MIN
+}
+
+/** Task 173: the one span of a piece that stays where it is around an ask at
+    `s`–`e`: what is left before the ask or after it, when at least `least`
+    long. With both, the longer stays, and the earlier on a tie (it keeps the
+    start the owner gave it). Null: nothing left is long enough, so the piece
+    gives all its time. The ask meets what is kept: the owner's buffer is for
+    calendar meetings (week.ts busySpan), and a piece that yields is never one. */
+export function keptOf(
+  b: Pick<Block, 'startMin' | 'endMin'>,
+  s: number,
+  e: number,
+  least: number
+): { startMin: number; endMin: number } | null {
+  const parts = [
+    { startMin: b.startMin, endMin: Math.min(b.endMin, s) },
+    { startMin: Math.max(b.startMin, e), endMin: b.endMin },
+  ].filter((p) => p.endMin - p.startMin >= Math.max(1, least))
+  if (!parts.length) return null
+  return parts.reduce((x, y) => (y.endMin - y.startMin > x.endMin - x.startMin ? y : x))
+}
+
 /** (b) The slot on the asked day that a lower-ranked or skippable flexible
     piece gives: the start whose most important yielding piece ranks lowest,
-    then the fewest minutes yielded, then the earliest. */
+    then the fewest minutes given (task 173: a trimmed piece gives only what
+    it does not keep), then the earliest. Besides the quarter hours, the ask
+    may start at a piece's start or end at its end, so a piece gives only the
+    time the ask needs. */
 function yieldSlot(
   blocks: readonly Block[],
   q: SlotQuery,
@@ -254,7 +451,7 @@ function yieldSlot(
   end: number,
   ctx: PlanCtx,
   prefs: readonly PrefPayload[]
-): { placement: Placement; yields: Block[] } | null {
+): { placement: Placement; yields: Block[]; trims: Trim[] } | null {
   const dur = q.durationMin
   const askRank = rankFor(q, prefs)
   const weight = new Map<string, number>()
@@ -286,25 +483,51 @@ function yieldSlot(
   }
   if (!weight.size) return null
   const hard = blocks.filter((b) => !weight.has(b.id))
-  let pick: { s: number; top: number; min: number; over: Block[] } | null = null
+  const pieces = blocks.filter((b) => weight.has(b.id))
+  const len = (x: { startMin: number; endMin: number }) => x.endMin - x.startMin
+  type Cut = { b: Block; keep: { startMin: number; endMin: number } | null }
+  let pick: { s: number; top: number; min: number; cut: Cut[] } | null = null
   for (const w of freeWindows([...hard], askDay, from, end, ctx.bufferMin ?? 0)) {
-    for (let s = Math.ceil(w.startMin / 15) * 15; s + dur <= w.endMin; s += 15) {
-      const over = blocks.filter((b) => weight.has(b.id) && b.startMin < s + dur && b.endMin > s)
+    const starts = new Set<number>()
+    for (let s = Math.ceil(w.startMin / 15) * 15; s + dur <= w.endMin; s += 15) starts.add(s)
+    for (const b of pieces)
+      for (const s of [b.startMin, b.endMin - dur])
+        if (s >= w.startMin && s + dur <= w.endMin) starts.add(s)
+    for (const s of [...starts].sort((x, y) => x - y)) {
+      const over = pieces.filter((b) => b.startMin < s + dur && b.endMin > s)
       if (!over.length) continue
+      const cut = over.map((b): Cut => ({ b, keep: keptOf(b, s, s + dur, leastOf(b, prefs)) }))
       const top = Math.min(...over.map((b) => weight.get(b.id)!))
-      const min = over.reduce((n, b) => n + b.endMin - b.startMin, 0)
+      const min = cut.reduce((n, c) => n + len(c.b) - (c.keep ? len(c.keep) : 0), 0)
       if (!pick || top > pick.top || (top === pick.top && min < pick.min))
-        pick = { s, top, min, over }
+        pick = { s, top, min, cut }
     }
   }
   if (!pick) return null
-  const notes: PlacementNote[] = pick.over.map((b) => ({
-    kind: 'yields',
-    /* never deleted (round 3): a series day is skipped, a one-off waits in the inbox */
-    text: `${base(b.title)} ${b.recurringBlockId ? `skips ${dayWords(askDay, ctx.todayKey)} and gives it ${span(b)}` : `gives it ${span(b)} and waits in your inbox`}, as ${skippableIn(b, prefs) ? 'a skippable piece' : 'lower in your priorities'}`,
-    blockId: b.id,
-    minutes: b.endMin - b.startMin,
-  }))
+  const notes: PlacementNote[] = pick.cut.map(({ b, keep }) => {
+    const as = skippableIn(b, prefs) ? 'a skippable piece' : 'lower in your priorities'
+    if (keep) {
+      /* task 173: what it gives is the rest of it, on one side of what it keeps */
+      const gave =
+        keep.startMin === b.startMin
+          ? { startMin: keep.endMin, endMin: b.endMin }
+          : { startMin: b.startMin, endMin: keep.startMin }
+      return {
+        kind: 'yields',
+        /* "reading gives 1h (14:00–15:00) and keeps 1h at 15:00–16:00" */
+        text: `${base(b.title)} gives ${spanText(len(gave))} (${span(gave)}) and keeps ${spanText(len(keep))} at ${span(keep)}, as ${as}`,
+        blockId: b.id,
+        minutes: len(gave),
+      }
+    }
+    return {
+      kind: 'yields',
+      /* never deleted (round 3): a series day is skipped, a one-off waits in the inbox */
+      text: `${base(b.title)} ${b.recurringBlockId ? `skips ${dayWords(askDay, ctx.todayKey)} and gives it ${span(b)}` : `gives it ${span(b)} and waits in your inbox`}, as ${as}`,
+      blockId: b.id,
+      minutes: len(b),
+    }
+  })
   return {
     placement: {
       dayKey: askDay,
@@ -315,7 +538,8 @@ function yieldSlot(
       tier: 'yields',
       notes,
     },
-    yields: pick.over,
+    yields: pick.cut.filter((c) => !c.keep).map((c) => c.b),
+    trims: pick.cut.flatMap((c) => (c.keep ? [{ block: c.b, keep: c.keep }] : [])),
   }
 }
 
@@ -395,7 +619,7 @@ export function orderAsk(
     shares,
   ]
   const at = groups.findIndex((g) => g.length > 0)
-  if (at < 0) return { best: null, alternative: null, yields: [] }
+  if (at < 0) return { best: null, alternative: null, yields: [], trims: [] }
   /* every bend is said: past the stop, past the day's end */
   const bent = (p: Placement): Placement => ({
     ...p,
@@ -428,5 +652,6 @@ export function orderAsk(
     best,
     alternative: alternative && bent(alternative),
     yields: at === 1 && given ? given.yields : [],
+    trims: at === 1 && given ? given.trims : [],
   }
 }

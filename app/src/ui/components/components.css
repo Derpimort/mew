@@ -49,11 +49,64 @@
   flex-shrink: 0;
   isolation: isolate;
 }
+/* the Focus/Week switch and the page links (MainPage's nav) share one row
+   where it fits, so the nav is one control tall (34 px) and ends above the
+   week's day headers (as a second row, the links sat over 'Sun sep 20' at
+   1280x800). The row keeps clear of the week's centred ‹ this week › control:
+   half the stage, less that control's half-width (118 px) and the nav's 24 px
+   inset, with a small gap. A narrower stage wraps the links under the switch. */
+.stage-nav {
+  position: absolute;
+  top: 20px;
+  right: 24px;
+  z-index: 10;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  column-gap: 14px;
+  row-gap: 7px;
+  max-width: calc(50% - 150px);
+}
+/* Task 294: in the Week the nav rides in the stage's flow, in the same place
+   (20 px down, 24 px in), and takes no room while it is one row: its bottom
+   margin gives back its 34 px less the 4 px it rises into the stage's top
+   padding, so the week block starts where it always has. A second row (a
+   folded chat's toggle with its count, on a stage under 1236 px) takes room
+   of its own: the week block starts below it, and no link sits over a day
+   header or the week's arrows. */
+.left-stage.week-stage > .stage-nav {
+  position: relative;
+  top: auto;
+  right: auto;
+  flex-shrink: 0;
+  align-self: flex-end;
+  margin: -4px 24px -30px 0;
+}
+/* Task 294 (round 2): in the Week each link keeps its label on one line (the
+   row wraps between links, never inside one: "close chat" wrapped to two
+   lines beside the opened chat). Where the stage shows the Week's line in its
+   place (week-cramped), no ‹ this week › control sits under the row, so it
+   may run to the wordmark's edge (MEW at 28 px, about 60 px wide) */
+.left-stage.week-stage > .stage-nav .navlink {
+  white-space: nowrap;
+}
+.left-stage.week-stage.week-cramped > .stage-nav {
+  max-width: calc(100% - 120px);
+}
+/* the Week's slot (MainPage): it lays out as if it were not there, and a
+   stage with no room keeps the Week mounted under its line, hidden */
+.week-slot {
+  display: contents;
+}
+.week-slot[hidden] {
+  display: none;
+}
 /* PERF 15: the Week that could not load says so in the stage, at its foot,
    over the Focus that stays on screen and usable (its day list scrolls past
    the line); clear of the switch row and the Focus mode switch at the top,
-   which wrap on a narrow window. Task 69: a Week on a stage narrower than it
-   was laid out for says Focus fits, in the same place (weekRoom.ts) */
+   which wrap on a narrow window. Task 69: a stage too narrow for the Week says
+   Focus fits (weekRoom.ts; in the Week's place, below) */
 .stage-reload {
   position: absolute;
   bottom: 20px;
@@ -64,30 +117,21 @@
   justify-content: center;
   pointer-events: none;
 }
-/* Task 69: in the Week the stage is the scroller, so the room line rides in
-   its flow after the week block and sticks to the stage's visible foot. It
-   takes room of its own: scrolled to the end, every row of the week is above
-   it. Its room below matches its 20 px offset: Chromium measures that offset
-   inside the stage's 24 px padding, so without it the line holds 20 px over
-   the week's last row at the end. The stage's scroll padding keeps what is
-   scrolled into view (a focused tap, a clicked block's details) clear of the
-   line at its tallest: two rows (about 78 px), its 20 px offset, that 24 px
-   padding, and 14 px of air between what comes into view and the line, so
-   136 px in all. */
+/* Task 294: in the Week the stage's line is the room line, and it shows only
+   where the stage has no room for the Week (weekRoom.ts), which then draws
+   none: the line stands in the middle of the stage, in the Week's place, with
+   its Focus view tap. Empty, the live region takes no room in the flow. */
 .left-stage.week-stage > .stage-reload {
-  position: sticky;
+  position: relative;
   left: auto;
   right: auto;
+  bottom: auto;
   align-self: stretch;
   flex-shrink: 0;
-  margin-inline: 28px 24px;
+  margin-inline: 24px;
 }
 .left-stage.week-stage > .stage-reload:not(:empty) {
-  margin-top: 16px;
-  margin-bottom: 20px;
-}
-.left-stage.week-stage.week-cramped {
-  scroll-padding-bottom: 136px;
+  margin-block: auto;
 }
 .stage-reload-line {
   pointer-events: auto;
@@ -439,6 +483,119 @@
   opacity: 0.8;
   white-space: pre-wrap;
   line-height: 1.5;
+}
+
+/* The sources under a reply: one tinted rounded chip, "sources · 5", on the
+   log's 34px text gutter, that opens in place into a tinted rounded list. No
+   edge lines anywhere: the rows are set apart by spacing, and a row's hover is
+   a tint of its own. Scoped under .sources so the chip outranks the app's
+   `.stl button` reset (0,1,1). Tokens only, so both themes follow. */
+.sources {
+  margin: 6px 0 2px 34px;
+  min-width: 0;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  line-height: 1.5;
+}
+.sources .src-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  /* a chip is a tap target: 24 px or more */
+  min-height: 24px;
+  padding: 2px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--gold-soft);
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+  transition: background 0.18s ease;
+}
+.sources .src-chip:hover,
+.sources .src-chip[aria-expanded='true'] {
+  /* a step stronger of the chip's own tint, in its own hue */
+  background: color-mix(in srgb, var(--gold) 26%, transparent);
+}
+.sources .src-chip:focus-visible {
+  outline: 2px solid var(--ice);
+  outline-offset: 2px;
+}
+.sources .src-caret {
+  color: var(--muted);
+  font-size: 9px;
+}
+.sources .src-list {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 4px;
+  display: grid;
+  gap: 2px;
+  border-radius: 10px;
+  /* the raised surface, not an ink tint: the site and preview keep 4.5:1 or
+     more on it in both themes (4.34 on a 4% ink tint in white), hover too */
+  background: var(--panel2);
+  animation: srcOpen 0.16s ease-out;
+}
+.sources .src-row {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+  padding: 6px 10px;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+/* a title that is a link keeps the chat's link look at rest (.md-link: its
+   gold, underlined; 5.1:1 or more on --panel2 in every pet); a title that is
+   plain text stays ink, so the two never read alike */
+.sources .src-title {
+  font-weight: 600;
+  /* the title hugs its words (a grid item stretches by default), so the link
+     and its hover tint are the words and no more */
+  justify-self: start;
+}
+.sources span.src-title {
+  color: var(--ink);
+}
+/* a hover tints only what opens: the link, a rounded tint behind its words */
+.sources a.src-title:hover {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  border-radius: 4px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.sources a.src-title:focus-visible {
+  outline: 2px solid var(--ice);
+  outline-offset: 1px;
+  border-radius: 3px;
+}
+/* the site and the preview are text to read: the readable secondary colour
+   (4.5:1 or more on the log in both themes), the site a size smaller */
+.sources .src-site {
+  color: var(--muted);
+  font-size: 10px;
+}
+.sources .src-preview {
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+@keyframes srcOpen {
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sources .src-list {
+    animation: none;
+  }
+  .sources .src-chip {
+    transition: none;
+  }
 }
 
 /* Tool-call activity cards (#282): the receipt of one executor step — a quiet
@@ -1121,6 +1278,10 @@
   /* the hours are how the grid is read: 4.5:1 or more in both themes */
   color: var(--muted);
 }
+/* Task 294: the now line passes over the blocks and under their words (z-index
+   3, below), so it never crosses a title's letters (a 30-minute block's title
+   fills its tile); the preview ghosts, later in the column at 3, and the
+   resize grips at 6 stay over it */
 .nxb-now {
   position: absolute;
   left: 2px;
@@ -1128,7 +1289,7 @@
   height: 1.6px;
   background: var(--ice);
   box-shadow: 0 0 10px var(--glowc);
-  z-index: 6;
+  z-index: 2;
   border-radius: 2px;
 }
 .nxb-now::before {
@@ -1188,6 +1349,13 @@
 .nxb-blk .m {
   width: 100%;
   flex-shrink: 0;
+}
+/* task 294: a block's words sit over the now line (z-index 2), under the preview
+   ghosts (3, later in the column) and the resize grips (6), as they always were */
+.nxs1 .nxb-blk .t,
+.nxs1 .nxb-blk .m {
+  position: relative;
+  z-index: 3;
 }
 .nxb-blk .t.small {
   font-size: 10px;

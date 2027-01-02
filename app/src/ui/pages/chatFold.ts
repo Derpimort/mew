@@ -1,8 +1,9 @@
-/* The folded chat (VIEW 4, under 860 px): the toggle that opens it says how
-   many turns MEW has posted since the owner last had it open, so a morning
-   brief or an offer never sits unseen behind it (offer-then-confirm needs the
-   offer seen). Before the chat is first opened, "since" is the owner's own last
-   turn. Tool receipts ride their turn and are not counted on their own. */
+/* The folded chat (VIEW 4, under 860 px; task 294: in the Week, under
+   1236 px): the toggle that opens it says how many turns MEW has posted
+   since the owner last had it open, so a morning brief or an offer never sits
+   unseen behind it (offer-then-confirm needs the offer seen). Before the chat
+   is first opened, "since" is the owner's own last turn. Tool receipts ride
+   their turn and are not counted on their own. */
 
 import type { ChatMessage } from '../../domain/types'
 
