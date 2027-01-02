@@ -1,6 +1,5 @@
 /* Task 139 through the built app: a close's journal older than a restore never undoes it. The
-   browser check's rows 5b and 5c (written by ui-tester-focus while local runs were paused: CI's
-   e2e job is their first run). There, another tab's close left a journal with a new block
+   browser check's rows 5b and 5c. There, another tab's close left a journal with a new block
    ("paperwork") and an edited one ("Team standup" renamed "Daily sync"); a restore of a backup
    from before that edit was then undone: the restore's read-back laid the older journal over it.
    Now a journal still waiting at a restore's tap is laid first, so the restore's way back holds

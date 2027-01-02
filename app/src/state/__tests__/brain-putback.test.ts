@@ -1536,7 +1536,7 @@ describe('DS-1 through the one door: a put-back imports as a restore does', () =
 
   /* while a copy is owed, mew-backup.json is never written or renamed: its
      bytes and its name stay; the writes may hold today's dated copy only
-     (the manager's ruling on DS-1 ruling 7, #291's forward J4) */
+     (DS-1 item 7, #291's forward J4) */
   const expectOwedFileKept = () => {
     expect(h.backup).toBe(OWNERS)
     expect(h.ops.filter((op) => op !== 'dated')).toEqual([])
@@ -1646,7 +1646,7 @@ describe('DS-1 through the one door: a put-back imports as a restore does', () =
        At 'load' the screen never showed it, so the next start opens on the
        snapshot's settings, with its copy and offer owed: the put-back's
        landing answers that offer, so the start keeps nothing and says
-       nothing first (reviewer-mem, m1) */
+       nothing first (review m1) */
       h.failAt = step
       await confirm(ask)
       expect(h.failAt).toBeNull()
@@ -1701,7 +1701,7 @@ describe('DS-1 through the one door: a put-back imports as a restore does', () =
   })
 
   it.each([true, false])(
-    "(e) the same, cut off between the put-back import's commit and its landing on screen (brain records %s): the next start lands it as the tap does (ui-tester-putback, FAIL A)",
+    "(e) the same, cut off between the put-back import's commit and its landing on screen (brain records %s): the next start lands it as the tap does",
     async (records) => {
       const { ask, restored } = await acceptedThenChanged(records)
       /* the import commits; the app goes before the screen shows it */
@@ -1720,7 +1720,7 @@ describe('DS-1 through the one door: a put-back imports as a restore does', () =
   )
 
   it.each([true, false])(
-    "(f) cut off between the import's commit and its landing, then a start without MEW's desktop side (brain records %s): the import lands at that start, with no start-up card and the reload line once; the put-back's line waits for the start with it (ui-tester-putback, B and C)",
+    "(f) cut off between the import's commit and its landing, then a start without MEW's desktop side (brain records %s): the import lands at that start, with no start-up card and the reload line once; the put-back's line waits for the start with it",
     async (records) => {
       const { ask, restored } = await acceptedThenChanged(records)
       h.failAt = 'load'
@@ -2138,7 +2138,7 @@ describe('a put-back cut off partway keeps the copy its first tap wrote', () => 
     expect(useMew.getState().captures.map((c) => c.title)).toEqual(['Call the dentist'])
   })
 
-  /* J6 (reviewer-mem 4549): a load that fails after a put-back's import is
+  /* J6: a load that fails after a put-back's import is
      never success */
   it("the load after a put-back's import fails: no Put back line, the out-of-reach screen shows, and a tap is not silently dropped", async () => {
     const before = await restored()
@@ -2475,7 +2475,7 @@ describe('task 118 — a resume finishes only a landed import', () => {
     expect(h.kv.get(PUT_BACK_KEY)).toBeUndefined()
   })
 
-  it('putBackImported fails, then a capture on the week on screen: it stays, and nothing imports over it (reviewer-mem, 4543)', async () => {
+  it('putBackImported fails, then a capture on the week on screen: it stays, and nothing imports over it', async () => {
     const before = await restored()
     h.failAt = 'imported'
     await putBack()
@@ -2549,7 +2549,7 @@ describe('task 118 — a resume finishes only a landed import', () => {
        runners, so 30 s is about 11x the slower one */
   }, 30_000)
 
-  it("the tap's import fails and letting go of the plan fails too: one line; a minute later the plan is let go, a rule told meanwhile reaches the brain, and the chip is the newest line's (reviewer-mem, #303)", async () => {
+  it("the tap's import fails and letting go of the plan fails too: one line; a minute later the plan is let go, a rule told meanwhile reaches the brain, and the chip is the newest line's", async () => {
     await restored()
     const week = useMew.getState().blocks
     h.failAt = 'import'
@@ -2832,7 +2832,7 @@ describe("task 113 — this device's machine keys, through every door", () => {
     })
   })
 
-  /* the ruling on ui-tester-putback's browser check (R1, R2, item 9) */
+  /* from a browser check (R1, R2, item 9) */
   describe("a put-back brings back this device's offer as it was, and a copy kept is said once", () => {
     const KEPT_AS = 'Documents/MEW/mew-backup-kept-2026-06-10.json'
     const SAID_KEPT = `Your earlier backup is kept as ${KEPT_AS}, and this week's backups go on from here.`
@@ -3017,7 +3017,7 @@ describe("task 113 — this device's machine keys, through every door", () => {
 
 describe('task 141 — a way back that does not open stays, and the minute retry runs only the step that waits', () => {
   const WAITING = /the week on screen is whole/
-  /* the backup lines' words for a way back out of reach (reviewer-mem m1) */
+  /* the backup lines' words for a way back out of reach (review m1) */
   const OUT_OF_REACH = (which: 'restore' | 'put-back') =>
     `Documents/MEW/mew-backup-before-${which}.json is out of reach just now, so your week stays as it is, and so does that copy, ready for another try.`
   const storedChips = (id: string) =>

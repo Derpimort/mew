@@ -2170,7 +2170,7 @@ describe('two-tabs: a restore and its way back are the writer’s', () => {
   })
 
   /* #303's minute: a step of a put-back that waits is tried again a minute
-     later. Only the writer says so and tries (H9, ruling 4703) */
+     later. Only the writer says so and tries (H9) */
   it("a put-back step that waits is tried again by the writer only: the old writer's minute does nothing", async () => {
     const { a } = await restoredInA()
     const b = await openTab()

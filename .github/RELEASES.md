@@ -12,11 +12,17 @@ How MEW ships, and how a release entry becomes a GitHub Release.
   installers for 7 days as an artifact named `mew-<version>-<os>-<arch>`, so a release candidate
   can be installed before any tag: `gh workflow run desktop.yml --ref <rc branch>`, then
   `gh run download <run id> --name mew-<version>-windows-x64` (or `-linux-x64`, `-macos-arm64`).
+  Installed, a build says its version on the last line of Settings (`MEW <version>`, as the shell
+  itself reports it): read it there before ticking a candidate or a release as the one under test.
 - **Web** (`app/dist`) ships from the same tree, dockerized and deployed separately — the
   multi-stage image runs tests and typecheck inside the build, then serves the static bundle on
   unprivileged nginx with a strict CSP. See the `Makefile` (`make image` / `make up` /
-  `make refresh`) and `docker-compose.yml`. The web build carries no version of its own; it
-  rides the same [`CHANGELOG.md`](../CHANGELOG.md) story as the matching desktop tag.
+  `make refresh`) and `docker-compose.yml`. The web build names the version `tauri.conf.json`
+  held when it was built, on the same last line of Settings. The image builds from `app/`, and
+  `docker-compose.yml` hands it that file as a named build context (Compose 2.17 or later); a
+  plain `docker build app/` needs `--build-arg MEW_VERSION=<version>`, and a build with no
+  version stops rather than ship Settings without the line. It rides the same
+  [`CHANGELOG.md`](../CHANGELOG.md) story as the matching desktop tag.
 
 Both surfaces share one source of release notes: the [`CHANGELOG.md`](../CHANGELOG.md) at the
 repo root, in [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format.
@@ -289,6 +295,18 @@ continuation lines — which collides with every other open PR's bullet and, wor
 of releases that already shipped. Their text is what every audit of these notes rests on, so it stays
 byte-identical once a version is cut. Match the surrounding style by hand (a `###` heading followed
 straight by its bullets) and check the edit with `node desktop/scripts/check-changelog.mjs CHANGELOG.md`.
+
+The shell's lockfile, `desktop/src-tauri/Cargo.lock`, is checked in the same workflow, as its last
+step, on every PR that touches it or one of the shell's `Cargo.toml` files. `cargo metadata --locked`
+resolves the whole workspace against the lock, for every platform, without compiling. It fails when
+a requirement in any of those `Cargo.toml` files is not met by the lock (cargo would have to rewrite
+it), and when a checksum in the lock is not the one crates.io records for that version. Two gates
+already hold the lock that way, with a compile: `mew-bridge.yml`'s `cargo test --locked` on PRs that
+touch `desktop/src-tauri/**`, and `desktop.yml`'s `cargo check --locked` on PRs into `main`. This
+step gives the same answer in seconds, as a named step of the check PRs into the RC read. It does
+not say the lock is the newest it could be, nor that every version in it is still published: a
+locked version that was since yanked still resolves. The release job's own `tauri build` still runs
+without `--locked`.
 
 Releases before 2026.9.0 (`v0.1.1` … `v0.7.0`) were SemVer; their tags and changelog sections stand.
 

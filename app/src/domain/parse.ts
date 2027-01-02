@@ -109,7 +109,7 @@ interface Every {
   /** "every Wednesday", as the chips say it */
   say: string
   bound?: { said: string; days?: number; count?: number; thisWeek?: true }
-  /** round 5 (the manager's ruling): "every <weekday(s)>", "every day" or
+  /** round 5: "every <weekday(s)>", "every day" or
       "every weekday", with no count and no bound left unread: the owner typed
       the series, so it is made as typed */
   plain?: true
@@ -236,7 +236,7 @@ function repeatOf(
   /* a weekly series' one day is named by its weekday, beside "every Wednesday" */
   const w = rrule.byday?.length ? null : dayWord(first, today)
   const day = w === 'today' || w === 'tomorrow' ? w : WD_NAMES[DOW_KEYS[fromDayKey(first).getDay()]]
-  /* round 5 (the manager's ruling): a plain series is made as typed, and
+  /* round 5: a plain series is made as typed, and
      one chip holds the other reading: that day alone, the rest taken back */
   if (e.plain)
     return {
@@ -281,8 +281,8 @@ function parseDayOffset(
     /\b(next\s+)?(monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)\b/
   )
   const off = m ? weekdayOffset(m[2], now) : null
-  /* "next friday" said on a Friday is the one a week on, never today (the
-     manager's ruling for task 73); on any other day it is the coming one */
+  /* "next friday" said on a Friday is the one a week on, never today (task
+     73); on any other day it is the coming one */
   if (off === 0 && m![1]) return { offset: 7, matched: m![2], aWeekOn: true }
   return off == null ? null : { offset: off, matched: m![2] }
 }
@@ -546,7 +546,7 @@ function readStated(text: string, now: Date): Stated {
     if (+h <= (ap ? 12 : 23) && +m < 60) {
       out.start = (ap ? (+h % 12) + (ap === 'pm' ? 12 : 0) : +h) * 60 + +m
       out.rest = out.rest.replace(one[0], ' ')
-      /* a zero-padded hour ("07:30") is said as meant (ruling 4329) */
+      /* a zero-padded hour ("07:30") is said as meant */
       if (!ap && h.length === 1 && +h >= 1 && +h <= 7 && /^at\b/i.test(one[0])) out.halfDay = true
     }
   }
@@ -601,7 +601,7 @@ export function captureLeadIn(text: string): string | null {
 /** Strip scheduling words so they never leak into block titles. */
 function stripTimeWords(s: string, keepOpeningPart = false): string {
   /* a length takes its "of" with it: "an hour of piano" is piano; "at your
-     usual time" is the rule's time, never the title (ruling 5116) */
+     usual time" is the rule's time, never the title */
   return s
     .replace(/\b(?:at\s+)?(?:your|my|the)\s+usual\s+time\b/gi, ' ')
     .replace(
@@ -2011,7 +2011,7 @@ function parseSplit(text: string, now: Date): ScheduleIntent | null {
   }
 }
 
-/* a polite lead-in before the block verb (round of #287; ruling 4329) */
+/* a polite lead-in before the block verb (round of #287) */
 const LEAD_IN =
   /^\s*(?:(?:hey|ok|okay)\b[,\s]+)?(?:(?:please|pls)\s+)?(?:(?:(?:may|can|could|would|will)\s+(?:i|you|we)|please|pls|i\s+(?:want|need)\s+to|i(?:['’]d|\s+would)\s+like\s+to|let['’]?s)\s+)?(?:(?:please|pls)\s+)?(?=(?:block|schedule|add|hold|plan)\b)/i
 /** words that hold a place in a sentence and name nothing: never a title */
@@ -2057,7 +2057,7 @@ function schedulingOnly(prefix: string): boolean {
   )
 }
 /** a choice ("or") or a second clause after the ask: the sentence is a
-    question, and reads as it did before (ruling 4473) */
+    question, and reads as it did before */
 const CHOICE = /\b(?:or|if|so|because|but|unless|since|while|when)\b/i
 /** a comma starts a second clause when what follows it says more than a
     time, a day or a length the parser reads: ", 2 hours" and ", tomorrow"
@@ -2219,7 +2219,7 @@ export function parseCommand(text: string, now: Date): ScheduleIntent {
       query: '@done-both',
       ...(pluralDay != null ? { fromDayOffset: pluralDay } : {}),
     }
-  /* "2.30pm" is 2:30pm (ruling 3988); "7:30 a.m." is 7:30am (ruling 4329) */
+  /* "2.30pm" is 2:30pm; "7:30 a.m." is 7:30am */
   const said = text
     /* "7:30p.m." and "7p.m." too: a digit gives no word boundary (aab12ed) */
     .replace(/(\d)\s*([ap])\.m\.?(?=[\s,;!?]|$)/gi, '$1$2m')
@@ -2229,7 +2229,7 @@ export function parseCommand(text: string, now: Date): ScheduleIntent {
     .replace(/\bat\s+(\d{1,2})\.([0-5]\d)\b(?!\.\d)/gi, 'at $1:$2')
   /* "may I block …", "could you schedule …?" read as the ask itself when what
      is left places a block with a real title and a time; anything else reads
-     as it would with the lead-in in place (ruling 4329) */
+     as it would with the lead-in in place */
   const lead = said.match(LEAD_IN)
   if (!lead?.[0].trim()) return parseSaid(said, now)
   const rest = said.slice(lead[0].length).replace(/\s*\?+\s*$/, '')
@@ -2277,6 +2277,12 @@ function parseSaid(text: string, now: Date): ScheduleIntent {
     ? { ...cmd, seriesScope: scope }
     : cmd
 }
+
+/** Task 298: taking a block's mew off ("remove the mew from X", "take the
+    mew off of X"), X in group 1. The reopen line reads it, and the remove
+    line leaves exactly these words to it: one pattern, so the two keep the
+    same verbs (review m2) */
+const MEW_OFF = /^(?:remove|delete|drop|take)\s+(?:the\s+)?mews?\s+(?:from|off(?:\s+of)?)\s+(.+)$/
 
 function parseCommandInner(text: string, now: Date): ScheduleIntent {
   const trimmed = text.trim()
@@ -2549,7 +2555,8 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
   /* targeted removal: "drop the prod release" · "remove both doc reviews" ·
      "remove the sleep block 22:30-5" (a start time pins which of several) */
   const dropM = lower.match(/^(?:drop|remove|delete|cancel|scrap|skip)\s+(.+)$/)
-  if (dropM && !/\bfree\b/.test(dropM[1])) {
+  /* task 298: "remove the mew from X" takes X's completion off, below */
+  if (dropM && !/\bfree\b/.test(dropM[1]) && !MEW_OFF.test(lower)) {
     /* "drop it" / "delete that one" / "remove the one after lunch" — a referent
        removal carries no time/all pins; hand the sentinel straight through */
     const refQ = referentQuery(dropM[1])
@@ -2591,11 +2598,14 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
   /* task 88: a completion taken back ("not done with the deck", "the deck is
      not done", "reopen the deck", "undo done on the deck", "mark the deck as
      not done"): the named done block opens again, with a receipt and "undo
-     that". A name+time handle pins which, as for done (#334) */
+     that". A name+time handle pins which, as for done (#334). Task 298:
+     "uncheck the deck", "untick the deck", and taking its mew off ("remove
+     the mew from the deck", "take the mew off of the deck": MEW_OFF) too */
   const undoneM =
     lower.match(
-      /^(?:not\s+done\s+with|undo\s+(?:the\s+)?done\s+(?:on|for|with)|re-?open|un-?complete|unmark)\s+(.+)$/
+      /^(?:not\s+done\s+with|undo\s+(?:the\s+)?done\s+(?:on|for|with)|re-?open|un-?complete|unmark|un-?check|un-?tick)\s+(.+)$/
     ) ??
+    lower.match(MEW_OFF) ??
     lower.match(/^(.+?)\s+(?:is|was)(?:\s+not|n't)\s+done(?:\s+yet)?$/) ??
     lower.match(/^mark\s+(.+?)\s+(?:as\s+)?(?:not\s+done|undone|open)$/)
   if (undoneM) {
@@ -2791,10 +2801,10 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
   /* the day the block before was placed on, in words the parser reads back
      ("tomorrow", "friday", "jun 19"), so its ask lands there too */
   let askOn = ''
-  /* a clause after a block that places nothing is named in the receipt
-     (ruling 5116); a time, a day or a length alone ("block focus 9-11, 1-3")
+  /* a clause after a block that places nothing is named in the receipt;
+     a time, a day or a length alone ("block focus 9-11, 1-3")
      is one tap away as the same ask, on the block's day unless it names its
-     own (ruling 5222) */
+     own */
   const leave = (clause: string) => {
     if (!places.length) return
     const sp = specOf(clause, now)
@@ -2925,7 +2935,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
       const dayP = schedulingSt.offset == null ? parseDayOffset(schedulingClause, now) : null
       const dayOffset = schedulingSt.offset ?? every?.dayOffset ?? dayP?.offset
       /* a bare "at 1" to "at 7" is the afternoon, as a range reads, and a
-         guess, so the other half of the day is the one tap (ruling 3988) */
+         guess, so the other half of the day is the one tap */
       /* … and a stated morning ("at 7 tomorrow morning", "at 7 a.m.") is the
          morning; "at 4:30" is a guess as "at 4" is (review of #292) */
       const quotedMorningWord = quotedM != null && /\bmorning\b/i.test(quotedM[0])
@@ -2974,7 +2984,7 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
         leave(clause)
         continue
       }
-      /* round 4 (B1; the manager's ruling): a pointer ("that", "it", "the
+      /* round 4 (B1): a pointer ("that", "it", "the
          same") names no block, so a series asks which one repeats */
       if (every?.rrule && POINTER.test(title)) {
         const when = `${every.say}${time != null ? ` at ${fmtTime(time)}` : ''}`

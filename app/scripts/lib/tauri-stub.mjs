@@ -85,6 +85,19 @@ export function installTauriStub(options = {}) {
         switch (cmd) {
           case 'plugin:oauth|start':
             return options.oauthPort ?? 17893
+          case 'chatgpt_begin':
+            /* the plan sign-in's link, form-encoded as the shell's Rust
+               builds it (task 296's copy chip proof) */
+            return `https://auth.openai.com/api/accounts/authorize?${new URLSearchParams({
+              client_id: 'proof-client',
+              response_type: 'code',
+              redirect_uri: args.redirectUri,
+              scope: 'openid profile email offline_access',
+              state: args.stateValue,
+              nonce: args.nonce,
+              code_challenge_method: 'S256',
+              code_challenge: args.challenge,
+            })}`
           case 'brain_endpoint':
             return null
           case 'brain_status':

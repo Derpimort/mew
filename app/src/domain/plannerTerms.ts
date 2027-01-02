@@ -223,7 +223,7 @@ export function budgetTerm(
 
 /* ── the owner's order ("X after Y", "X before Y") ────────────────────── */
 
-/** PLANNER 8 (the manager's ruling on #268): an order the owner keeps. A
+/** PLANNER 8 (#268): an order the owner keeps. A
     stated one ("paperwork after partner time") and one kept on a tap from what
     they do are the same ordering rule, whose words read "after Y". Task 83:
     "stretch before run" reads "before Y", and is placed the same way, on the

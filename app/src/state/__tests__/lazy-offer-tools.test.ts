@@ -4,7 +4,7 @@
    already; an offer kept from an earlier session, tapped after a reload, loads them
    on its tap. So every case here taps after a reload: one store posts the offers and
    writes them, then a fresh module registry boots the next store from the same disk,
-   with the chunk cold while the store has hydrated (lazy-load rule §5, manager 5126).
+   with the chunk cold while the store has hydrated (lazy-load rule §5).
    Every case awaits the tap it drives; none waits by time. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'

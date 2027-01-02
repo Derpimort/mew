@@ -272,7 +272,7 @@ export const MEW_TOOLS: NeutralTool[] = [
   {
     name: 'uncomplete_task',
     description:
-      'Open a done block again when the user asks to reopen it or undo its completion. Pass query with fromDayOffset or at as needed to identify exactly one. Its receipt counts the open block, and one undo_last_action call marks it done again.',
+      'Open a done block again when the user asks to reopen it or un-check it, says "it\'s not done", or asks to take its mew off ("remove the mew from X"): the block keeps its time and loses its mew. Pass query with fromDayOffset or at as needed to identify exactly one. Its receipt counts the open block, and one undo_last_action call marks it done again.',
     parameters: {
       type: 'object',
       properties: {

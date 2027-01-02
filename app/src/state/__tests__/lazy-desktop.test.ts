@@ -161,6 +161,7 @@ describe('PERF 6 — the desktop calls, in a plain browser', () => {
     )
     await expect(d.brainEndpoint()).resolves.toBeNull()
     await expect(d.brainStatus()).resolves.toBeNull()
+    await expect(d.shellVersion()).resolves.toBeNull()
     await expect(d.applyUpdate()).rejects.toThrow('updates need the desktop shell')
     await expect(d.setCaptureHotkey('CmdOrCtrl+Shift+Space')).resolves.toBe(true)
     await expect(d.updateTray('idle', 'MEW')).resolves.toBeUndefined()
