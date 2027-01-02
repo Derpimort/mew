@@ -939,6 +939,8 @@ describe('task 303: a retry after reopen writes only into the copy it was made f
     expect([...db.tables.blocks.keys()], 'the restored copy holds none of the copy before').toEqual(
       ['new']
     )
+    /* green on the base too (review n1): the landing's forget() lets the held
+       row go. What the fix makes true is the claim above */
     expect(s.keeper.held(), 'nothing stays held for the copy that is gone').toBe(0)
     expect(h.trouble, 'the existing line said the write was held').toHaveBeenCalledTimes(1)
   })
@@ -956,5 +958,37 @@ describe('task 303: a retry after reopen writes only into the copy it was made f
     expect(db.tables.blocks.get('old'), 'the retry lands as today').toEqual({ id: 'old' })
     expect(s.keeper.held()).toBe(0)
     expect(h.recovered, 'the existing recovery line follows').toHaveBeenCalledTimes(1)
+  })
+
+  /* review m1: a write refused while the round waits at reopen schedules no
+     round (the round is under way), and neither does a replace that ends
+     then. Only the round that waited, on finding the copy replaced, gives
+     that write a round of its own */
+  it('a replace that begins and lands while the reopen is held, then a refused write for the new copy: the round that waited schedules the next, and the write lands', async () => {
+    const { db, s, holdReopen, open, landRetry, landRestore } = setup()
+    db.refuse.add('blocks')
+    await quiet(s.putBlocks([{ id: 'old' } as never]))
+    holdReopen()
+    await wait(RETRY_MS[0])
+    /* the round waits at reopen: a restore begins and lands meanwhile */
+    const restoring = s.importJson('{}', { restore: true })
+    await wait(0)
+    landRestore()
+    await restoring
+    expect(s.keeper.held(), 'SPEC: the landing let the row before go').toBe(0)
+    /* the round still waits: a write for the new copy is refused */
+    await quiet(s.putBlocks([{ id: 'after' } as never]))
+    expect(s.keeper.held(), 'SPEC: the write for the new copy is held').toBe(1)
+    db.refuse.clear()
+    open()
+    await wait(0)
+    await wait(RETRY_MS[0])
+    landRetry()
+    await wait(0)
+    expect(s.keeper.held(), 'a round of its own sends it: nothing stays held').toBe(0)
+    expect([...db.tables.blocks.keys()].sort(), 'and it lands in the new copy').toEqual([
+      'after',
+      'new',
+    ])
   })
 })
