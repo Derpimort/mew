@@ -239,7 +239,7 @@ describe('#182 — the second "forget" is undoable, and takes back nothing else'
   })
 
   it('a tombstone earns no clause: undoing "not a rule" never claims to give back a rule', async () => {
-    /* coderpa's finding on this PR, and it is the right shape: the clause
+    /* a peer's finding on this PR, and it is the right shape: the clause
        comment in store.ts says a `dismissed_rule` is machinery rather than
        something the owner did, and NOTHING asserted it. They measured the hole —
        widening the filter to `learned_rule || dismissed_rule` survives this file

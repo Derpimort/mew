@@ -30,10 +30,20 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   now waits ten minutes for you, as a ChatGPT one does, and a tap from Settings or a chat card while
   it waits joins it: one link, and one answer finishes both.
 
+### Fixed
+
+- "Uncheck", "untick" and "remove the mew from …" open a finished block again, as "reopen" and
+  "it's not done" do: the block keeps its time, and its mew comes off. A connected model is told
+  these words too, so it can open the block again.
+
 ## [2026.12.1] — 2027-01-01
 
 ### Added
 
+- MEW can update itself from this version on: it checks at launch, downloads a new version quietly,
+  and asks in chat before it installs (on Linux, the new `.deb` also asks for your password).
+  After "restart now", MEW opens again on the new version by itself.
+  Coming from 2026.12.0, install 2026.12.1 by hand this once.
 - "Plan my week" places what you ask for and what your budgets still ask, from now to Sunday.
   "Plan my week: paperwork 4h, gaming 3 sessions, partner time long block, personal time 21h"
   puts each amount on the days your rules allow, by your priorities: paperwork on its days, the
@@ -347,6 +357,29 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- After "Your latest changes are held in this window", "Saved: everything from this window is on
+  this device now" waits until every change on its way has landed, one you made meanwhile
+  included. If this device refuses that one too, nothing says it was saved; on the desktop, the
+  copy MEW kept for you stays offered.
+- Quick-capture's place-now takes each title's tag from its words and your rules, as chat does.
+  A keyless "block X at ..." keeps X as typed, including a leading day-part word or "for" inside
+  the title; quotes around a whole title come off, quotes inside a longer title stay, and the
+  receipt names the stored title.
+- A restore you start while another one is landing (a second file, the start's offer of your
+  backup, a held copy's "bring them back", or "bring it back") waits for the first. Each restore's
+  "put it back" then brings back the week from before it, and the copy kept from before the earlier
+  restore is the one MEW last wrote.
+- With your memory kept on this device and a brain connected, "put it back" after a restore also
+  takes back a rule the restore sent once MEW had restarted, and a rule the brain took while its
+  answer was lost. So a rule only the backup had stops shaping your week on those paths too.
+- If you turn on "keep memory in your brain" between a restore and "put it back", the put-back
+  keeps the rules MEW last read from your brain and lets go of the ones the backup brought. A
+  put-back that MEW finishes at the next start waits until its saved copy opens, so it still takes
+  back the backup's rules.
+- On the desktop, the line after "download a copy" says what MEW did: it handed the system a copy
+  to save as `mew-backup-<day>.json`, holding the window as it is now (or, when this device reads
+  nothing, what the window shows), and to look for it in Downloads before you reload MEW. In the
+  browser, which shows its own download, the line stays as it was.
 - Two calendar blocks once joined by title and time come apart when the calendars show they are two
   different meetings. The followed block keeps its id, your done mark, tag, and protection; the
   other opens beside it with the same tag and protection, and a second pull leaves them there.

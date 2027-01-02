@@ -23,8 +23,7 @@
      to them first, as the file's premise is the brain off.
 
    The clock: Wednesday 2026-11-25 at 09:40, on a shifted Date set by an init script. Every host but
-   this one is refused. Written by ui-tester-putback while local runs were paused: CI's e2e job is
-   its first run. */
+   this one is refused. */
 
 import { readFile } from 'node:fs/promises'
 import { test, expect, type BrowserContext, type Locator, type Page } from '@playwright/test'

@@ -9,7 +9,7 @@ mod hotkey;
 mod shutdown;
 
 pub use hotkey::{rebind, release_refused};
-pub use shutdown::{exit_in_order, KillOnClose};
+pub use shutdown::{exit_in_order, install_in_order, ExitFlags, ExitStep, KillOnClose};
 
 pub const MIN_CLAUDE_VERSION: (u64, u64, u64) = (2, 1, 221);
 
@@ -250,7 +250,7 @@ pub const PLAN_ROUTE_UNSET: [&str; 2] = ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_
 /// The address Claude Code sends its turns to when the owner runs it through a gateway.
 pub const PLAN_ROUTE_GATEWAY: &str = "ANTHROPIC_BASE_URL";
 
-/// How MEW starts Claude Code for the plan route (task 195; the manager's ruling on review
+/// How MEW starts Claude Code for the plan route (task 195, review
 /// round 2): with MEW's environment exactly as it is, unless the owner chose, by a tap in
 /// Settings, to run on the plan here with the two credentials in `PLAN_ROUTE_UNSET` set
 /// aside. MEW cannot see every place Claude Code reads a gateway address from (its own

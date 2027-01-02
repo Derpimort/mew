@@ -470,7 +470,7 @@ describe('#139 — the words a question offers are words the reader accepts', ()
        an ask whose question has no enumerated tail yields [] and the loop below
        runs zero times, so the invariant would PASS while checking nothing — a
        green that means nothing, which is this shift's own defect class one level
-       up. coderpa verified the failure mode rather than reading the regex: the
+       up. A peer verified the failure mode rather than reading the regex: the
        scope ask, the drift offer, the batch confirm and a question with no dash
        all yield [] and therefore fail HERE, loudly. Do not delete this line to
        tidy the test; delete the test instead if it stops earning its place.
@@ -534,7 +534,7 @@ describe('#139 — the words a question offers are words the reader accepts', ()
      the whole reason the expected-fail form was the right one: it created the
      obligation that this line is now discharging. */
   it('a block past the day words gets NO chip, and the question still names it (#166 part 1)', async () => {
-    /* coderpa's finding on this PR, pinned here rather than left to #166: widening
+    /* a peer's finding on this PR, pinned here rather than left to #166: widening
        the day-naming rule to "the candidates span days" makes an existing,
        load-bearing, UNPINNED guard matter in strictly more asks. A block ten days
        out has no day word — a chip saying "friday 14:00" would reply "on friday"
