@@ -1,7 +1,7 @@
 /* #160: one day-phrase reader, shared by move and remove.
 
    THIS FILE'S FIRST DESCRIBE IS THE ORDERING PIN, and it is deliberately written
-   and landed BEFORE the reader changes (the manager's Rule One: in a reader, the
+   and landed BEFORE the reader changes (Rule One: in a reader, the
    order of passes IS the behaviour, so it gets a pin and never a comment). A
    weekday word at the front of a title — "Friday demo", "Wednesday review" — is
    part of the TITLE, and #72 excluded that shape from the day reader on purpose.

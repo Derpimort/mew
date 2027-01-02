@@ -1,5 +1,5 @@
 /* The positive-voice ratchet for what MEW says about this device's copy and
-   its backups (DS-1, DATA-SAFETY; manager ruling on #291): every line the
+   its backups (DS-1, DATA-SAFETY; #291): every line the
    owner reads says what happened and where the week is, with no negation.
    Each line is rendered in every form it takes, and a line added to
    backupLines without its forms here fails the first test, so the ratchet

@@ -35,9 +35,7 @@
    the stored chat); each IndexedDB poll starts and ends inside one page load (the reload
    comes after the ledger's poll, and every read after it is the new load's); each element
    found by text is the only one (the status line is read with the calendar's panel closed,
-   one calendar so one "edit").
-
-   Written while local runs were paused: CI's e2e job is its first run. */
+   one calendar so one "edit"). */
 
 import { expect, test, type BrowserContext, type Page } from '@playwright/test'
 import { boot } from './helpers'

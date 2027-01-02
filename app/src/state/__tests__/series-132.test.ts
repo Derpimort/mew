@@ -1,4 +1,4 @@
-/* Task 132, through the REAL store, keyless (ui-tester-drag's walk of the tip,
+/* Task 132, through the REAL store, keyless (the walk of the tip,
    F1 and F7). A series is made the way the walk made it: a confirmed cadence
    rule plus a chat ask. "The whole series" and "this & the ones after" act on
    the series' own id, so a one-off block of the same name stays; a series'
@@ -119,7 +119,7 @@ describe('a scope acts on the series own id (F1)', () => {
     expect(gyms().map((b) => b.id)).toEqual(['oneoff'])
   })
 
-  /* reviewer-gate's item 5 on 4a205c3: a day named, and no series member there */
+  /* review item 5 on 4a205c3: a day named, and no series member there */
   it('"remove gym on friday across the whole series" leaves the lone one-off, and says how to take each', async () => {
     await fresh([block({ id: 'oneoff', dayKey: '2026-06-12' })])
     await gymSeries()
@@ -152,7 +152,7 @@ describe('a scope acts on the series own id (F1)', () => {
       rrule: DAILY,
       stated: 'stretch every day',
     })
-    // "7am": a bare "at 7" is the afternoon (ruling 3988, #292)
+    // "7am": a bare "at 7" is the afternoon (#292)
     await say('block stretch at 7am tomorrow')
     // the seed's own Stretch sits tomorrow at 17:30, so the ask names the time
     await say('delete stretch tomorrow at 7:00')

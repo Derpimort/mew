@@ -17,8 +17,7 @@
    week-keyboard.spec.ts), and the first stop on the grid is given focus by
    script, then moved by keys, so focus is keyboard focus. The clock: one
    shifted Date for the context, a Wednesday at 09:40, with the sample
-   week. Every non-local host is refused; 0 page errors. Written while local
-   runs were paused: CI's e2e job is its first run. */
+   week. Every non-local host is refused; 0 page errors. */
 
 import { test, expect, type BrowserContext, type Page } from '@playwright/test'
 import { boot } from './helpers'

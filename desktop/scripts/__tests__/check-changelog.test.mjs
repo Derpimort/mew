@@ -180,7 +180,7 @@ test('anti-vacuous: no version heading fails rather than passing on an empty set
   assert.match(checkChangelog(PREAMBLE + '## [Unreleased]\n').summary, /links: 0\/0 versions linked/)
 })
 
-test('a keep-both duplicate of [Unreleased] fails in EITHER order (coderpa, #186 review)', () => {
+test('a keep-both duplicate of [Unreleased] fails in EITHER order (#186 review)', () => {
   /* THE POINT IS ORDER-INDEPENDENCE, not that it fails. `refs` is a Map, so the
      LAST definition won: the same two lines passed when the merge left the stale
      one first and failed when it left it second. One developer's resolution would

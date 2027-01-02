@@ -22,8 +22,31 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ## [Unreleased]
 
+### Added
+
+- Google Calendar and ChatGPT plan sign-ins finish in any browser on this computer: beside the tap
+  that opens your browser, "copy the sign-in link" copies the exact link, for whichever browser or
+  profile holds your account. The line beside it says until when the link works. A Google sign-in
+  now waits ten minutes for you, as a ChatGPT one does, and a tap from Settings or a chat card while
+  it waits joins it: one link, and one answer finishes both.
+- Settings names MEW's version on its last line ("MEW 2026.12.1"), so you can tell at a glance
+  which build you are running and say so in a bug report. The desktop app reads it from itself;
+  the web app carries the version it was built as.
+
+### Changed
+
+- Tapping or dragging a block in the Week does less work behind the scenes.
+
 ### Fixed
 
+- "Uncheck", "untick" and "remove the mew from …" open a finished block again, as "reopen" and
+  "it's not done" do: the block keeps its time, and its mew comes off. A connected model is told
+  these words too, so it can open the block again.
+- Working rows leave trailing courtesy words out of block names, and putting data back counts only
+  your own chat messages, not MEW's notes.
+- Settings reads true in four small places: the Model picker shows a model's whole name, every
+  "reload MEW" is the same quiet button, the Serve key's value reads in the key field's own look,
+  and in the desktop app the Brain row says that off means nothing leaves this device.
 - A restore's way back whose copy in Documents/MEW reads cut off, as a write stopped partway
   leaves it, now ends at the start or tap that finds it, with one line: the way back has ended,
   the file stays untouched where it is (named), and, with your gbrain and memory kept on this

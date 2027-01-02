@@ -324,7 +324,7 @@ describe('rolling forward moves the work (#19)', () => {
     scriptedModel.midTurn = (exec) => void (undone = exec.undoLast())
     await say('undo that')
 
-    /* ruling 6207 Y5: what was taken back, and what stays (each original's time) */
+    /* review item Y5: what was taken back, and what stays (each original's time) */
     expect(undone).toBe(
       "Undone — took back the two blocks I'd just placed, two blocks are open again, each still at its time."
     )
