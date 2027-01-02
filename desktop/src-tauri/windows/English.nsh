@@ -4,19 +4,21 @@
 ; 2.13.1 (crates/tauri-bundler/src/bundle/windows/nsis/languages/English.nsh), with the four
 ; strings about an open MEW reworded (appRunning, noPermissionToCloseApp, appRunningOkKill,
 ; failedToKillApp): they say MEW is open, what OK does and costs, and how to quit it from
-; the tray first. Compare it with the template's file again when the CLI moves.
+; the tray first. Setup and the uninstaller both show them (the template's check runs in
+; the uninstall section too, process.nsh at 2.13.1), so they name neither. Compare it with
+; the template's file again when the CLI moves.
 LangString addOrReinstall ${LANG_ENGLISH} "Add/Reinstall components"
 LangString alreadyInstalled ${LANG_ENGLISH} "Already Installed"
 LangString alreadyInstalledLong ${LANG_ENGLISH} "${PRODUCTNAME} ${VERSION} is already installed. Select the operation you want to perform and click Next to continue."
-LangString appRunning ${LANG_ENGLISH} "{{product_name}} is open. Quit it from its tray icon, then run setup again."
-LangString noPermissionToCloseApp ${LANG_ENGLISH} "Setup is not allowed to close {{product_name}}. Quit it from its tray icon, then run setup again."
-LangString appRunningOkKill ${LANG_ENGLISH} "{{product_name}} is open.$\n$\nOK closes it and setup goes on. Closing it this way skips the backup {{product_name}} takes when you quit it.$\n$\nTo get that backup first, choose Cancel, quit {{product_name}} from its tray icon, and run setup again."
+LangString appRunning ${LANG_ENGLISH} "{{product_name}} is open. Quit it from its tray icon, then try again."
+LangString noPermissionToCloseApp ${LANG_ENGLISH} "{{product_name}} is open and cannot be closed from here. Quit it from its tray icon, then try again."
+LangString appRunningOkKill ${LANG_ENGLISH} "{{product_name}} is open.$\n$\nChoose OK to close it and go on. Closing it this way skips the backup {{product_name}} takes when you quit it.$\n$\nTo get that backup first, choose Cancel, quit {{product_name}} from its tray icon, and try again."
 LangString chooseMaintenanceOption ${LANG_ENGLISH} "Choose the maintenance option to perform."
 LangString chooseHowToInstall ${LANG_ENGLISH} "Choose how you want to install ${PRODUCTNAME}."
 LangString createDesktop ${LANG_ENGLISH} "Create desktop shortcut"
 LangString dontUninstall ${LANG_ENGLISH} "Do not uninstall"
 LangString dontUninstallDowngrade ${LANG_ENGLISH} "Do not uninstall (Downgrading without uninstall is disabled for this installer)"
-LangString failedToKillApp ${LANG_ENGLISH} "{{product_name}} could not be closed. Quit it from its tray icon, then run setup again."
+LangString failedToKillApp ${LANG_ENGLISH} "{{product_name}} could not be closed. Quit it from its tray icon, then try again."
 LangString installingWebview2 ${LANG_ENGLISH} "Installing WebView2..."
 LangString newerVersionInstalled ${LANG_ENGLISH} "A newer version of ${PRODUCTNAME} is already installed! It is not recommended that you install an older version. If you really want to install this older version, it's better to uninstall the current version first. Select the operation you want to perform and click Next to continue."
 LangString older ${LANG_ENGLISH} "older"

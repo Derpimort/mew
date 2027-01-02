@@ -75,10 +75,11 @@ owner's call.
 
 The Windows setup skips every wizard page: `desktop/src-tauri/windows/hooks.nsh` (Tauri's
 `bundle.windows.nsis.installerHooks`) turns a double-click into the NSIS template's own passive
-run, opens MEW when it is done, and asks once, at the start, before closing a MEW that is open
-(`desktop/src-tauri/windows/English.nsh` holds the prompt's words). The install is
-per-user (`installMode: currentUser`): the program goes to `%LOCALAPPDATA%\MEW`, and the data lives
-apart from it, where it always has: the week and settings in the webview profile under
+run, opens MEW when it is done, and asks once, at the start, before closing a MEW that is open,
+whether it runs from the per-user folder or from an MSI install that setup is about to remove
+(`desktop/src-tauri/windows/English.nsh` holds the prompt's words, which the uninstaller shows too).
+The install is per-user (`installMode: currentUser`): the program goes to `%LOCALAPPDATA%\MEW`, and
+the data lives apart from it, where it always has: the week and settings in the webview profile under
 `%LOCALAPPDATA%\com.derpimort.mew\EBWebView`, the shell's own files under
 `%APPDATA%\com.derpimort.mew` and `%LOCALAPPDATA%\com.derpimort.mew`, and the backups in
 `Documents\MEW`. The uninstaller leaves all of them unless its "Delete the application data" box is
@@ -86,13 +87,16 @@ ticked, and never touches `Documents\MEW`.
 
 A dry-run's Windows leg proves it on its clean runner
 (`desktop/scripts/windows-install-proof.ps1`): a double-click that finishes with no input and opens
-MEW once, for this user, with no admin rights asked; the uninstall page and the data it leaves; an
-upgrade over the newest published release's per-user install, with that MEW open (setup asks, OK
-goes on; one copy, the data folders untouched); the updater's own passive run (`/P /UPDATE /R`)
-starting MEW exactly once; a double-click on the same version with MEW open, where Cancel ends setup
-with no window left and MEW still open, and OK is the one click before MEW opens again once; and a
-switch from the MSI, whose own removal question is the one click. The screenshots, the log and a summary table
-land in the artifact `mew-<version>-windows-x64-install-proof`, and the table in the job summary.
+MEW once, for this user, with no admin rights asked; the uninstaller as Windows Settings runs it
+with MEW open (its page, its question in words that fit it, and Cancel leaving MEW open) and the
+data a silent uninstall leaves; an upgrade over the newest published release's per-user install,
+with that MEW open (setup asks in a box that stays above other windows, OK goes on; one copy, the
+data folders untouched); the updater's own passive run (`/P /UPDATE /R`) starting MEW exactly once;
+a double-click on the same version with MEW open, where Cancel ends setup with no window left and
+MEW still open, and OK is the one click before MEW opens again once; a switch from the MSI, whose
+own removal question is the one click; and the same switch with the MSI's MEW open, where setup
+asks about it first and OK comes before msiexec's question. The screenshots, the log and a summary
+table land in the artifact `mew-<version>-windows-x64-install-proof`, and the table in the job summary.
 
 **What OK costs.** Setup closes an open MEW the way a Windows shutdown does, as the earlier
 installer did: the saved week and settings stay, but the backup that was waiting is not written,
