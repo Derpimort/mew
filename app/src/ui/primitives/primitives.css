@@ -316,7 +316,8 @@
 /* In a reply's running text the chip takes no room: it sits where the link
    ends (its static place, over the text after it) and shows while the link
    or the chip is hovered or holds focus. At rest it is see-through and lets
-   the pointer pass, and Tab still reaches it right after its link. */
+   the pointer pass, and Tab still reaches it right after its link. While a
+   refused copy's field is up under the reply (.asking), its chip stays shown. */
 .md-link-at {
   /* the chip's containing block: inside the log's scroller, so it scrolls
      with its link (a positioned box outside the scroller would hold it where
@@ -339,7 +340,8 @@
   transition: opacity 0.12s ease;
 }
 .md-link-at:hover .link-copy-pop,
-.md-link-at:focus-within .link-copy-pop {
+.md-link-at:focus-within .link-copy-pop,
+.md-link-at.asking .link-copy-pop {
   opacity: 1;
   pointer-events: auto;
 }

@@ -339,7 +339,7 @@ describe('what a copy keeps and how it shows', () => {
     expect(clipboard).not.toMatch(/localStorage|indexedDB|console\.|logger/)
   })
 
-  it('in running text the chip takes no room at rest, yet Tab reaches it; hover or focus shows it', () => {
+  it('in running text the chip takes no room at rest, yet Tab reaches it; hover, focus or its by-hand line shows it', () => {
     const css = source('../../primitives/primitives.css')
     const rest = rule(css, '.md-link-at .link-copy-pop')
     expect(rest).toMatch(/position:\s*absolute/)
@@ -349,7 +349,7 @@ describe('what a copy keeps and how it shows', () => {
     expect(rest).not.toMatch(/visibility:\s*hidden|display:\s*none/)
     const shown = rule(
       css,
-      '.md-link-at:hover .link-copy-pop,\n.md-link-at:focus-within .link-copy-pop'
+      '.md-link-at:hover .link-copy-pop,\n.md-link-at:focus-within .link-copy-pop,\n.md-link-at.asking .link-copy-pop'
     )
     expect(shown).toMatch(/opacity:\s*1/)
     expect(shown).toMatch(/pointer-events:\s*auto/)

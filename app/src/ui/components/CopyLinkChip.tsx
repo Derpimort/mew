@@ -20,17 +20,22 @@
    webview refuses the clipboard, the address shows in a read-only field that
    takes focus and selects itself, to copy by hand: on a card or a list row
    beside the chip, and in a reply on a line of its own under the text
-   (ReplyCopies), so it covers no text and the link still opens. The chip always sits beside its
-   link, never inside it: the desktop's link hook opens whatever <a> a click
-   lands in. */
+   (ReplyCopies), so it covers no text and the link still opens. The chip
+   always sits beside its link, never inside it: the desktop's link hook opens
+   whatever <a> a click lands in. */
 import {
   createContext,
   useContext,
+  useEffect,
+  useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
+  type Dispatch,
   type InputHTMLAttributes,
   type ReactNode,
+  type SetStateAction,
 } from 'react'
 import { copyText } from '../../adapters/clipboard'
 /* the line a copy leaves (on a card, beside the chip; elsewhere, spoken), the
@@ -64,7 +69,7 @@ function ByHand({
   ...on
 }: { url: string; what: string; className?: string } & Pick<
   InputHTMLAttributes<HTMLInputElement>,
-  'onKeyDown' | 'onBlur' | 'onPointerEnter' | 'onPointerLeave'
+  'onKeyDown'
 >) {
   return (
     <input
@@ -148,62 +153,102 @@ function fitInside(pop: HTMLElement | null): void {
 }
 
 /** What a refused copy in a reply's running text asks for: its address on a
-    line of its own, and the chip to hand focus back to. */
+    line of its own, and the chip that asked (focus goes back to it). */
 interface ByHandAsk {
   url: string
   what: string
   chip: HTMLButtonElement | null
+  /** the link that asked (useId), whose chip stays shown meanwhile */
+  from: string
+  /** this ask's own number: a second refused tap brings a fresh field */
+  n: number
 }
-const ReplyByHand = createContext<((ask: ByHandAsk | null) => void) | null>(null)
+type SetAsk = Dispatch<SetStateAction<ByHandAsk | null>>
+const ReplyByHand = createContext<{ ask: ByHandAsk | null; setAsk: SetAsk } | null>(null)
+let asks = 0
 
 /** A reply's text, with the line a refused copy in it leaves: the address in
     a read-only field under the reply, in flow, so it covers no text and no
-    link. It goes when a copy works, on Escape (focus goes back to the chip
-    that asked), or when focus leaves it with the pointer off it. */
+    link. Its ways out are in ByHandLine. */
 export function ReplyCopies({ children }: { children: ReactNode }) {
   const [ask, setAsk] = useState<ByHandAsk | null>(null)
+  const reply = useMemo(() => ({ ask, setAsk }), [ask])
   return (
-    <ReplyByHand.Provider value={setAsk}>
+    <ReplyByHand.Provider value={reply}>
       {children}
-      {ask && <ByHandLine key={ask.url} ask={ask} done={() => setAsk(null)} />}
+      {ask && <ByHandLine key={ask.n} ask={ask} setAsk={setAsk} />}
     </ReplyByHand.Provider>
   )
 }
 
-function ByHandLine({ ask, done }: { ask: ByHandAsk; done: () => void }) {
-  /* the pointer is on the field: focus moving off it keeps it */
-  const over = useRef(false)
+/** The field goes on a copy that works (its chip says so), on Escape in the
+    reply (from the field, focus goes back to the chip that asked), when focus
+    leaves the reply by keyboard, or once a click that ended outside the reply
+    is done. A press never takes it: at the log's end the log keeps its end,
+    so the field's line going mid-press would move the reply under the pointer
+    and the click would miss. A press inside the reply (its link, a chip)
+    keeps it. */
+function ByHandLine({ ask, setAsk }: { ask: ByHandAsk; setAsk: SetAsk }) {
+  const line = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const here = line.current
+    const reply = here?.closest<HTMLElement>('[role="article"]') ?? here?.parentElement
+    if (!reply) return
+    const done = () => setAsk((now) => (now === ask ? null : now))
+    const inside = (node: EventTarget | null) => node instanceof Node && reply.contains(node)
+    /* a pointer is down: focus moving now is the press's, not the keyboard's */
+    let pressed = false
+    let after = 0
+    const press = () => {
+      pressed = true
+    }
+    const release = (e: PointerEvent) => {
+      pressed = false
+      /* after the click this release makes, so the click lands first */
+      if (!inside(e.target)) after = window.setTimeout(done)
+    }
+    const drop = () => {
+      pressed = false
+    }
+    /* a switch to another window is not leaving the reply */
+    const leave = (e: FocusEvent) => {
+      if (!pressed && document.hasFocus() && !inside(e.relatedTarget)) done()
+    }
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return
+      e.preventDefault()
+      e.stopPropagation()
+      /* from the field, focus goes back to the chip; elsewhere it stays */
+      if (e.target instanceof Node && here?.contains(e.target)) ask.chip?.focus()
+      done()
+    }
+    window.addEventListener('pointerdown', press, true)
+    window.addEventListener('pointerup', release, true)
+    window.addEventListener('pointercancel', drop, true)
+    window.addEventListener('blur', drop)
+    reply.addEventListener('focusout', leave)
+    reply.addEventListener('keydown', escape)
+    return () => {
+      window.removeEventListener('pointerdown', press, true)
+      window.removeEventListener('pointerup', release, true)
+      window.removeEventListener('pointercancel', drop, true)
+      window.removeEventListener('blur', drop)
+      reply.removeEventListener('focusout', leave)
+      reply.removeEventListener('keydown', escape)
+      window.clearTimeout(after)
+    }
+  }, [ask, setAsk])
   return (
-    <div className="md-byhand">
-      <ByHand
-        url={ask.url}
-        what={ask.what}
-        className="link-copy-field"
-        onKeyDown={(e) => {
-          if (e.key !== 'Escape') return
-          e.preventDefault()
-          e.stopPropagation()
-          ask.chip?.focus()
-          done()
-        }}
-        onBlur={() => {
-          /* a switch to another window is not leaving it */
-          if (!over.current && document.hasFocus()) done()
-        }}
-        onPointerEnter={() => (over.current = true)}
-        onPointerLeave={(e) => {
-          over.current = false
-          if (e.currentTarget !== document.activeElement) done()
-        }}
-      />
+    <div ref={line} className="md-byhand">
+      <ByHand url={ask.url} what={ask.what} className="link-copy-field" />
     </div>
   )
 }
 
 /** A link in a reply's running text with its copy chip after it, shown while
-    the link or the chip is hovered or holds focus (components.css). A refused
-    copy asks the reply for its by-hand line (ReplyCopies); one that works
-    takes that line away. */
+    the link or the chip is hovered or holds focus (primitives.css), and while
+    its by-hand line is up. A refused copy asks the reply for that line
+    (ReplyCopies); one that works takes it away. */
 export function InlineLinkCopy({
   url,
   what,
@@ -213,10 +258,11 @@ export function InlineLinkCopy({
   what: string
   children: ReactNode
 }) {
-  const byHand = useContext(ReplyByHand)
+  const reply = useContext(ReplyByHand)
+  const id = useId()
   const chip = useRef<HTMLButtonElement>(null)
   const { outcome, copy } = useCopy(url, (ok) =>
-    byHand?.(ok ? null : { url, what, chip: chip.current })
+    reply?.setAsk(ok ? null : { url, what, chip: chip.current, from: id, n: ++asks })
   )
   const pop = useRef<HTMLSpanElement>(null)
   /* the by-hand line under the reply can change the reply's width (the log
@@ -226,7 +272,7 @@ export function InlineLinkCopy({
   }, [outcome])
   return (
     <span
-      className="md-link-at"
+      className={reply?.ask?.from === id ? 'md-link-at asking' : 'md-link-at'}
       onPointerEnter={() => fitInside(pop.current)}
       onFocus={() => fitInside(pop.current)}
     >
