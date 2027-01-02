@@ -68,10 +68,22 @@ function sse(events: unknown[]): Response {
     { status: 200, headers: { 'content-type': 'text/event-stream' } }
   )
 }
+/* the Response object a stream's lifecycle events carry, whole (the Responses
+   streaming reference): created, in progress, then failed with its error */
+const responseObject = (status: string, error: unknown = null) => ({
+  id: 'resp_stand_in',
+  object: 'response',
+  created_at: 1781091600,
+  status,
+  model: 'gpt-test-plan',
+  output: [],
+  error,
+  incomplete_details: null,
+})
 const created = (n: number) => ({
   type: n === 0 ? 'response.created' : 'response.in_progress',
   sequence_number: n,
-  response: { id: 'resp_stand_in', status: 'in_progress', output: [] },
+  response: responseObject('in_progress'),
 })
 
 /* what the stand-in wire answers this row with; null: the wire is never reached */
@@ -212,15 +224,10 @@ describe('task 313: a failed ChatGPT-plan turn says why, in plain words', () => 
         {
           type: 'response.failed',
           sequence_number: 2,
-          response: {
-            id: 'resp_stand_in',
-            status: 'failed',
-            error: {
-              code: 'subscription_sharing_usage_limit_exceeded',
-              message: 'You have reached your usage limit for this app.',
-            },
-            incomplete_details: null,
-          },
+          response: responseObject('failed', {
+            code: 'subscription_sharing_usage_limit_exceeded',
+            message: 'You have reached your usage limit for this app.',
+          }),
         },
       ])
     const line = why(await turn())
