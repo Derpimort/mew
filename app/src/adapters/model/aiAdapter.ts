@@ -30,6 +30,7 @@ import type { ChatTurn, ConverseChunk, ModelPort, ToolExecutor, WeekContext } fr
 import { contextBlock, MEW_VOICE } from './types'
 import { mewTools, runTool } from './tools'
 import { isWebPart, searchWatch } from './webGate'
+import { researchLine, searchPartLine, type SearchPart } from './researchLine'
 import { PROVIDER_CONTRACT, anthropicThinking } from './contract'
 import { logger } from '../logger'
 import { noteChatGptPlanError } from './planState'
@@ -89,8 +90,10 @@ export const SMOOTHING = { delayInMs: 10, chunking: 'word' } as const
    models run adaptive thinking whether or not MEW requests it, so the stream
    carries reasoning parts the fast path used to drop — the user watched bare
    dots for the whole window. One MEW-voiced line, positive-only; it shows only
-   while reasoning parts are actually streaming (no fake shimmer — the law). */
-const THINKING_ACTIVITY: ConverseChunk = { activity: 'thinking it through…' }
+   while reasoning parts are actually streaming (no fake shimmer — the law).
+   The line itself is the turn's researchLine (researchLine.ts): "thinking it
+   through…" on a plain turn, and a research turn's search, results, weighing
+   and writing in between. */
 
 function buildModel(spec: AiAdapterSpec) {
   switch (spec.provider) {
@@ -193,6 +196,9 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
          context, so every model (local ones included) answers from it */
         const context = `${contextBlock(ctx)}${evidenceNote(thread)}`
         const sources = sourceCollector()
+        /* the working line: the search in the model's words, what came back, and
+           the writing (researchLine.ts); a plain turn keeps its thinking line */
+        const line = researchLine()
         /* SEC 3: from the turn's first web result, every page its search returned,
            each time that list grows: a link in the reply opens only to these */
         let linkableSent = -1
@@ -359,7 +365,7 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
         const thinkingWindowOpens = function* (): Generator<ConverseChunk> {
           if (inThinkingWindow) return
           inThinkingWindow = true
-          yield THINKING_ACTIVITY
+          yield line.thinking()
         }
         const thinkingWindowCloses = () => {
           inThinkingWindow = false
@@ -373,6 +379,7 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
            deltas and the loop bookkeeping are unchanged. */
           for await (const part of result.stream) {
             markPart()
+            yield* searchPartLine(line, part as SearchPart, SEARCH_TOOL)
             switch (part.type) {
               case 'reasoning-start':
               case 'reasoning-delta':
@@ -385,7 +392,10 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
                 thinkingWindowCloses()
                 markText()
                 replyText += part.text
-                if (part.text) yield part.text
+                if (part.text) {
+                  yield* line.text()
+                  yield part.text
+                }
                 break
               case 'tool-call':
                 thinkingWindowCloses()
@@ -423,6 +433,7 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
 
         for await (const part of result.stream) {
           markPart()
+          yield* searchPartLine(line, part as SearchPart, SEARCH_TOOL)
           switch (part.type) {
             case 'reasoning-start':
               // the same honest activity as the fast path (#281a) — the note
@@ -443,7 +454,10 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
               markText()
               replyText += part.text
               yield* flushReasoning()
-              if (part.text) yield part.text
+              if (part.text) {
+                yield* line.text()
+                yield part.text
+              }
               break
             case 'tool-call':
               // a tool is about to run: the plan must be on the record first
