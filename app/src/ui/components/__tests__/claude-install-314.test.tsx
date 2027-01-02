@@ -64,12 +64,15 @@ const unix = (
 })
 
 const NPM = 'npm install -g @anthropic-ai/claude-code@latest'
+/* PowerShell runs `npm` as npm.ps1, which the default script policy stops: on Windows the
+   shell names the .cmd launcher, and the card shows it as given */
+const NPM_WINDOWS = 'npm.cmd install -g @anthropic-ai/claude-code@latest'
 /* the owner's case: the native installer's folder, outside MEW's PATH */
 const WINDOWS_NATIVE = windows('native', '~\\.local\\bin\\claude.exe')
 
 const KINDS: [string, Found][] = [
   ['Windows, native, in the home folder', WINDOWS_NATIVE],
-  ['Windows, npm’s .cmd', windows('npm', '~\\AppData\\Roaming\\npm\\claude.cmd', NPM)],
+  ['Windows, npm’s .cmd', windows('npm', '~\\AppData\\Roaming\\npm\\claude.cmd', NPM_WINDOWS)],
   [
     'Windows, WinGet',
     windows(

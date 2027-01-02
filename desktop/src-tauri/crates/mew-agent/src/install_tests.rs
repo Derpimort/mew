@@ -59,6 +59,9 @@ fn rows() -> Vec<Row> {
     use InstallKind::*;
     use Platform::*;
     let npm = "npm install -g @anthropic-ai/claude-code@latest";
+    // PowerShell runs `npm` as npm.ps1, which the default script policy stops; the .cmd
+    // launcher runs under any policy
+    let npm_windows = "npm.cmd install -g @anthropic-ai/claude-code@latest";
     let mut rows = vec![
         // Windows: the owner's case, the native installer's folder outside MEW's PATH
         row(
@@ -78,7 +81,7 @@ fn rows() -> Vec<Row> {
             None,
             Npm,
             "~\\AppData\\Roaming\\npm\\claude.cmd",
-            npm,
+            npm_windows,
             "& \"$env:USERPROFILE\\AppData\\Roaming\\npm\\claude.cmd\" auth login",
         ),
         row(
@@ -132,6 +135,26 @@ fn rows() -> Vec<Row> {
             "~\\o'neil \"tools\"\\claude.exe",
             "& (Join-Path $env:USERPROFILE 'o''neil \"tools\"\\claude.exe') update",
             "& (Join-Path $env:USERPROFILE 'o''neil \"tools\"\\claude.exe') auth login",
+        ),
+        row(
+            "Windows, a home folder with a $ and a curly quote in its name",
+            Windows,
+            &format!("{WINDOWS_HOME}\\o\u{2019}neil $tools\\claude.exe"),
+            None,
+            Other,
+            "~\\o\u{2019}neil $tools\\claude.exe",
+            "& (Join-Path $env:USERPROFILE 'o\u{2019}\u{2019}neil $tools\\claude.exe') update",
+            "& (Join-Path $env:USERPROFILE 'o\u{2019}\u{2019}neil $tools\\claude.exe') auth login",
+        ),
+        row(
+            "Windows, a system folder with a $ and a curly quote in its name",
+            Windows,
+            "C:\\Program Files\\o\u{2018}brien$\\claude.exe",
+            None,
+            Other,
+            "C:\\Program Files\\o\u{2018}brien$\\claude.exe",
+            "& 'C:\\Program Files\\o\u{2018}\u{2018}brien$\\claude.exe' update",
+            "& 'C:\\Program Files\\o\u{2018}\u{2018}brien$\\claude.exe' auth login",
         ),
         // a Mac: the native installer, both Homebrew casks, npm
         row(
@@ -381,6 +404,37 @@ fn the_native_update_is_claude_update_and_a_package_install_is_its_managers_own(
         assert!(!row.update.contains("claude update"), "{}", row.name);
         assert!(!row.update.contains("auth"), "{}", row.name);
     }
+}
+
+#[test]
+fn npm_on_windows_updates_through_its_cmd_launcher() {
+    let npm: Vec<Row> = rows()
+        .into_iter()
+        .filter(|row| row.kind == InstallKind::Npm)
+        .collect();
+    assert!(npm.iter().any(|row| row.platform == Platform::Windows));
+    assert!(npm.iter().any(|row| row.platform != Platform::Windows));
+    for row in npm {
+        let home = home_of(row.platform);
+        let install = claude_install(&row.path, row.target.as_deref(), home, row.platform, row.tool);
+        let launcher = if row.platform == Platform::Windows { "npm.cmd" } else { "npm" };
+        assert_eq!(
+            install.update,
+            format!("{launcher} install -g @anthropic-ai/claude-code@latest"),
+            "{}",
+            row.name
+        );
+    }
+}
+
+#[test]
+fn powershell_single_quotes_double_every_quote_mark_powershell_reads() {
+    // PowerShell takes the curly single quotes as quote marks too
+    assert_eq!(
+        powershell_quote("a'b\u{2018}c\u{2019}d\u{201A}e\u{201B}f"),
+        "'a''b\u{2018}\u{2018}c\u{2019}\u{2019}d\u{201A}\u{201A}e\u{201B}\u{201B}f'"
+    );
+    assert_eq!(powershell_quote("plain"), "'plain'");
 }
 
 #[test]
