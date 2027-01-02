@@ -361,7 +361,7 @@ describe('Claude Code WebSearch: the working line follows the search', () => {
     ])
   })
 
-  it('a search that came back empty says so', async () => {
+  it('a search that came back empty says that alone', async () => {
     const chunks = await collect([
       INIT,
       ...search('toolu_1'),
@@ -369,7 +369,7 @@ describe('Claude Code WebSearch: the working line follows the search', () => {
       delta('text_delta', 'From what I know: shorter blocks.'),
       RESULT,
     ])
-    expect(lines(chunks)).toContain('the search came back empty; writing from what MEW knows…')
+    expect(lines(chunks)).toContain('the search came back empty')
   })
 
   it.each([
@@ -392,7 +392,7 @@ describe('Claude Code WebSearch: the working line follows the search', () => {
     expect(lines(chunks)).toEqual([
       'searching the web…',
       'searching: does scheduling leisure reduce enjoyment…',
-      `${words}; writing from what MEW knows…`,
+      words,
       'writing the answer…',
     ])
     /* the refusal keeps its Settings path */
