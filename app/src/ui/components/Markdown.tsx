@@ -6,7 +6,9 @@
    gutter. Parsing is memoized per-body so streaming re-renders stay cheap. */
 
 import { createContext, useContext, useMemo } from 'react'
-import { linkOpens } from '../../domain/links'
+import { isTauri } from '../../adapters/desktop'
+import { browserUrl, linkOpens } from '../../domain/links'
+import { InlineLinkCopy } from './CopyLinkChip'
 import { parseMarkdown, type MdBlock, type MdInline } from './markdownParser'
 
 /* SEC 3: the pages a searched turn returned; absent for every other text */
@@ -121,12 +123,22 @@ function Inline({ span }: { span: MdInline }) {
     did not return: plain text that shows where it points. */
 function Link({ href, spans }: { href: string; spans: MdInline[] }) {
   const linkable = useContext(Linkable)
-  if (linkOpens(href, linkable))
-    return (
+  if (linkOpens(href, linkable)) {
+    const link = (
       <a className="md-link" href={href} target="_blank" rel="noopener noreferrer">
         <Inlines spans={spans} />
       </a>
     )
+    /* task 312: on the desktop a tap hands this address to the system
+       browser, so a copy of it sits after the link, shown on hover or focus */
+    const opens = isTauri() ? browserUrl(href) : null
+    if (!opens) return link
+    return (
+      <InlineLinkCopy url={opens} what={spanText(spans).trim() || new URL(opens).host}>
+        {link}
+      </InlineLinkCopy>
+    )
+  }
   const label = spanText(spans).trim()
   const shown = label === href || `${label}/` === href
   return (

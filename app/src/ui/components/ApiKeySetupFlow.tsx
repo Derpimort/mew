@@ -15,6 +15,8 @@ import { createPortal } from 'react-dom'
 import { Button } from '../primitives'
 import { useLayer } from '../layers'
 import { KeyProbeField } from './KeyProbeField'
+import { CopyLinkChip } from './CopyLinkChip'
+import { isTauri } from '../../adapters/desktop'
 import type { RemoteProvider } from '../../adapters/model'
 import { consoleUrl, validateKey } from '../../adapters/model/validate'
 
@@ -173,6 +175,10 @@ export function ApiKeySetupFlow({
                   <Button variant="ghost" size="sm" onClick={() => void copyInstructions()}>
                     {copied ? 'copied ✓' : 'copy steps'}
                   </Button>
+                  {/* task 312: on the desktop the keys page opens in the system browser */}
+                  {isTauri() && (
+                    <CopyLinkChip url={consoleUrl(provider)} what={`the ${host} keys page`} />
+                  )}
                 </div>
                 <p className="aks-copy aks-floor">
                   It opens in a new tab — come back here when you have the key.

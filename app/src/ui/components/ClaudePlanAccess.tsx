@@ -22,6 +22,7 @@ import {
 import { useMew } from '../../state/store'
 import { Button } from '../primitives'
 import { recheckOnFocus } from './recheckOnFocus'
+import { CopyLinkChip } from './CopyLinkChip'
 
 export interface ClaudePlanAccessCardProps {
   desktop: boolean
@@ -142,6 +143,11 @@ export function ClaudePlanAccessCard({
           <p className="rs plan-fix" role="status">
             {error || fixLine(state)}
           </p>
+          {/* task 312: the setup link opens the system browser; its copy sits
+              beside the line, out of the line's spoken status */}
+          {!error && state === 'missing' && (
+            <CopyLinkChip url={CLAUDE_SETUP_URL} what="the Claude Code setup page" />
+          )}
           {/* the web build has nothing to check; on the desktop, one chip checks again
               (MEW also checks when its window gets focus back) */}
           {state !== 'web' && checkChip}

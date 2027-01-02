@@ -7,7 +7,15 @@
 
 import { logger } from './logger'
 import type { Caller, McpHttpRequest, McpHttpResponse } from './mcp/server'
-import { CLAUDE_SETUP_URL, isTauri, OAUTH_PORTS, SNAPSHOT_FILE, type Snapshot } from './desktop'
+import { browserUrl } from '../domain/links'
+import {
+  CHATGPT_USAGE_URL,
+  CLAUDE_SETUP_URL,
+  isTauri,
+  OAUTH_PORTS,
+  SNAPSHOT_FILE,
+  type Snapshot,
+} from './desktop'
 import { OAUTH_RESPONSE_HTML } from './oauthLandingPage'
 import { publishSignInLink, shareableLink } from './signInLink'
 
@@ -851,7 +859,7 @@ export async function chatGptSignOut(): Promise<ChatGptSignOutResult | null> {
 export async function openChatGptUsage(): Promise<void> {
   const t = api()
   if (!t) return
-  await t.opener.openUrl('https://chatgpt.com/settings/usage')
+  await t.opener.openUrl(CHATGPT_USAGE_URL)
 }
 
 export async function openClaudeSetup(): Promise<void> {
@@ -868,18 +876,7 @@ export async function openClaudeSetup(): Promise<void> {
    browser, and every other scheme (file:, a custom scheme, javascript:,
    data:, mailto:, tel:) opens nothing. The capability matches it:
    opener:allow-open-url allows http://* and https://*, default browser only. */
-const BROWSER_SCHEMES = new Set(['http:', 'https:'])
-
-/** The address a link click hands to the system browser: an absolute http or
-    https URL, normalised; null for any other scheme or an unparsable href. */
-export function browserUrl(href: string): string | null {
-  try {
-    const url = new URL(href)
-    return BROWSER_SCHEMES.has(url.protocol) ? url.href : null
-  } catch {
-    return null
-  }
-}
+export { browserUrl }
 
 /** The parts of a click the hook reads — a DOM MouseEvent fits as is. */
 export interface LinkClick {

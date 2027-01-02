@@ -70,6 +70,9 @@ export const OAUTH_PORTS = [17893, 17894, 17895]
 /** Claude Code's own install page, the setup link on its Settings card. */
 export const CLAUDE_SETUP_URL = 'https://code.claude.com/docs/en/setup'
 
+/** ChatGPT's usage page, where the plan card's Manage usage tap goes. */
+export const CHATGPT_USAGE_URL = 'https://chatgpt.com/settings/usage'
+
 /* ── the shell's calls, loaded inside the shell only ──────────────────── */
 
 type Shell = typeof import('./desktopShell')

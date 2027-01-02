@@ -15,6 +15,7 @@ import { useMew } from '../../state/store'
 import { asDayDump } from '../../domain/parseWords'
 import { Button } from '../primitives'
 import { KeyProbeField } from './KeyProbeField'
+import { CopyLinkChip } from './CopyLinkChip'
 import { consoleUrl } from '../../adapters/model/validate'
 import { OAUTH_PORTS, isTauri } from '../../adapters/desktop'
 
@@ -125,6 +126,13 @@ export function OnboardingKeysStep({
         <a href={consoleUrl(provider)} target="_blank" rel="noreferrer noopener">
           open {host} keys ↗
         </a>
+        {/* task 312: on the desktop the keys page opens in the system browser */}
+        {desktop && (
+          <>
+            {' '}
+            <CopyLinkChip url={consoleUrl(provider)} what={`the ${host} keys page`} look="row" />
+          </>
+        )}
       </p>
       <KeyProbeField provider={provider} model={model} onValidated={save} />
       <StepFoot
@@ -188,6 +196,13 @@ export function OnboardingCalendarStep({ titleId, bodyId }: OnboardingStepProps)
         <a href={GOOGLE_CONSOLE_URL} target="_blank" rel="noreferrer noopener">
           Google Cloud console ↗
         </a>
+        {/* task 312: on the desktop the console opens in the system browser */}
+        {isTauri() && (
+          <>
+            {' '}
+            <CopyLinkChip url={GOOGLE_CONSOLE_URL} what="the Google Cloud console" look="row" />
+          </>
+        )}
         , make an OAuth client (Web) and add these three redirect URIs:
       </p>
       <ul className="ob-uris">
