@@ -1,4 +1,4 @@
-/* Task 96 (reviewer-mem's delta audit, board 4041): the day proposal and the
+/* Task 96 (the delta audit): the day proposal and the
    braindump leave each task once. D-m1: a shape tapped after the owner put
    that rule's block on the day lands no second one. D-m3: a braindump that
    re-plans a block with a "— suffix" keeps no inbox copy of it. (D-m2, the
@@ -121,7 +121,7 @@ describe('task 96: the day proposal and the braindump leave each task once', () 
     expect(useMew.getState().captures.filter((c) => /q3 deck/i.test(c.title))).toEqual([])
   })
 
-  /* reviewer-mem's round (PR comment 8215723602): the draw and the tap read one day */
+  /* the review round (PR comment 8215723602): the draw and the tap read one day */
   const block = (over: Partial<Block>): Block => ({
     id: 'x',
     title: 'gym',
@@ -240,7 +240,7 @@ describe('task 96: the day proposal and the braindump leave each task once', () 
     expect(mewSaid().some((b) => /already holds gym/.test(b))).toBe(false)
   })
 
-  /* reviewer-mem's D-m3 case. It does not drop a task through execPlan: its
+  /* the audit's D-m3 case. It does not drop a task through execPlan: its
      tiers land every place somewhere (here review shares code review's hour
      and the overlap ask follows), so each task is kept exactly once. withTasks
      now decides by the places execPlan reports landed, never by names. */

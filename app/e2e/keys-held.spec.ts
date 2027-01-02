@@ -42,8 +42,7 @@
    Seeds proved first: the seeded week is stored at the shifted clock; with the model on, an
    ordinary line reaches the stand-in and its answer shows before any key is pasted. Shifted Date
    by init script (Wednesday 2027-01-13, 09:40, running), every non-local host blocked, neutral
-   names; 0 page errors, 0 console errors and 0 non-local requests asserted. Written by
-   ui-tester-view while local runs were paused: CI's e2e job is its first run. */
+   names; 0 page errors, 0 console errors and 0 non-local requests asserted. */
 
 import { readFile } from 'node:fs/promises'
 import { expect, test, type BrowserContext, type Page, type Route } from '@playwright/test'

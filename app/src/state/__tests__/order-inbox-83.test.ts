@@ -4,8 +4,8 @@
       when a planner rule speaks for the capture: it keeps the owner's order
       ("X after Y", "X before Y"), an anchor and a flex window, and its line
       says why. It offers a clean placement only: one that runs past the
-      owner's hours or shares their time waits for the owner to ask (the
-      manager's ruling). With no rule for the capture, the offer is the one
+      owner's hours or shares their time waits for the owner to ask.
+      With no rule for the capture, the offer is the one
       MEW makes today (the digest rows).
    2. "X before Y" when MEW plans: X ends as Y starts and the receipt says why;
       a time the owner names holds, with the slot before Y one tap away; a day

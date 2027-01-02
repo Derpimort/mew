@@ -1,5 +1,5 @@
 /* Task 89, PR 2: the Week holds an hour at laptop size. Its browser rows, written red first
-   against the release branch while local runs were paused: CI's e2e job is their first run.
+   against the release branch.
 
    - After a drag that carries a block to another day, the first click on another block opens
      its card (a drop that lands off its block once swallowed the next click, wherever it was).
