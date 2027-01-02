@@ -501,21 +501,24 @@
   border-radius: 8px;
   overflow-wrap: anywhere;
 }
-.sources .src-row:hover {
-  background: color-mix(in srgb, var(--ink) 4%, transparent);
-}
+/* a title that is a link keeps the chat's link look at rest (.md-link: its
+   gold, underlined; 5.1:1 or more on --panel2 in every pet); a title that is
+   plain text stays ink, so the two never read alike */
 .sources .src-title {
-  color: var(--ink);
   font-weight: 600;
+  /* the title hugs its words (a grid item stretches by default), so the link
+     and its hover tint are the words and no more */
+  justify-self: start;
 }
-.sources a.src-title {
-  text-decoration: none;
+.sources span.src-title {
+  color: var(--ink);
 }
-.sources a.src-title:hover,
-.sources a.src-title:focus-visible {
-  color: var(--gold);
-  text-decoration: underline;
-  text-underline-offset: 2px;
+/* a hover tints only what opens: the link, a rounded tint behind its words */
+.sources a.src-title:hover {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  border-radius: 4px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
 }
 .sources a.src-title:focus-visible {
   outline: 2px solid var(--ice);

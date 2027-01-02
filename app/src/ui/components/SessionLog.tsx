@@ -1039,6 +1039,8 @@ function SourcesChip({ msgId, sources }: { msgId: string; sources: readonly Sour
       className="sources"
       onKeyDown={(e) => {
         if (sourcesKey(e.key, open) !== 'close') return
+        /* this Escape is the list's alone, as the composer's is its own */
+        e.preventDefault()
         e.stopPropagation()
         setOpen(false)
         chipRef.current?.focus()

@@ -102,9 +102,14 @@ export const sourceRows = (sources: readonly SourceRef[]): SourceRow[] => source
 /** The chip's words: "sources · 5". */
 export const sourcesLabel = (n: number) => `sources · ${n}`
 
-/** The chip's name for a screen reader, starting with its visible word (stub:
-    rows first, links not counted yet). */
-export const sourcesName = (n: number, _links = n) => `sources, ${n} ${n === 1 ? 'link' : 'links'}`
+/** The chip's name for a screen reader, starting with its visible word: how
+    many sources, and how many of them are links (a source whose address is not
+    a web address is plain text). */
+export function sourcesName(n: number, links = n): string {
+  if (links === n) return `sources, ${n} ${n === 1 ? 'link' : 'links'}`
+  if (links === 0) return `sources, ${n}, none of them links`
+  return `sources, ${n}, ${links} of them ${links === 1 ? 'a link' : 'links'}`
+}
 
 /** What a key does on the chip or inside its open list: Escape closes an open
     list and hands focus back to the chip; every other key does what it does. */
