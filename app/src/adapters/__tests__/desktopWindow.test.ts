@@ -67,12 +67,14 @@ describe('task 69: the desktop window', () => {
     expect(layout).toMatchObject({ mode: 'panel', minimised: true, dialDeferred: true })
   })
 
-  it('the Week says Focus fits on any stage that cuts its block: at 700 px the line shows, at 730 it does not', () => {
-    /* the week block is 730 px wide (WeekColumns' .nxs1): a narrower stage
-       cuts it on both sides, hour labels first */
-    expect(weekHasRoom(700), 'a 700 px stage cuts the block: the line shows').toBe(false)
-    expect(weekHasRoom(729), 'a 729 px stage cuts it too').toBe(false)
-    expect(weekHasRoom(730), 'a 730 px stage holds the block whole: no line').toBe(true)
+  it('the Week gives way to its line on any stage that would cut its block: at 746 px the line shows, at 747 it does not', () => {
+    /* the week block is 730 px wide (WeekColumns' .nxs1), and the stage scrolls
+       up and down: where its scrollbar takes room (17 px, not an overlay), a
+       narrower stage would cut the block on both sides, hour labels first
+       (task 294: there the line shows in the Week's place) */
+    expect(weekHasRoom(700), 'a 700 px stage: the line shows').toBe(false)
+    expect(weekHasRoom(746), 'a 746 px stage would cut the block by its scrollbar').toBe(false)
+    expect(weekHasRoom(747), 'a 747 px stage holds the block and a scrollbar: no line').toBe(true)
     const [main] = windows()
     expect(weekHasRoom(main.minWidth), 'at the new minimum the line shows').toBe(false)
     expect(WEEK_ROOM_LINE).toMatch(/Focus fits/)
@@ -86,6 +88,6 @@ describe('task 69: the desktop window', () => {
       /className="nxs1"\s*style=\{\{ width: ([\w.]+)/
     )?.[1]
     expect(width, "the .nxs1 block's width").toBe('WEEK_W')
-    expect(WEEK_ROOM, 'the room is the block').toBe(730)
+    expect(WEEK_ROOM, "the room is the block and a scrollbar's 17 px").toBe(730 + 17)
   })
 })

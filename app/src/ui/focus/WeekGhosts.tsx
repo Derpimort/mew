@@ -32,7 +32,7 @@ export function WeekGhostLayer({ ghosts, H }: { ghosts: WeekGhost[]; H: number }
         return (
           <div
             key={ghost.key}
-            className={`wk-preview-ghost ${ghost.kind} ${ghost.shape} ${ghost.tag === 'work' ? 'work' : 'life'}${height < 24 ? ' thin' : ''}`}
+            className={`wk-preview-ghost ${ghost.kind} ${ghost.shape} ${ghost.tag === 'work' ? 'work' : 'life'}${height < 24 ? ' thin' : ''}${height < 15 ? ' tiny' : ''}`}
             data-ghost={ghost.kind}
             data-ghost-shape={ghost.shape}
             style={{ top, height }}

@@ -20,7 +20,10 @@
      right half) and its label "Paperwork: between 12:00 and 18:00" inside the Focus pane and the
      window; where the day list shows, the ghost row "Paperwork" with "12:00 – 18:00";
    - the picture goes when focus or the pointer leaves.
-   Under 860 px the chat column folds; its toggle opens it first, so the chip is in reach.
+   Under 860 px the chat column folds, and in the Week under 1236 px (task 294); its toggle opens
+   it first, so the chip is in reach. Beside the opened chat, a stage with no room for the Week
+   (1100, 960 and 800 wide) shows the Week's line in its place, and the Week's band is not read
+   there.
    Then the tap: the chip lands Paperwork inside the window it drew.
 
    Shifted Date by init script (Wednesday 2027-01-13, 09:40, running), every non-local host
@@ -273,84 +276,112 @@ test.describe('VIEW 5: a ranged option is drawn as its window at each width (#34
 
       /* the Week, focus on the chip */
       await page.getByRole('button', { name: 'Week', exact: true }).click()
-      const column = page.locator(`.wk-grid [data-daykey="${today}"]`)
-      await expect.soft(column, `${at}: the Week shows today's column`).toHaveCount(1)
-      await chip.focus()
-      const band = column.locator('.wk-preview-ghost[data-ghost-shape="range"]')
-      await expect
-        .soft(band, `${at}: focus on the chip draws one window band on today's column`)
-        .toHaveCount(1, { timeout: 5_000 })
-      if ((await band.count()) === 1) {
-        await band.scrollIntoViewIfNeeded()
-        const b = await readBand(band)
-        const y = (h: number) => (h / 24) * b.H
-        expect
-          .soft(
-            Math.abs(b.top - (y(12) + 1.5)),
-            `${at}: the band starts at 12:00 (top ${b.top} of ${b.H})`
-          )
-          .toBeLessThanOrEqual(2)
-        expect
-          .soft(
-            Math.abs(b.bottom - (y(18) - 2.5)),
-            `${at}: the band ends at 18:00 (bottom ${b.bottom} of ${b.H})`
-          )
-          .toBeLessThanOrEqual(2)
-        /* which line the column shows, by its own width (a 1 px margin either side of the
-           container query's edge accepts both) */
-        const roomy = b.W >= WORDS_FIT + 1
-        const narrow = b.W < WORDS_FIT - 1
+      /* task 294: in the Week a window under 1236 px folds the chat; its toggle opens it, as a
+         person would to reach the chip. Beside the opened chat, a stage with no room for the Week
+         draws none and its line stands in its place: no band to read there (Focus reads it below) */
+      await chatInReach(page)
+      /* round 2 (m3): the branch is the size's, not what the page shows. Under 1199 px the opened
+         chat leaves the stage under 747 px, so the line stands alone; from 1199 up the Week draws
+         beside the chat (the chat folded or beside it), with no line */
+      const lineOnly = size.width < 1199
+      if (lineOnly) {
+        await expect
+          .soft(page.locator('[data-week-room]'), `${at}: beside the opened chat, the line`)
+          .toBeVisible()
         test.info().annotations.push({
           type: 'band',
-          description: `${at}: today's column ${b.W.toFixed(1)} px shows "${b.words}"; title ${b.titleCut ? 'ends in an ellipsis' : 'whole'}`,
+          description: `${at}: beside the opened chat the Week gives way to its line; no band`,
         })
-        expect.soft(b.lines, `${at}: the band shows one line naming its window`).toBe(1)
-        if (roomy)
-          expect.soft(b.words, `${at}: a column of ${b.W} px shows the window's words`).toBe(WINDOW)
-        else if (narrow)
-          expect
-            .soft(b.words, `${at}: a column of ${b.W} px shows the window's two times`)
-            .toBe(WINDOW_SHORT)
-        else
-          expect.soft([WINDOW, WINDOW_SHORT], `${at}: the band names its window`).toContain(b.words)
-        expect
-          .soft(b.wordsCut, `${at}: the window's line is whole, not cut by the ellipsis`)
-          .toBe(false)
-        expect.soft(b.title, `${at}: the band carries its title`).toBe('Paperwork')
-        /* as ruled: the title may end in an ellipsis in a narrow column, as a tile's does */
-        if (roomy) expect.soft(b.titleCut, `${at}: the title is whole`).toBe(false)
-        if (b.wordsBox) {
-          /* a wrapped line is clipped by the band's overflow if it runs past its foot */
-          expect.soft(inside(b.wordsBox, b.band), `${at}: the words sit inside the band`).toBe(true)
-          expect
-            .soft(inside(b.wordsBox, b.column), `${at}: the words sit inside today's column`)
-            .toBe(true)
-          expect.soft(inside(b.wordsBox, b.view), `${at}: the words are in the window`).toBe(true)
-        }
-        expect
-          .soft(inside(b.band, b.column), `${at}: the band sits inside today's column`)
-          .toBe(true)
-      }
-      await blur(chip)
-      await expect.soft(ghosts(page), `${at}: blur takes the picture away`).toHaveCount(0)
-
-      /* the Week, the pointer on the chip */
-      if (await chip.isVisible()) {
-        await chip.hover()
-        await expect
-          .soft(band, `${at}: the pointer on the chip draws the same band`)
-          .toHaveCount(1, { timeout: 5_000 })
-        await page.mouse.move(2, 2)
-        await expect
-          .soft(ghosts(page), `${at}: the pointer leaving takes the picture away`)
-          .toHaveCount(0)
+        await expect.soft(page.locator('.nxs1'), `${at}: no Week shows under its line`).toBeHidden()
       } else {
-        expect
-          .soft(
-            false,
-            `${at}: the chip is not on screen beside the Week, so no pointer could reach it`
-          )
-          .toBe(true)
+        await expect
+          .soft(page.locator('[data-week-room]'), `${at}: the Week has room, with no line`)
+          .toHaveCount(0)
+        const column = page.locator(`.wk-grid [data-daykey="${today}"]`)
+        await expect.soft(column, `${at}: the Week shows today's column`).toHaveCount(1)
+        await chip.focus()
+        const band = column.locator('.wk-preview-ghost[data-ghost-shape="range"]')
+        await expect
+          .soft(band, `${at}: focus on the chip draws one window band on today's column`)
+          .toHaveCount(1, { timeout: 5_000 })
+        if ((await band.count()) === 1) {
+          await band.scrollIntoViewIfNeeded()
+          const b = await readBand(band)
+          const y = (h: number) => (h / 24) * b.H
+          expect
+            .soft(
+              Math.abs(b.top - (y(12) + 1.5)),
+              `${at}: the band starts at 12:00 (top ${b.top} of ${b.H})`
+            )
+            .toBeLessThanOrEqual(2)
+          expect
+            .soft(
+              Math.abs(b.bottom - (y(18) - 2.5)),
+              `${at}: the band ends at 18:00 (bottom ${b.bottom} of ${b.H})`
+            )
+            .toBeLessThanOrEqual(2)
+          /* which line the column shows, by its own width (a 1 px margin either side of the
+             container query's edge accepts both) */
+          const roomy = b.W >= WORDS_FIT + 1
+          const narrow = b.W < WORDS_FIT - 1
+          test.info().annotations.push({
+            type: 'band',
+            description: `${at}: today's column ${b.W.toFixed(1)} px shows "${b.words}"; title ${b.titleCut ? 'ends in an ellipsis' : 'whole'}`,
+          })
+          expect.soft(b.lines, `${at}: the band shows one line naming its window`).toBe(1)
+          if (roomy)
+            expect
+              .soft(b.words, `${at}: a column of ${b.W} px shows the window's words`)
+              .toBe(WINDOW)
+          else if (narrow)
+            expect
+              .soft(b.words, `${at}: a column of ${b.W} px shows the window's two times`)
+              .toBe(WINDOW_SHORT)
+          else
+            expect
+              .soft([WINDOW, WINDOW_SHORT], `${at}: the band names its window`)
+              .toContain(b.words)
+          expect
+            .soft(b.wordsCut, `${at}: the window's line is whole, not cut by the ellipsis`)
+            .toBe(false)
+          expect.soft(b.title, `${at}: the band carries its title`).toBe('Paperwork')
+          /* the title may end in an ellipsis in a narrow column, as a tile's does */
+          if (roomy) expect.soft(b.titleCut, `${at}: the title is whole`).toBe(false)
+          if (b.wordsBox) {
+            /* a wrapped line is clipped by the band's overflow if it runs past its foot */
+            expect
+              .soft(inside(b.wordsBox, b.band), `${at}: the words sit inside the band`)
+              .toBe(true)
+            expect
+              .soft(inside(b.wordsBox, b.column), `${at}: the words sit inside today's column`)
+              .toBe(true)
+            expect.soft(inside(b.wordsBox, b.view), `${at}: the words are in the window`).toBe(true)
+          }
+          expect
+            .soft(inside(b.band, b.column), `${at}: the band sits inside today's column`)
+            .toBe(true)
+        }
+        await blur(chip)
+        await expect.soft(ghosts(page), `${at}: blur takes the picture away`).toHaveCount(0)
+
+        /* the Week, the pointer on the chip */
+        if (await chip.isVisible()) {
+          await chip.hover()
+          await expect
+            .soft(band, `${at}: the pointer on the chip draws the same band`)
+            .toHaveCount(1, { timeout: 5_000 })
+          await page.mouse.move(2, 2)
+          await expect
+            .soft(ghosts(page), `${at}: the pointer leaving takes the picture away`)
+            .toHaveCount(0)
+        } else {
+          expect
+            .soft(
+              false,
+              `${at}: the chip is not on screen beside the Week, so no pointer could reach it`
+            )
+            .toBe(true)
+        }
       }
 
       /* Focus, in the mode auto picks at this size */

@@ -43,6 +43,28 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   saved with the chat.
 - Tapping or dragging a block in the Week does less work behind the scenes.
 - Installing MEW on Windows is one click: run the setup and MEW opens when it is done. No pages to click through and no admin prompt; it installs just for you, and installing over an earlier MEW keeps your week and settings. If MEW is open, setup says so first: OK closes it and setup goes on, and quitting MEW from its tray icon before you run setup takes a backup first.
+- The sources under a reply are one "sources · 5" chip now, closed until you want them. Tap it,
+  or press Enter or Space, and it opens in place into a list: each page's title as its link, its
+  site and path ("pmc.ncbi.nlm.nih.gov › articles › PMC6534416"), and a short line from the page
+  when the search returned one (the words a search on your Anthropic key cited, or an evidence
+  paper's finding). A page sent without a title shows its address in readable form. Escape closes
+  the list and keeps your place.
+- The Week shows whole on a window under 1236 px wide: there the chat folds behind the "chat"
+  toggle in the top row, as it does under 860 px, and the toggle counts what MEW says meanwhile.
+  What you typed or were offered waits in it, and Focus keeps the chat beside it. A chat you open
+  there folds again when you widen the window, or when you leave the Week at 860 px or wider
+  (narrower, Focus folds the chat too, so an open one stays open). A jump to a chat message
+  ("nudge in chat", a notice, a search hit) opens it on that message. With the chat open under
+  1199 px, the Week gives way to a line saying it shows whole with the chat closed, with a tap that
+  closes it; the block you chose is still chosen. Under 747 px the line says Focus fits, with a tap
+  that opens it. A short block's title reads whole under the now line, and a 45-minute preview
+  shows its title whole, as the placed block does.
+- When a full day asks a lower-priority or skippable piece to make room, the piece now gives only
+  the time you asked for and keeps the rest where it is, as long as what it keeps is at least its
+  shortest length (its own minimum, or half an hour). Until now it gave all its time: a one-off
+  waited in your inbox, a series skipped that day. The reply says how much it gave and what it
+  keeps; one tap gives it back whole, and "undo that" takes it all back. A piece that would keep
+  less still gives all its time, as before.
 
 ### Fixed
 

@@ -274,6 +274,9 @@ jobs:
       - name: boot curtain frames
         if: matrix.group == 'c'
         run: node scripts/shoot-curtain.mjs http://localhost:5198
+      - name: sources chip under a reply
+        if: matrix.group == 'c'
+        run: node scripts/shoot-sources.mjs http://localhost:5198
       # THE PROOFS MUST NOT DIRTY THE TREE, AND THIS IS THE GUARD THAT COVERS EVERY
       # ROUTE, and it is verified with all SEVENTEEN rather than the twelve-proof run
       # this line used to cite — seventeen is not twelve plus a guess. CI run
