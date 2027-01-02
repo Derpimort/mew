@@ -1051,6 +1051,22 @@ await page.click('text=settings')
 await page.waitForSelector('.set-card h2')
 await page.screenshot({ path: `${outDir}/6-settings.png` })
 
+/* task 297: MEW's version, the page's last line, shot here in the dark theme
+   and after the retheme below in the light one. The grid goes back to its top
+   after each shot, so the shots that follow frame what they did before. */
+async function shootVersion(name) {
+  const line = page.locator('.set-version')
+  await line.scrollIntoViewIfNeeded()
+  const said = ((await line.textContent()) ?? '').trim()
+  assert(/^MEW \d{4}\.\d{1,2}\.\d+/.test(said), `the version line reads "${said}"`)
+  await page.waitForTimeout(150)
+  await page.screenshot({ path: `${outDir}/${name}.png` })
+  await page.$eval('.set-grid', (el) => {
+    el.scrollTop = 0
+  })
+}
+await shootVersion('6b-settings-version')
+
 /* 5b · the sync pause (#25): a live calendar whose sign-in expired shows an
    honest paused line and a deliberate reconnect control — the browser must
    never open on its own, so the exit is a click that lives right here. */
@@ -1105,6 +1121,7 @@ await page.click('.petopt:has-text("Fox")')
 await page.click('.segc button:has-text("Pet white")')
 await page.waitForTimeout(400)
 await page.screenshot({ path: `${outDir}/7-fox-petwhite.png` })
+await shootVersion('7b-settings-version-light')
 
 /* 6 · what mew's noticed (#287) — the insights card shows the science from
    the seeded memory (populated rides in 6-settings.png), each row carrying
@@ -1233,11 +1250,16 @@ phase = 'web-research'
   await page.waitForSelector('.seg2')
   await page.fill(composer, 'is a 90-minute focus block better?')
   await page.press(composer, 'Enter')
-  const sources = page.locator('.cm.sources').last()
+  const sources = page.locator('.sources').last()
   await sources.waitFor({ timeout: 4000 })
   assert(
-    /# sources:.*Leroy, 2009/.test((await sources.textContent()) ?? ''),
-    'the evidence answer must pin its paper in a sources row'
+    (await sources.locator('.src-chip').textContent())?.startsWith('sources · 1'),
+    'the evidence answer must pin its paper behind a sources chip'
+  )
+  await sources.locator('.src-chip').click()
+  assert(
+    /Leroy, 2009/.test((await sources.locator('.src-list').textContent()) ?? ''),
+    'the open sources list names the paper'
   )
   const reply = (await page.$$eval('.log', (els) => els.map((e) => e.textContent).join('\n')))
     .split("Here's what the research supports")
@@ -1253,7 +1275,7 @@ phase = 'web-research'
   await sources.scrollIntoViewIfNeeded()
   await page.waitForTimeout(300)
   await page.screenshot({ path: `${outDir}/17-sources-row.png` }) // gitignored — proof
-  console.log('web research: the Settings row and a keyless sources row asserted')
+  console.log('web research: the Settings row and a keyless sources list asserted')
 }
 
 /* task 117 (2): a browser that keeps MEW's copy only as space allows (its

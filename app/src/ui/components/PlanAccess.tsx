@@ -15,7 +15,9 @@ import {
   type ChatGptPlanIssue,
 } from '../../adapters/model/planState'
 import { useMew } from '../../state/store'
+import { CHATGPT_SIGN_IN } from '../../adapters/signInLink'
 import { Button } from '../primitives'
+import { SignInLinkChip } from './SignInLinkChip'
 
 export interface PlanAccessCardProps {
   desktop: boolean
@@ -80,9 +82,13 @@ export function PlanAccessCard({
             </p>
           )}
           {!visibleAccount ? (
-            <Button onClick={onContinue} disabled={busy} data-oai-siwc-button>
-              {busy ? 'Opening ChatGPT…' : 'Continue with ChatGPT'}
-            </Button>
+            <>
+              <Button onClick={onContinue} disabled={busy} data-oai-siwc-button>
+                {busy ? 'Opening ChatGPT…' : 'Continue with ChatGPT'}
+              </Button>
+              {/* task 296: beside the tap that opened the browser */}
+              <SignInLinkChip host={CHATGPT_SIGN_IN} />
+            </>
           ) : (
             <>
               <p className="rs">
@@ -120,9 +126,12 @@ export function PlanAccessCard({
               )}
               <div className="plan-actions">
                 {!visibleAccount.planUsage ? (
-                  <Button onClick={onContinue} disabled={busy} data-oai-siwc-button>
-                    {busy ? 'Opening ChatGPT…' : 'Enable ChatGPT plan use'}
-                  </Button>
+                  <>
+                    <Button onClick={onContinue} disabled={busy} data-oai-siwc-button>
+                      {busy ? 'Opening ChatGPT…' : 'Enable ChatGPT plan use'}
+                    </Button>
+                    <SignInLinkChip host={CHATGPT_SIGN_IN} />
+                  </>
                 ) : (
                   <Button onClick={onManage}>Manage usage</Button>
                 )}

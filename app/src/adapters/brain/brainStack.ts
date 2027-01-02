@@ -7,6 +7,7 @@
    graph. */
 
 export { createGbrainHttp } from './gbrainHttp'
+export { replayBackfill, sidecarHoldsBackfill } from './backfill'
 export {
   blockEventPage,
   chatBatchPage,

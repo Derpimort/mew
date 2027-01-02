@@ -394,7 +394,7 @@ describe('#12 — never a chip that could touch a block it did not name', () => 
     expect(drop?.reply).toBe('remove the Groceries today at 14:00')
   })
 
-  /* peer review of #63 (coderpa): the shift chip's exactness guard, pinned. A
+  /* peer review of #63: the shift chip's exactness guard, pinned. A
      same-titled block at the same minute on an EARLIER day means the shift
      reply ("move the release review at 14:00 to …") resolves to THAT block —
      picking it would move today's review and leave the new one on Groceries. */
@@ -515,7 +515,7 @@ describe('#12 — never a chip that could touch a block it did not name', () => 
   })
 })
 
-/* ── a drop chip picked after midnight (peer review of #89, coderpa) ── */
+/* ── a drop chip picked after midnight (peer review of #89) ─────────── */
 
 describe('#12 — a drop chip re-checks at pick time: its day words mean the day it is picked', () => {
   const groceriesOn = (id: string, dayKey: string) =>

@@ -15,7 +15,7 @@
 
    Shifted Date by init script (Wednesday 2027-01-13, 09:40, running), quiet hours over the clock
    so no tick nudge posts unasked, every non-local host blocked; 0 page errors and 0 non-local
-   requests asserted. Written while local runs were paused: CI's e2e job is its first run. */
+   requests asserted. */
 
 import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test'
 

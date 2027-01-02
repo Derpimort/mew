@@ -183,12 +183,12 @@ check(
   'after a message of yours, "put it back" stays live'
 )
 
-/* 3b · the tap says what it would set aside, your message counted, and
-   waits for one more tap, which takes focus */
+/* 3b · the tap says what it would set aside, only your own message counted,
+   and waits for one more tap, which takes focus */
 await wayBack('put it back').first().click()
 const asked = await until(
   async () =>
-    /Putting it back sets aside what changed here since the restore: \d+ chat messages\. I keep a copy of that first in Documents\/MEW\/mew-backup-before-put-back\.json/.test(
+    /Putting it back sets aside what changed here since the restore: 1 chat message\. I keep a copy of that first in Documents\/MEW\/mew-backup-before-put-back\.json/.test(
       (await page.textContent('.session-scroll')) ?? ''
     ),
   8000
@@ -220,7 +220,7 @@ await bothThemes('desktop-3b-put-back')
 await wayBack('bring it back').click()
 const brought = await until(
   async () =>
-    /Brought back what the put-back set aside: \d+ chat messages\./.test(
+    /Brought back what the put-back set aside: 1 chat message\./.test(
       (await page.textContent('.session-scroll')) ?? ''
     ),
   8000
@@ -254,5 +254,159 @@ const wrote = await until(
 check(!!wrote, 'the close request writes the backup through the shell (fs.writeTextFile)')
 const latest = await page.evaluate(() => window.__tauri.files.get('MEW/mew-backup.json') ?? '')
 check(latest.includes('inbox'), 'the written backup carries the new block')
+
+/* 5 · task 162: the Privacy & model card's values and its two "reload MEW"
+   buttons, at 1280x720 and 1440x900 in both themes. Each size gets a fresh
+   desktop stand-in with the shell's chunk and the brain's chunk cut: the
+   owner's brain, switched on at a 127.0.0.1 address, misses its chunk, so the
+   Brain row offers "reload MEW"; a restore picked in Settings waits for the
+   shell, so the restore-wait row offers its own. Measured in the page: (2) the
+   Model picker's label fits inside its box, (3) the two buttons share one
+   look, (4) the Serve key value takes the key field's font and box. */
+const CUT = /\/assets\/(brainStack|desktopShell)-[^/?]*\.js(\?.*)?$/
+const rowOf = (p, title) =>
+  p.locator('.set-row', { has: p.locator('.rt', { hasText: new RegExp(`^${title}$`) }) }).first()
+/* scroll a row into view when it is there: a missing one is a check's red, not a crash */
+const scrollTo = async (loc, block) => {
+  if ((await loc.count()) > 0)
+    await loc.first().evaluate((e, b) => e.scrollIntoView({ block: b }), block)
+}
+for (const vp of [
+  { width: 1280, height: 720 },
+  { width: 1440, height: 900 },
+]) {
+  const size = `${vp.width}x${vp.height}`
+  const ctx = await browser.newContext({ viewport: vp })
+  const p = await ctx.newPage()
+  p.on('pageerror', (e) => {
+    console.log(`PAGE ERROR (${size}):`, e.message)
+    if (!/brainStack|desktopShell/.test(e.message)) pageErrors.push(e.message)
+  })
+  /* each chunk's own count, so the precondition names both (round 1 review) */
+  const cut = { brainStack: 0, desktopShell: 0 }
+  await p.route(CUT, (route) => {
+    cut[new URL(route.request().url()).pathname.match(CUT)[1]]++
+    return route.abort('failed')
+  })
+  await p.addInitScript(installTauriStub, {})
+  await boot(p, base)
+  await configure(p, {
+    brainEnabled: true,
+    brainMode: 'endpoint',
+    brainUrl: 'http://127.0.0.1:9/',
+    brainToken: '',
+  })
+  await p.click('.navlink:has-text("settings")')
+  await p.waitForSelector('.set-card h2')
+  const brainReload = rowOf(p, 'Brain').locator('button', { hasText: 'reload MEW' })
+  check(
+    !!(await until(async () => (await brainReload.count()) === 1, 20000)),
+    `${size}: (precondition) the Brain row offers "reload MEW", its chunk cut`
+  )
+  const [chooser] = await Promise.all([
+    p.waitForEvent('filechooser'),
+    rowOf(p, 'Backup & restore').locator('button', { hasText: 'restore' }).click(),
+  ])
+  await chooser.setFiles({
+    name: 'mew-backup.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(backup)),
+  })
+  const waitRow = p.locator('[data-restore-wait="needs-reload"]')
+  check(
+    !!(await until(async () => (await waitRow.count()) === 1, 10000)),
+    `${size}: (precondition) the restore waits for the shell, on its own row`
+  )
+  check(
+    cut.brainStack > 0 && cut.desktopShell > 0,
+    `${size}: (precondition) the two chunks were asked for, and cut (brain ${cut.brainStack}, shell ${cut.desktopShell})`
+  )
+
+  for (const theme of ['carbon', 'white']) {
+    await configure(p, { themeMode: theme })
+    await p.waitForTimeout(300)
+    const m = await p.evaluate(async () => {
+      await document.fonts.ready
+      const row = (t) =>
+        [...document.querySelectorAll('.set-row')].find(
+          (r) => r.querySelector('.rt')?.textContent?.trim() === t
+        )
+      const reload = (root) =>
+        [...(root?.querySelectorAll('button') ?? [])].find(
+          (b) => b.textContent?.trim() === 'reload MEW'
+        )
+      const css = (e) => getComputedStyle(e)
+      const sel = row('Model')?.querySelector('select')
+      let fit = null
+      if (sel) {
+        const s = css(sel)
+        const g = document.createElement('canvas').getContext('2d')
+        g.font = `${s.fontStyle} ${s.fontWeight} ${s.fontSize} ${s.fontFamily}`
+        const label = sel.options[sel.selectedIndex]?.text ?? ''
+        fit = {
+          label,
+          need: Math.ceil(g.measureText(label).width),
+          room: Math.floor(
+            sel.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight)
+          ),
+        }
+      }
+      const look = (b) =>
+        b && {
+          cls: b.className,
+          bg: css(b).backgroundColor,
+          border: `${css(b).borderTopWidth} ${css(b).borderTopStyle} ${css(b).borderTopColor}`,
+          color: css(b).color,
+          radius: css(b).borderTopLeftRadius,
+        }
+      const serve = row('Serve key')?.querySelector('button.keyfield')
+      return {
+        fit,
+        value: sel && { family: css(sel).fontFamily, size: css(sel).fontSize },
+        serve: serve && {
+          text: serve.textContent?.trim(),
+          family: css(serve).fontFamily,
+          size: css(serve).fontSize,
+          border: css(serve).borderTopWidth,
+          pad: `${css(serve).paddingTop} ${css(serve).paddingLeft}`,
+        },
+        brain: look(reload(row('Brain'))),
+        wait: look(reload(document.querySelector('[data-restore-wait]'))),
+      }
+    })
+    console.log(`${size} ${theme}:`, JSON.stringify(m))
+    const at = `${size} ${theme}`
+    check(
+      m.fit?.label === 'Claude Sonnet 5 · cheap & capable',
+      `${at}: (precondition) the Model picker shows Claude Sonnet 5`
+    )
+    check(
+      !!m.fit && m.fit.need <= m.fit.room,
+      `${at}: (2) the Model picker's label fits its box (${m.fit?.need} px in ${m.fit?.room} px)`
+    )
+    check(!!m.brain && !!m.wait, `${at}: (precondition) both "reload MEW" buttons are on screen`)
+    check(
+      !!m.brain && JSON.stringify(m.brain) === JSON.stringify(m.wait),
+      `${at}: (3) the two "reload MEW" buttons share one look`
+    )
+    check(
+      m.serve?.text === 'no key (local serve)',
+      `${at}: (precondition) the Serve key value reads "no key (local serve)"`
+    )
+    check(
+      !!m.serve &&
+        m.serve.family === m.value?.family &&
+        m.serve.size === m.value?.size &&
+        m.serve.border === '1px' &&
+        m.serve.pad === '5px 10px',
+      `${at}: (4) the Serve key value takes the key field's font and box`
+    )
+    await scrollTo(rowOf(p, 'Model'), 'start')
+    await shot(p, `${out}/small-truths-${size}-${theme}-model.png`)
+    await scrollTo(waitRow, 'end')
+    await shot(p, `${out}/small-truths-${size}-${theme}-reload.png`)
+  }
+  await ctx.close()
+}
 
 await finish(browser, pageErrors, `✓ desktop surfaces verified → ${out}`)

@@ -31,8 +31,7 @@
       block with "comes off".
    "A second start says nothing" (3) is read after a fence: the planner chunk, which the start
    loads and which the line waits for (store.ts afterPlanner), is imported in the page by the same
-   URL, so its import resolves after the app's own, and any line owed is posted by then. Written by
-   ui-tester-putback while local runs were paused: CI's e2e job is its first run. */
+   URL, so its import resolves after the app's own, and any line owed is posted by then. */
 
 import { test, expect, type BrowserContext, type Locator, type Page } from '@playwright/test'
 import { boot } from './helpers'

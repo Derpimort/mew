@@ -76,7 +76,7 @@ import { join } from 'node:path'
     The machinery stays because the next rotted proof will want it, and because
     of what happened when it nearly shipped populated: an exemption whose reason
     describes a string no longer in the file it describes is a false reasoning
-    trail inside the guard against false reasoning trails. coderpa measured that
+    trail inside the guard against false reasoning trails. A peer measured that
     window rather than arguing it — copied the repaired proofs onto this branch,
     left them unwired exactly as this PR would have, and the guard reported
     "15 of 17 reachable, 2 exempt" with both proofs passing. Hence the merge

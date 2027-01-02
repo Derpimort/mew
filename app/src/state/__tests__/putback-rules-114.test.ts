@@ -32,6 +32,7 @@ import type { BrainPage, BrainRecordPage } from '../../adapters/brain/types'
 import {
   META_SLUG,
   RECORD_V,
+  hash64,
   parseRecord,
   prefFromBody,
   prefSlug,
@@ -39,7 +40,9 @@ import {
 import { renderRecord, slugOfRef, stateKey } from '../../adapters/brain/recordRender'
 import { forgottenPrefPage, prefPage } from '../../adapters/brain/senses'
 import type { BaseRow, DirtyRow } from '../../adapters/brain/syncStore'
+import { choicesActive } from '../../domain/choices'
 import type { MemoryEvent, PrefPayload, Settings } from '../../domain/types'
+import { setLoggerSink } from '../../adapters/logger'
 import {
   aiAdapterMock,
   clearTimersKeepClock,
@@ -158,6 +161,10 @@ vi.mock('../../adapters/brain/syncStore', async (importOriginal) => {
 vi.mock('../../adapters/desktop', () => ({
   ...desktopMock(),
   isTauri: () => h.tauri,
+  /* where each way back's copy sits, as the desktop names it (task 305's
+     line says it) */
+  restoreSnapshotPath: (which = 'restore') =>
+    `Documents/MEW/mew-backup-before-${which === 'earlier' ? 'earlier-restore' : which}.json`,
   /* the way back's copy as the shell writes a file whole: its own temp
      file first, then a rename over the file, with one temp name per file
      (desktopShell's writeWhole). A rename whose temp file is gone fails,
@@ -1338,5 +1345,411 @@ describe("task 290: a put-back with the switch turned on since the restore keeps
       value: 'starts 19:00',
     })
     expect(rulebook(), 'the week plans as before the restore').toEqual(BEFORE)
+  })
+})
+
+/* Task 305: a way back's copy on disk that reads as something other than
+   whole JSON (cut off by a write in place, #291 J2) reads the same at every
+   start. Before, its chip stayed offered and every start's replay stopped at
+   it (sendsFromDisk), so this device's rules reached the brain at no start
+   for as long as the chip stayed. Now the first start or tap that finds it
+   ends its chip with one line that names where the file stays, untouched,
+   and the replay sends. A copy that does not open is read again, as before
+   (task 141), and one that reads is offered as before. */
+describe("task 305: a way back's copy that does not parse ends its chip with one line, and the rules go to the brain again", () => {
+  const LAST =
+    'The way back from your last restore has ended: the copy I kept from before it reads as something other than a MEW copy. It stays untouched in Documents/MEW/mew-backup-before-restore.json, and your rules go to your brain again.'
+  const EARLIER =
+    'The way back from your earlier restore has ended: the copy I kept from before it reads as something other than a MEW copy. It stays untouched in Documents/MEW/mew-backup-before-earlier-restore.json.'
+  const ended = () => mewSaid(/^The way back from your (last|earlier) restore has ended/)
+  /** a copy cut off partway, as a write in place leaves one */
+  const torn = (json: string) => json.slice(0, Math.floor(json.length / 2))
+  /** the way backs offered on screen, by their chips' words */
+  const offered = () =>
+    chat()
+      .filter((m) => choicesActive(chat(), m))
+      .flatMap((m) => m.choices!.filter((c) => c.id.startsWith('put-back-')).map((c) => c.label))
+  /** a put-back's ask still standing, by its chip */
+  const asks = () =>
+    chat()
+      .filter((m) => choicesActive(chat(), m))
+      .flatMap((m) => m.choices!.filter((c) => c.id.startsWith('set-aside-')))
+  /** the brain away at the restore, so its replay sends nothing then */
+  const restoredAway = async (url: string) => {
+    h.tauri = true
+    brainHolds(pref('swim', 'starts 06:00'))
+    brainHolds(pref('yoga', 'starts 19:00'))
+    await boot(url)
+    h.down = true
+    await restore()
+    expect(offered(), 'SPEC: the restore offers its way back').toEqual(['put it back'])
+    expect(olderPage('piano'), 'SPEC: the brain heard nothing at the restore').toBeNull()
+  }
+
+  it("(1) a start finds the copy cut off: one line, the chip ends, that start's replay sends the backup's piano, the file stays as it is, and a later start says nothing more", async () => {
+    await restoredAway('http://brain-torn-at-start.example.test:3131')
+    const dead = torn(h.file!)
+    h.file = dead
+    h.down = false
+    await relaunch()
+    expect(
+      ended().map((m) => m.body),
+      'one line says the way back has ended, where the copy stays, and that the rules go to the brain'
+    ).toEqual([LAST])
+    expect(offered(), 'its chip ends').toEqual([])
+    expect(olderPage('piano'), "that start's replay sends the backup's piano").toBe('starts 18:00')
+    expect(h.file, 'the file stays exactly as it is').toBe(dead)
+
+    await relaunch()
+    expect(ended(), 'a later start says it again at no point').toHaveLength(1)
+    expect(offered(), 'and offers no way back').toEqual([])
+    expect(h.file, 'the file still stays as it is').toBe(dead)
+  })
+
+  it('(2) a tap finds the copy cut off since the start: the one line in place of "out of reach just now", the chip ends, the file stays, and the next start\'s replay sends piano with nothing more said', async () => {
+    await restoredAway('http://brain-torn-at-tap.example.test:3131')
+    await relaunch()
+    expect(olderPage('piano'), 'SPEC: the brain, still away, heard nothing').toBeNull()
+    const c = chip()
+    expect(c, 'SPEC: the way back is offered after the start').not.toBeNull()
+    const dead = torn(h.file!)
+    h.file = dead
+    await tap(c!.msg.id, c!.choice.id)
+    expect(
+      mewSaid(/out of reach just now/),
+      'the tap says the way back has ended, not that the copy waits for another try'
+    ).toEqual([])
+    expect(
+      ended().map((m) => m.body),
+      'one line'
+    ).toEqual([LAST])
+    expect(offered(), 'the chip ends').toEqual([])
+    expect(mewSaid(/^Put back:/), 'the week stays as the restore left it').toEqual([])
+    expect(h.file, 'the file stays exactly as it is').toBe(dead)
+
+    h.down = false
+    await relaunch()
+    expect(olderPage('piano'), "the next start's replay sends the backup's piano").toBe(
+      'starts 18:00'
+    )
+    expect(ended(), 'and says nothing more').toHaveLength(1)
+    expect(offered()).toEqual([])
+  })
+
+  it('(3) CONTROL: a copy that does not open is read again: no such line, the chip stays, and piano waits for the start where it opens', async () => {
+    await restoredAway('http://brain-unopened-305.example.test:3131')
+    h.down = false
+    h.unreadable = true
+    await relaunch()
+    await relaunch()
+    expect(ended(), 'SPEC: no such line for a copy that does not open').toEqual([])
+    expect(offered(), 'SPEC: its chip stays').toEqual(['put it back'])
+    expect(olderPage('piano'), 'SPEC: the replay waits for it').toBeNull()
+
+    h.unreadable = false
+    await relaunch()
+    expect(ended(), 'SPEC: and none once it opens').toEqual([])
+    expect(offered(), 'SPEC: the chip stays').toEqual(['put it back'])
+    expect(olderPage('piano'), "SPEC: that start's replay sends piano").toBe('starts 18:00')
+    expect(fileNotes(), 'SPEC: and notes it in the copy').toEqual(['gym', 'piano', 'yoga'])
+  })
+
+  it('(4) CONTROL: a copy that reads is offered as before: no such line, the replay notes what it sends in it, and the chip puts it back', async () => {
+    await restoredAway('http://brain-readable-305.example.test:3131')
+    h.down = false
+    await relaunch()
+    expect(ended(), 'SPEC: no such line').toEqual([])
+    expect(offered(), 'SPEC: the chip stays').toEqual(['put it back'])
+    expect(olderPage('piano'), "SPEC: that start's replay sends piano").toBe('starts 18:00')
+    expect(fileNotes(), 'SPEC: and notes it in the copy').toEqual(['gym', 'piano', 'yoga'])
+    await putBack()
+    expect(
+      mewSaid(/^Put back: your data is as it was before the restore\./),
+      'SPEC: the put-back is said'
+    ).toHaveLength(1)
+    expect(ended(), 'SPEC: still no such line').toEqual([])
+  })
+
+  /* two way backs, one whose copy reads and one whose copy does not: only
+     the dead one's chip ends, the other stays offered, and the replay reads
+     the live copy's notes first, as it does for one */
+  it("(5) two restores, the earlier one's copy cut off: its chip ends with one line, the last one's chip stays, and the replay notes what it sends in the last copy", async () => {
+    await restoredAway('http://brain-two-one-torn.example.test:3131')
+    await restore()
+    expect(offered(), 'SPEC: both way backs are offered').toEqual([
+      'put it back',
+      'put back the earlier copy',
+    ])
+    const last = h.file
+    const dead = torn(h.others.earlier!)
+    h.others.earlier = dead
+    h.down = false
+    await relaunch()
+    expect(
+      ended().map((m) => m.body),
+      "one line, for the earlier restore's copy"
+    ).toEqual([EARLIER])
+    expect(offered(), "only the earlier restore's chip ends").toEqual(['put it back'])
+    expect(olderPage('piano'), "the start's replay sends piano").toBe('starts 18:00')
+    expect(fileNotes(), 'and notes it in the last copy, for its put-back').toEqual([
+      'gym',
+      'piano',
+      'yoga',
+    ])
+    expect(h.others.earlier, 'the earlier file stays exactly as it is').toBe(dead)
+    expect(idIn(h.file), 'the last copy stays its own').toBe(idIn(last))
+
+    await relaunch()
+    expect(ended(), 'a later start says nothing more').toHaveLength(1)
+    expect(offered(), "and the last restore's chip still stays").toEqual(['put it back'])
+  })
+
+  it("(5b) two restores, the last one's copy cut off: its chip ends with one line, the earlier one's chip stays, and the replay sends piano", async () => {
+    await restoredAway('http://brain-two-last-torn.example.test:3131')
+    await restore()
+    const earlier = h.others.earlier
+    const dead = torn(h.file!)
+    h.file = dead
+    h.down = false
+    await relaunch()
+    expect(
+      ended().map((m) => m.body),
+      "one line, for the last restore's copy"
+    ).toEqual([LAST])
+    expect(offered(), "only the last restore's chip ends").toEqual(['put back the earlier copy'])
+    expect(olderPage('piano'), "the start's replay sends piano").toBe('starts 18:00')
+    expect(h.file, 'the file stays exactly as it is').toBe(dead)
+    expect(h.others.earlier, 'the earlier copy stays as it was').toBe(earlier)
+  })
+
+  /* review m1: the second file cut off at a later start, in either order.
+     A cut-off file cannot say which restore it holds, so a chip that reads
+     cut off in both names both; the file whose line was said since that
+     chip's restore line is said again at no start */
+  it("(5c) two restores, the earlier copy cut off at one start and the last one at the next: each file's line is said once", async () => {
+    await restoredAway('http://brain-two-earlier-then-last.example.test:3131')
+    await restore()
+    h.others.earlier = torn(h.others.earlier!)
+    h.down = false
+    await relaunch()
+    expect(
+      ended().map((m) => m.body),
+      "SPEC: the earlier file's line"
+    ).toEqual([EARLIER])
+    expect(offered(), "SPEC: the last restore's chip stays").toEqual(['put it back'])
+
+    h.file = torn(h.file!)
+    await relaunch()
+    expect(
+      ended().map((m) => m.body),
+      "the last file's line, and the earlier one's said once"
+    ).toEqual([EARLIER, LAST])
+    expect(offered(), 'no way back is offered').toEqual([])
+    await relaunch()
+    expect(ended(), 'a later start says nothing more').toHaveLength(2)
+  })
+
+  it("(5d) two restores, the last copy cut off at one start and the earlier one at the next: each file's line is said once", async () => {
+    await restoredAway('http://brain-two-last-then-earlier.example.test:3131')
+    await restore()
+    h.file = torn(h.file!)
+    h.down = false
+    await relaunch()
+    expect(
+      ended().map((m) => m.body),
+      "SPEC: the last file's line"
+    ).toEqual([LAST])
+    expect(offered(), "SPEC: the earlier restore's chip stays").toEqual([
+      'put back the earlier copy',
+    ])
+
+    h.others.earlier = torn(h.others.earlier!)
+    await relaunch()
+    expect(
+      ended().map((m) => m.body),
+      "the earlier file's line, and the last one's said once"
+    ).toEqual([LAST, EARLIER])
+    expect(offered(), 'no way back is offered').toEqual([])
+    await relaunch()
+    expect(ended(), 'a later start says nothing more').toHaveLength(2)
+  })
+
+  /* review m1b: the ask a tap posts carries the way back's chip too, and
+     it comes after the first file's line; the file whose line was said is
+     said again at no start, whichever message holds the chip */
+  it("(5e) two restores, the last copy cut off at one start, then the earlier way back's ask left standing, then the earlier copy cut off: each file's line is said once", async () => {
+    await restoredAway('http://brain-two-ask-between.example.test:3131')
+    await restore()
+    h.file = torn(h.file!)
+    h.down = false
+    await relaunch()
+    expect(
+      ended().map((m) => m.body),
+      "SPEC: the last file's line"
+    ).toEqual([LAST])
+
+    useMew.getState().capture('Call the dentist')
+    await run(5_000)
+    const c = chip()
+    expect(c?.choice.label, 'SPEC: the earlier way back is offered').toBe(
+      'put back the earlier copy'
+    )
+    await tap(c!.msg.id, c!.choice.id)
+    expect(asks(), "SPEC: its ask stands, after the last file's line").toHaveLength(1)
+
+    h.others.earlier = torn(h.others.earlier!)
+    await relaunch()
+    expect(
+      ended().map((m) => m.body),
+      "the earlier file's line, and the last one's said once"
+    ).toEqual([LAST, EARLIER])
+    expect(offered(), 'no way back is offered').toEqual([])
+    expect(asks(), 'and the ask ends with it').toEqual([])
+  })
+
+  /* review n2: the line is one of MEW's own lines about the put-back, so it
+     is no change since the restore (chatAfter) */
+  it('(5f) two restores, the earlier copy cut off: with nothing else changed since, "put it back" acts at once, with no ask', async () => {
+    h.tauri = true
+    brainHolds(pref('swim', 'starts 06:00'))
+    brainHolds(pref('yoga', 'starts 19:00'))
+    await boot('http://brain-two-then-tap.example.test:3131')
+    await restore()
+    await restore()
+    await relaunch()
+    h.others.earlier = torn(h.others.earlier!)
+    await relaunch()
+    expect(
+      ended().map((m) => m.body),
+      "SPEC: the earlier file's line"
+    ).toEqual([EARLIER])
+    const c = chip()
+    expect(c?.choice.label, "SPEC: the last restore's way back stays").toBe('put it back')
+    await tap(c!.msg.id, c!.choice.id)
+    expect(asks(), 'the tap asks nothing').toEqual([])
+    expect(
+      mewSaid(/^Put back: your data is as it was before the restore\./),
+      'it puts back at once'
+    ).toHaveLength(1)
+  })
+
+  /** the backup's text, as the export writes it */
+  const backupText = () =>
+    JSON.stringify({
+      blocks: [...fakeDb.blocks.values()],
+      captures: [...fakeDb.captures.values()],
+      chat: fakeDb.chatAsc(),
+      memory: [...fakeDb.memory.values()],
+      settings: fakeDb.settings,
+    })
+
+  /* review round 3, M1: the line is keyed on a tag MEW makes as it writes
+     the copy, never on what the copy holds. A print of the file (the
+     cyrb53 mixing MEW has) is in no chat id and in no backup */
+  it('(6) the line and every backup after it hold no print of the cut-off copy', async () => {
+    await restoredAway('http://brain-no-print.example.test:3131')
+    await restore()
+    const last = torn(h.file!)
+    const earlier = torn(h.others.earlier!)
+    h.file = last
+    h.others.earlier = earlier
+    h.down = false
+    await relaunch()
+    expect(
+      ended().map((m) => m.body),
+      'SPEC: both lines'
+    ).toEqual([LAST, EARLIER])
+    for (const print of [hash64(last), hash64(earlier)]) {
+      expect(
+        chat()
+          .filter((m) => m.id.includes(print))
+          .map((m) => m.id),
+        'no chat id holds a print of a copy'
+      ).toEqual([])
+      expect(backupText().includes(print), 'and the backup text holds none').toBe(false)
+    }
+  })
+
+  /* a restore writes its own copy at that path, with a tag of its own: a
+     copy it writes that is cut off gets its line, even with the chat
+     holding an earlier copy's line (the backup it restored carried it) */
+  it("(7) a restore of a backup that holds the last copy's line: its own copy, cut off, gets its own line", async () => {
+    await restoredAway('http://brain-line-in-backup.example.test:3131')
+    h.file = torn(h.file!)
+    h.down = false
+    await relaunch()
+    expect(
+      ended().map((m) => m.body),
+      "SPEC: the first copy's line"
+    ).toEqual([LAST])
+    const text = backupText()
+
+    await useMew.getState().importData(text)
+    await run(5_000)
+    expect(ended(), "SPEC: the restored chat holds the first copy's line").toHaveLength(1)
+    expect(offered(), 'SPEC: the restore offers its own way back').toEqual(['put it back'])
+    h.file = torn(h.file!)
+    await relaunch()
+    expect(
+      ended().map((m) => m.body),
+      "its own copy's line"
+    ).toEqual([LAST, LAST])
+    expect(offered(), 'and its chip ends').toEqual([])
+  })
+
+  /* review round 4, n1: a last copy written before tags came, kept as the
+     earlier copy by a later restore, takes its own restore's id as its tag */
+  it("(8) a last copy with no tag, kept as the earlier copy: its tag is its own restore's id", async () => {
+    await restoredAway('http://brain-untagged-earlier.example.test:3131')
+    const first = fileId()
+    /* as a copy written before tags came */
+    const { wayBackTags: _tags, ...untagged } = useMew.getState().settings
+    useMew.setState({ settings: untagged })
+    fakeDb.settings = untagged
+    await restore()
+    expect(idIn(h.others.earlier), 'SPEC: the first copy is kept as the earlier one').toBe(first)
+    expect(useMew.getState().settings.wayBackTags, "each file takes its restore's id").toEqual({
+      restore: fileId(),
+      earlier: first,
+    })
+  })
+
+  /* review round 4 (outside the first diff): the replay's notes meet a copy
+     that reads as other than JSON. A parse's error quotes the text it read,
+     so the copy is checked before it is parsed there, and no log line holds
+     any of it */
+  it("(9) the replay's notes meet a copy that is no JSON since the start: the file stays, and no log line holds its text", async () => {
+    const logged: string[] = []
+    const keep = (...args: unknown[]) => void logged.push(JSON.stringify(args))
+    setLoggerSink({ error: keep, warn: keep, info: keep, debug: keep })
+    try {
+      h.tauri = true
+      brainHolds(pref('swim', 'starts 06:00'))
+      /* the brain holds the backup's yoga already, so the start's replay sends none */
+      brainHolds(pref('yoga', 'starts 20:00'))
+      await boot('http://brain-notes-meet-text.example.test:3131')
+      h.down = true
+      await restore()
+      h.down = false
+      await relaunch()
+      expect(fileNotes(), "SPEC: the start's replay notes what it sent in the copy").toEqual([
+        'gym',
+        'piano',
+      ])
+      const other = 'MARKER-PRIVATE, a file of another kind'
+      h.file = other
+      /* another MEW sets yoga back, so the next replay sends the backup's */
+      brainHolds(pref('yoga', 'starts 19:00'))
+      refreshBrainPrefs()
+      await run(5_000)
+      expect(olderPage('yoga'), "SPEC: the replay sent the backup's yoga").toBe('starts 20:00')
+      expect(h.file, 'the file stays exactly as it is').toBe(other)
+      expect(
+        logged.filter((l) => l.includes('MARKER')),
+        'no log line holds any of its text'
+      ).toEqual([])
+    } finally {
+      setLoggerSink(null)
+    }
   })
 })
