@@ -2721,7 +2721,10 @@ function parseCommandInner(text: string, now: Date): ScheduleIntent {
      "move the release at 19:45 to friday" — the target time pins which (#334),
      distinct from the destination time after "to". A bare 1–7 reads afternoon,
      as the file's due-time and positional-target rules already read it. */
-  const moveM = asMove(lower).match(/^move\s+(.+?)\s+to\s+(.+)$/)
+  const moveM = asMove(lower)
+    /* task 174: "to fridays" is the weekday a series moves to */
+    .replace(/(\sto\s+(?:mon|tues|wednes|thurs|fri|satur|sun)day)s\b/, '$1')
+    .match(/^move\s+(.+?)\s+to\s+(.+)$/)
   if (moveM) {
     const day = parseDayOffset(moveM[2], now)
     const withoutDay = day

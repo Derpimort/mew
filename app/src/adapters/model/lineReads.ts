@@ -7,7 +7,7 @@ import { normTitle } from '../../domain/insights'
 import { parseCommand as ruleParse } from '../../domain/parse'
 import { inferTag } from '../../domain/parseWords'
 import { addDaysKey, dayKey, dayWord, fmtShortDate, fmtTime } from '../../domain/time'
-import { DEFAULT_PLANNABLE_HOURS, type ScheduleIntent } from '../../domain/types'
+import { DEFAULT_PLANNABLE_HOURS, type Block, type ScheduleIntent } from '../../domain/types'
 import { CHOICES_POSTED } from './choicesPosted'
 import type { ToolExecutor, WeekContext } from './types'
 
@@ -191,6 +191,157 @@ function reword(line: string, now: Date, dayStart: number): string {
     })
 }
 
+/* task 174: after make, set, change or update, "to 9h30", "to 9:30" or
+   "to 9h" with an hour up to 12 is a length or the time the block starts */
+const TWO = /^\s*(?:make|set|change|update)\s+(.+?)\s+to\s+((\d{1,2})(?:h(\d\d)?|:(\d\d)))\s*$/i
+
+const hm = (min: number) => `${Math.floor(min / 60)}h${min % 60 ? ` ${min % 60}m` : ''}`
+
+/** The block a resize names: the soonest open one of that name from today
+    on, when the week holds one such block or one series (`one`), and
+    whether it holds any (`any`) */
+function named(ctx: WeekContext, query: string, at?: string): { one?: Block; any: boolean } {
+  const pool = (ctx.blocks ?? [])
+    .filter(
+      (b) =>
+        b.status === 'open' &&
+        b.dayKey >= ctx.todayKey &&
+        normTitle(b.title) === normTitle(query) &&
+        (at == null || fmtTime(b.startMin) === at)
+    )
+    .sort((a, b) => a.dayKey.localeCompare(b.dayKey) || a.startMin - b.startMin)
+  const id = pool[0]?.recurringBlockId
+  return {
+    one:
+      pool.length === 1 || (id && pool.every((b) => b.recurringBlockId === id))
+        ? pool[0]
+        : undefined,
+    any: pool.length > 0,
+  }
+}
+
+/** `why` before what the reading did */
+const saying = (why: string, out: string | Promise<string>) =>
+  typeof out === 'string'
+    ? `${why} ${quiet(out)}`.trim()
+    : out.then((o) => `${why} ${quiet(o)}`.trim())
+
+/** Task 174 (B): "update standup to 9h30" is 9h 30m long or from 9:30.
+    Where the block leaves one reading, MEW acts on it and says why: a length
+    under its present span, or a time outside the owner's hours, is a length;
+    a length past midnight is a time. Where both are possible, the week stays
+    as it is and both are chips (offer-then-confirm). */
+function twoReadings(
+  last: string,
+  now: Date,
+  exec: ToolExecutor,
+  ctx: WeekContext,
+  hours: { startMin: number; endMin: number },
+  run: (intent: ScheduleIntent, text: string) => string | Promise<string>
+): string | Promise<string> | null {
+  const m = last.match(TWO)
+  const mm = Number(m?.[4] ?? m?.[5] ?? 0)
+  if (!m || +m[3] > 12 || mm > 59 || /\bfrom\s+\d/i.test(m[1])) return null
+  const min = +m[3] * 60 + mm
+  const len = ruleParse(`make ${m[1]} ${min} min`, now)
+  if (len.kind !== 'edit' || len.edit?.durationMin !== min || !len.query) return null
+  const { one: b, any } = named(ctx, len.query, len.at)
+  if (!any) return null
+  const pin = len.at ? ` at ${len.at}` : b ? ` at ${fmtTime(b.startMin)}` : ''
+  const asLength = `make ${len.query}${pin} ${min} min`
+  const asTime = `move ${len.query}${pin} to ${fmtTime(min)}`
+  const span = b ? b.endMin - b.startMin : 0
+  const lengthFits = min >= 5 && (!b || b.startMin + min <= 24 * 60)
+  const timeFits = min >= hours.startMin && min < hours.endMin && min + span <= 24 * 60
+  const said = `"${m[2]}" reads as`
+  if (lengthFits && !timeFits)
+    return saying(
+      `${said} a length here: ${fmtTime(min)} is outside your hours (${fmtTime(hours.startMin)}–${fmtTime(hours.endMin)}).`,
+      run(ruleParse(asLength, now), asLength)
+    )
+  if (lengthFits && b && min < span)
+    return saying(
+      `${said} a length here, shorter than the ${hm(span)} ${b.title.split('—')[0].trim()} runs now.`,
+      run(ruleParse(asLength, now), asLength)
+    )
+  if (b && !lengthFits && timeFits)
+    return saying(
+      `${said} a time here: ${hm(min)} from ${fmtTime(b.startMin)} runs past midnight.`,
+      run(ruleParse(asTime, now), asTime)
+    )
+  if (!lengthFits || !timeFits) return null
+  return quiet(
+    exec.offerChoices({
+      prompt: `${said} two things for ${b ? b.title.split('—')[0].trim() : len.query}: ${hm(min)} long, or from ${fmtTime(min)}. One tap sets it.`,
+      options: [
+        { label: `${hm(min)} long`, reply: asLength },
+        { label: `from ${fmtTime(min)}`, reply: asTime },
+      ],
+    })
+  )
+}
+
+/** Task 174 (C'): "change focus from 9h to 11h" is the range (task 144).
+    Focus at 9:00 already says the range: no chip. Focus 9h long now says
+    the length as much: the week stays as it is and both are chips, as in
+    twoReadings (from the day's start on; before it, the pair reads as
+    reword reads it). Otherwise the range, and one chip holds the length
+    where 11h fits the day from where Focus starts. */
+function pairLength(
+  last: string,
+  now: Date,
+  exec: ToolExecutor,
+  ctx: WeekContext,
+  dayStart: number,
+  run: (intent: ScheduleIntent, text: string) => string | Promise<string>
+): string | Promise<string> | null {
+  const p = RESIZE.test(last) ? PAIR.exec(last) : null
+  if (!p || p[3] != null || p[6] != null || +p[4] > 12) return null
+  const from = +p[1] * 60 + Number(p[2] ?? 0)
+  const to = +p[4] * 60 + Number(p[5] ?? 0)
+  const line = reword(last, now, dayStart)
+  const intent = ruleParse(line, now)
+  if (intent.kind !== 'edit' || intent.edit?.startMin !== from || intent.edit?.endMin !== to)
+    return null
+  const b = intent.query ? named(ctx, intent.query, intent.at).one : undefined
+  if (!b || b.startMin === from || b.startMin + to > 24 * 60) return null
+  const name = b.title.split('—')[0].trim()
+  const at = (m: number) => (m === 24 * 60 ? '24:00' : fmtTime(m))
+  const range = {
+    label: `${fmtTime(from)}–${fmtTime(to)}`,
+    reply: `${intent.query} at ${fmtTime(b.startMin)} should be ${fmtTime(from)}-${fmtTime(to)}`,
+  }
+  /* a pair before the day's start reads as reword reads it */
+  if (b.endMin - b.startMin === from && from >= dayStart)
+    return quiet(
+      exec.offerChoices({
+        prompt: `"${p[0].replace(/^from\s+/i, '')}" reads as two things for ${name}: ${range.label}, or ${hm(to)} long. One tap sets it.`,
+        options: [
+          range,
+          {
+            label: `${hm(to)} long`,
+            reply: `make ${intent.query} at ${fmtTime(b.startMin)} ${to} min`,
+          },
+        ],
+      })
+    )
+  const offer = (out: string) => {
+    if (out.includes(range.label))
+      exec.offerChoices({
+        prompt: `If you meant ${hm(to)} long, one tap makes ${name} ${hm(to)} from ${fmtTime(b.startMin)}.`,
+        options: [
+          {
+            label: `${hm(to)} long`,
+            reply: `${intent.query} at ${fmtTime(from)} should be ${fmtTime(b.startMin)}-${at(b.startMin + to)}`,
+          },
+        ],
+      })
+    return out
+  }
+  const out = run(intent, line)
+  return typeof out === 'string' ? offer(out) : out.then(offer)
+}
+
 /** task 73: "paperwork and partner time" is two blocks when both sides are
     titles the owner has used (finished, or named in a rule); a phrase like
     "research and development" stays one. The floor read this in runIntent
@@ -227,14 +378,17 @@ export function readLine(
   ctx: WeekContext,
   run: (intent: ScheduleIntent, text: string) => string | Promise<string>
 ): { reply?: string | Promise<string>; intent?: ScheduleIntent } {
-  /* the owner's day start, from the context's "8:00–22:30" */
-  const start = ctx.plannableHours?.match(/^(\d{1,2}):(\d\d)/)
-  const line = reword(
-    last,
-    now,
-    start ? +start[1] * 60 + +start[2] : DEFAULT_PLANNABLE_HOURS.startMin
-  )
-  const reply = timeChoice(line, now, exec) ?? ifFree(line, now, exec, ctx, run)
+  /* the owner's hours, from the context's "8:00–22:30" */
+  const hrs = ctx.plannableHours?.match(/^(\d{1,2}):(\d\d)\D+(\d{1,2}):(\d\d)/)
+  const hours = hrs
+    ? { startMin: +hrs[1] * 60 + +hrs[2], endMin: +hrs[3] * 60 + +hrs[4] }
+    : DEFAULT_PLANNABLE_HOURS
+  const line = reword(last, now, hours.startMin)
+  const reply =
+    twoReadings(last, now, exec, ctx, hours, run) ??
+    pairLength(last, now, exec, ctx, hours.startMin, run) ??
+    timeChoice(line, now, exec) ??
+    ifFree(line, now, exec, ctx, run)
   return reply != null
     ? { reply }
     : { intent: knownSplit(ruleParse(asCommaLine(line, now), now), ctx) }

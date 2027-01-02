@@ -814,6 +814,8 @@ export {
   removedNames,
   restKeepsLine,
   scopeMoveLine,
+  seriesDayLine,
+  seriesDayOne,
   seriesMove,
   seriesOffer,
 } from './seriesWords'
