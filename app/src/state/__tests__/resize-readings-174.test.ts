@@ -12,7 +12,9 @@
    a forward pair, and one chip holds the other reading, 11h long from where
    Focus starts, where that length fits the day. Focus already at 9:00 says
    the range: no chip. Focus 9h long now says the length as much as the
-   range: nothing changes, and both are chips, as in (B). */
+   range: nothing changes, and both are chips, as in (B). A pair whose range
+   falls outside the owner's hours ("make focus from 1h to 2h": 1:00–2:00)
+   leaves one reading, the length: MEW acts on it and says which and why. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { addDaysKey } from '../../domain/time'
@@ -280,6 +282,27 @@ describe('task 174 (C’): a forward pair of hours is the range, and the length 
       expect(spanOf('focus'), `CLAIM: "${label}" lands its reading`).toEqual(want)
     }
   })
+
+  it.each([
+    ['Focus 1h long', h(13), h(14)],
+    ['Focus 3h long', h(13), h(16)],
+  ] as [string, number, number][])(
+    '%s: "make focus from 1h to 2h" is 1:00–2:00, outside the hours: MEW makes Focus 2h long and says why',
+    async (_name, start, end) => {
+      await boot([block('focus', 'Focus', start, end)])
+      await say('make focus from 1h to 2h')
+      expect
+        .soft(spanOf('focus'), 'CLAIM: the length lands, from where Focus starts')
+        .toEqual([h(13), h(15)])
+      expect
+        .soft(since()[0]?.body, 'CLAIM: the reply says which reading and why')
+        .toMatch(
+          /^"1h to 2h" reads as a length here: 1:00–2:00 is outside your hours \(8:00–22:30\)\./
+        )
+      expect.soft(chipsSince(), 'and no chip').toBeUndefined()
+      expect(useMew.getState().captures, 'nothing is captured').toEqual([])
+    }
+  )
 
   it.each([
     ['Focus already starts at 9:00', 'change focus from 9h to 11h', h(9)],
