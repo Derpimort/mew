@@ -3,9 +3,11 @@
    clear of what the same reply placed or offered. */
 
 import { describe, expect, it } from 'vitest'
-import { bendNotes, isReal, orderAsk } from '../askOrder'
+import * as askOrder from '../askOrder'
+import { bendNotes, foldGiven, isReal, orderAsk, yieldBackOffer, type Trim } from '../askOrder'
 import type { PlanCtx } from '../placement'
-import type { Block, PrefPayload } from '../types'
+import { previewOf, type GhostBlock } from '../preview'
+import type { Block, ChatChoice, ChatMessage, PrefPayload } from '../types'
 import { at, block, HOURS, rule } from './referenceDay'
 
 const TUE = '2026-06-09'
@@ -342,5 +344,173 @@ describe('task 173 — a flexible piece that yields keeps what is left of it', (
         title
       ).toBe(false)
     }
+  })
+})
+
+describe('task 173 (round 3) — a reply’s takings fold per piece (foldGiven)', () => {
+  const R = block('reading', at(14), at(16), { dayKey: WED, tag: 'private' })
+  const W = block('walk', at(9), at(10), { dayKey: WED, tag: 'private' })
+  const as = (b: Block, s: number, e: number): Block => ({ ...b, startMin: s, endMin: e })
+  const keep = (s: number, e: number) => ({ startMin: s, endMin: e })
+  const trim = (b: Block, s: number, e: number): Trim => ({ block: b, keep: keep(s, e) })
+  /* each piece: its title, the span it stood at, then what it keeps or "rests" */
+  const read = (f: { rested: Block[]; trims: Trim[] }) => [
+    ...f.rested.map((b) => [b.title, b.startMin, b.endMin, 'rests']),
+    ...f.trims.map((t) => [
+      t.block.title,
+      t.block.startMin,
+      t.block.endMin,
+      t.keep.startMin,
+      t.keep.endMin,
+    ]),
+  ]
+  const fold = (gave: { rested: Block[]; trims: Trim[] }[]) => {
+    const f = foldGiven(gave)
+    return { offers: f.offers.map(read), back: f.back.map(read) }
+  }
+
+  it('one ask per piece: the fold is the identity', () => {
+    const gave = [
+      { rested: [W], trims: [] },
+      { rested: [], trims: [trim(R, at(15), at(16))] },
+    ]
+    const f = foldGiven(gave)
+    expect(f.offers).toEqual(gave)
+    expect(f.back).toEqual(gave)
+  })
+
+  it('trim, then trim: each offer grows the piece from its last keep to where its ask found it; one way back, whole, at the first ask', () => {
+    expect(
+      fold([
+        { rested: [], trims: [trim(R, at(15), at(16))] },
+        { rested: [], trims: [trim(as(R, at(15), at(16)), at(15, 30), at(16))] },
+      ])
+    ).toEqual({
+      offers: [
+        [['reading', at(14), at(16), at(15, 30), at(16)]],
+        [['reading', at(15), at(16), at(15, 30), at(16)]],
+      ],
+      back: [[['reading', at(14), at(16), at(15, 30), at(16)]], []],
+    })
+  })
+
+  it('trim, then rest: each offer puts the piece back from rest as its ask found it; the way back holds it whole', () => {
+    expect(
+      fold([
+        { rested: [], trims: [trim(R, at(15), at(16))] },
+        { rested: [as(R, at(15), at(16))], trims: [] },
+      ])
+    ).toEqual({
+      offers: [[['reading', at(14), at(16), 'rests']], [['reading', at(15), at(16), 'rests']]],
+      back: [[['reading', at(14), at(16), 'rests']], []],
+    })
+  })
+
+  it('three asks (trim, trim, rest): three offers, one way back, the piece whole', () => {
+    expect(
+      fold([
+        { rested: [], trims: [trim(R, at(15), at(16))] },
+        { rested: [], trims: [trim(as(R, at(15), at(16)), at(15, 30), at(16))] },
+        { rested: [as(R, at(15, 30), at(16))], trims: [] },
+      ])
+    ).toEqual({
+      offers: [
+        [['reading', at(14), at(16), 'rests']],
+        [['reading', at(15), at(16), 'rests']],
+        [['reading', at(15, 30), at(16), 'rests']],
+      ],
+      back: [[['reading', at(14), at(16), 'rests']], [], []],
+    })
+  })
+
+  it('two pieces, the second first taken by ask 2: its way back rides ask 2, never ask 1', () => {
+    expect(
+      fold([
+        { rested: [], trims: [trim(R, at(15), at(16))] },
+        { rested: [W], trims: [trim(as(R, at(15), at(16)), at(15, 30), at(16))] },
+      ])
+    ).toEqual({
+      offers: [
+        [['reading', at(14), at(16), at(15, 30), at(16)]],
+        [
+          ['walk', at(9), at(10), 'rests'],
+          ['reading', at(15), at(16), at(15, 30), at(16)],
+        ],
+      ],
+      back: [[['reading', at(14), at(16), at(15, 30), at(16)]], [['walk', at(9), at(10), 'rests']]],
+    })
+  })
+})
+
+describe('task 173 (round 3) — a tap that gives a piece back short of its whole span offers the way back again', () => {
+  type Again = (
+    chat: readonly ChatMessage[],
+    id: string,
+    was: readonly Block[],
+    blocks: readonly Block[],
+    todayKey: string
+  ) => { body: string; chip: ChatChoice } | null
+  /* cast: the rows reach their claims before the function exists */
+  const backAgain = (...a: Parameters<Again>) =>
+    (askOrder as unknown as { backAgain: Again }).backAgain(...a)
+  const R = block('reading', at(14), at(16), { dayKey: WED, tag: 'private' })
+  const review = block('budget review', at(14), at(15), { dayKey: WED })
+  const report = block('report', at(15), at(15, 30), { dayKey: WED })
+  const as = (b: Block, s: number, e: number): Block => ({ ...b, startMin: s, endMin: e })
+  const left = [review, report, as(R, at(15, 30), at(16))]
+  const chatOf = (rested: Block[], trims: Trim[], blocks: Block[]): ChatMessage[] => {
+    const o = yieldBackOffer(rested, blocks, TUE, trims)!
+    return [
+      {
+        id: 'm1',
+        role: 'mew',
+        body: o.body,
+        ts: 0,
+        choices: [
+          {
+            id: 'yield-back',
+            label: o.label,
+            reply: o.reply,
+            preview: previewOf(TUE, o.ghosts),
+            appliesPreview: true,
+            lasting: true,
+          },
+        ],
+      },
+    ]
+  }
+  const grows = (g: GhostBlock) => [g.kind, g.title, g.from?.startMin, g.startMin, g.endMin]
+
+  it('a trimmed piece grown only part way: the way back again, from where it stands to its whole span', () => {
+    const chat = chatOf([], [{ block: R, keep: { startMin: at(15, 30), endMin: at(16) } }], left)
+    const now = [review, as(R, at(15), at(16))] // report took its other option
+    const again = backAgain(chat, 'yield-back', left, now, TUE)
+    expect(again?.body).toBe(
+      'Putting reading back returns it to tomorrow 14:00–16:00; it then shares 14:00–15:00 with budget review.'
+    )
+    expect(again?.chip.preview?.ghosts.map(grows)).toEqual([
+      ['resize', 'reading', at(15), at(14), at(16)],
+    ])
+    expect([again?.chip.id, again?.chip.lasting, again?.chip.appliesPreview]).toEqual([
+      'yield-back',
+      true,
+      true,
+    ])
+    /* CONTROL: the piece whole, or the way back untouched: nothing again */
+    expect(backAgain(chat, 'yield-back', left, [review, report, R], TUE)).toBeNull()
+    expect(backAgain(chat, 'yield-back', left, left, TUE)).toBeNull()
+  })
+
+  it('a rested piece put back at part of its span: the way back again grows it, with no inbox to leave', () => {
+    const rested = [review, report, block('notes', at(15, 30), at(16), { dayKey: WED })]
+    const chat = chatOf([R], [], rested)
+    const now = [review, report, as(R, at(15, 30), at(16))] // notes took its other option
+    const again = backAgain(chat, 'yield-back', rested, now, TUE)
+    expect(again?.body).toBe(
+      'Putting reading back returns it to tomorrow 14:00–16:00; it then shares 14:00–15:30 with budget review and report.'
+    )
+    expect(again?.chip.preview?.ghosts.map(grows)).toEqual([
+      ['resize', 'reading', at(15, 30), at(14), at(16)],
+    ])
   })
 })

@@ -812,7 +812,7 @@ describe('task 173 — a piece that yields keeps what is left of it, through the
     await settle((ms) => vi.advanceTimersByTime(ms))
     expect(one('budget review', blocks()).dayKey, 'the ask took the other option').not.toBe(FRI)
     expect(fridayReadings(blocks()), 'CLAIM: back as it stood, one block').toEqual([was])
-    expect(mew().at(-1)!.body).toMatch(/Reading .*14:00–16:00 is back as it was\./)
+    expect(mew().at(-1)!.body).toContain(`Reading is back at ${dayInWords(FRI, MON)} 14:00–16:00.`)
   })
 
   it('"undo that" takes back exactly the trim: the piece whole, the ask gone, storage the same; the way back is then stale', async () => {
@@ -890,11 +890,34 @@ describe('task 173 — a piece that yields keeps what is left of it, through the
      sync from 08:00 leaves Friday's work hours no room but reading's, so
      each ask takes from it in turn (budget review first, then report) */
   const wayBacks = () => chat().filter((m) => m.choices?.some((c) => c.id === 'yield-back'))
-  const tapBack = async () => {
-    const [msg] = wayBacks()
+  const tapBack = async (msg = wayBacks()[0]) => {
     await useMew.getState().pickChoice(msg.id, msg.choices!.find((c) => c.lasting)!.id)
     await settle((ms) => vi.advanceTimersByTime(ms))
   }
+  /* an ask's other option: its line, and what it gives reading back (round 3) */
+  const option = (who: string) => {
+    const m = chat().find((x) => x.body.startsWith(`${who} is held`))
+    expect(m, `(premise) ${who}'s other option`).toBeDefined()
+    const alt = m!.choices!.find((c) => c.id === 'alt')!
+    return {
+      msg: m!,
+      alt,
+      line: m!.body,
+      grows: alt
+        .preview!.ghosts.filter((g) => g.title === 'reading')
+        .map((g) => [g.kind, g.from?.startMin, g.from?.endMin, g.startMin, g.endMin]),
+    }
+  }
+  const tapOption = async (who: string) => {
+    const { msg, alt } = option(who)
+    await useMew.getState().pickChoice(msg.id, alt.id)
+    await settle((ms) => vi.advanceTimersByTime(ms))
+  }
+  /* the newest line that says a piece is back */
+  const backLine = () =>
+    mew()
+      .filter((m) => / is back /.test(m.body))
+      .at(-1)?.body
 
   it('two asks cut the same piece: one lasting way back gives it back whole in one tap, and each other option grows it from where the reply left it', async () => {
     await boot(friday({}, at(8)), [...RULES, readingRule(30)])
@@ -922,17 +945,24 @@ describe('task 173 — a piece that yields keeps what is left of it, through the
       'Putting reading back returns it to Friday 14:00–16:00; it then shares 14:00–15:30 with budget review and report.',
     ])
     /* each ask's other option gives back its own part, from where the reply
-       left the piece, so none is stale when it is offered */
-    const grows = chat()
-      .flatMap((m) => m.choices?.filter((c) => c.id === 'alt') ?? [])
-      .flatMap((c) => c.preview?.ghosts ?? [])
-      .filter((g) => g.kind === 'resize' && g.title === 'reading')
-    expect(grows.length, '(premise) an ask offers its other option').toBeGreaterThan(0)
-    for (const g of grows)
-      expect(
-        (g as { from?: unknown }).from,
-        'CLAIM: each other option grows reading from where the reply left it'
-      ).toEqual({ dayKey: FRI, startMin: at(15, 30), endMin: at(16) })
+       left the piece, so none is stale when it is offered (round 3, n2: both
+       options, each with its span) */
+    expect(
+      option('budget review').grows,
+      'CLAIM: budget review’s option grows reading from 15:30–16:00 to 14:00–16:00'
+    ).toEqual([['resize', at(15, 30), at(16), at(14), at(16)]])
+    expect(
+      option('report').grows,
+      'CLAIM: report’s option grows it from 15:30–16:00 to 15:00–16:00'
+    ).toEqual([['resize', at(15, 30), at(16), at(15), at(16)]])
+    /* round 3 (n1): the option says what the piece then shares, as the way back does */
+    expect(option('budget review').line, 'CLAIM: what reading then shares').toContain(
+      'reading back at 14:00–16:00, where it then shares 15:00–15:30 with report'
+    )
+    expect(option('report').line, 'CLAIM: and nothing where it shares nothing').toContain(
+      'reading back at 15:00–16:00'
+    )
+    expect(option('report').line).not.toMatch(/15:00–16:00, where/)
     await tapBack()
     expect(fridayReadings(blocks()), 'CLAIM: one tap: the same block whole again').toEqual([was])
     expect(spanOf(stored().find((b) => b.id === was.id))).toEqual([FRI, at(14), at(16)])
@@ -966,5 +996,84 @@ describe('task 173 — a piece that yields keeps what is left of it, through the
     expect(fridayReadings(blocks()), 'CLAIM: one tap: the same block whole again').toEqual([was])
     expect(spanOf(stored().find((b) => b.id === was.id))).toEqual([FRI, at(14), at(16)])
     expect(inbox(), 'and out of the inbox').toEqual([])
+  })
+
+  /* round 3 (m1): a later ask's other option gives back only what that ask
+     took, so the piece stands short of its whole span; the reply's way back
+     comes again from where it stands, and one tap gives it back whole */
+  it('m1: report’s other option grows reading part way, says so by its span, and the way back comes again: one tap, the same block whole', async () => {
+    await boot(friday({}, at(8)), [...RULES, readingRule(30)])
+    const was = one('reading', fridayReadings(blocks()))
+    await say('plan friday: budget review 1h, report 30m')
+    expect(fridayReadings(blocks()).map(spanOf), '(premise) reading keeps 15:30–16:00').toEqual([
+      [FRI, at(15, 30), at(16)],
+    ])
+    await tapOption('report')
+    expect(spanOf(one('report', blocks())), '(premise) report took its other option').not.toEqual([
+      FRI,
+      at(15),
+      at(15, 30),
+    ])
+    expect(
+      fridayReadings(blocks()).map((b) => [b.id, ...spanOf(b)!]),
+      '(premise) the same block grows to 15:00–16:00'
+    ).toEqual([[was.id, FRI, at(15), at(16)]])
+    expect(backLine(), 'CLAIM: the line names where it is back, not "as it was"').toContain(
+      `Reading is back at ${dayInWords(FRI, MON)} 15:00–16:00.`
+    )
+    expect(
+      wayBacks().map((m) => m.body),
+      'CLAIM: the way back comes again, from where reading stands'
+    ).toEqual([
+      'Putting reading back returns it to Friday 14:00–16:00; it then shares 14:00–15:30 with budget review and report.',
+      'Putting reading back returns it to Friday 14:00–16:00; it then shares 14:00–15:00 with budget review.',
+    ])
+    await tapBack(wayBacks().at(-1))
+    expect(fridayReadings(blocks()), 'CLAIM: one tap: the same block whole again').toEqual([was])
+    expect(spanOf(stored().find((b) => b.id === was.id))).toEqual([FRI, at(14), at(16)])
+    expect(inbox()).toEqual([])
+  })
+
+  it('m1: three asks, notes’ other option puts reading back at its last half hour; the way back comes again: one tap, one block whole, the inbox empty', async () => {
+    await boot(friday({}, at(8)), [...RULES, readingRule(30)])
+    const before = blocks()
+    const was = one('reading', fridayReadings(before))
+    await say('plan friday: budget review 1h, report 30m, notes 30m')
+    expect(spanOf(one('notes', added(before))), '(premise) the third ask').toEqual([
+      FRI,
+      at(15, 30),
+      at(16),
+    ])
+    expect(fridayReadings(blocks()), '(premise) reading rests').toEqual([])
+    expect(
+      inbox().map((c) => [c.title, c.durationMin]),
+      '(premise) the inbox holds it whole'
+    ).toEqual([['reading', 120]])
+    await tapOption('notes')
+    expect(
+      fridayReadings(blocks()).map((b) => [b.id, ...spanOf(b)!]),
+      '(premise) the same block is back at 15:30–16:00'
+    ).toEqual([[was.id, FRI, at(15, 30), at(16)]])
+    expect(backLine(), 'CLAIM: the line names where it is back').toContain(
+      `Reading is back at ${dayInWords(FRI, MON)} 15:30–16:00.`
+    )
+    expect(wayBacks().at(-1)!.body, 'CLAIM: the way back comes again, from where it stands').toBe(
+      'Putting reading back returns it to Friday 14:00–16:00; it then shares 14:00–15:30 with budget review and report.'
+    )
+    await tapBack(wayBacks().at(-1))
+    expect(fridayReadings(blocks()), 'CLAIM: one tap: one block, whole').toEqual([was])
+    expect(spanOf(stored().find((b) => b.id === was.id))).toEqual([FRI, at(14), at(16)])
+    expect(inbox(), 'CLAIM: the inbox empty').toEqual([])
+    expect([...fakeDb.captures.values()], 'CLAIM: no capture stored').toEqual([])
+  })
+
+  it('CONTROL: budget review’s other option gives reading back whole: the way back does not come again', async () => {
+    await boot(friday({}, at(8)), [...RULES, readingRule(30)])
+    const was = one('reading', fridayReadings(blocks()))
+    await say('plan friday: budget review 1h, report 30m')
+    await tapOption('budget review')
+    expect(fridayReadings(blocks()), '(premise) the same block whole').toEqual([was])
+    expect(backLine()).toContain(`Reading is back at ${dayInWords(FRI, MON)} 14:00–16:00.`)
+    expect(wayBacks().length, 'CONTROL: one way back, as the reply left it').toBe(1)
   })
 })
