@@ -54,7 +54,7 @@ import {
   windowStart,
 } from './sessionWindow'
 import { collapseToolRuns } from './toolSteps'
-import { clearLinkNotice, LINK_NOT_OPENED, useLinkNotice } from '../linkNotice'
+import { LinkNoteSlot } from './LinkNote'
 import { SignInLinkChip } from './SignInLinkChip'
 import { GOOGLE_SIGN_IN } from '../../adapters/signInLink'
 
@@ -1091,27 +1091,6 @@ export function QueuedRow({ text, onCancel }: { text: string; onCancel: () => vo
   )
 }
 
-/** A chat link the desktop app could not hand to the browser: one plain line
-    with its address, to open by hand, and "ok" to close it. role=status reads
-    it once; pure props, as QueuedRow. The card's own click (focus the chat
-    box) stays off it, so the address can be selected. */
-export function LinkNotOpenedRow({ url, onClose }: { url: string; onClose: () => void }) {
-  return (
-    <div
-      className="prompt-queued prompt-link-note"
-      role="status"
-      onClick={(e) => e.stopPropagation()}
-    >
-      <span className="q-text">
-        {LINK_NOT_OPENED} <span className="link-addr">{url}</span>
-      </span>
-      <Button variant="chip" size="sm" onClick={onClose} aria-label="close the link note">
-        ok
-      </Button>
-    </div>
-  )
-}
-
 /** The kill switch while a turn runs; Esc does the same (#117). With a message
     queued it reads `stop & send` — stopping already sends the parked message
     via the settle drain (#280), so the accessible name follows the visible
@@ -1135,8 +1114,6 @@ function Prompt({ inputRef }: { inputRef: React.RefObject<HTMLTextAreaElement | 
   /* draft lives in the store so a Focus/Week/Settings switch doesn't drop it */
   const text = useMew((s) => s.promptDraft)
   const setText = useMew((s) => s.setPromptDraft)
-  /* a chat link the desktop app could not open (linkNotice.ts) */
-  const notOpened = useLinkNotice()
   /* mid-composition (IME / dead keys): Enter is committing a character, not
      sending — never submit while a composition is open. */
   const composing = useRef(false)
@@ -1204,7 +1181,7 @@ function Prompt({ inputRef }: { inputRef: React.RefObject<HTMLTextAreaElement | 
         />
       </div>
       {queued != null && <QueuedRow text={queued} onCancel={cancelQueuedSpeak} />}
-      {notOpened != null && <LinkNotOpenedRow url={notOpened} onClose={clearLinkNotice} />}
+      <LinkNoteSlot place="chat" />
       <div className="prompt-hints" id={PROMPT_HINTS_ID}>
         <span className="hint">
           <span className="k">shift+↵</span> newline

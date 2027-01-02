@@ -878,8 +878,8 @@ export async function openClaudeSetup(): Promise<void> {
    be: on the built app no chat link opened and nothing said so (the
    maintainer's 'Leroy, 2009'). So a target=_blank link, the kind that script
    takes, goes to the hook in the capture phase at the window, before anything
-   in the page reads the click. Any other link (a Ctrl or Shift click) stays in
-   the bubble phase, after the page's own handlers: a link that opens itself
+   in the page reads the click. Any other link (a Ctrl, Shift or Cmd click)
+   stays in the bubble phase, after the page's own handlers: a link that opens itself
    (the Claude Code setup link) answers first, and the hook finds the click
    handled and leaves it, so nothing opens twice. */
 const BROWSER_SCHEMES = new Set(['http:', 'https:'])
@@ -925,20 +925,24 @@ const siteOf = (href: string): string | null => {
 }
 
 /** How a link the hook took came out: the opener took it (`opened`), or
-    refused or failed (`false`), so the page can say so. */
-export type LinkReport = (url: string, opened: boolean) => void
+    refused or failed (`false`), so the page can say so; `place` is the
+    data-link-place around the link (the page's place for its note), when
+    there is one. */
+export type LinkReport = (url: string, opened: boolean, place?: string) => void
 
 /** The click hook: a left click on a link that asks for a new window
-    (target=_blank, or Ctrl/Shift held) opens it in the system browser when
-    `browserUrl` accepts it, and otherwise stays put. A link to the app's own
-    origin and a plain in-page click are left to the webview. Each open it
-    asks for is reported once it settles. */
+    (target=_blank, whatever key is held, or Ctrl, Shift or Cmd on any link)
+    opens it in the system browser when `browserUrl` accepts it, and otherwise
+    stays put. A link to the app's own origin and a plain in-page click are
+    left to the webview. Each open it asks for is reported once it settles,
+    with the link's place. */
 export function linkClickHook(
   open: (url: string) => unknown,
   appOrigin: string,
   report: LinkReport = () => {}
 ): (event: LinkClick) => void {
   return (event) => {
+    /* red first: Cmd and Alt are left to the webview, and no place is read */
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.altKey) return
     const link = event.composedPath().find(isLink)
     if (!link || typeof link.href !== 'string' || !link.href) return

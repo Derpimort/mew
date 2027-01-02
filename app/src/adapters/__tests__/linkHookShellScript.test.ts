@@ -205,7 +205,7 @@ describe('MEW’s hook with the shell plugin’s script in the page', () => {
     click(p, p.label)
     await settle()
     expect(opened).toEqual([PAPER])
-    expect(report).toHaveBeenCalledWith(PAPER, true)
+    expect(report).toHaveBeenCalledWith(PAPER, true, undefined)
     /* the plugin's script still asks for shell.open, which the capability
        refuses (linkHook.test.tsx pins that no shell permission is granted) */
     expect(asked.map((a) => a.cmd)).toEqual(['plugin:shell|open'])

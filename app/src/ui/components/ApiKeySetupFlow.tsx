@@ -13,6 +13,7 @@
 import { useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Button } from '../primitives'
+import { LinkNoteSlot } from './LinkNote'
 import { useLayer } from '../layers'
 import { KeyProbeField } from './KeyProbeField'
 import type { RemoteProvider } from '../../adapters/model'
@@ -174,6 +175,8 @@ export function ApiKeySetupFlow({
                     {copied ? 'copied ✓' : 'copy steps'}
                   </Button>
                 </div>
+                {/* a keys page the desktop could not open says so here, in the dialog */}
+                <LinkNoteSlot place="keys" />
                 <p className="aks-copy aks-floor">
                   It opens in a new tab — come back here when you have the key.
                 </p>
