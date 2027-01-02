@@ -1,7 +1,7 @@
 /* Task 103: what the owner keeps apart from work is not counted as work.
    A block's tag is its root tag unless something of the owner's says
    otherwise: the rule's own tag (a priority's area) or the owner's hand
-   (round-299 R1). The life words are in the root, so a rule that names
+   (the round of #299, R1). The life words are in the root, so a rule that names
    gaming finds it private, and a rule that names team review leaves it work.
    A float takes its use's tag, else private. Fixtures: the planner walk's
    export (walkExportFixture.ts) and the neutral scenario as PrefSpec. */
@@ -74,7 +74,7 @@ const DAY: Block[] = [
   block({ title: 'Evening float', startMin: 20 * 60 + 30, endMin: 21 * 60 + 15 }),
 ]
 
-describe('the root: fitness is health, whether or not a rule names it (ruling 4309)', () => {
+describe('the root: fitness is health, whether or not a rule names it', () => {
   it.each<[string, Tag]>([
     ['fitness', 'health'],
     ['Workout', 'health'],
@@ -95,7 +95,7 @@ describe('the root: fitness is health, whether or not a rule names it (ruling 43
   })
 })
 
-describe('round-299 R1: a run or a swim is health when the title is the activity itself', () => {
+describe('a run or a swim is health when the title is the activity itself', () => {
   /* the near misses first: a work thing that holds the word keeps its root tag */
   it.each<[string, Tag]>([
     ['Release dry run', 'work'],
@@ -117,8 +117,8 @@ describe('round-299 R1: a run or a swim is health when the title is the activity
   })
 })
 
-describe('round-299 R1, both doors: a taught rule of the same word leaves the near misses as the root reads them', () => {
-  /* reviewer-gate on c836970: a rule named "run" or "swim" (a standing time,
+describe('both doors: a taught rule of the same word leaves the near misses as the root reads them', () => {
+  /* the review of c836970: a rule named "run" or "swim" (a standing time,
      a budget) took every title holding the word to health. A name whose tag
      comes from the root speaks only where the title's own root agrees. */
   const TAUGHT: PrefPayload[] = [
@@ -202,7 +202,7 @@ describe("task 145: the root's activity words stay the owner's unless the title 
     'Training our model',
     'Training the model',
   ]
-  /* what owners type (reviewer-gate's run on #331, and more): each reads as
+  /* what owners type (a review run on #331, and more): each reads as
      it did on #299's head, or as the activity it is */
   const HEALTH = [
     'training at 6',
@@ -249,8 +249,8 @@ describe("task 145: the root's activity words stay the owner's unless the title 
     'Fitness tracker',
     'Marathon training plan',
     'Exercise plan for the week',
-    /* the verb reading needs a work word after the article (reviewer-gate's
-       round 2 on #331): an article alone is the owner's own activity */
+    /* the verb reading needs a work word after the article (review round 2
+       on #331): an article alone is the owner's own activity */
     'Exercise the dog',
     'Exercise our dog',
     'Training the dog',
@@ -355,10 +355,10 @@ describe("task 145: the root's activity words stay the owner's unless the title 
   })
 })
 
-describe('round-299 R1: teaching a rule never changes a tag by itself', () => {
+describe('teaching a rule never changes a tag by itself', () => {
   const anchor = (match: string, atMin: number) =>
     rule('anchor', match, { t: 'anchor', atMin, durationMin: 60, toleranceMin: 30 })
-  /* rules an owner plausibly teaches for work (reviewer-gate's run of 558901f) */
+  /* rules an owner plausibly teaches for work (a review run of 558901f) */
   const WORK_RULES: PrefPayload[] = [
     anchor('team review', 14 * 60),
     anchor('weekly planning', 9 * 60),
@@ -426,7 +426,7 @@ describe('round-299 R1: teaching a rule never changes a tag by itself', () => {
   })
 })
 
-describe("round-299 R1: a float takes its use's tag, else private", () => {
+describe("a float takes its use's tag, else private", () => {
   const free = rule('float', 'free slot', {
     t: 'float',
     startMin: 20 * 60,

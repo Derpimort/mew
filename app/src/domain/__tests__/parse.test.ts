@@ -1005,8 +1005,7 @@ describe('the keyless floor reads the near misses as meant', () => {
   )
 })
 
-/* Task 73: the first sentences owners type, read keyless (board 3420; rulings
-   3509 and 3687). The store tests in keyless-floor-73.test.ts follow each one
+/* Task 73: the first sentences owners type, read keyless. The store tests in keyless-floor-73.test.ts follow each one
    through to the week. */
 describe('task 73: what owners type first', () => {
   it('a bare "forget that" or "forget it" asks which rule to let go', () => {
@@ -1042,7 +1041,7 @@ describe('task 73: what owners type first', () => {
     })
   })
 
-  it('"next friday" said on a Friday is a week on, with "next" out of the title (ruling 3509)', () => {
+  it('"next friday" said on a Friday is a week on, with "next" out of the title', () => {
     const at = (y: number, m: number, d: number) => new Date(y, m - 1, d, 10)
     const read = (text: string, now: Date) => parseCommand(text, now).places![0]
     /* said on Friday 1 January 2027: Friday 8 January */
@@ -1062,16 +1061,15 @@ describe('task 73: what owners type first', () => {
     expect(read('block review friday at 14:00', at(2027, 1, 1)).dayOffset).toBe(0)
   })
 
-  it('"add" asks for a new block, "block" may reuse one by the name (ruling 3687)', () => {
+  it('"add" asks for a new block, "block" may reuse one by the name', () => {
     expect(parseCommand('add paperwork 1h tomorrow', NOW).places![0].fresh).toBe(true)
     expect(parseCommand('block paperwork 1h tomorrow', NOW).places![0].fresh).toBeUndefined()
   })
 })
 
-/* Ruling 3988 (reviewer-gate's yellow on #287, 3984): a dot before the
-   minutes with am/pm, a bare single hour, and the root tags (day-one table,
-   board 4032: A-tags). From NOW, Tuesday, June 9. */
-describe('ruling 3988: a dotted time, a bare hour, and the root tags', () => {
+/* The review of #287: a dot before the minutes with am/pm, a bare single
+   hour, and the root tags (day-one table, A-tags). From NOW, Tuesday, June 9. */
+describe('a dotted time, a bare hour, and the root tags', () => {
   const read = (text: string) =>
     parseCommand(text, NOW).places!.map((p) => [
       p.dayOffset ?? null,
@@ -1113,7 +1111,7 @@ describe('ruling 3988: a dotted time, a bare hour, and the root tags', () => {
   )
 })
 
-/* Round of #287 (round-287.md, item 1): a polite lead-in before the block
+/* Round of #287 (item 1): a polite lead-in before the block
    verb reads as the verb form. From NOW, Tuesday, June 9. */
 describe('round of #287: a polite ask is the ask', () => {
   const read = (text: string) => {
@@ -1231,7 +1229,7 @@ describe('review of #292: a stated morning, a question, and the phrases', () => 
   })
 })
 
-/* Review of #292 at c86bc85 (comment 8212802202) and ruling 4329: a time
+/* Review of #292 at c86bc85 (comment 8212802202): a time
    written another way, and a lead-in on a question. Each row was red on
    c86bc85, or is a guard kept with it. */
 describe('review of #292, round 2: the same time written another way, a lead-in on a question', () => {
@@ -1312,8 +1310,7 @@ describe('review of #292, round 2: the same time written another way, a lead-in 
   })
 })
 
-/* Review of #292 at aab12ed (comment 8213874516) and the manager's ruling
-   4473: the table of spellings one time comes in (space or none, dots or
+/* Review of #292 at aab12ed (comment 8213874516): the table of spellings one time comes in (space or none, dots or
    none, caps, zero pad), and one lead-in as a statement, a question and a
    choice. Written before the fix. */
 describe('review of #292, round 3: the spelling table and the lead-in table', () => {
@@ -1358,7 +1355,7 @@ describe('review of #292, round 3: the spelling table and the lead-in table', ()
     ['can you add gym at 6pm', [[null, 1080, 'gym']]],
     ['can you add gym at 6pm?', [[null, 1080, 'gym']]],
     ['can you add gym at 6pm or 7pm?', 'chat'],
-    /* a choice, or a second clause after the time, is a question (ruling 4473) */
+    /* a choice, or a second clause after the time, is a question */
     ['can I add gym at 6pm or is the afternoon full?', 'chat'],
     ['can you add a meeting at 3pm or 4pm?', 'chat'],
     ['can you schedule gym at 6pm tomorrow, or is that too late?', 'chat'],

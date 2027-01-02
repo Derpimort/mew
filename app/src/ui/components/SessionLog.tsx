@@ -26,7 +26,7 @@ import { useMew, useLive, clockNow, takesSeat, wayBackHere, wayBackWords } from 
 import { isTauri } from '../../adapters/desktop'
 import { Button } from '../primitives/Button'
 import { Markdown } from './Markdown'
-import type { ChatChoice, ChatMessage } from '../../domain/types'
+import type { ChatChoice, ChatMessage, SourceRef } from '../../domain/types'
 import { choicePicked, choicesLast, lastUserIndex, nudgesAskedAgain } from '../../domain/choices'
 import {
   clearOptionPreview,
@@ -39,7 +39,7 @@ import { createLogFollow, followStore, STICK_THRESHOLD, type LogFollow } from '.
 import { dayKey, fmtDowLong, fmtTime, minOfDay } from '../../domain/time'
 import { TOOL_ERROR_NOTE, TOOL_INTERRUPTED_NOTE } from '../../domain/toolCard'
 import { blocksForDay } from '../../domain/week'
-import { safeHref } from './markdownParser'
+import { sourceRows, sourcesKey, sourcesLabel, sourcesName, type SourceRow } from './sourceList'
 import { streamAnnouncement } from './sessionAnnounce'
 import { cardCase } from './cardCase'
 import { nudgeSubject } from './nudgeSubject'
@@ -54,6 +54,8 @@ import {
   windowStart,
 } from './sessionWindow'
 import { collapseToolRuns } from './toolSteps'
+import { SignInLinkChip } from './SignInLinkChip'
+import { GOOGLE_SIGN_IN } from '../../adapters/signInLink'
 
 /** id the prompt's aria-describedby points at, so a screen reader reads the
     ⌘K / shift+↵ hint line after the textarea's own label. */
@@ -780,30 +782,9 @@ export const LogLine = memo(function LogLine({
             # {msg.observation}
           </div>
         )}
-        {/* the pages or papers the reply drew on (PLANNER 4): a minimal row of
-            links; the VIEW lane owns its final look */}
-        {(msg.sources?.length ?? 0) > 0 && (
-          <div className="cm sources" style={{ paddingLeft: 34 }}>
-            # sources:{' '}
-            {msg.sources!.map((src, i) => {
-              /* SEC 2: a link only for a web address (a restored chat can carry any) */
-              const href = safeHref(src.url)
-              const label = src.title || sourceHost(src.url)
-              return (
-                <span key={src.url}>
-                  {i > 0 && ' · '}
-                  {href ? (
-                    <a className="md-link" href={href} target="_blank" rel="noopener noreferrer">
-                      {label}
-                    </a>
-                  ) : (
-                    label
-                  )}
-                </span>
-              )
-            })}
-          </div>
-        )}
+        {/* the pages or papers the reply drew on (PLANNER 4): one chip that
+            opens in place into their list; closed, a reply stays a reply */}
+        {(msg.sources?.length ?? 0) > 0 && <SourcesChip msgId={msg.id} sources={msg.sources!} />}
         {(msg.choices?.length ?? 0) > 0 && (
           <ChoiceChips msg={msg} superseded={superseded} thinking={thinking} />
         )}
@@ -845,6 +826,13 @@ export const LogLine = memo(function LogLine({
         />
       )}
       {msg.resolved && <div className="ok">✓ {cardCase(msg.resolved)}</div>}
+      {/* task 296 (review M1): on the desktop with no live token, the
+          calendar cleanup card's "sign in and remove" (or "try again") opens
+          the system browser for Google's sign-in; the card offers that
+          sign-in's link while its tap's work runs */}
+      {msg.actions?.some((a) => a.id === 'retry-disconnect') && (
+        <SignInLinkChip host={GOOGLE_SIGN_IN} door={msg.id} />
+      )}
     </div>
   )
 })
@@ -1046,13 +1034,74 @@ function focusNext() {
   ;(chip ?? document.querySelector<HTMLTextAreaElement>('.prompt-card textarea'))?.focus()
 }
 
-/** A source's site name, for a link the provider sent without a title. */
-function sourceHost(url: string): string {
-  try {
-    return new URL(url).hostname.replace(/^www\./, '') || url
-  } catch {
-    return url
-  }
+/** The sources under a reply: one tinted chip, "sources · 5", closed by
+    default. Enter or Space on it opens the list in place; Escape, on the chip
+    or on a link inside, closes it and hands focus back to the chip (and goes
+    no further, so a folded chat column stays open). */
+function SourcesChip({ msgId, sources }: { msgId: string; sources: readonly SourceRef[] }) {
+  const [open, setOpen] = useState(false)
+  const chipRef = useRef<HTMLButtonElement>(null)
+  const rows = useMemo(() => sourceRows(sources), [sources])
+  const listId = `sources-${msgId}`
+  return (
+    <div
+      className="sources"
+      onKeyDown={(e) => {
+        if (sourcesKey(e.key, open) !== 'close') return
+        /* this Escape is the list's alone, as the composer's is its own */
+        e.preventDefault()
+        e.stopPropagation()
+        setOpen(false)
+        chipRef.current?.focus()
+      }}
+    >
+      <button
+        ref={chipRef}
+        type="button"
+        className="src-chip"
+        aria-expanded={open}
+        aria-controls={open ? listId : undefined}
+        aria-label={sourcesName(rows.length, rows.filter((row) => row.href).length)}
+        onClick={() => setOpen((was) => !was)}
+      >
+        {sourcesLabel(rows.length)}
+        <span className="src-caret" aria-hidden="true">
+          {open ? '▴' : '▾'}
+        </span>
+      </button>
+      {open && <SourcesList id={listId} rows={rows} />}
+    </div>
+  )
+}
+
+/** The open list: per page its title (the link, for a web address only), its
+    site (with its path when there is no preview) and its preview line when the
+    search returned one. */
+export function SourcesList({ id, rows }: { id: string; rows: readonly SourceRow[] }) {
+  return (
+    <ul id={id} className="src-list">
+      {rows.map((row) => (
+        <li key={row.key} className="src-row">
+          {row.href ? (
+            <a
+              className="md-link src-title"
+              href={row.href}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {row.title}
+            </a>
+          ) : (
+            <span className="src-title">{row.title}</span>
+          )}
+          {row.site && (
+            <span className="src-site">{row.path ? `${row.site} › ${row.path}` : row.site}</span>
+          )}
+          {row.preview && <span className="src-preview">{row.preview}</span>}
+        </li>
+      ))}
+    </ul>
+  )
 }
 
 /** Middle-ellipsis for the queued row: both the head and the tail of a long

@@ -1,5 +1,5 @@
-/* Task 100 through the REAL store, keyless, from the scenario walk's steps
-   (board 4128): fitness taught as "always at 5:45", "takes 60 min" and "stays
+/* Task 100 through the REAL store, keyless, from the scenario walk's steps:
+   fitness taught as "always at 5:45", "takes 60 min" and "stays
    put", ranked first, is in "plan my day", "propose tomorrow" and "plan
    <weekday>"; with the default 08:00 day the line says so and one tap moves
    the start; dinner taught at 18:45 is proposed there; the Thursday team sync
@@ -104,7 +104,7 @@ describe('task 100: the taught fitness is on every day it applies (keyless)', ()
     const set = mew().find((m) => m.body.startsWith('Today is set:'))!
     expect(set.body).toMatch(/fitness 5:45–6:45/)
     expect(set.body).toMatch(/\. Fitness 5:45–6:45 starts before your day begins at 8:00/)
-    /* the first time, the line says why (ruling 4386) */
+    /* the first time, the line says why */
     const WHY = 'Fitness is in your priorities, so I hold 5:45 for it each day.'
     expect(set.body).toContain(WHY)
     const others = chat().at(-1)!
@@ -159,8 +159,8 @@ describe('task 100: the taught fitness is on every day it applies (keyless)', ()
   })
 })
 
-/* The round of #298 (manager's round-298.md; ui-tester-view's checks 2, 4 and
-   8 on 05c69f6), through the real store, keyless. */
+/* The round of #298 (browser checks 2, 4 and 8 on 05c69f6), through the
+   real store, keyless. */
 describe('round of #298: what a real morning trips on', () => {
   const offerOf = () =>
     chat()
@@ -262,10 +262,10 @@ describe('round of #298: what a real morning trips on', () => {
   })
 })
 
-/* Task 96, the two things ui-tester-view saw on #298 (board 4689): a side
+/* Task 96, the two things the browser check saw on #298: a side
    chip taken back leaves the proposal's own chips one tap away, and a side
    chip's receipt says the one piece is placed while the rest waits. */
-describe('task 96 (4689): a side chip on a proposal, and its undo', () => {
+describe('task 96: a side chip on a proposal, and its undo', () => {
   const offerOf = () =>
     chat()
       .filter((m) => m.choices?.some((c) => c.id === 'day-use'))

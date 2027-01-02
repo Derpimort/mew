@@ -239,6 +239,17 @@
   cursor: progress;
   opacity: 0.6;
 }
+/* "copy the sign-in link" (task 296) is a button chip. The app's
+   `.stl button` reset (tokens.css) outranks a lone .vis-chip and takes its
+   font and padding, which left the text against the chip's edge; this rule
+   outranks the reset and puts them back. The calendar card's other button
+   chips still lose theirs: they are left as they are here. */
+.stl button.link-chip {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 6px 14px;
+}
 
 .keyfield {
   font-family: 'JetBrains Mono', monospace;
@@ -247,6 +258,19 @@
   background: var(--bg);
   border: 1px solid var(--line);
   border-radius: 7px;
+  padding: 5px 10px;
+}
+/* a key field drawn as a <button> (the Serve key, the masked key: a tap to
+   change it): the app's `.stl button` reset (tokens.css) outranks a lone
+   .keyfield and takes its font, colour, box and padding, so the value read in
+   the row's larger plain font (task 162). This puts the field's own look back,
+   with .keyfield's values. */
+.stl button.keyfield {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  color: var(--muted);
+  background: var(--bg);
+  border: 1px solid var(--line);
   padding: 5px 10px;
 }
 /* the key field is a styled wrapper around a borderless input; the ring belongs
@@ -284,6 +308,13 @@
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23888' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 9px center;
+}
+/* Settings' own Model picker takes its longest label's width, so "Claude
+   Sonnet 5 · cheap & capable" shows whole (task 162). Its row puts the picker
+   on a line of its own when the card is narrower (.set-row.fit), and the
+   picker never grows past its row. The plan cards' pickers keep the cap. */
+.modelsel.modelsel-whole {
+  max-width: 100%;
 }
 /* keep the border emphasis on any focus, but the keyboard caret also gets the
    shared ring (a bare border-color shift is < 3:1 and fails §2.4.7 alone). The
@@ -339,11 +370,6 @@
 }
 .log .cm {
   color: var(--faint);
-}
-/* the sources label is text to read, so it takes the readable secondary
-   colour (≥4.5:1 on the log in both themes), not the comment colour */
-.log .cm.sources {
-  color: var(--muted);
 }
 .log .ok {
   color: var(--teal);

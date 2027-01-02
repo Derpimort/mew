@@ -492,7 +492,7 @@ export function createExecutors(ctx: ExecCtx) {
     else queueMicrotask(() => post([msg]))
   }
 
-  /** Task 161 (round 5, the manager's ruling): a series the owner typed
+  /** Task 161 (round 5): a series the owner typed
       ("add gym every wednesday at 7am") is made as typed; this one chip,
       under its receipt, is the other reading: its first day alone. */
   function offerOneDay(
@@ -1484,7 +1484,7 @@ export function createExecutors(ctx: ExecCtx) {
         alternative = mealAlt.alternative
         keepNotes = mealAlt.notes
       }
-      /* PLANNER 8 (the manager's ruling on #268): a time the owner names for X
+      /* PLANNER 8 (#268): a time the owner names for X
          stands; when it lands before the Y their order puts first, the line
          says so and the first slot after Y is the one-tap alternative */
       const orderAlt = !mealAlt && named ? orderAfterNamed(blocks, placed, prefs) : null
@@ -1645,7 +1645,7 @@ export function createExecutors(ctx: ExecCtx) {
       else queueMicrotask(() => post([msg]))
     }
     for (const [made, kept] of twins) offerTwin(made, kept, todayKey)
-    /* task 73 (ruling 5116): what the line said past its blocks is named in
+    /* task 73: what the line said past its blocks is named in
        the receipt, and a time, a day or a length alone is one tap away */
     const left = args.left ?? []
     const again = left.filter((l) => l.again)
@@ -5392,7 +5392,7 @@ export function createExecutors(ctx: ExecCtx) {
         (b) => `put ${base(b)} back to ${b.tag}`,
         (n) => `put ${spell(n)} tags back`
       ),
-      /* ruling 6207 Y5: say what was taken back (the checkbox) and what
+      /* review item Y5: say what was taken back (the checkbox) and what
          stays (the block's time, which a status-only change leaves alone) */
       ...back(
         by('open'),

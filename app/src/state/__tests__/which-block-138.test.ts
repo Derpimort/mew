@@ -1,4 +1,4 @@
-/* Task 138, through the REAL store, keyless (ui-tester-drag's browser check of
+/* Task 138, through the REAL store, keyless (the browser check of
    #308: q-which W1, W2, W4). When a named day holds a series occurrence AND a
    same-named one-off, MEW asks which: "2 "stretch" blocks ahead — the 7:00 or
    the 20:00? … or say "both"". Each chip keeps what the ask named: "both"
@@ -95,7 +95,7 @@ async function stretchWeek() {
     rrule: DAILY,
     stated: 'stretch every day',
   })
-  // "7am": a bare "at 7" is the afternoon once #292 is in (ruling 3988)
+  // "7am": a bare "at 7" is the afternoon once #292 is in
   await say('block stretch at 7am tomorrow')
   expect(named('stretch').filter((b) => b.recurringBlockId)).toHaveLength(365)
 }

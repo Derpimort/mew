@@ -231,6 +231,8 @@ export const brainEndpoint = call('brainEndpoint', null, null)
 export const onBrainEndpoint = hook('onBrainEndpoint')
 export const onBrainStatus = hook('onBrainStatus')
 export const brainStatus = call('brainStatus', null, null)
+/* task 297: the version Settings names; the build's stands without it */
+export const shellVersion = call('shellVersion', null, null)
 
 export const onUpdateReady = hook('onUpdateReady')
 export const applyUpdate = call(

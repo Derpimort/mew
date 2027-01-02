@@ -29,7 +29,7 @@
 
    A returning profile (onboarding done on a first start), so the first screen is the week. The
    clock: Wednesday 2026-11-25 at 09:40, on a shifted Date set by an init script. Every host but this
-   one is refused. Written while local runs were paused: CI's e2e job is its first run. */
+   one is refused. */
 
 import { test, expect, type BrowserContext, type Page, type Route } from '@playwright/test'
 import { boot } from './helpers'

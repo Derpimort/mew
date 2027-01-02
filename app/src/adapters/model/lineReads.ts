@@ -1,5 +1,5 @@
 /* Task 144: what the keyless floor reads in a line before the grammar, and
-   the two reads after it, from ui-tester-view's check of #292 (each sentence
+   the two reads after it, from the browser check of #292 (each sentence
    typed on Wednesday 2026-12-30 at 08:30). It rides the keyless floor's
    chunk with the grammar (PERF 8, task 119). */
 
@@ -30,7 +30,7 @@ const VERB = /^\s*(?:add|block|schedule|hold|plan)\s+/i
 const CLOCK = String.raw`\d{1,2}(?:[:.]\d\d)?(?:\s*[ap]\.?m\b\.?)?`
 
 /** "add gym at 6 or 7": both times are chips and nothing is placed until the
-    tap, as a lead-in's choice goes to the owner (ruling 4473) */
+    tap, as a lead-in's choice goes to the owner */
 function timeChoice(line: string, now: Date, exec: ToolExecutor): string | null {
   const m = VERB.test(line)
     ? line.match(
@@ -127,7 +127,7 @@ const PAIR = /\bfrom\s+(\d{1,2})(?:h(\d\d)?|:(\d\d))\s+to\s+(\d{1,2})(?:h(\d\d)?
     - A pair that runs back names the new length ("set focus from 2h to 1h30").
     - After extend or shorten, a forward pair in hours that starts before the
       owner's day start names lengths too ("extend focus from 1h to 2h" makes
-      Focus 2h long; ruling 6144). From the day's start on, it is the span.
+      Focus 2h long). From the day's start on, it is the span.
     Elsewhere "1h30", "1h30m" and "1:30h" read as minutes, and "on the 3rd"
     as the next 3rd's date (this month's or the next), in words the grammar
     reads */
@@ -399,7 +399,7 @@ export function readLine(
     where the grammar folds a joiner ("and", "then", "and then", ";") into a
     title, the line reads again in its comma form. A side with its own words
     and its own when is a block of its own (the verb carried to it), and a
-    time alone is the rest-of-line chip (ruling 5116). One plan: one receipt,
+    time alone is the rest-of-line chip. One plan: one receipt,
     one undo. A when is a time or a day: a length alone ("block 2h for review
     with legal and finance today at 15") keeps the line whole. */
 function asCommaLine(line: string, now: Date): string {
@@ -462,7 +462,7 @@ export const CONNECT_TAIL =
   "(Connect a model in Settings, with your own key or, on the desktop, your Claude or ChatGPT plan, and I'll understand more.)"
 
 /** A question the floor leaves with the owner ("can you add gym at 6pm, then
-    remind me to stretch", ruling 4473) names the block it read in it, one tap
+    remind me to stretch") names the block it read in it, one tap
     away */
 function namedIn(line: string, now: Date, exec: ToolExecutor): string | null {
   const head = ruleParse(line.split(/,|;|\s+then\s+/i)[0], now)
