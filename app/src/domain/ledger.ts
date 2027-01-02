@@ -6,7 +6,7 @@
 
    Minutes are real block lengths through week.rollup: actual time is not
    tracked, so "done" is the length of the finished blocks. A budget counts the
-   blocks its own match names (manager ruling, design question 6); a budget
+   blocks its own match names (design question 6); a budget
    named for a tag (work, health, life, private, rest) counts the blocks that
    carry it, so "at most 20h of work" reads every work block, and none the
    owner keeps apart from work (task 158). */

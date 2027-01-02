@@ -197,7 +197,7 @@ describe('seriesClash', () => {
     )
   })
 
-  /* reviewer-gate's case on 4a205c3 (PR comment 8216224674, item 2) */
+  /* a review case on 4a205c3 (PR comment 8216224674, item 2) */
   it('one day full around it: the line and the receipt name the day that moves and the day that keeps its time', () => {
     // Monday Jan 4: gym at 18:00 and the day held around it; Thursday Jan 7: piano at 18:00, 19:00 free
     const monday = [
@@ -235,7 +235,7 @@ describe('seriesClash', () => {
     )
   })
 
-  /* reviewer-gate's nit on 4065eca: one full day leaves the others their shared time */
+  /* a review nit on 4065eca: one full day leaves the others their shared time */
   it('one full Monday among five: the other four keep one start, 19:00, and the chip names it', () => {
     const gym = weeklyGym('2026-06-15', 5)
     const wall = [
@@ -280,7 +280,7 @@ describe('seriesClash', () => {
   })
 })
 
-/* task 142 (reviewer-gate's F3 and F4 on #308): the words name the time each
+/* task 142 (review F3 and F4 on #308): the words name the time each
    day really gets, nothing moves to a time already gone, and a receipt that
    runs into another year says the year */
 describe('the time each day really gets (F3)', () => {
@@ -304,7 +304,7 @@ describe('the time each day really gets (F3)', () => {
   }
   const early = { todayKey: '2027-01-01', nowMin: 9 * 60 }
 
-  /* reviewer-gate on #320: the line before the tap names no single span when
+  /* the review of #320: the line before the tap names no single span when
      a day was dragged before the offer */
   it('a Monday dragged before the offer: the line says "shares time", since the days hold different spans', () => {
     const o = seriesOffer(reproA(), 'g', [], HOURS, early.todayKey, 'series-clash-g', early.nowMin)!
@@ -321,7 +321,7 @@ describe('the time each day really gets (F3)', () => {
     )
   })
 
-  /* reviewer-gate on #320's round: a day resized before the offer keeps its
+  /* the review of #320's round: a day resized before the offer keeps its
      own length, and the line, the preview, the receipt and the blocks agree */
   it('a Monday resized to 19:00-20:30: every word and the preview say the span each day gets', () => {
     const resized = () =>
@@ -388,7 +388,7 @@ describe('the time each day really gets (F3)', () => {
     ])
   })
 
-  /* ui-tester-drag on #320 (A2): with the FIRST clashing Monday dragged, the
+  /* the browser check of #320 (A2): with the FIRST clashing Monday dragged, the
      rest of the series keeps the series' own time, which the receipt names */
   it("the first Monday dragged to 19:30: the receipt says the rest keeps the series' own 19:00", () => {
     const withCall = (gym: Block[]) => [
@@ -455,7 +455,7 @@ describe('the time each day really gets (F3)', () => {
     expect(m.blocks!.every((b) => b.dayKey > TODAY || b.startMin >= now.nowMin)).toBe(true)
   })
 
-  /* ui-tester-drag on #320 (W): today has room, but its free hour has gone
+  /* the browser check of #320 (W): today has room, but its free hour has gone
      by; the words say that, and a day with no room at all is full around it */
   it("at 20:30, the words say today's free time has passed; a day with no room is full around it", () => {
     const now = { todayKey: TODAY, nowMin: 20 * 60 + 30 }
@@ -475,7 +475,7 @@ describe('the time each day really gets (F3)', () => {
     )
   })
 
-  /* reviewer-gate on round 3: the tap when no day has room says why, too */
+  /* review round 3: the tap when no day has room says why, too */
   it('tapped when no day has room: the line says why each keeps its time, and nothing moves', () => {
     const now = { todayKey: TODAY, nowMin: 20 * 60 + 30 }
     const today = [

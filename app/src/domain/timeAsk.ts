@@ -4,7 +4,7 @@
    receipt says and the one tap beside it: a time already gone by today, "next
    friday" said on a Friday, and a bare "at 7" read as 19:00. Planner logic
    and receipt text, so it rides the day planner's chunk (dayProposal
-   re-exports it; the bundle rule, board 4486): a plan made before the planner
+   re-exports it; the bundle rule): a plan made before the planner
    is in takes the usual pick and holds what was asked, with a plain receipt. */
 
 import { normTitle } from './insights'
@@ -96,7 +96,7 @@ function sameSpanOn(b: Block, dayKey: string, shift = 0): Placement {
     - "next friday" said on a Friday lands a week on, and today's same time,
       while it is still ahead, is the alternative (task 73);
     - a bare "at 7" read as 19:00 says so, and the morning's same time, while
-      it is still ahead, is the one tap (ruling 3988).
+      it is still ahead, is the one tap.
     `alternative` is set only when the placement had none (`taken`). */
 export function statedTimeTurns(
   placed: Block,

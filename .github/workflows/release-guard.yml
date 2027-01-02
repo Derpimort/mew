@@ -5,7 +5,8 @@ name: release-guard
 # release-notes guard: [Unreleased] must never repeat a section or a bullet (a keep-both
 # CHANGELOG re-sync did exactly that on the v2026.09 RC; it is the release body) — and
 # the cases behind the promotion closing-block and citation-date guards, neither of
-# which can run as a gate here for reasons stated at each step rather than assumed.
+# which can run as a gate here for reasons stated at each step rather than assumed — and
+# the shell's lockfile, held to what cargo would keep (cargo metadata --locked).
 # desktop.yml's `check` job only fires on PRs into main, so without this a PR into
 # the RC could break tauri.conf.json or the guard unnoticed until promotion. ~20s.
 #
@@ -23,6 +24,10 @@ on:
       - 'desktop/scripts/**'
       - 'CHANGELOG.md'
       - '.github/workflows/release-guard.yml'
+      # the shell's lockfile and every manifest whose requirements it must meet
+      - 'desktop/src-tauri/Cargo.lock'
+      - 'desktop/src-tauri/Cargo.toml'
+      - 'desktop/src-tauri/crates/*/Cargo.toml'
   workflow_dispatch:
 
 permissions:
@@ -126,3 +131,24 @@ jobs:
             exit 1
           fi
           echo "all ${#files[@]} guard test files are named in this workflow"
+
+      # THE SHELL'S LOCKFILE IS WHAT CARGO KEEPS (task 293). `cargo metadata --locked`
+      # resolves the whole workspace against desktop/src-tauri/Cargo.lock without compiling,
+      # for every platform, not only this runner's. It fails when a requirement in any of the
+      # shell's Cargo.toml files is not met by the lock (cargo would have to rewrite it), and
+      # when a checksum in the lock is not the one crates.io records for that version (cargo
+      # compares the two as it reads the index).
+      #
+      # Two gates already hold the lock this way, with a compile: mew-bridge.yml's
+      # `cargo test --locked` on PRs that touch desktop/src-tauri/**, and desktop.yml's
+      # `cargo check --locked` on PRs into main. This step gives the same answer in seconds,
+      # as a named step of the check PRs into the RC read. On a PR that touches only the
+      # changelog or the guard scripts it re-checks the tip's lock, and needs crates.io.
+      #
+      # It is the job's LAST step, so a lock fault, or a crates.io outage, never hides the
+      # answer of a guard above it. What it does not say: that the lock is the newest it could
+      # be, or that every version in it is still published (a locked version that was since
+      # yanked still resolves). The release job's own `tauri build` still runs without --locked.
+      - uses: dtolnay/rust-toolchain@stable
+      - name: the shell's lockfile is what cargo keeps (cargo metadata --locked)
+        run: cargo metadata --locked --format-version 1 --manifest-path desktop/src-tauri/Cargo.toml > /dev/null

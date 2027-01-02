@@ -69,7 +69,7 @@ function declaredArities(): {
         if (ts.isMethodSignature(m) && m.name) {
           const name = m.name.getText()
           arities.set(name, m.parameters.length)
-          /* SHAPE, NOT NAME (coderpa's finding on the first pass). This used to
+          /* SHAPE, NOT NAME (a peer's finding on the first pass). This used to
              require the type to be called `…Args`, so a method converted under
              any other name escaped the check silently — and the anti-vacuous
              guard could not see it, because the other converted methods kept
@@ -167,7 +167,7 @@ function wrapperShapes(): { wrappers: Map<string, Wrapper>; properties: number }
              It matters most where the pin matters most: #165's real fix is
              options objects, which are a world of `{ name: value }`, so the naive
              reader would degrade exactly as the refactor it is holding the line
-             for lands. Found in review by coderpb, who also wrote and ran these
+             for lands. Found in review by a peer, who also wrote and ran these
              four lines; kept here because the file's header claims the AST cannot
              be fooled by text, and this was the one way it still could be.
              Shorthand (`{ fromDayOffset }`) and computed keys
@@ -313,7 +313,7 @@ function argsConsumers(): Map<string, ArgsConsumer> {
              weaker. It switches the field-by-field rule off for this function, so
              every way of setting it is a way of turning the clause off.
 
-             coderpa found the first door in review: ANY CallExpression receiving the
+             A peer found the first door in review: ANY CallExpression receiving the
              object set it, and it does not have to be the forward. Measured on
              `execResize` — dropping the `scope` read fails naming `ResizeArgs.scope`;
              dropping it AND adding `console.debug('resize', args)` passes 5/5. A
@@ -416,7 +416,7 @@ describe('#165 part 1 — every executor wrapper forwards every argument it decl
     expect(objectArg.size).toBeGreaterThan(0) // the set is read from the interface; an empty one would pass vacuously
 
     /* AND THE SET MUST COVER EVERY MEMBER, not merely be non-empty. `size > 0`
-       was already too weak once tonight: coderpa renamed one converted method's
+       was already too weak once tonight: a peer renamed one converted method's
        options type and the clause stopped watching it while the other three kept
        the set non-empty, so the guard passed with the drop invisible. The same
        weakness in a new dress is a member this rule cannot watch BY

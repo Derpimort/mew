@@ -34,7 +34,7 @@ name: ui-proofs
 #     Measured: `node scripts/capture-dial.mjs http://localhost:59999` exits 1. Two of
 #     its three risky steps are unswallowed awaits (`waitForSelector('.nx-stage')`,
 #     `stage.hover()`), and a top-level await rejection is fatal in ESM; only the
-#     .ob-scrim onboarding bypass is caught. coderpa measured that and I reproduced
+#     .ob-scrim onboarding bypass is caught. A peer measured that and I reproduced
 #     it. The TRUE and narrower reason is that it cannot fail on ANYTHING ABOUT THE
 #     DIAL — the 2-ring layout and bottom readout its own header names. It proves
 #     the harness, not its subject, and that subject is already asserted better by
@@ -45,7 +45,7 @@ on:
     # The PRs where app code changes: feature PRs into an RC, and the promotion.
     # `v*-rc*` is REQUIRED and `v*-rc` is REDUNDANT — kept only to match ci.yml,
     # which calls it "the legacy spelling". An earlier version of this comment
-    # claimed the two were complementary; that was wrong and runner2 caught it.
+    # claimed the two were complementary; that was wrong and a review caught it.
     # `*` matches ZERO or more, so v*-rc* is a strict superset: it matches
     # v2026.10-rc1 (which v*-rc does not) AND v2026.11-rc (which v*-rc does).
     # `develop` is ci.yml's fourth entry and is deliberately NOT here: this repo
@@ -97,7 +97,7 @@ jobs:
       # by default and only overwrites those tracked baselines when PIN_CANON=1.
       #
       # TWO GUARDS, AND THEY ARE NOT PEERS — the reach of this one is narrower than
-      # it looks, which coderpa measured in review rather than reading. A step's
+      # it looks, which a peer measured in review rather than reading. A step's
       # `run:` is its own shell, so this check sees only what the JOB environment
       # already holds: a repo/org variable, or a workflow- or job-level `env:`.
       # It is BLIND to `PIN_CANON=1 node scripts/…` prefixed on a proof step, and
@@ -108,7 +108,7 @@ jobs:
       # So the porcelain check at the end is the load-bearing one; this step is a
       # fast, precisely-named failure on the config-level routes it does cover,
       # saving a build and two minutes of browser time when it fires.
-      # AND IT TESTS FOR THE LITERAL "1", NOT FOR NON-EMPTY — runner2's review
+      # AND IT TESTS FOR THE LITERAL "1", NOT FOR NON-EMPTY — a review
       # finding. shotsPath.mjs pins on `env.PIN_CANON === '1'` and nothing else,
       # and app/scripts/__tests__/shots-path.test.ts pins that deliberately:
       # '0', 'true', 'yes', '' and ' 1' all resolve to shots/latest. A `-n` test
@@ -271,6 +271,9 @@ jobs:
       - name: boot curtain frames
         if: matrix.group == 'c'
         run: node scripts/shoot-curtain.mjs http://localhost:5198
+      - name: sources chip under a reply
+        if: matrix.group == 'c'
+        run: node scripts/shoot-sources.mjs http://localhost:5198
       # THE PROOFS MUST NOT DIRTY THE TREE, AND THIS IS THE GUARD THAT COVERS EVERY
       # ROUTE, and it is verified with all SEVENTEEN rather than the twelve-proof run
       # this line used to cite — seventeen is not twelve plus a guess. CI run

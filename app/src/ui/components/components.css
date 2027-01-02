@@ -485,6 +485,119 @@
   line-height: 1.5;
 }
 
+/* The sources under a reply: one tinted rounded chip, "sources · 5", on the
+   log's 34px text gutter, that opens in place into a tinted rounded list. No
+   edge lines anywhere: the rows are set apart by spacing, and a row's hover is
+   a tint of its own. Scoped under .sources so the chip outranks the app's
+   `.stl button` reset (0,1,1). Tokens only, so both themes follow. */
+.sources {
+  margin: 6px 0 2px 34px;
+  min-width: 0;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  line-height: 1.5;
+}
+.sources .src-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  /* a chip is a tap target: 24 px or more */
+  min-height: 24px;
+  padding: 2px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--gold-soft);
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+  transition: background 0.18s ease;
+}
+.sources .src-chip:hover,
+.sources .src-chip[aria-expanded='true'] {
+  /* a step stronger of the chip's own tint, in its own hue */
+  background: color-mix(in srgb, var(--gold) 26%, transparent);
+}
+.sources .src-chip:focus-visible {
+  outline: 2px solid var(--ice);
+  outline-offset: 2px;
+}
+.sources .src-caret {
+  color: var(--muted);
+  font-size: 9px;
+}
+.sources .src-list {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 4px;
+  display: grid;
+  gap: 2px;
+  border-radius: 10px;
+  /* the raised surface, not an ink tint: the site and preview keep 4.5:1 or
+     more on it in both themes (4.34 on a 4% ink tint in white), hover too */
+  background: var(--panel2);
+  animation: srcOpen 0.16s ease-out;
+}
+.sources .src-row {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+  padding: 6px 10px;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+/* a title that is a link keeps the chat's link look at rest (.md-link: its
+   gold, underlined; 5.1:1 or more on --panel2 in every pet); a title that is
+   plain text stays ink, so the two never read alike */
+.sources .src-title {
+  font-weight: 600;
+  /* the title hugs its words (a grid item stretches by default), so the link
+     and its hover tint are the words and no more */
+  justify-self: start;
+}
+.sources span.src-title {
+  color: var(--ink);
+}
+/* a hover tints only what opens: the link, a rounded tint behind its words */
+.sources a.src-title:hover {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  border-radius: 4px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.sources a.src-title:focus-visible {
+  outline: 2px solid var(--ice);
+  outline-offset: 1px;
+  border-radius: 3px;
+}
+/* the site and the preview are text to read: the readable secondary colour
+   (4.5:1 or more on the log in both themes), the site a size smaller */
+.sources .src-site {
+  color: var(--muted);
+  font-size: 10px;
+}
+.sources .src-preview {
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+@keyframes srcOpen {
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sources .src-list {
+    animation: none;
+  }
+  .sources .src-chip {
+    transition: none;
+  }
+}
+
 /* Tool-call activity cards (#282): the receipt of one executor step — a quiet
    machine line indented to the log's 34px text gutter, so it reads as MEW's
    margin-talk between reply rows. Tokens only. */

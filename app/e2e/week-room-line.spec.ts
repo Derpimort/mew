@@ -14,9 +14,7 @@
    A boot waits for the dial at the default 1280 x 720 (at 520 x 360 auto draws the strip, with no
    dial), then the window shrinks. Seeds, proved before the asserts: no line at 1280 x 720; the
    window is the size. One shifted Date for the context (09:40 today, running; no ?t), every
-   non-local host refused, 0 page errors and 0 console errors. Rows 1 and 2 were rewritten while
-   local runs were paused (they swept the taps under the line over a cut Week, which no longer
-   draws): CI's e2e job is their first run. */
+   non-local host refused, 0 page errors and 0 console errors. */
 
 import { test, expect, type BrowserContext, type Locator, type Page } from '@playwright/test'
 import { boot } from './helpers'
