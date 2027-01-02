@@ -924,10 +924,12 @@ export function linkClickHook(
     if (!url) return
     void Promise.resolve()
       .then(() => open(url))
-      /* red first (task 308): the report is not made yet */
       .then(
-        () => void report,
-        (err: unknown) => log.warn('link/open', {}, err)
+        () => report(url, true),
+        (err: unknown) => {
+          log.warn('link/open', {}, err)
+          report(url, false)
+        }
       )
   }
 }
@@ -941,8 +943,8 @@ export function installLinkHook(report?: LinkReport): () => void {
   if (!t) return () => {}
   const hook = linkClickHook((url) => t.opener.openUrl(url), window.location.origin, report)
   const onClick = (event: MouseEvent) => hook(event)
-  window.addEventListener('click', onClick)
-  return () => window.removeEventListener('click', onClick)
+  window.addEventListener('click', onClick, true)
+  return () => window.removeEventListener('click', onClick, true)
 }
 
 /** How MEW starts Claude Code for the plan route (mew-agent PlanRoute, task 195): with the

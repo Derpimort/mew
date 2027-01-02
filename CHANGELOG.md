@@ -22,6 +22,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ## [Unreleased]
 
+### Fixed
+
+- On the desktop, a link in a reply or in the sources under it opens in your default browser;
+  clicking one did nothing. If your browser can't be reached, a line under the chat box says the
+  link did not open and gives its address.
+
 ## [2026.12.1] — 2027-01-01
 
 ### Added
