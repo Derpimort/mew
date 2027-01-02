@@ -143,6 +143,15 @@ export function judgeCase({ url, trace = [], calls = [], opened = [], starts = 0
   return { url, opened: ok, counts: { calls: mine.length, starts, refusals }, reasons: ok ? [] : reasons }
 }
 
+/** RED (task 320): the chat's quiet, in ms. */
+export const QUIET_MS = 0 // RED
+
+/** RED (task 320): how long the chat has held still. */
+export const stillFor = () => 0 // RED
+
+/** RED (task 320): what a press on the sources chip came to. */
+export const chipMiss = () => null // RED
+
 /** Pure: how many starts the recorder wrote (one JSON line each) with `url` among their
     arguments; a torn line is not a start. */
 export function startsWith(recordText, url) {
