@@ -108,6 +108,8 @@ const BLOCK: Block = {
   calendarRefs: [],
   estimateSource: 'user',
 }
+const NEXT_DAY = '2026-09-17'
+const NEXT_BLOCK: Block = { ...BLOCK, id: 'b2', title: 'Target day plan', dayKey: NEXT_DAY }
 
 /* the window's listeners and the animation frames, by hand. Capture listeners
    run first, as a browser's do, and stopImmediatePropagation ends the round
@@ -225,11 +227,30 @@ describe('PERF 13: the grid drag works once a frame, on the last pointer positio
   })
 
   it("a target checks only its own day from Week's index", () => {
-    const drag = mount(1440)
+    const drag = h.render(() =>
+      useGridDrag(
+        1440,
+        () => {},
+        new Map([
+          [DAY, [BLOCK]],
+          [NEXT_DAY, [NEXT_BLOCK]],
+        ])
+      )
+    )
+    drag.gridRef.current = {
+      getBoundingClientRect: () => ({ top: 0, left: 0 }),
+      querySelectorAll: () => [
+        { dataset: { daykey: DAY }, getBoundingClientRect: () => ({ left: 0, right: 100 }) },
+        {
+          dataset: { daykey: NEXT_DAY },
+          getBoundingClientRect: () => ({ left: 100, right: 200 }),
+        },
+      ],
+    } as unknown as HTMLDivElement
     press(drag)
-    move(10 * 60)
+    fire('mousemove', { clientX: 150, clientY: 10 * 60 })
     runFrame()
-    expect(geometry.candidates).toEqual([BLOCK])
+    expect(geometry.candidates).toEqual([NEXT_BLOCK])
   })
 
   it('a release with no frame since the last move drops at that move', () => {
