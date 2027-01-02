@@ -5,8 +5,7 @@
    the browser checks of #289 did. What a tab may write, and how the seat moves, is pinned
    store-side in state/__tests__/two-tabs.test.ts (the rows these mirror: 'typed "bring it
    back" in the tab that holds the copy…', 'swaps back and forth leave one take-over line…')
-   and lazy-backup-care.test.ts (m3). Written by ui-tester-drag while local runs were paused:
-   CI's e2e job is its first run. */
+   and lazy-backup-care.test.ts (m3). */
 
 import { readFile } from 'node:fs/promises'
 import { test, expect, type BrowserContext, type Locator, type Page } from '@playwright/test'

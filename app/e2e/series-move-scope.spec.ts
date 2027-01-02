@@ -5,8 +5,7 @@
    than one written into the store; counts are read from IndexedDB. The clock is a Tuesday at
    09:40 (the seed has a block running then), so Thursday is two days on, as in those rows: "from
    Thursday on" leaves today's and Wednesday's at 19:30. 19:30-20:30 and 20:30-21:30 are clear of
-   the seed on every day (its latest block ends at 19:00). Written by ui-tester-drag while local
-   runs were paused: CI's e2e job is its first run. */
+   the seed on every day (its latest block ends at 19:00). */
 
 import { test, expect, type BrowserContext, type Locator, type Page } from '@playwright/test'
 import { boot } from './helpers'

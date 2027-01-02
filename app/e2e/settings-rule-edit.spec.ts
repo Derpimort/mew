@@ -33,8 +33,7 @@
    an init script, running (keyless-rules-86.spec.ts monday()). That is inside the default quiet
    hours (18:30 to 8:30), so no tick posts a nudge while the rules are said. Every host but this
    machine is refused; 0 page errors and 0 console errors are asserted. The replies are read from
-   the stored chat, after the owner's own line (keyless-rules-86.spec.ts after()). Written while
-   local runs were paused: CI's e2e job is its first run. */
+   the stored chat, after the owner's own line (keyless-rules-86.spec.ts after()). */
 
 import { expect, test, type BrowserContext, type Page } from '@playwright/test'
 

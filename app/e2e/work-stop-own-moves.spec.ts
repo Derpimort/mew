@@ -39,8 +39,7 @@
    is refused; 0 page errors, 0 console errors and 0 non-local requests asserted. Tiles are read
    from the Week's [data-daykey] columns (weekKeys.ts blockAriaLabel), chat lines from the
    session log's rows, the ritual's offer from the chat rows stored in IndexedDB (a card shows no
-   place titles), and the rules counted from the store's own memory (__mewMemoryKinds). Written
-   while local runs were paused: CI's e2e job is its first run. */
+   place titles), and the rules counted from the store's own memory (__mewMemoryKinds). */
 
 import { expect, test, type BrowserContext, type Page } from '@playwright/test'
 
