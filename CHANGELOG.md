@@ -22,17 +22,53 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ## [Unreleased]
 
+### Added
+
+- Google Calendar and ChatGPT plan sign-ins finish in any browser on this computer: beside the tap
+  that opens your browser, "copy the sign-in link" copies the exact link, for whichever browser or
+  profile holds your account. The line beside it says until when the link works. A Google sign-in
+  now waits ten minutes for you, as a ChatGPT one does, and a tap from Settings or a chat card while
+  it waits joins it: one link, and one answer finishes both.
+- Settings names MEW's version on its last line ("MEW 2026.12.1"), so you can tell at a glance
+  which build you are running and say so in a bug report. The desktop app reads it from itself;
+  the web app carries the version it was built as.
+
+### Changed
+
+- Tapping or dragging a block in the Week does less work behind the scenes.
+
 ### Fixed
 
+- "Uncheck", "untick" and "remove the mew from …" open a finished block again, as "reopen" and
+  "it's not done" do: the block keeps its time, and its mew comes off. A connected model is told
+  these words too, so it can open the block again.
+- Working rows leave trailing courtesy words out of block names, and putting data back counts only
+  your own chat messages, not MEW's notes.
+- Settings reads true in four small places: the Model picker shows a model's whole name, every
+  "reload MEW" is the same quiet button, the Serve key's value reads in the key field's own look,
+  and in the desktop app the Brain row says that off means nothing leaves this device.
+- A restore's way back whose copy in Documents/MEW reads cut off, as a write stopped partway
+  leaves it, now ends at the start or tap that finds it, with one line: the way back has ended,
+  the file stays untouched where it is (named), and, with your gbrain and memory kept on this
+  device, your rules go to your brain again. A copy that is out of reach for now is read again, as
+  before, and of two way backs only the one whose copy is cut off ends.
 - A restore or "put it back" brings in exactly the copy it was asked for, even when you make a
   change just as it begins: no row from before slips in, and none it holds goes missing. That change
   goes with the copy being replaced, and the copy kept to go back to was taken a moment before the
   change landed, so it lacks the change too (after a removal, it still holds the row).
+- After a restore, "bring it back", or a put-back that set something aside, MEW now also tells you
+  about a change you made as it began that is in neither copy: one saved just after the copy to go
+  back to was taken, or one still on its way as the import started. The line no longer says "after
+  3 seconds", since such a change can land sooner.
 
 ## [2026.12.1] — 2027-01-01
 
 ### Added
 
+- MEW can update itself from this version on: it checks at launch, downloads a new version quietly,
+  and asks in chat before it installs (on Linux, the new `.deb` also asks for your password).
+  After "restart now", MEW opens again on the new version by itself.
+  Coming from 2026.12.0, install 2026.12.1 by hand this once.
 - "Plan my week" places what you ask for and what your budgets still ask, from now to Sunday.
   "Plan my week: paperwork 4h, gaming 3 sessions, partner time long block, personal time 21h"
   puts each amount on the days your rules allow, by your priorities: paperwork on its days, the
@@ -346,6 +382,29 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 
 ### Fixed
 
+- After "Your latest changes are held in this window", "Saved: everything from this window is on
+  this device now" waits until every change on its way has landed, one you made meanwhile
+  included. If this device refuses that one too, nothing says it was saved; on the desktop, the
+  copy MEW kept for you stays offered.
+- Quick-capture's place-now takes each title's tag from its words and your rules, as chat does.
+  A keyless "block X at ..." keeps X as typed, including a leading day-part word or "for" inside
+  the title; quotes around a whole title come off, quotes inside a longer title stay, and the
+  receipt names the stored title.
+- A restore you start while another one is landing (a second file, the start's offer of your
+  backup, a held copy's "bring them back", or "bring it back") waits for the first. Each restore's
+  "put it back" then brings back the week from before it, and the copy kept from before the earlier
+  restore is the one MEW last wrote.
+- With your memory kept on this device and a brain connected, "put it back" after a restore also
+  takes back a rule the restore sent once MEW had restarted, and a rule the brain took while its
+  answer was lost. So a rule only the backup had stops shaping your week on those paths too.
+- If you turn on "keep memory in your brain" between a restore and "put it back", the put-back
+  keeps the rules MEW last read from your brain and lets go of the ones the backup brought. A
+  put-back that MEW finishes at the next start waits until its saved copy opens, so it still takes
+  back the backup's rules.
+- On the desktop, the line after "download a copy" says what MEW did: it handed the system a copy
+  to save as `mew-backup-<day>.json`, holding the window as it is now (or, when this device reads
+  nothing, what the window shows), and to look for it in Downloads before you reload MEW. In the
+  browser, which shows its own download, the line stays as it was.
 - Two calendar blocks once joined by title and time come apart when the calendars show they are two
   different meetings. The followed block keeps its id, your done mark, tag, and protection; the
   other opens beside it with the same tag and protection, and a second pull leaves them there.
@@ -1199,6 +1258,10 @@ first time — 2026.9.0 reached main on 2026-09-18 and was never published on it
   them was held a step back by the age pin from the last advisory sweep, and that pin moves up to the
   version the fix asks for. These releases are less than a week old, which the security fix
   justifies; nothing else in either lockfile changed version.
+- A fourth advisory, published on 31 December against the same Linux D-Bus library, is cleared the
+  same way: zbus moves to 5.19.3, together with the companion crate released alongside it. The fix
+  stops a deadlock that could keep a D-Bus service from answering calls. This release is less than a
+  week old, which the security fix justifies; nothing else in the lockfile changed version.
 - The desktop shell and installer builder move to Tauri 2.13.1, bringing the latest tray and window
   fixes plus corrected per-machine MSI registry handling.
 - A trial build now opens the Linux app it made instead of stopping at the installer. The `.deb` is

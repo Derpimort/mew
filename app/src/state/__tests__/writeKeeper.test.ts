@@ -542,12 +542,15 @@ describe('task 139: what is on its way, for the journal a close writes', () => {
 type Copies = {
   replaced?: () => number
   same?: (copy: number) => Promise<boolean>
-  writeIn?: (copy: number, write: () => Promise<void>) => Promise<boolean>
+  writeIn?: (copy: number, write: () => Promise<void>, change?: boolean) => Promise<boolean>
+  /* task 302 */
+  mark?: () => () => boolean
 }
 type Kept = ReturnType<typeof keepWrites<StoragePort>>
 const copyNow = (s: Kept) => (s.keeper as unknown as Copies).replaced?.()
-const writeIn = (s: Kept, copy: number | undefined, write: () => Promise<void>) =>
-  (s.keeper as unknown as Copies).writeIn?.(copy as number, write) ?? Promise.resolve(undefined)
+const writeIn = (s: Kept, copy: number | undefined, write: () => Promise<void>, change?: boolean) =>
+  (s.keeper as unknown as Copies).writeIn?.(copy as number, write, change) ??
+  Promise.resolve(undefined)
 const stillOn = (s: Kept, copy: number | undefined) => {
   const k = s.keeper as unknown as Copies
   return k.writeIn
@@ -621,6 +624,69 @@ describe('task 111: a write read before the copy was replaced is told so', () =>
     await restoring
     await wait(0)
     expect(answer, 'the restore landed: the copy is gone').toBe(false)
+  })
+})
+
+/* Task 281: the keeper says the writes landed (recovered) only once nothing
+   is on its way: no row held, and no write sent and not landed yet. An
+   owner's edit of a held row moves it from held to sent, outside the round,
+   so a round can land everything held while that edit is still out. */
+describe('task 281: recovered waits for every write on its way, held or sent', () => {
+  type BlockPort = { putBlocks: (rows: Row[]) => Promise<void> }
+
+  /** a held block and a held memory row through the trouble line, then the
+      owner's edit of the block, held open at the port (`land` lets it go on) */
+  async function editOutAfterTrouble() {
+    const { db, port } = fakeStore()
+    const h = hooks()
+    let open: Promise<void> | null = null
+    const putBlocks = port.putBlocks
+    ;(port as unknown as BlockPort).putBlocks = async (rows) => {
+      if (open) await open
+      return putBlocks(rows as never)
+    }
+    const s = keepWrites(port, h)
+    db.refuse.add('blocks')
+    db.refuse.add('memory')
+    await quiet(s.putBlocks([{ id: 'b', v: 1 } as never]))
+    await quiet(s.putMemory([{ id: 'e1', ts: 1 } as never]))
+    await wait(RETRY_MS[0] + RETRY_MS[1] + RETRY_MS[2])
+    expect(h.trouble, 'SPEC: the retries kept failing').toHaveBeenCalledTimes(1)
+    db.refuse.clear()
+    let land = () => {}
+    open = new Promise<void>((done) => (land = done))
+    const edit = s.putBlocks([{ id: 'b', v: 2 } as never])
+    expect(s.keeper.held(), 'SPEC: the edit took its row out of held').toBe(1)
+    await wait(RETRY_EVERY_MS) // the next round lands the memory row
+    expect(db.tables.memory.get('e1'), 'SPEC: the round landed the rest').toEqual({
+      id: 'e1',
+      ts: 1,
+    })
+    expect(s.keeper.held(), 'SPEC: nothing is held').toBe(0)
+    return { db, h, s, edit, land }
+  }
+
+  it('an edit still on its way when the round lands the rest: recovered waits for it, then fires once', async () => {
+    const { db, h, edit, land } = await editOutAfterTrouble()
+    expect(h.recovered, 'the edit is still on its way').not.toHaveBeenCalled()
+    land()
+    await edit
+    expect(db.tables.blocks.get('b'), 'SPEC: the edit landed').toEqual({ id: 'b', v: 2 })
+    expect(h.recovered, 'once the edit lands').toHaveBeenCalledTimes(1)
+  })
+
+  it('an edit refused after the round landed the rest goes back to held: nothing is said, and recovered fires once it lands', async () => {
+    const { db, h, s, edit, land } = await editOutAfterTrouble()
+    db.refuse.add('blocks')
+    land()
+    await quiet(edit)
+    expect(s.keeper.held(), 'SPEC: the edit is held again').toBe(1)
+    expect(h.recovered, 'nothing landed it').not.toHaveBeenCalled()
+    expect(h.trouble, 'the open line still says so: no second one').toHaveBeenCalledTimes(1)
+    db.refuse.clear()
+    await wait(RETRY_MS[0])
+    expect(db.tables.blocks.get('b'), 'SPEC: the retry landed it').toEqual({ id: 'b', v: 2 })
+    expect(h.recovered).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -714,6 +780,90 @@ describe('task 277: a write past its copy check lands before a replace that begi
     await restoring
     await puttingBack
     expect(ran, 'then both land, in order').toEqual(['restore', 'put-back'])
+  })
+})
+
+/* Task 302: a restore or a put-back reads its copy of the way back, then
+   its import replaces the copy. A write past its copy check in between
+   lands in the copy the import clears, and is in neither. The keeper marks
+   the read and, asked as the replace begins, says whether such a write
+   went: one on its way at the mark that no export lays over (the brain
+   ledger's, which goes past send), or one let in since. A write through
+   send is laid over every export while it is on its way (task 276), so it
+   is in the copy. A fold only tidies, so none counts. The rows read the
+   keeper through a cast, so the release fails them at their claims. */
+describe('task 302: a mark at the way back says whether a write past its copy check lands after it', () => {
+  const heldWrite = () => {
+    let land!: () => void
+    const at = new Promise<void>((done) => (land = done))
+    return { write: () => at, land }
+  }
+  const markOf = (s: Kept) => (s.keeper as unknown as Copies).mark?.()
+  const memoryIn = async (s: Kept) =>
+    (JSON.parse(await s.exportJson()) as { memory: Row[] }).memory.map((r) => r.id)
+
+  it('CONTROL: with nothing let in, the mark says nothing', () => {
+    const s = keepWrites(fakeStore().port, hooks())
+    expect(markOf(s)?.(), 'nothing went').toBe(false)
+  })
+
+  it('a write that goes past send, on its way at the mark: it says so, and still does once it lands', async () => {
+    const s = keepWrites(fakeStore().port, hooks())
+    const w = heldWrite()
+    const writing = writeIn(s, copyNow(s), w.write)
+    const mark = markOf(s)
+    expect(mark?.(), 'it was on its way as the copy was read').toBe(true)
+    w.land()
+    expect(await writing, 'SPEC: it was let in').toBe(true)
+    expect(mark?.(), 'and it landed after that read').toBe(true)
+  })
+
+  it('a write through send, on its way at the mark, is in the copy: it says nothing', async () => {
+    const { db, port } = fakeStore()
+    const s = keepWrites(port, hooks())
+    db.hold.add('memory put')
+    void writeIn(s, copyNow(s), () => s.putMemory([{ id: 'r' } as never]))
+    expect(await memoryIn(s), 'SPEC: the export lays it over the copy').toEqual(['r'])
+    expect(markOf(s)?.(), 'the copy holds it').toBe(false)
+  })
+
+  it('a write let in after the mark says so, landed or on its way, through send or not', async () => {
+    const s = keepWrites(fakeStore().port, hooks())
+    const mark = markOf(s)
+    expect(
+      await writeIn(s, copyNow(s), () => s.putMemory([{ id: 'r' } as never])),
+      'SPEC: let in, and landed'
+    ).toBe(true)
+    expect(mark?.(), 'a write through send, after the read').toBe(true)
+    const other = markOf(s)
+    const w = heldWrite()
+    void writeIn(s, copyNow(s), w.write)
+    expect(other?.(), 'a write past send, on its way').toBe(true)
+    w.land()
+  })
+
+  it('CONTROL: a write that landed before the mark says nothing', async () => {
+    const s = keepWrites(fakeStore().port, hooks())
+    expect(await writeIn(s, copyNow(s), async () => {}), 'SPEC: let in, and landed').toBe(true)
+    expect(markOf(s)?.(), 'the copy read after it holds it').toBe(false)
+  })
+
+  it('CONTROL: a fold let in after the mark only tidies: it says nothing', async () => {
+    const s = keepWrites(fakeStore().port, hooks())
+    const mark = markOf(s)
+    const w = heldWrite()
+    void writeIn(s, copyNow(s), w.write, false)
+    expect(mark?.(), 'a fold is no change of the owner').toBe(false)
+    w.land()
+  })
+
+  it('CONTROL: a write told the copy moved was not let in: it says nothing', async () => {
+    const s = keepWrites(fakeStore().port, hooks())
+    const before = copyNow(s)
+    const mark = markOf(s)
+    await s.importJson('{}', { restore: true })
+    expect(await writeIn(s, before, async () => {}), 'SPEC: the copy moved').toBe(false)
+    expect(mark?.(), 'nothing went after the read').toBe(false)
   })
 })
 

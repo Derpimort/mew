@@ -141,7 +141,7 @@ describe('chipStillMeans — offered Tuesday, picked Wednesday 00:05', () => {
   })
 })
 
-/* ── peer review of #98 (coderpa): every kind that acts is modelled ──── */
+/* ── peer review of #98: every kind that acts is modelled ────────────── */
 
 describe('chipReplyEffect — which-block, series-scope and placing replies', () => {
   const twins = [
@@ -235,7 +235,7 @@ describe('chipReplyEffect — which-block, series-scope and placing replies', ()
   })
 })
 
-/* ── peer re-review of #98 (coderpa): V8 and V9 ────────────────────────── */
+/* ── peer re-review of #98: V8 and V9 ──────────────────────────────────── */
 
 describe('chipReplyEffect — a real resize reply, and a done block the offer meant', () => {
   const twins = (tueStatus: Block['status']) => [

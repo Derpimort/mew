@@ -19,8 +19,7 @@
    offer's "restart now", seen by the shell as apply_update. Holds are read from IndexedDB's
    kv settings row. One shifted Date for the page (09:40 today, running; no ?t), every
    non-local host refused, 0 page errors and 0 console errors after each case (the cut chunk's
-   own load failure aside). Written by ui-tester-drag while local runs were paused: CI's e2e
-   job is its first run. */
+   own load failure aside). */
 
 import { test, expect, type BrowserContext, type Locator, type Page } from '@playwright/test'
 import { boot } from './helpers'

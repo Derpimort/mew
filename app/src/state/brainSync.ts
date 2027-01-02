@@ -192,8 +192,9 @@ export interface BrainSyncDeps {
       `copy` (the write keeper's replaced()): a memory write read before a
       restore, a put-back, a wipe or a start that landed since is dropped
       (false). Task 277: the write starts in the turn of the answer, and a
-      replace that begins while it runs waits for it (keeper.writeIn) */
-  writeInCopy?: (copy: number, write: () => Promise<void>) => Promise<boolean>
+      replace that begins while it runs waits for it (keeper.writeIn).
+      Task 302: `change` false for a fold (keeper.mark counts none) */
+  writeInCopy?: (copy: number, write: () => Promise<void>, change?: boolean) => Promise<boolean>
 }
 
 /** PERF 9: one day of the store's memory, as the outbox's pass grouped it
@@ -291,8 +292,9 @@ export interface BrainSync {
       record's page; with `ifChanged`, only where that page does not already
       read as it. `rows` are rules this device writes back for the brain
       (an undo's copy of what only the brain held), rendered as this device's.
-      `sent` hears each ref whose page went (task 114: a restore's replay
-      notes what it sent, for its put-back), and `stop`, asked before each
+      `sent` hears each ref as its page goes, before the brain answers (task
+      114: a restore's replay notes what it sent, for its put-back; task 279:
+      a page can land with its answer lost), and `stop`, asked before each
       page goes, ends the writes there (a put-back stops that replay).
       Resolves to how many pages went (0 when a newer MEW keeps the brain), or
       null for a brain MEW has not moved into: the caller writes the older

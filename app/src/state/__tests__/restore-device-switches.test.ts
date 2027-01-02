@@ -4,8 +4,8 @@
    sonnet, web research on and the tool server on, with nothing said. How
    this device reaches its models and its tool server are its own; web
    research is the profile's choice when the backup carries it. Keys that
-   describe the backup's own tables (its series marks) ride with them
-   (board 6370). The real store over the real Dexie on fake-indexeddb.
+   describe the backup's own tables (its series marks) ride with them.
+   The real store over the real Dexie on fake-indexeddb.
    Fixtures are neutral. */
 
 import 'fake-indexeddb/auto'
@@ -20,6 +20,7 @@ import {
   fencePerTest,
   fenceStorage,
   notifyMock,
+  suiteClockPerTest,
 } from './storeHarness'
 
 vi.mock('../../adapters/desktop', () => desktopMock())
@@ -71,6 +72,7 @@ async function start() {
 }
 
 fencePerTest()
+suiteClockPerTest()
 beforeEach(async () => {
   await new Promise<void>((done) => {
     const req = indexedDB.deleteDatabase('mew')

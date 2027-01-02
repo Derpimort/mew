@@ -1994,9 +1994,10 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
      or a start that landed meanwhile took that copy, and the rows go with
      it. Task 277: the write starts in the turn of the answer, and a replace
      that begins while it runs waits for it (deps.writeInCopy). true: the
-     rows were written */
-  const inCopy = async (copy: number | undefined, write: () => Promise<void>) => {
-    if (copy !== undefined && deps.writeInCopy) return deps.writeInCopy(copy, write)
+     rows were written. Task 302: `change` false for a fold, which only
+     tidies: the restore's line names an owner's change alone */
+  const inCopy = async (copy: number | undefined, write: () => Promise<void>, change = true) => {
+    if (copy !== undefined && deps.writeInCopy) return deps.writeInCopy(copy, write, change)
     await write()
     return true
   }
@@ -2067,7 +2068,7 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
         }))
       const write = () =>
         st().foldMemory(events, ids, marksFor(deps.brainKey(), device, now), removed)
-      if (!(await inCopy(copy, write))) return
+      if (!(await inCopy(copy, write, false))) return
       landed?.()
       await schedule()
     },
@@ -2101,9 +2102,11 @@ export function createBrainOutbox(deps: BrainSyncDeps): BrainSync {
           if (there?.body && recordHash(there.body) === page.hash) continue
         }
         if (opts.stop?.()) break
+        /* task 279 (b): heard as it goes, since a write can land with its
+           answer lost (a putRecord that throws) */
+        opts.sent?.(ref)
         await deps.brain.putRecord(page)
         sent++
-        opts.sent?.(ref)
       }
       return sent
     },

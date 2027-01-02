@@ -22,7 +22,7 @@
    window is the size; the line shows; the stage scrolls; the Week has blocks in the stage; the
    first action, scrolled under the line, has the line over it. One shifted Date for the context
    (09:40 today, running; no ?t), every non-local host refused, 0 page errors and 0 console
-   errors. Written while local runs were paused: CI's e2e job is its first run. */
+   errors. */
 
 import { test, expect, type BrowserContext, type Locator, type Page } from '@playwright/test'
 import { boot } from './helpers'
