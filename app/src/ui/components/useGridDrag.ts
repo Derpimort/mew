@@ -226,7 +226,7 @@ export function useGridDrag(
          name (slice 1b) */
       /* the owner's rulebook, read once per drag: the same one the drop reads */
       const prefs = (prefsRef.current ??= dragRulebook())
-      const candidates = dayBlocksRef.current.get(next.toDayKey) ?? []
+      const candidates = dayBlocksRef.current.get(seed.fromDayKey) ?? []
       setDragNoted(new Set(dropNoted(candidates, next, prefs).map((bl) => bl.id)))
       const sourceBlocks = dayBlocksRef.current.get(seed.fromDayKey) ?? []
       setDragOffWindow(dropOffWindow(sourceBlocks, next, prefs))
