@@ -112,6 +112,12 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   it, the keys page in the key setup, and the console links in the tour. Clicking one did nothing.
   Cmd-click and Alt-click open them too. When a link does not open, a note where you clicked it
   says so, with the address and a "copy link" chip to paste it into your browser.
+- When Claude Code is missing, too old or signed out, "Use your Claude plan" in Settings says
+  which Claude Code MEW found and where, and gives the one command that updates or signs in that
+  install (in PowerShell on Windows, in a terminal elsewhere), with a chip that copies it. MEW now
+  also finds Claude Code in the folders its installers use when it is outside MEW's PATH, and when
+  there are two, the card says which one MEW runs. Come back to MEW and the card checks again and
+  clears itself. On the desktop, the key setup now says the keys page opens in your browser.
 
 ### Under the hood
 

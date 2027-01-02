@@ -57,13 +57,10 @@ export const CLAUDE_PROBE_FIXES: Record<Exclude<ClaudeProbeState, 'ready'>, stri
   web: 'Open MEW on your desktop to use your installed Claude Code.',
   missing: 'Install Claude Code from code.claude.com/docs/en/setup, then come back to MEW.',
   update:
-    'Update Claude Code to 2.1.221 or newer: run claude update in a terminal, then come back to MEW.',
+    'Update Claude Code to 2.1.221 or newer with the command under Use your Claude plan in Settings, then come back to MEW.',
   'signed-out':
-    'Sign in to Claude Code: run claude auth login in a terminal, then come back to MEW.',
+    'Sign in to Claude Code with the command under Use your Claude plan in Settings, then come back to MEW.',
 }
-
-/* RED (task 314): the old lines, until the fix commit removes this */
-const OLD_LINES = true as boolean
 
 /** A line in pieces: words, and the places and commands set as code (the card's <code>,
     chat's backticks), each exactly as the probe sent it. */
@@ -120,7 +117,7 @@ function where(install: ClaudeInstall): string {
 export function claudeOthersNote(probe?: AgentProbe | null): ClaudeSaid | null {
   const install = probe?.install
   const others = (probe?.others ?? []).map((other) => other.place)
-  if (OLD_LINES || !install || !others.length) return null
+  if (!install || !others.length) return null
   const one = others.length === 1
   return [
     'MEW runs the one at ',
@@ -136,7 +133,7 @@ export function claudeOthersNote(probe?: AgentProbe | null): ClaudeSaid | null {
 /** A route note's command as this install runs it (task 314): `claude auth login` and
     `claude auth logout` take the install's own first word, so they run as written. */
 export function claudeCommandFor(code: string, install?: ClaudeInstall | null): string {
-  return !OLD_LINES && install && /^claude auth log(?:in|out)$/.test(code)
+  return install && /^claude auth log(?:in|out)$/.test(code)
     ? `${install.run}${code.slice('claude'.length)}`
     : code
 }
@@ -144,9 +141,7 @@ export function claudeCommandFor(code: string, install?: ClaudeInstall | null): 
 /** A route note as this install's owner reads it: on Windows its commands run in
     PowerShell, so "in a terminal" says so. */
 export function claudeNoteFor(note: string, install?: ClaudeInstall | null): string {
-  return !OLD_LINES && install?.powershell
-    ? note.replace(/ in a terminal\b/g, ' in PowerShell')
-    : note
+  return install?.powershell ? note.replace(/ in a terminal\b/g, ' in PowerShell') : note
 }
 
 /** The guide for a probe that is missing, too old or signed out; null when ready, on the
@@ -154,7 +149,7 @@ export function claudeNoteFor(note: string, install?: ClaudeInstall | null): str
     CLAUDE_PROBE_FIXES). */
 export function claudeGuide(desktop: boolean, probe?: AgentProbe | null): ClaudeGuide | null {
   const state = claudeProbeState(desktop, probe)
-  if (OLD_LINES || state === 'ready' || state === 'web' || !probe) return null
+  if (state === 'ready' || state === 'web' || !probe) return null
   const windows = probe.system === 'windows'
   const notes: ClaudeSaid[] = []
   if (state === 'missing') {

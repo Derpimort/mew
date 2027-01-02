@@ -478,7 +478,13 @@ for (const vp of [
   }
   /* the chip's copy is exactly the code the card shows */
   const copies = async (command, what) => {
-    const code = (await claudeCard.locator('.plan-cmd code').textContent()) ?? ''
+    /* a card with no command to copy is a check's red, not a stop */
+    const box = claudeCard.locator('.plan-cmd code')
+    if (!(await until(async () => (await box.count()) > 0, 3000))) {
+      check(false, `${what}: the card shows a command to copy`)
+      return
+    }
+    const code = (await box.textContent()) ?? ''
     check(code === command, `${what}: the card shows the install's own command (${code})`)
     await claudeCard.locator('.plan-cmd button', { hasText: 'copy' }).click()
     let last = ''

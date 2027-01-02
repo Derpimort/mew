@@ -66,6 +66,7 @@ pub struct AgentProbe {
     pub installed: bool,
     /// The file MEW starts. It stays in the shell: the webview gets `install.place`, which
     /// names the home as "~" and carries no user name (task 314).
+    #[serde(skip_serializing)]
     pub path: Option<String>,
     pub version: Option<String>,
     /// The version meets MIN_CLAUDE_VERSION. Rust owns the floor; the webview reads this.
@@ -385,9 +386,9 @@ pub fn agent_probe(path: &Path, version: Option<String>, plan: PlanProbe) -> Age
 pub const INSTALL_FIX: &str =
     "Install Claude Code from code.claude.com/docs/en/setup, then come back to MEW.";
 pub const UPDATE_FIX: &str =
-    "Update Claude Code to 2.1.221 or newer: run claude update in a terminal, then come back to MEW.";
+    "Update Claude Code to 2.1.221 or newer with the command under Use your Claude plan in Settings, then come back to MEW.";
 pub const SIGN_IN_FIX: &str =
-    "Sign in to Claude Code: run claude auth login in a terminal, then come back to MEW.";
+    "Sign in to Claude Code with the command under Use your Claude plan in Settings, then come back to MEW.";
 
 /// What a start needs from the probe, in order: Claude Code installed, new enough, and
 /// signed in on the route its child takes. The binary, or the line that says the step.

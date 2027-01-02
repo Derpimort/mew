@@ -16,9 +16,6 @@
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
-/// RED (task 314): the old search and lines, until the fix commit removes this.
-const OLD_SEARCH: bool = true;
-
 /// The system the paths belong to.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -341,16 +338,6 @@ pub fn claude_install(
     platform: Platform,
     tool: Option<PackageTool>,
 ) -> ClaudeInstall {
-    if OLD_SEARCH {
-        return ClaudeInstall {
-            kind: InstallKind::Other,
-            place: "claude".to_string(),
-            run: "claude".to_string(),
-            update: "claude update".to_string(),
-            sign_in: "claude auth login".to_string(),
-            powershell: false,
-        };
-    }
     let kind = kind_of(path, target, home, platform, tool);
     let run = command_of(path, home, platform);
     let update = match kind {
@@ -383,9 +370,6 @@ pub fn known_folders(
     env: impl Fn(&str) -> Option<PathBuf>,
 ) -> Vec<PathBuf> {
     let mut folders = vec![home.join(".local").join("bin")];
-    if OLD_SEARCH {
-        return folders;
-    }
     match platform {
         Platform::Windows => {
             if let Some(roaming) = env("APPDATA") {
@@ -440,14 +424,6 @@ pub fn find_installs(
             .map(|name| folder.join(name))
             .find(|candidate| exists(candidate))
     };
-    if OLD_SEARCH {
-        return path_folders
-            .iter()
-            .find_map(first_in)
-            .or_else(|| known.first().and_then(first_in))
-            .into_iter()
-            .collect();
-    }
     let mut found: Vec<PathBuf> = Vec::new();
     if let Some(on_path) = path_folders.iter().find_map(first_in) {
         found.push(on_path);
@@ -498,14 +474,10 @@ pub fn search_claude(
             place: other.place,
         })
         .collect();
-    let looked = if OLD_SEARCH {
-        Vec::new()
-    } else {
-        known
-            .iter()
-            .filter_map(|folder| folder_place(&folder.to_string_lossy(), &home, platform))
-            .collect()
-    };
+    let looked = known
+        .iter()
+        .filter_map(|folder| folder_place(&folder.to_string_lossy(), &home, platform))
+        .collect();
     let search = InstallSearch {
         install,
         others,
