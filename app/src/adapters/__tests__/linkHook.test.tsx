@@ -164,9 +164,11 @@ describe('SEC 3 — the click hook', () => {
       },
     })
     const remove = installLinkHook()
-    expect(listeners).toHaveLength(1)
-    listeners[0](click('https://example.org/paper'))
-    listeners[0](click('file:///etc/hosts'))
+    /* two: new-window links in the capture phase, any other in the bubble
+       phase (linkHookShellScript.test.ts has why); each click meets both */
+    expect(listeners).toHaveLength(2)
+    for (const event of [click('https://example.org/paper'), click('file:///etc/hosts')])
+      for (const l of [...listeners]) l(event)
     await settle()
     expect(opened).toEqual(['https://example.org/paper'])
     remove()
@@ -231,7 +233,8 @@ describe('SEC 3 — the click hook', () => {
     })
     const report = vi.fn()
     installLinkHook(report)
-    listeners[0](click('https://example.org/paper'))
+    const event = click('https://example.org/paper')
+    for (const l of [...listeners]) l(event)
     await settle()
     await settle()
     expect(report).toHaveBeenCalledWith('https://example.org/paper', false)

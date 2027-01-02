@@ -18,6 +18,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { CLAUDE_SETUP_URL } from '../desktop'
 import { installLinkHook, linkClickHook, type LinkClick } from '../desktopShell'
 
 const SHELL_VERSION = '2.3.6'
@@ -88,8 +89,9 @@ function page() {
   return { win, html, body, root, reply, link, label, document }
 }
 
-/** One left click on `target`, through capture, target and bubble. */
-function click(p: ReturnType<typeof page>, target: ModelNode): ModelEvent {
+/** One left click on `target`, through capture, target and bubble; `ctrlKey`
+    for a Ctrl-click. */
+function click(p: ReturnType<typeof page>, target: ModelNode, ctrlKey = false): ModelEvent {
   const up: ModelNode[] = []
   for (let n: ModelNode | null = target; n; n = n.parentElement) up.push(n)
   const path = [...up, p.win] // composedPath: the target first, the window last
@@ -101,7 +103,7 @@ function click(p: ReturnType<typeof page>, target: ModelNode): ModelEvent {
     button: 0,
     metaKey: false,
     altKey: false,
-    ctrlKey: false,
+    ctrlKey,
     shiftKey: false,
     composedPath: () => path,
     preventDefault() {
@@ -219,11 +221,44 @@ describe('MEW’s hook with the shell plugin’s script in the page', () => {
     expect(opened).toEqual([PAPER])
   })
 
-  it('listens in the capture phase at the window, and its removal takes it out', () => {
+  it('a link that opens itself answers a Ctrl-click once, and the hook leaves it be', async () => {
+    /* the Claude Code setup link (ClaudePlanAccess): no target, and a click
+       handler of its own, which React runs from the root in the bubble phase:
+       it cancels the click and opens the page itself */
+    const p = page()
+    const { opened } = shell(p)
+    runShellScript()
+    installLinkHook()
+    const setup = new ModelNode('A', p.reply, { href: CLAUDE_SETUP_URL })
+    const itself: string[] = []
+    p.root.addEventListener('click', (event) => {
+      if (event.target !== setup) return
+      event.preventDefault()
+      itself.push(CLAUDE_SETUP_URL)
+    })
+    click(p, setup, true)
+    await settle()
+    expect(itself).toEqual([CLAUDE_SETUP_URL])
+    expect(opened).toEqual([])
+  })
+
+  it('a Ctrl-click on a web link with no target still opens it, once', async () => {
+    const p = page()
+    const { opened, asked } = shell(p)
+    runShellScript()
+    installLinkHook()
+    const plain = new ModelNode('A', p.reply, { href: PAPER })
+    click(p, plain, true)
+    await settle()
+    expect(opened).toEqual([PAPER])
+    expect(asked).toEqual([]) // the shell plugin's script takes target=_blank links only
+  })
+
+  it('takes a new-window link in the capture phase and any other in the bubble phase; its removal takes both out', () => {
     const p = page()
     shell(p)
     const remove = installLinkHook()
-    expect(p.win.listeners.map((l) => l.capture)).toEqual([true])
+    expect(p.win.listeners.map((l) => l.capture)).toEqual([true, false])
     remove()
     expect(p.win.listeners).toEqual([])
   })
