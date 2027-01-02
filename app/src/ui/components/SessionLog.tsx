@@ -370,7 +370,7 @@ const LogList = memo(function LogList({ onJump, open }: { onJump: () => void; op
     const row = logRef.current?.querySelector<HTMLElement>(`[data-msg="${scrollToMsgId}"]`)
     const view = logRef.current?.closest<HTMLElement>('.session-scroll')
     /* task 294 (round 2): the chat is folded (its view lays nothing out), so
-       the jump waits; the page opens the chat on it, and \`open\` runs it again */
+       the jump waits; the page opens the chat on it, and `open` runs it again */
     if (row && view && !view.getClientRects().length) return
     if (row) onJump()
     if (row && view) view.scrollTo({ top: jumpTop(row, view), behavior: 'smooth' })
