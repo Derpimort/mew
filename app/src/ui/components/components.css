@@ -409,20 +409,26 @@
   transform: translateX(-50%) translateY(-1px);
 }
 
-/* MEW's turn-in-flight row: the 3-dot typing pulse + a short working label */
+/* MEW's turn-in-flight row: the 3-dot typing pulse + a short working label.
+   A research turn's line can run long (the model's query, the page count), so
+   the label wraps to a second line inside the chat column and ends in an
+   ellipsis past that; the dots and the prompt sit on its first line */
 .mew-thinking {
   font-family: 'JetBrains Mono', monospace;
   font-size: 11px;
+  line-height: 16px;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 4px;
+  min-width: 0;
 }
 .mew-thinking .typing {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  height: 11px;
+  height: 16px;
   margin-left: 1px;
+  flex: none;
 }
 .mew-thinking .typing .dot {
   width: 4px;
@@ -440,6 +446,13 @@
 .mew-thinking .working {
   color: var(--muted);
   margin-left: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
 }
 @media (prefers-reduced-motion: reduce) {
   .mew-thinking .typing .dot {

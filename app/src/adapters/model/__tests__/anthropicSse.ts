@@ -109,3 +109,59 @@ export function toolUse(i: number, id: string, name: string, input: unknown): Ev
     { type: 'content_block_stop', index: i },
   ]
 }
+
+/** one hosted search as the Messages stream sends it: the call opens with an empty
+    input, its query streams as input_json_delta, then the result block carries the
+    pages (an empty list when it found none) or web_search_tool_result_error */
+export function streamedSearch(
+  i: number,
+  id: string,
+  query: string,
+  result: { url: string; title: string }[] | { error_code: string }
+): Ev[] {
+  return [
+    {
+      type: 'content_block_start',
+      index: i,
+      content_block: { type: 'server_tool_use', id, name: 'web_search', input: {} },
+    },
+    {
+      type: 'content_block_delta',
+      index: i,
+      delta: { type: 'input_json_delta', partial_json: JSON.stringify({ query }) },
+    },
+    { type: 'content_block_stop', index: i },
+    {
+      type: 'content_block_start',
+      index: i + 1,
+      content_block: {
+        type: 'web_search_tool_result',
+        tool_use_id: id,
+        content: Array.isArray(result)
+          ? result.map((h) => ({
+              type: 'web_search_result',
+              url: h.url,
+              title: h.title,
+              encrypted_content: 'enc',
+              page_age: null,
+            }))
+          : { type: 'web_search_tool_result_error', error_code: result.error_code },
+      },
+    },
+    { type: 'content_block_stop', index: i + 1 },
+  ]
+}
+
+/** a thinking block at index i (extended or adaptive thinking) */
+export function thinkingBlock(i: number, text: string): Ev[] {
+  return [
+    {
+      type: 'content_block_start',
+      index: i,
+      content_block: { type: 'thinking', thinking: '', signature: '' },
+    },
+    { type: 'content_block_delta', index: i, delta: { type: 'thinking_delta', thinking: text } },
+    { type: 'content_block_delta', index: i, delta: { type: 'signature_delta', signature: 'sig' } },
+    { type: 'content_block_stop', index: i },
+  ]
+}

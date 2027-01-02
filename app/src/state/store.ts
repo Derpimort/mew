@@ -3595,6 +3595,9 @@ function streamedReply() {
   /* SEC 3: the pages this turn's search returned; it outlives closeRow, so every
      row of the turn carries it, and the rows opened so far are patched */
   let linkable: string[] | undefined
+  /* the turn is researching: the thinking row stays up under the reply's
+     rows, its line saying what the search is doing, until the turn ends */
+  let held = false
   const rows: string[] = []
   const extras = () => ({
     ...(reasoning ? { reasoning } : {}),
@@ -3612,7 +3615,7 @@ function streamedReply() {
         ts: joinTs(nowFn(), useMew.getState().chat.at(-1)?.ts),
         ...extras(),
       }
-      useMew.setState((s) => ({ thinking: false, chat: [...s.chat, msg] }))
+      useMew.setState((s) => ({ thinking: s.thinking && held, chat: [...s.chat, msg] }))
     } else {
       const id = msgId
       useMew.setState((s) => ({
@@ -3628,6 +3631,13 @@ function streamedReply() {
     /** everything appended so far — speak's catch reads it for honest copy */
     get buffer() {
       return buffer
+    },
+    /** a research line (researchLine.ts): the thinking row shows again, even
+        after a reply line streamed, and stays up for the rest of the turn, its
+        line following the search; speak's finally takes it down */
+    research(label: string) {
+      held = true
+      useMew.setState({ thinking: true, workingStatus: label })
     },
     append(delta: string) {
       buffer += delta
@@ -12189,7 +12199,11 @@ export const useMew = create<MewState>((set, get) => {
                    beside the dots, exactly like a tool's working label; never a
                    chat message. speak's finally clears it with the rest. */
                 if ('activity' in chunk) {
-                  working(chunk.activity)
+                  /* it goes straight to the status line. It is not a
+                     tool's label, so it never enters the close journal's
+                     list of what ran (a search's words stay off the disk) */
+                  if (chunk.research) live.research(chunk.activity)
+                  else set({ workingStatus: chunk.activity })
                   continue
                 }
                 /* the pages or papers the reply drew on (PLANNER 4): data on
