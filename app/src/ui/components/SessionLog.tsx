@@ -56,6 +56,8 @@ import {
 import { collapseToolRuns } from './toolSteps'
 import { LinkNoteSlot } from './LinkNote'
 import { SignInLinkChip } from './SignInLinkChip'
+import { CopyLinkChip } from './CopyLinkChip'
+import { browserUrl } from '../../domain/links'
 import { GOOGLE_SIGN_IN } from '../../adapters/signInLink'
 
 /** id the prompt's aria-describedby points at, so a screen reader reads the
@@ -1086,28 +1088,35 @@ function SourcesChip({ msgId, sources }: { msgId: string; sources: readonly Sour
     site (with its path when there is no preview) and its preview line when the
     search returned one. */
 export function SourcesList({ id, rows }: { id: string; rows: readonly SourceRow[] }) {
+  /* task 312: on the desktop a title's tap hands its page to the system
+     browser, so each web row carries a copy of that address, always shown */
+  const desktop = isTauri()
   return (
     <ul id={id} className="src-list">
-      {rows.map((row) => (
-        <li key={row.key} className="src-row">
-          {row.href ? (
-            <a
-              className="md-link src-title"
-              href={row.href}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              {row.title}
-            </a>
-          ) : (
-            <span className="src-title">{row.title}</span>
-          )}
-          {row.site && (
-            <span className="src-site">{row.path ? `${row.site} › ${row.path}` : row.site}</span>
-          )}
-          {row.preview && <span className="src-preview">{row.preview}</span>}
-        </li>
-      ))}
+      {rows.map((row) => {
+        const opens = desktop && row.href ? browserUrl(row.href) : null
+        return (
+          <li key={row.key} className={opens ? 'src-row has-copy' : 'src-row'}>
+            {row.href ? (
+              <a
+                className="md-link src-title"
+                href={row.href}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {row.title}
+              </a>
+            ) : (
+              <span className="src-title">{row.title}</span>
+            )}
+            {row.site && (
+              <span className="src-site">{row.path ? `${row.site} › ${row.path}` : row.site}</span>
+            )}
+            {row.preview && <span className="src-preview">{row.preview}</span>}
+            {opens && <CopyLinkChip url={opens} what={row.title} look="row" />}
+          </li>
+        )
+      })}
     </ul>
   )
 }

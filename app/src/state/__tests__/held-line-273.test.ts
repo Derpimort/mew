@@ -31,7 +31,9 @@ import { memStorage } from './memStorage'
    Task 281: `io.gated` names the writes the gate holds (all three unless
    set), and a held write meets `io.refuse` again once the gate opens
    (`io.refused` counts the writes refused).
-   Task 282: while `io.noExport` is set, the export reads nothing. */
+   Task 282: while `io.noExport` is set, the export reads nothing. Task 307:
+   the export keeps keys out as the real one does (stripSecrets), and
+   `io.exports` is every json it handed out (the backups export too). */
 const io = vi.hoisted(() => ({
   refuse: false,
   page: 0,
@@ -40,6 +42,7 @@ const io = vi.hoisted(() => ({
   gated: null as RegExp | null,
   refused: 0,
   noExport: false,
+  exports: [] as string[],
 }))
 vi.mock('../../adapters/storage', () => {
   const real = storageMock()
@@ -52,9 +55,12 @@ vi.mock('../../adapters/storage', () => {
       const TABLES = ['blocks', 'captures', 'chat', 'memory'] as const
       port.exportJson = async () => {
         if (io.noExport) throw new DOMException('the copy reads nothing', 'UnknownError')
-        const { brainToken: _token, ...settings } = fakeDb.settings ?? DEFAULT_SETTINGS
+        const { stripSecrets } = await import('../../adapters/storage-port')
+        const settings = stripSecrets(fakeDb.settings ?? DEFAULT_SETTINGS)
         const tables = Object.fromEntries(TABLES.map((t) => [t, [...fakeDb[t].values()]]))
-        return JSON.stringify({ ...tables, settings })
+        const json = JSON.stringify({ ...tables, settings })
+        io.exports.push(json)
+        return json
       }
       for (const [k, v] of Object.entries(port))
         if (typeof v === 'function' && /^(put|delete|fold)/.test(k))
@@ -102,6 +108,12 @@ function fakeShell() {
   /* task 278: each update the shell was asked to apply, with the held
      copies in the folder at that moment */
   const applies: { held: string[]; text: string | undefined }[] = []
+  /* task 307: each copy the shell was asked to save ({ name, json }), each
+     file "show in folder" asked for, and the shell's reason while it
+     refuses copies (its Err string, as invoke rejects with it) */
+  const copies: { name: string; json: string }[] = []
+  const reveals: string[] = []
+  const copy = { refusal: null as string | null }
   const t = {
     fs: {
       mkdir: async () => {},
@@ -148,7 +160,19 @@ function fakeShell() {
       }),
     },
     core: {
-      invoke: async (cmd: string) => {
+      invoke: async (cmd: string, args?: Record<string, unknown>) => {
+        if (cmd === 'save_backup_copy') {
+          if (copy.refusal) throw copy.refusal
+          const { name, json } = args as { name: string; json: string }
+          copies.push({ name, json })
+          const n = copies.filter((c) => c.name === name).length
+          const file = n === 1 ? name : name.replace(/\.json$/, ` (${n}).json`)
+          return { file, folder: 'Downloads', path: `${HOME}/Downloads/${file}` }
+        }
+        if (cmd === 'reveal_saved_copy') {
+          reveals.push(String(args?.file))
+          return null
+        }
         if (cmd === 'backup_flushed') answered()
         if (cmd === 'apply_update') {
           const held = [...disk.keys()].filter((p) => /^MEW\/mew-backup-held-.*\.json$/.test(p))
@@ -170,6 +194,9 @@ function fakeShell() {
     refuse,
     closes,
     applies,
+    copies,
+    reveals,
+    copy,
     win: {
       __TAURI_INTERNALS__: {},
       __TAURI__: t,
@@ -203,6 +230,10 @@ function fakeShell() {
 }
 
 const AT = new Date(2026, 11, 30, 9, 0) // a Wednesday, 09:00
+/* task 307: the system user's name, made at run time, in the home the
+   shell's whole paths carry */
+const USER = ['owner', Math.random().toString(36).slice(2, 8)].join('-')
+const HOME = `/home/${USER}`
 const TODAY = dayKey(AT)
 const NEXT = addDaysKey(TODAY, 1)
 const HELD = `mew-backup-held-${TODAY}.json`
@@ -236,10 +267,16 @@ const SAVED = 'Saved: everything from this window is on this device now.'
 /** task 278: the line after "download a copy" (the browser names the file) */
 const DOWNLOADED =
   'The copy you just downloaded holds this window as it is now, your latest changes included.'
-/** task 282: the desktop window's line after "download a copy": what MEW
-    handed over, what it holds, and where to look */
-const HANDED = (holds: string) =>
-  `I handed the system a copy to save as mew-backup-${TODAY}.json, holding ${holds}. Look for it in Downloads before you reload MEW.`
+/** task 307: the desktop window's line after "download a copy": the file
+    the shell saved, its folder in words, and what it holds */
+const SAVED_IN = (file: string, holds: string) => `Saved ${file} in Downloads, holding ${holds}.`
+/* task 307 review m1: the copy the webview's download took, the desktop side out */
+const HANDED = (file: string, holds: string) =>
+  `I handed the system a copy to save as ${file}, holding ${holds}. Look for it in Downloads before you reload MEW.`
+/** task 307: a copy the shell refused, with its reason */
+const REFUSED_COPY = (reason: string) =>
+  `This device refused that copy just now (${reason}). "download a copy" tries again whenever you like.`
+const COPY = `mew-backup-${TODAY}.json`
 const WINDOW_HOLDS = 'this window as it is now, your latest changes included'
 const SCREEN_HOLDS =
   'what this window shows: the week, captures, the chat on screen, memory and settings'
@@ -456,6 +493,7 @@ beforeEach(() => {
   io.gated = null
   io.refused = 0
   io.noExport = false
+  io.exports = []
   files.got = () => {}
   reloads = 0
   onReload = () => {}
@@ -540,9 +578,10 @@ describe('task 273: one line for the held copy, and a reload that waits for it',
     expect(refused.actions?.map((x) => x.label)).toEqual(['download a copy', 'reload MEW'])
     await settle()
     expect(reloads).toBe(0)
-    const copy = new Promise<string>((r) => (files.got = r))
+    /* task 307: on the desktop the shell saves the copy */
     await a.getState().nudgeAction(refused.id, idOf(refused, 'download a copy'))
-    bothMoved(await copy)
+    await vi.waitFor(() => expect(sh.copies).toHaveLength(1))
+    bothMoved(sh.copies[0].json)
     expect(reloads).toBe(0)
     const reloaded = new Promise<void>((r) => (onReload = r))
     void a.getState().nudgeAction(refused.id, idOf(refused, 'reload MEW'))
@@ -1139,7 +1178,7 @@ describe('task 281: "Saved" waits for a write still on its way', () => {
   })
 })
 
-describe('task 282: in the desktop window, the line after "download a copy" says what MEW did', () => {
+describe('task 307: in the desktop window, "download a copy" is saved by the shell, and its line says where', () => {
   /** the refused line on the desktop: the named line's reload, its copy refused */
   async function refusedLine(a: Store): Promise<ChatMessage> {
     const line = await leaveLine(a)
@@ -1149,37 +1188,220 @@ describe('task 282: in the desktop window, the line after "download a copy" says
     expect((said as ChatMessage).body, 'SPEC: the refused line').toBe(REFUSED_LINE)
     return said as ChatMessage
   }
-  /** that line's "download a copy": the lines after it */
-  async function downloadOn(a: Store, line: ChatMessage): Promise<string[]> {
-    const before = a.getState().chat.length
-    const copy = new Promise<string>((r) => (files.got = r))
-    await a.getState().nudgeAction(line.id, idOf(line, 'download a copy'))
-    await copy
-    await settle()
-    return a
-      .getState()
-      .chat.slice(before)
-      .map((m) => m.body)
+  /** the held line's own "download a copy" (no reload with it), as the
+      keeper posts it when the backup is refused too */
+  function downloadLine(a: Store): ChatMessage {
+    const line: ChatMessage = {
+      id: `copy-line-${a.getState().chat.length}`,
+      role: 'nudge',
+      body: 'Your latest changes are held in this window. Keep MEW open, or download a copy now.',
+      ts: Date.now(),
+      nudgeType: 'storage',
+      nudgeLabel: 'saving',
+      actions: [{ id: 'download', label: 'download a copy', kind: 'primary' }],
+    }
+    a.setState({ chat: [...a.getState().chat, line] })
+    return line
   }
+  /** that line's "download a copy": the lines after it, once the shell has answered */
+  async function downloadOn(a: Store, line: ChatMessage, asks = 1): Promise<ChatMessage[]> {
+    const before = a.getState().chat.length
+    await a.getState().nudgeAction(line.id, idOf(line, 'download a copy'))
+    await vi.waitFor(() => expect(a.getState().chat.length).toBeGreaterThanOrEqual(before + asks))
+    await settle()
+    return a.getState().chat.slice(before)
+  }
+  const live = (a: Store, line: ChatMessage) =>
+    !a.getState().chat.find((m) => m.id === line.id)?.resolved
 
-  it("the window's copy: one line says MEW handed it to the system to save, what it holds and where to look, and never that it was downloaded; the refused line's reload still goes", async () => {
+  it("the window's copy: the shell is asked to save the day's file with the export's own json; one line names the file and Downloads, with \"show in folder\"; the refused line's reload still goes", async () => {
     const a = await held()
     const refused = await refusedLine(a)
+    const webGot: string[] = []
+    files.got = (json) => void webGot.push(json)
     const said = await downloadOn(a, refused)
-    expect(said.join(' '), 'never "downloaded" as a fact').not.toMatch(/\bdownloaded\b/i)
-    expect(said).toEqual([HANDED(WINDOW_HOLDS)])
+    expect(sh.copies.map((c) => c.name)).toEqual([COPY])
+    /* the store's export, the one the download always used: the same, but
+       for the lines posted since the tap */
+    type Export = { chat: ChatMessage[] } & Record<string, unknown>
+    const got = JSON.parse(sh.copies[0].json) as Export
+    const now = JSON.parse(await a.getState().exportData()) as Export
+    const had = new Set(got.chat.map((m) => m.id))
+    expect(got).toEqual({ ...now, chat: now.chat.filter((m) => had.has(m.id)) })
+    bothMoved(sh.copies[0].json)
+    expect(said.map((m) => m.body)).toEqual([SAVED_IN(COPY, WINDOW_HOLDS)])
+    expect(said[0].actions?.map((x) => x.label)).toEqual(['show in folder'])
+    expect(webGot, 'no webview download on the desktop').toEqual([])
     const reloaded = new Promise<void>((r) => (onReload = r))
     void a.getState().nudgeAction(refused.id, idOf(refused, 'reload MEW'))
     await reloaded
     expect(reloads).toBe(1)
   })
 
-  it("the screen's copy, when this device reads nothing: the same line, saying it holds what the window shows", async () => {
+  it("the screen's copy, when this device reads nothing: the same, saying it holds what the window shows", async () => {
     const a = await held()
     const refused = await refusedLine(a)
     io.noExport = true
     const said = await downloadOn(a, refused)
-    expect(said.join(' '), 'never "downloaded" as a fact').not.toMatch(/\bdownloaded\b/i)
-    expect(said).toEqual([HANDED(SCREEN_HOLDS)])
+    expect(sh.copies.map((c) => c.name)).toEqual([COPY])
+    bothMoved(sh.copies[0].json)
+    expect(said.map((m) => m.body)).toEqual([SAVED_IN(COPY, SCREEN_HOLDS)])
+  })
+
+  it('a second copy the same day is named by the shell, and the line says that name', async () => {
+    const a = await held()
+    const refused = await refusedLine(a)
+    await downloadOn(a, refused)
+    const said = await downloadOn(a, refused)
+    const second = `mew-backup-${TODAY} (2).json`
+    expect(said.map((m) => m.body)).toEqual([SAVED_IN(second, WINDOW_HOLDS)])
+  })
+
+  it('"show in folder" asks the shell to show that exact file, and stays live for another look', async () => {
+    const a = await held()
+    const said = await downloadOn(a, downloadLine(a))
+    const saved = said.find((m) => m.actions?.some((x) => x.label === 'show in folder'))!
+    expect(saved, 'SPEC: the saved line offers "show in folder"').toBeDefined()
+    await a.getState().nudgeAction(saved.id, idOf(saved, 'show in folder'))
+    await a.getState().nudgeAction(saved.id, idOf(saved, 'show in folder'))
+    expect(sh.reveals).toEqual([COPY, COPY])
+    expect(live(a, saved)).toBe(true)
+  })
+
+  it('a copy the shell shows no more (saved before MEW started) gets its place in words', async () => {
+    const a = await held()
+    const said = await downloadOn(a, downloadLine(a))
+    const saved = said.find((m) => m.actions?.some((x) => x.label === 'show in folder'))!
+    expect(saved, 'SPEC: the saved line offers "show in folder"').toBeDefined()
+    const core = sh.win.__TAURI__.core
+    const real = core.invoke
+    core.invoke = async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === 'reveal_saved_copy') throw 'saved before MEW started'
+      return real(cmd, args)
+    }
+    const before = a.getState().chat.length
+    await a.getState().nudgeAction(saved.id, idOf(saved, 'show in folder'))
+    await settle()
+    expect(
+      a
+        .getState()
+        .chat.slice(before)
+        .map((m) => m.body)
+    ).toEqual([`${COPY} was saved in Downloads.`])
+  })
+
+  it('with MEW\'s desktop side out, "download a copy" is the webview\'s download, as before the shell wrote copies: the line says what was handed over, and the tap settles (review m1)', async () => {
+    vi.doMock('../../adapters/desktopShell', () => {
+      throw new TypeError('Failed to fetch dynamically imported module')
+    })
+    try {
+      const a = await held()
+      const webGot: string[] = []
+      files.got = (json) => void webGot.push(json)
+      const line = downloadLine(a)
+      const said = await downloadOn(a, line)
+      expect(webGot, 'the webview download ran, once').toHaveLength(1)
+      bothMoved(webGot[0])
+      expect(sh.copies, 'the shell is out of reach').toEqual([])
+      expect(said.map((m) => m.body)).toEqual([HANDED(COPY, WINDOW_HOLDS)])
+      expect(said[0].actions ?? []).toEqual([])
+      expect(live(a, line), 'the tap settles, as a download did').toBe(false)
+    } finally {
+      vi.doUnmock('../../adapters/desktopShell')
+    }
+  })
+
+  it('the tapped line settles once the copy is saved, and not before', async () => {
+    const a = await held()
+    const line = downloadLine(a)
+    void a.getState().nudgeAction(line.id, idOf(line, 'download a copy'))
+    expect(live(a, line), 'while the shell writes').toBe(true)
+    await vi.waitFor(() => expect(sh.copies.length).toBe(1))
+    await settle()
+    expect(a.getState().chat.find((m) => m.id === line.id)?.resolved).toBe('download a copy')
+  })
+
+  it('a refused copy says why where it was tapped, with no "Saved" and no folder, and the tap stays live; the next tap saves', async () => {
+    const a = await held()
+    const line = downloadLine(a)
+    sh.copy.refusal = 'Access is denied. (os error 5)'
+    const said = await downloadOn(a, line)
+    expect(said.map((m) => m.body)).toEqual([REFUSED_COPY('Access is denied. (os error 5)')])
+    expect(said.some((m) => m.actions?.some((x) => x.label === 'show in folder'))).toBe(false)
+    expect(live(a, line)).toBe(true)
+    sh.copy.refusal = null
+    const again = await downloadOn(a, line)
+    expect(again.map((m) => m.body)).toEqual([SAVED_IN(COPY, WINDOW_HOLDS)])
+    expect(sh.copies.map((c) => c.name)).toEqual([COPY])
+  })
+
+  it('a second tap while the shell writes asks for one copy', async () => {
+    const a = await held()
+    const line = downloadLine(a)
+    void a.getState().nudgeAction(line.id, idOf(line, 'download a copy'))
+    void a.getState().nudgeAction(line.id, idOf(line, 'download a copy'))
+    await vi.waitFor(() => expect(sh.copies.length).toBe(1))
+    await settle()
+    expect(sh.copies.length).toBe(1)
+  })
+
+  it('keys stay out: a key-shaped value made at run time is in no copy the shell gets, from the export or from the screen', async () => {
+    const key = ['sk', 'ant', Math.random().toString(36).slice(2, 12)].join('-')
+    const token = ['brain', Math.random().toString(36).slice(2, 12)].join('-')
+    fakeDb.settings = { ...fakeDb.settings!, anthropicKey: key, brainToken: token }
+    const a = await held()
+    a.getState().updateSettings({ openaiKey: `${key}-openai` })
+    const line = downloadLine(a)
+    await downloadOn(a, line)
+    io.noExport = true
+    await downloadOn(a, downloadLine(a))
+    expect(sh.copies).toHaveLength(2)
+    for (const c of sh.copies) {
+      expect(c.json).not.toContain(key)
+      expect(c.json).not.toContain(token)
+    }
+  })
+
+  it("the whole path, which carries the system user's name, is in no stored text: the chat, the files the shell keeps, the journal, the log", async () => {
+    const logged: string[] = []
+    const spies = (['error', 'warn', 'info', 'debug'] as const).map((level) =>
+      vi.spyOn(console, level).mockImplementation((...args: unknown[]) => {
+        logged.push(args.map((x) => (x instanceof Error ? x.message : JSON.stringify(x))).join(' '))
+      })
+    )
+    try {
+      const a = await held()
+      const refused = await refusedLine(a)
+      await downloadOn(a, refused)
+      const saved = a
+        .getState()
+        .chat.find((m) => m.actions?.some((x) => x.label === 'show in folder'))!
+      expect(saved, 'SPEC: the saved line offers "show in folder"').toBeDefined()
+      await a.getState().nudgeAction(saved.id, idOf(saved, 'show in folder'))
+      sh.copy.refusal = 'Access is denied. (os error 5)'
+      await downloadOn(a, refused)
+      /* the window's close keeps a held copy of everything, the chat too */
+      sh.refuse.clear()
+      sh.close()
+      await settle()
+      const kept = [...sh.disk.values()].join('\n')
+      expect(kept, 'SPEC: the kept files hold the line').toContain(`Saved ${COPY} in Downloads`)
+      const stored = [JSON.stringify(a.getState().chat), kept, ls.dump(), ...logged]
+      for (const text of stored) expect(text).not.toContain(USER)
+    } finally {
+      for (const spy of spies) spy.mockRestore()
+    }
+  })
+
+  it("in a plain browser the download is the browser's, as before: no shell is asked", async () => {
+    web()
+    const a = await start()
+    const line = downloadLine(a)
+    const copy = new Promise<string>((r) => (files.got = r))
+    await a.getState().nudgeAction(line.id, idOf(line, 'download a copy'))
+    await copy
+    await settle()
+    expect(sh.copies).toEqual([])
+    expect(a.getState().chat.at(-1)?.body).toBe(DOWNLOADED)
   })
 })

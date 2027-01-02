@@ -24,3 +24,20 @@ export function linkOpens(href: string, linkable: readonly string[] | undefined)
   const key = linkKey(href)
   return !!key && linkable.some((u) => linkKey(u) === key)
 }
+
+/* The schemes a tap hands to the system browser (desktop): the opener's
+   capability allows http://* and https://* and nothing else. */
+const BROWSER_SCHEMES = new Set(['http:', 'https:'])
+
+/** The address a link click hands to the system browser: an absolute http or
+    https URL, normalised; null for any other scheme or an unparsable href.
+    The desktop's link hook opens this, and "copy link" copies this, so the
+    two never differ. */
+export function browserUrl(href: string): string | null {
+  try {
+    const url = new URL(href)
+    return BROWSER_SCHEMES.has(url.protocol) ? url.href : null
+  } catch {
+    return null
+  }
+}

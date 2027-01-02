@@ -249,6 +249,111 @@
   font-size: 11.5px;
   font-weight: 600;
   padding: 6px 14px;
+  /* task 312: the accent with a share of ink, so the words read at 4.5:1 or
+     more on the chip's tint in every pet and theme (the accent alone read
+     4.05:1 on a white card) */
+  color: color-mix(in srgb, var(--ice) 70%, var(--ink));
+}
+
+/* "copy link" (task 312), beside each door to the system browser. On a card
+   it is the sign-in chip above with its line beside it; in a list, in an
+   onboarding card and after a link in a reply it is the compact chip below,
+   a tinted rounded pill of the same hue on a solid ground (in a reply it
+   shows over the text). Tokens only, so both themes follow. */
+.link-copy-card {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.link-copy-card .link-copy-said {
+  font-size: 10.5px;
+  color: var(--ink);
+}
+.link-copy-card .keyfield {
+  width: 100%;
+}
+.link-copy-row {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+  vertical-align: middle;
+}
+.link-copy-field {
+  flex-basis: 100%;
+  width: min(360px, 100%);
+}
+.stl button.link-copy {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  /* a chip is a tap target: 24 px or more */
+  min-height: 24px;
+  padding: 0 9px;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 7px;
+  white-space: nowrap;
+  color: color-mix(in srgb, var(--ice) 70%, var(--ink));
+  background: linear-gradient(var(--ice-soft), var(--ice-soft)), var(--panel2);
+  box-shadow: inset 0 0 0 1px var(--ice-bd);
+  transition: background 0.18s ease;
+}
+.stl button.link-copy:hover {
+  background:
+    linear-gradient(
+      color-mix(in srgb, var(--ice) 22%, transparent),
+      color-mix(in srgb, var(--ice) 22%, transparent)
+    ),
+    var(--panel2);
+}
+.stl button.link-copy:focus-visible {
+  outline: 2px solid var(--ice);
+  outline-offset: 2px;
+}
+/* In a reply's running text the chip takes no room: it sits where the link
+   ends (its static place, over the text after it) and shows while the link
+   or the chip is hovered or holds focus. At rest it is see-through and lets
+   the pointer pass, and Tab still reaches it right after its link. While a
+   refused copy's field is up under the reply (.asking), its chip stays shown. */
+.md-link-at {
+  /* the chip's containing block: inside the log's scroller, so it scrolls
+     with its link (a positioned box outside the scroller would hold it where
+     the link was) */
+  position: relative;
+}
+.md-link-at .link-copy-pop {
+  position: absolute;
+  z-index: 2;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  /* it starts 2 px inside the link's last letter: the pointer never crosses
+     a gap between the two, where the hover would drop */
+  margin-left: -2px;
+  padding-left: 7px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+.md-link-at:hover .link-copy-pop,
+.md-link-at:focus-within .link-copy-pop,
+.md-link-at.asking .link-copy-pop {
+  opacity: 1;
+  pointer-events: auto;
+}
+/* a refused copy in a reply: the address on a line of its own under the text */
+.md-byhand {
+  margin-top: 6px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .md-link-at .link-copy-pop,
+  .stl button.link-copy {
+    transition: none;
+  }
 }
 
 .keyfield {
@@ -1130,6 +1235,34 @@
   display: flex;
   align-items: center;
   max-width: 100%;
+}
+/* task 307: where the shell saved a copy (or why it did not), under the
+   Backup & restore row: a tinted, rounded note with its ring inside, no
+   single-edge border, and "show in folder" beside the words */
+.copy-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: 0 0 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink);
+  background: var(--ice-soft);
+  box-shadow: inset 0 0 0 1px var(--ice-bd);
+}
+.copy-note-text {
+  flex: 1 1 18em;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.copy-path {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+  user-select: text;
 }
 /* DATA-SAFETY m2: what the restore picker said, in a tinted chip under its row */
 .restore-note {

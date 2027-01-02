@@ -138,13 +138,23 @@ release exe it just built (the file both installers carry):
   evidence table, so the reply names `Leroy, 2009` and MEW puts that paper under it as a
   source. The reply also carries a markdown link of its own.
 - For this Windows user, the `http` and `https` handlers run a stand-in browser that writes
-  down the address Windows started it with. The script clicks the source, then the reply's
-  link, with trusted input, and fails unless each click opened its address once: one
-  `openUrl` call for it, resolved; one start of the stand-in with it; and one refused
-  `shell.open`, the shell plugin's own ask, read from the page's exception reason.
+  down the address Windows started it with.
+- Before each click the script waits for the chat to settle: no new row, the log at the same
+  height and no scroll for 6 s. That is longer than the app's 5-second engine tick, whose rows
+  (the learn offer) can land after the reply. Past 45 s without that quiet the run stops as
+  "could not test" and names the chat's last changes. It finds what it clicks inside the
+  reply's own row, scrolls it to the centre, waits until its box holds still and reads the box
+  again right before the press.
+- The script clicks the source, then the reply's link, with trusted input, and fails unless
+  each click opened its address once: one `openUrl` call for it, resolved; one start of the
+  stand-in with it; and one refused `shell.open`, the shell plugin's own ask, read from the
+  page's exception reason.
 - Per click it keeps a window-level trace (the click's path, and whether it was handled by
   the time it bubbled back to the window), each `openUrl` call and how it ended, the IPC the
   webview sent, console warnings, new processes, and shots of the webview and the screen.
+  After the press on the sources chip it records the chip's `aria-expanded`, whether its list
+  shows, what was under the pointer and a shot (`source-chip`), so a miss says "the click did
+  not open the list" and what the press met.
   A direct `openUrl` call to a third address comes last, so a red tells "the click never
   reached the opener" from "the opener refused". The artifact is
   `mew-<version>-windows-x64-link-proof`.

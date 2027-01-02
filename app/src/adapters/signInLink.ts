@@ -11,6 +11,8 @@
    offers it and takes it back when its wait ends, on an answer, an error or
    the time-out, so a link whose loopback has closed is never offered. */
 
+import { copyText } from './clipboard'
+
 export interface SignInLink {
   /** the link the browser was sent: one line, fully percent-encoded */
   readonly url: string
@@ -117,16 +119,6 @@ export function signInLinkFor(host: string, all: readonly SignInLink[] = links):
   return null
 }
 
-/** Put the link on the clipboard. The write starts in the tap's own turn (a
-    webview asks for a user gesture). False when the webview refuses it: the
-    chip then shows the link in a field, to copy by hand. */
-export async function copySignInLink(url: string): Promise<boolean> {
-  const clipboard = typeof navigator === 'undefined' ? undefined : navigator.clipboard
-  if (!clipboard?.writeText) return false
-  try {
-    await clipboard.writeText(url)
-    return true
-  } catch {
-    return false
-  }
-}
+/** Put the link on the clipboard (the shared copy, clipboard.ts). False when
+    the webview refuses it: the chip then shows the link in a field. */
+export const copySignInLink = (url: string): Promise<boolean> => copyText(url)

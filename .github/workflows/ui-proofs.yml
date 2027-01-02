@@ -220,6 +220,9 @@ jobs:
       - name: Focus hover performance
         if: matrix.group == 'a'
         run: node scripts/perf-focus.mjs http://localhost:5198
+      - name: copy link beside every door to the system browser
+        if: matrix.group == 'a'
+        run: node scripts/shoot-copy-link.mjs http://localhost:5198
       - name: Week grid performance
         if: matrix.group == 'b'
         run: node scripts/perf-week.mjs http://localhost:5198
