@@ -1,6 +1,7 @@
 import type { SourceRef } from '../../domain/types'
 import { CLAUDE_MCP_FIX, claudeNote } from './claudeProbe'
 import { MAX_SOURCES } from './research'
+import { researchLine, searchCode } from './researchLine'
 import type { ConverseChunk } from './types'
 
 type JsonObject = Record<string, unknown>
@@ -158,9 +159,29 @@ export async function* readClaudeStream(
   /* the turn's WebSearch calls, and the pages they returned, in order */
   const searches = new Set<string>()
   const pages = new Map<string, SourceRef>()
+  /* the working line: the search in the model's words, what came back, and the
+     writing (researchLine.ts); a plain turn keeps its thinking line */
+  const research = researchLine()
+  /* the searches whose query the line has shown (the partial start, then the
+     whole assistant message, both name the same call) */
+  const queried = new Set<string>()
+  /* a WebSearch block's input as it streams, by the block's index: its query
+     is read when the block stops */
+  const streaming = new Map<number, { id: string; json: string }>()
+  const queryOf = function* (id: string, input: unknown): Generator<ConverseChunk> {
+    const query = object(input)?.query
+    if (queried.has(id) || typeof query !== 'string') return
+    queried.add(id)
+    yield* research.query(query)
+  }
 
-  const noteSearch = (block: JsonObject | null) => {
-    if (isSearchUse(block) && typeof block?.id === 'string') searches.add(block.id)
+  const noteSearch = function* (block: JsonObject | null): Generator<ConverseChunk> {
+    if (!isSearchUse(block) || typeof block?.id !== 'string') return
+    if (!searches.has(block.id)) {
+      searches.add(block.id)
+      yield* research.start()
+    }
+    yield* queryOf(block.id, block.input)
   }
   /* SEC 3: from the turn's first search, the pages it returned, each time that list
      grows: a link in the reply opens only to these */
@@ -189,7 +210,7 @@ export async function* readClaudeStream(
   const openThinking = function* (): Generator<ConverseChunk> {
     if (thinking) return
     thinking = true
-    yield { activity: 'thinking it through…' }
+    yield research.thinking()
   }
 
   try {
@@ -222,7 +243,13 @@ export async function* readClaudeStream(
         if (streamEvent.type === 'content_block_start') {
           const block = object(streamEvent.content_block)
           if (block?.type === 'thinking') yield* openThinking()
-          noteSearch(block)
+          yield* noteSearch(block)
+          if (
+            isSearchUse(block) &&
+            typeof block?.id === 'string' &&
+            typeof streamEvent.index === 'number'
+          )
+            streaming.set(streamEvent.index, { id: block.id, json: '' })
           yield* linkableNow()
           if (block?.type === 'tool_use') {
             thinking = false
@@ -232,6 +259,11 @@ export async function* readClaudeStream(
         }
         if (streamEvent.type === 'content_block_delta') {
           const delta = object(streamEvent.delta)
+          if (delta?.type === 'input_json_delta' && typeof delta.partial_json === 'string') {
+            const input = streaming.get(Number(streamEvent.index))
+            if (input) input.json += delta.partial_json
+            continue
+          }
           if (delta?.type === 'thinking_delta') {
             yield* openThinking()
             if (typeof delta.thinking === 'string') reasoning += delta.thinking
@@ -242,13 +274,25 @@ export async function* readClaudeStream(
             yield* flushReasoning()
             sawText = true
             replyText += delta.text
-            if (delta.text) yield delta.text
+            if (delta.text) {
+              yield* research.text()
+              yield delta.text
+            }
           }
           continue
         }
         if (streamEvent.type === 'content_block_stop') {
           thinking = false
           yield* flushReasoning()
+          const input = streaming.get(Number(streamEvent.index))
+          if (input) {
+            streaming.delete(Number(streamEvent.index))
+            try {
+              yield* queryOf(input.id, JSON.parse(input.json))
+            } catch {
+              /* a partial input that does not parse: the assistant message names it */
+            }
+          }
         }
         continue
       }
@@ -257,7 +301,7 @@ export async function* readClaudeStream(
          the turn's searches even where the partial events were missed */
       if (event.type === 'assistant') {
         const content = object(event.message)?.content
-        if (Array.isArray(content)) for (const part of content) noteSearch(object(part))
+        if (Array.isArray(content)) for (const part of content) yield* noteSearch(object(part))
         yield* linkableNow()
         continue
       }
@@ -272,11 +316,15 @@ export async function* readClaudeStream(
           if (block?.type !== 'tool_result' || !searches.has(String(block.tool_use_id))) continue
           if (block.is_error === true) {
             const said = resultText(block.content)
-            if (SEARCH_REFUSED.test(said)) options.onSearchRefused?.(SEARCH_SWITCHED_OFF.test(said))
+            const refused = SEARCH_REFUSED.test(said)
+            if (refused) options.onSearchRefused?.(SEARCH_SWITCHED_OFF.test(said))
+            yield* research.failed(refused ? 'switched_off' : searchCode(said))
             continue
           }
-          for (const page of searchPages(event, block))
-            if (!pages.has(page.url)) pages.set(page.url, page)
+          const found = searchPages(event, block)
+          for (const page of found) if (!pages.has(page.url)) pages.set(page.url, page)
+          /* searchPages reads the same page from each place it is listed */
+          yield* research.results(new Set(found.map((page) => page.url)).size)
         }
         yield* linkableNow()
         continue
