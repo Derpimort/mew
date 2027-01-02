@@ -52,7 +52,6 @@ vi.mock('../../adapters/desktop', () => ({
   isTauri: () => true,
   claudeProbe: async () => ({
     installed: true,
-    path: '/test/claude',
     version: '2.1.336 (Claude Code)',
     supported: true,
     loggedIn: true,

@@ -80,6 +80,10 @@ export interface WeekContext {
   /** The week's blocks, for the keyless floor's own reads: which titles the
       week holds, and whether a span is free (task 144). Never rendered. */
   blocks?: import('../../domain/types').Block[]
+  /** Task 313: a model is set for this turn and it failed, so the keyless
+      floor answers. Its lines then leave out the tip to connect a model: the
+      store's own line says why the model failed. Never rendered. */
+  modelFailed?: boolean
 }
 
 export interface ChatTurn {

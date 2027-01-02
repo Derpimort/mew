@@ -192,7 +192,7 @@ updater cannot skip that check.
 - **What "restart now" does on each platform.**
   - Windows: MEW's exit routine runs (the backup that waits, then the brain and Claude Code
     stop), the installer takes over, and MEW exits. The installer starts the new version when
-    it is done.
+    it is done. Each install kind updates in its own way: see *An update on Windows* below.
   - macOS: the updater swaps the app bundle in place, asking for an administrator password when
     its folder is not writable. Then MEW shuts down the way a quit does and starts the new
     version. The system starts it without bringing it to the front (`open -n -g`).
@@ -325,6 +325,158 @@ signing pair made for the test, never the release key.
    Last, on Linux where zenity or kdialog is installed, MEW's own box: reinstall A, start it
    the same way, tap "restart now", decline pkexec, and give the password to MEW's own box. MEW
    comes back as B.
+
+## An update on Windows: each install kind, and proving it by hand
+
+A Windows install updates with the kind of installer it came from, and stays where it is. What
+follows is read from the sources this repository pins, at these versions: `tauri-plugin-updater`
+2.11.0 and `tauri` 2.13.1 (`desktop/src-tauri/Cargo.lock`); the WiX and NSIS templates of
+`tauri-bundler` 2.11.1 under `src/bundle/windows/`, which `@tauri-apps/cli` 2.13.1 pins
+(`desktop/pnpm-lock.yaml`); `tauri-plugin-single-instance` 2.5.5; and `tauri-apps/tauri-action@v1`,
+at commit `2bdb9344` when this was written (the tag moves). Line numbers are those versions'. What
+no source settles is marked **unverified**.
+
+**Which file it takes.** The bundler writes the installer's kind into MEW's program file
+(`mew-desktop.exe`), once per package: the copy inside the `.msi` says `msi`, the copy inside the
+setup `.exe` says `nsis` (tauri-bundler `src/bundle.rs:60-64`, `:93-97`, `:157-160`). A failed
+write is only a warning there, so the release log is the proof: 2026.12.1's Windows build, in the
+tag's desktop run, logged both ("Patching …\mew-desktop.exe with bundle type information: msi",
+then the same with `nsis`). The updater looks in `latest.json` for `windows-x86_64-<kind>` first,
+then `windows-x86_64` (updater `src/updater.rs:581`, `:618-626`; tauri-utils 2.11.1
+`src/platform.rs:407-419`). tauri-action writes `windows-x86_64` and `windows-x86_64-msi` as the
+`.msi`, and `windows-x86_64-nsis` as the setup `.exe`, since `desktop.yml` leaves
+`updaterJsonPreferNsis` unset (`src/upload-version-json.ts:230-236`, `:312`, `:336-338`);
+2026.12.1's `latest.json` has exactly those three. An update is taken only when its version is
+higher (`updater.rs:578`) and its signature verifies (`updater.rs:740`). MEW sets no
+`plugins.updater.windows`, so the install runs passive and the restart is on (updater
+`src/config.rs:21-22`, `:91`; `updater.rs:197`).
+
+**"restart now", both kinds.** MEW checks once, at its start, downloads in the background, and
+then says, for example, "v2027.1.0 is downloaded and ready", with "restart now" (the check in
+`setup`, `desktop/src-tauri/src/lib.rs`; the words in `app/src/state/store.ts`). MEW does not
+check again while it runs: a MEW left open sees a new release at its next start. The tap runs the
+updater's install, which:
+
+- saves the file in a temporary folder (`updater.rs:956-964`, `:1000-1020`);
+- runs MEW's exit routine, through the `on_before_exit` hook MEW sets in `setup`: the backup that
+  waits, for up to 3 seconds (`FLUSH_WAIT`), then the brain, Claude Code and the MCP server stop,
+  then Tauri's cleanup, which lets go of the single-instance lock (tauri `src/app.rs:1239-1245`;
+  single-instance `src/platform_impl/windows.rs:48-55`);
+- starts the installer and ends MEW at once (`updater.rs:835-876`).
+
+The brain and Claude Code also sit in MEW's job, which ends them with MEW's process
+(`ProcessJob` in `lib.rs`, `KillOnClose` in `crates/mew-agent/src/shutdown.rs`), so none is left
+holding a file in the install folder. An installer that cannot be started starts MEW again, and
+its launch check offers the update again (`install_in_order`, `shutdown.rs`).
+
+**Installed from the `.msi` (per machine, in Program Files).**
+
+- It takes `windows-x86_64-msi`, the `.msi`, and runs
+  `msiexec /i <file> /passive /promptrestart AUTOLAUNCHAPP=True LAUNCHAPPARGS="…"`
+  (`updater.rs:848-852`, `:910-937`; `config.rs:27-38`).
+- The package is per machine (`msi/main.wxs:28`), so Windows asks for administrator approval
+  before anything changes. No installer is signed (no `signCommand` or `certificateThumbprint` in
+  `tauri.conf.json`), so the prompt names no verified publisher. The prompt itself is Windows'
+  and **unverified** on CI, whose runner has UAC off.
+- The upgrade code comes from the product name (`msi/mod.rs:620-629`) and the MSI version grows
+  (`bundle.windows.wix.version`, 26.12.1 then 27.1.0), so it is a major upgrade
+  (`main.wxs:40-44`): the old version goes, and the new one goes into the same folder, found from
+  the old install's registry entry (`main.wxs:78-90`). One MEW, still per machine; no per-user
+  copy is made.
+- The Start-menu entry is made again. The desktop shortcut is made again only if it is still
+  there (`main.wxs:94-98`, `:135`). Both point at the same `mew-desktop.exe` as before, so a
+  taskbar pin keeps working.
+- On screen: Windows Installer's small progress window (`/passive`), with no question. Then the
+  package starts MEW once, from Program Files (`main.wxs:102`, `:397`: after the install, when
+  `AUTOLAUNCHAPP` is set).
+- If the administrator prompt is declined, or the install fails, nothing starts MEW: it ended
+  before msiexec asked. Start it from the Start menu. It is still the old version, and it offers
+  the update again. That a declined or failed install leaves the old version as it was is
+  Windows Installer's rollback: **unverified** here.
+- `/promptrestart` asks for a reboot only when a file was in use. None is expected after MEW's
+  exit; **unverified**.
+
+**Installed from the setup `.exe` (per user, in `%LOCALAPPDATA%\MEW`).**
+
+- It takes `windows-x86_64-nsis`, the setup `.exe`, and runs it with `/P /UPDATE /R /ARGS …`
+  (`updater.rs:884-909`; `config.rs:41-58`). The setup asks for no elevation
+  (`nsis/installer.nsi:163-165`, with `installMode: currentUser`), so nothing is asked.
+- `/UPDATE` skips the uninstall step (`nsis/includes/pages/reinstall.nsh:208-211`) and leaves the
+  shortcuts as they are (`nsis/includes/shortcuts.nsh:40-47`, `:69-76`). The files are replaced
+  in the same folder (`installer.nsi:354-358`). MEW's hooks leave an update to the template: no
+  question, and no start of their own (`desktop/src-tauri/windows/hooks.nsh`, `MewOneClick` and
+  `NSIS_HOOK_POSTINSTALL`).
+- On screen: the setup's progress window, which closes itself. Then the template starts MEW once,
+  as the signed-in user (`installer.nsi:515-527`). The install proof runs this command line on CI
+  and sees MEW start exactly once.
+- One MEW, per user. A computer that also has the MSI's copy loses that copy here: the setup
+  removes a WiX install it finds, even in an update (`reinstall.nsh:69-94`, `:155-156`,
+  `:200-206`), with msiexec's question and the administrator prompt.
+
+**After the restart, both kinds.**
+
+- The single-instance lock is a named mutex, `com.derpimort.mew-sim`: the identifier and nothing
+  else, no folder and no version, since MEW does not turn on the plugin's `semver` feature
+  (single-instance `src/platform_impl/windows.rs:81-95`). The new MEW takes it, and a second start
+  hands over to its window.
+- The data stays where it was, because its folders come from the identifier, not from the
+  install folder: `%APPDATA%\com.derpimort.mew` and `%LOCALAPPDATA%\com.derpimort.mew` (tauri
+  `src/path/desktop.rs:251-270`), the webview profile under the latter
+  (`src/manager/webview.rs:580-585`), and the backups in `Documents\MEW`.
+
+**Unverified: whether the MEW the MSI starts runs elevated.** The package starts it with
+`Impersonate="yes"` (`main.wxs:102`), from an install that had administrator approval. Whether
+Windows gives that process the user's plain rights or raised ones is Windows Installer's
+behaviour, and no source here says. It matters for the lock: the plugin counts a MEW as running
+only when Windows answers "already exists" (`windows.rs:95`). A start from the Start menu, with
+plain rights, may get "access denied" from a raised MEW's lock instead, and open a second MEW
+(Windows' behaviour: **unverified**). The data is the same either way, since it is the same
+user. The proof below checks it. If `mew-desktop.exe` shows as elevated, quit MEW from its tray
+icon and start it again from the Start menu. It then runs with plain rights. Say so in the
+release's notes.
+
+**Proving it by hand.** Before a tag, on a clean Windows virtual machine with UAC on, never on
+someone's own computer:
+
+1. Install the last published release's `.msi`. Start MEW from the Start menu, read the version
+   on Settings' last line, make one edit, and quit MEW from its tray icon.
+2. From a Command Prompt that is not elevated, run what the updater runs, with the candidate's
+   `.msi` from a dry-run (artifact `mew-<version>-windows-x64`):
+   `msiexec /i <candidate .msi> /passive /promptrestart AUTOLAUNCHAPP=True LAUNCHAPPARGS=""`.
+3. Check each point, and record it in the release's notes:
+   - one administrator prompt, then the progress window, and no other question;
+   - MEW opens by itself, once, and Settings' last line shows the new version;
+   - Settings > Apps > Installed apps lists one MEW, at the new version. `Program Files\MEW`
+     holds it, and there is no `%LOCALAPPDATA%\MEW`;
+   - the edit is there;
+   - Task Manager > Details, with the "Elevated" column added (right-click a column header,
+     "Select columns"): `mew-desktop.exe` shows "No". If it shows "Yes", quit MEW from the tray,
+     start it from the Start menu, look again, and record both answers;
+   - a second start from the Start menu brings the same window forward, with one
+     `mew-desktop.exe` in Details and one tray icon.
+4. The same for a setup `.exe` install: install the last release's setup `.exe`, make one edit,
+   quit MEW, and run `<candidate setup .exe> /P /UPDATE /R`. Check the same points: no prompt at
+   all, MEW in `%LOCALAPPDATA%\MEW`, and no `Program Files\MEW`.
+
+After the tag, the first real update on an MSI install is checked against the same list. It is the
+only run that also proves the download, the signature check and the choice of file.
+
+**What no automated run proves.** No CI run updates a Windows install. The install proof runs the
+setup `.exe` with the updater's flags (`/P /UPDATE /R /ARGS`) over the per-user install it has
+just made, started by the proof, not by the updater. Nothing runs `msiexec /i` over an older
+`.msi`. Nothing
+shows the administrator prompt, the updater's download and signature check on Windows, its choice
+of file, whether the MEW the MSI starts is elevated, or the lock passing from the old MEW to the
+new.
+
+**For the release notes.** A "How to update" line the promotion can lift, with the version filled
+in:
+
+> **How to update:** at its next start MEW downloads YYYY.M.PATCH and says "vYYYY.M.PATCH is
+> downloaded and ready". Choose "restart now", and MEW opens again as YYYY.M.PATCH, with your
+> week as it was. On Windows, an install from the `.msi` (in Program Files) first asks for
+> administrator approval, and one from the setup `.exe` asks nothing; on Linux, the system asks
+> for your password. If you decline, start MEW again: it offers the update once more.
 
 ## Versioning: CalVer (since 2026.9.0)
 

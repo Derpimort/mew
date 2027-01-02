@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   CLAUDE_SETUP_URL,
   claudeProbe,
@@ -12,17 +12,25 @@ import {
   CLAUDE_PROBE_FIXES,
   CLAUDE_ROUTE_CHIPS,
   checkClaude,
+  claudeCommandFor,
+  claudeGuide,
+  claudeNoteFor,
+  claudeOthersNote,
   claudeProbeState,
   claudeRouteView,
   claudeSignInCheck,
   claudeSignInNote,
   claudeSignedIn,
+  claudeVersion,
   isClaudePlanModel,
+  type ClaudeSaid,
+  type ClaudeStep,
 } from '../../adapters/model/claudeProbe'
 import { useMew } from '../../state/store'
 import { Button } from '../primitives'
-import { recheckOnFocus } from './recheckOnFocus'
+import { CommandCopyChip } from './CommandCopyChip'
 import { CopyLinkChip } from './CopyLinkChip'
+import { recheckOnFocus } from './recheckOnFocus'
 
 export interface ClaudePlanAccessCardProps {
   desktop: boolean
@@ -44,7 +52,7 @@ export interface ClaudePlanAccessCardProps {
 }
 
 /* The fix lines, as the card shows them: the same words chat uses (CLAUDE_PROBE_FIXES),
-   with the setup page as a link the owner opens and each command set as code. */
+   with the setup page as a link the owner opens. */
 function fixLine(state: keyof typeof CLAUDE_PROBE_FIXES): ReactNode {
   if (state === 'missing') {
     return (
@@ -64,30 +72,42 @@ function fixLine(state: keyof typeof CLAUDE_PROBE_FIXES): ReactNode {
       </>
     )
   }
-  if (state === 'update') {
-    return (
-      <>
-        Update Claude Code to 2.1.221 or newer: run <code>claude update</code> in a terminal, then
-        come back to MEW.
-      </>
-    )
-  }
-  if (state === 'signed-out') {
-    return (
-      <>
-        Sign in to Claude Code: run <code>claude auth login</code> in a terminal, then come back to
-        MEW.
-      </>
-    )
-  }
   return CLAUDE_PROBE_FIXES[state]
 }
 
+/* task 314: a line in pieces, each place and command set as code, exactly as the probe
+   sent it */
+function saidNode(said: ClaudeSaid): ReactNode {
+  return said.map((piece, i) => (
+    <Fragment key={i}>{typeof piece === 'string' ? piece : <code>{piece.code}</code>}</Fragment>
+  ))
+}
+
+/* task 314: the one step, where to run it, its command as code with a chip that copies
+   exactly that string, and what happens next. MEW shows the command and never runs it. */
+function StepRows({ step }: { step: ClaudeStep }) {
+  return (
+    <div className="plan-step">
+      <p className="rs">
+        {step.where[0].toUpperCase() + step.where.slice(1)}, {step.lead}:
+      </p>
+      <div className="plan-cmd">
+        <code>{step.command}</code>
+        <CommandCopyChip command={step.command} what={step.what} />
+      </div>
+      <p className="rs">When you come back to MEW, this card checks again.</p>
+    </div>
+  )
+}
+
 /* tasks 195 and 208: the line under the sign-in, as chat would say it, with each command,
-   variable and setting name set as code */
+   variable and setting name set as code. Task 314: its sign-in commands take this install's
+   own first word, so they run as written. */
 const NOTE_CODE = new RegExp(`(${CLAUDE_NOTE_CODES.join('|')})`)
-function codeNote(note: string): ReactNode {
-  return note.split(NOTE_CODE).map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part))
+function codeNote(note: string, install?: AgentProbe['install']): ReactNode {
+  return claudeNoteFor(note, install)
+    .split(NOTE_CODE)
+    .map((part, i) => (i % 2 ? <code key={i}>{claudeCommandFor(part, install)}</code> : part))
 }
 
 export function ClaudePlanAccessCard({
@@ -129,25 +149,39 @@ export function ClaudePlanAccessCard({
      picking any model is a change that saves. */
   const listed = isClaudePlanModel(selectedModel)
   /* `claude --version` prints "2.1.336 (Claude Code)"; the line names Claude Code once */
-  const version = probe?.version?.replace(/\s*\(Claude Code\)\s*$/, '')
+  const version = claudeVersion(probe)
+  /* task 314: what MEW found and where, the one step with its command, and the notes */
+  const guide = state && state !== 'ready' && !error ? claudeGuide(desktop, probe) : null
+  const others = claudeOthersNote(probe)
+  const install = probe?.install
+  /* one status line, mounted from the first render, so each change is heard: the check,
+     then what MEW found, then the ready line once the owner's step clears it */
+  const summary =
+    state === null
+      ? 'Checking your Claude Code install…'
+      : state === 'ready'
+        ? `Claude Code ${version} · ${claudeSignedIn(method, view.said)}.`
+        : error || (guide && state !== 'missing' ? saidNode(guide.found) : fixLine(state))
   return (
     <section className="set-card" aria-label="Use your Claude plan">
       <h2>Use your Claude plan</h2>
       <div className="sub">Runs your installed Claude Code, signed in by you.</div>
-      {state === null ? (
-        <p className="rs" role="status">
-          Checking your Claude Code install…
-        </p>
-      ) : state !== 'ready' ? (
+      <p className={state === null || state === 'ready' ? 'rs' : 'rs plan-fix'} role="status">
+        {summary}
+      </p>
+      {state === null ? null : state !== 'ready' ? (
         <>
-          <p className="rs plan-fix" role="status">
-            {error || fixLine(state)}
-          </p>
-          {/* task 312: the setup link opens the system browser; its copy sits
-              beside the line, out of the line's spoken status */}
+          {/* task 312: the setup link in the line above opens the system browser; its
+              copy sits beside it, out of the line's spoken status */}
           {!error && state === 'missing' && (
             <CopyLinkChip url={CLAUDE_SETUP_URL} what="the Claude Code setup page" />
           )}
+          {guide?.step && <StepRows step={guide.step} />}
+          {guide?.notes.map((said, i) => (
+            <p key={i} className="rs plan-note">
+              {saidNode(said)}
+            </p>
+          ))}
           {/* the web build has nothing to check; on the desktop, one chip checks again
               (MEW also checks when its window gets focus back) */}
           {state !== 'web' && checkChip}
@@ -156,10 +190,8 @@ export function ClaudePlanAccessCard({
         </>
       ) : (
         <>
-          <p className="rs">
-            Claude Code {version} · {claudeSignedIn(method, view.said)}.
-          </p>
-          {note && <p className="rs plan-fix">{codeNote(note)}</p>}
+          {others && <p className="rs plan-note">{saidNode(others)}</p>}
+          {note && <p className="rs plan-fix">{codeNote(note, install)}</p>}
           {routeChip}
           {/* the line's step sends the owner to a terminal or their settings: Check again
               stays beside it */}
