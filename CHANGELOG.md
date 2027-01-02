@@ -77,7 +77,7 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 - While MEW researches, the line beside its dots says what it is doing: "searching: focus block
   length studies…" in the search's own words, then "reading what came back · 5 pages…", then
   "writing the answer…". A search that comes back empty, or that the provider turns away (busy,
-  this turn's searches used, unavailable), says so and what the answer is written from. The line
+  this turn's searches used, unavailable), says so and no more, until the next step shows. The line
   stays up under a first "let me look that up" reply until the answer is done, and it is never
   saved with the chat.
 
