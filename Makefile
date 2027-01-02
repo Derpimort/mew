@@ -3,7 +3,7 @@
 # Local (needs node 22 + pnpm):   make dev / test / build / shoot
 # Docker (needs docker compose):  make up / debug / logs / refresh
 #
-# On an aisquare-ec2-dev box the `app` helper drives the same compose files
+# On a dev box with the `app` helper, that helper drives the same compose files
 # with its built-ins (app refresh / debug / logs …) — this Makefile is not
 # required there. To let `app` drive these targets instead, set
 # makefile_mode = "repo" and map the divergent name:

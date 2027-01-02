@@ -12,11 +12,21 @@ How MEW ships, and how a release entry becomes a GitHub Release.
   installers for 7 days as an artifact named `mew-<version>-<os>-<arch>`, so a release candidate
   can be installed before any tag: `gh workflow run desktop.yml --ref <rc branch>`, then
   `gh run download <run id> --name mew-<version>-windows-x64` (or `-linux-x64`, `-macos-arm64`).
+  On Windows the file to download and to name in release notes is the one-click setup,
+  `MEW_<version>_x64-setup.exe`: no pages, no admin prompt, installed for the signed-in user, and
+  MEW opens when it is done. The `.msi` beside it is for IT: per-machine (Program Files, admin),
+  with Windows Installer's own wizard. See *Install proof* below.
+  Installed, a build says its version on the last line of Settings (`MEW <version>`, as the shell
+  itself reports it): read it there before ticking a candidate or a release as the one under test.
 - **Web** (`app/dist`) ships from the same tree, dockerized and deployed separately — the
   multi-stage image runs tests and typecheck inside the build, then serves the static bundle on
   unprivileged nginx with a strict CSP. See the `Makefile` (`make image` / `make up` /
-  `make refresh`) and `docker-compose.yml`. The web build carries no version of its own; it
-  rides the same [`CHANGELOG.md`](../CHANGELOG.md) story as the matching desktop tag.
+  `make refresh`) and `docker-compose.yml`. The web build names the version `tauri.conf.json`
+  held when it was built, on the same last line of Settings. The image builds from `app/`, and
+  `docker-compose.yml` hands it that file as a named build context (Compose 2.17 or later); a
+  plain `docker build app/` needs `--build-arg MEW_VERSION=<version>`, and a build with no
+  version stops rather than ship Settings without the line. It rides the same
+  [`CHANGELOG.md`](../CHANGELOG.md) story as the matching desktop tag.
 
 Both surfaces share one source of release notes: the [`CHANGELOG.md`](../CHANGELOG.md) at the
 repo root, in [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format.
@@ -66,6 +76,48 @@ anything that needs a desktop session: the container has no session bus, so the 
 notifications and the global shortcut are not exercised, and the `gbrain` sidecar's health is not
 asserted. It runs on a dry-run only and does not gate the tag path; whether it should is the
 owner's call.
+
+## Install proof: the Windows setup is one click
+
+The Windows setup skips every wizard page: `desktop/src-tauri/windows/hooks.nsh` (Tauri's
+`bundle.windows.nsis.installerHooks`) turns a double-click into the NSIS template's own passive
+run, opens MEW when it is done, and asks once, at the start, before closing a MEW that is open,
+whether it runs from the per-user folder or from an MSI install that setup is about to remove
+(`desktop/src-tauri/windows/English.nsh` holds the prompt's words, which the uninstaller shows too).
+The install is per-user (`installMode: currentUser`): the program goes to `%LOCALAPPDATA%\MEW`, and
+the data lives apart from it, where it always has: the week and settings in the webview profile under
+`%LOCALAPPDATA%\com.derpimort.mew\EBWebView`, the shell's own files under
+`%APPDATA%\com.derpimort.mew` and `%LOCALAPPDATA%\com.derpimort.mew`, and the backups in
+`Documents\MEW`. The uninstaller leaves all of them unless its "Delete the application data" box is
+ticked, and never touches `Documents\MEW`.
+
+A dry-run's Windows leg proves it on its clean runner
+(`desktop/scripts/windows-install-proof.ps1`): a double-click that finishes with no input and opens
+MEW once, for this user, with no admin rights asked; the uninstaller as Windows Settings runs it
+with MEW open (its page, its question in words that fit it, and Cancel leaving MEW open) and the
+data a silent uninstall leaves; an upgrade over the newest published release's per-user install,
+with that MEW open (setup asks in a box that stays above other windows, OK goes on; one copy, the
+data folders untouched); the updater's own passive run (`/P /UPDATE /R`) starting MEW exactly once;
+a double-click on the same version with MEW open, where Cancel ends setup with no window left and
+MEW still open, and OK is the one click before MEW opens again once; a switch from the MSI, whose
+own removal question is the one click; and the same switch with the MSI's MEW open, where setup
+asks about it first and OK comes before msiexec's question. The screenshots, the log and a summary
+table land in the artifact `mew-<version>-windows-x64-install-proof`, and the table in the job summary.
+The script shoots the whole screen and installs, closes and removes MEW, so it refuses to start off
+CI (exit 2, before it writes anything) unless `-CleanVm` says it is on a clean virtual machine made
+for it; the step checks that refusal first.
+
+**What OK costs.** Setup closes an open MEW the way a Windows shutdown does, as the earlier
+installer did: the saved week and settings stay, but the backup that was waiting is not written,
+and a change MEW had not yet saved can be lost. Quitting MEW from its tray icon before running
+setup takes that backup first; the prompt says so.
+
+**What it does not prove.** The runner is elevated with UAC off, so the admin prompt an MSI user
+meets when the setup removes the MSI is not on screen. The setup is unsigned, so on a normal
+machine SmartScreen can stop it first ("Windows protected your PC": More info, then Run anyway)
+until the file has a reputation; signing it is the owner's decision. The data folders are checked
+by a file the proof leaves in each, not by reading the week. Like the Linux smoke, it runs on a
+dry-run only and does not gate the tag path.
 
 ## Link proof: a chat link opens in the default browser on Windows
 
@@ -328,6 +380,18 @@ continuation lines — which collides with every other open PR's bullet and, wor
 of releases that already shipped. Their text is what every audit of these notes rests on, so it stays
 byte-identical once a version is cut. Match the surrounding style by hand (a `###` heading followed
 straight by its bullets) and check the edit with `node desktop/scripts/check-changelog.mjs CHANGELOG.md`.
+
+The shell's lockfile, `desktop/src-tauri/Cargo.lock`, is checked in the same workflow, as its last
+step, on every PR that touches it or one of the shell's `Cargo.toml` files. `cargo metadata --locked`
+resolves the whole workspace against the lock, for every platform, without compiling. It fails when
+a requirement in any of those `Cargo.toml` files is not met by the lock (cargo would have to rewrite
+it), and when a checksum in the lock is not the one crates.io records for that version. Two gates
+already hold the lock that way, with a compile: `mew-bridge.yml`'s `cargo test --locked` on PRs that
+touch `desktop/src-tauri/**`, and `desktop.yml`'s `cargo check --locked` on PRs into `main`. This
+step gives the same answer in seconds, as a named step of the check PRs into the RC read. It does
+not say the lock is the newest it could be, nor that every version in it is still published: a
+locked version that was since yanked still resolves. The release job's own `tauri build` still runs
+without `--locked`.
 
 Releases before 2026.9.0 (`v0.1.1` … `v0.7.0`) were SemVer; their tags and changelog sections stand.
 

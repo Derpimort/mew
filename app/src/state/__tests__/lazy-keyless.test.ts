@@ -226,7 +226,7 @@ describe("PERF 8 — the keyless floor's chunk, cold", () => {
     expect(hasFiles()).toBe(false)
   })
 
-  /* reviewer-gate on #339 (B1), with #326's m8 helper: a keyed owner whose
+  /* the review of #339 (B1), with #326's m8 helper: a keyed owner whose
      model fails while the floor is out reads the reload line and the model's
      own part, and no line says it was handled */
   it("(f) keyed, the model out of reach and the chunk out: the reload line, and the model's note claims nothing handled", async () => {
@@ -308,7 +308,7 @@ describe("PERF 8 — the keyless floor's chunk, cold", () => {
     expect(note).not.toMatch(NEGATION)
   })
 
-  /* reviewer-gate on #339 (B2): a same-day chip whose reply the floor reads */
+  /* the review of #339 (B2): a same-day chip whose reply the floor reads */
   it('(g) keyless, a same-day chip tapped while the chunk is out: the tap line, the chip stays ready and the week as it is; tapped again once the floor is in, it acts once', async () => {
     /* the start's ask and the tap's ask fail; the next one brings the chunk */
     let asks = 0
@@ -337,7 +337,7 @@ describe("PERF 8 — the keyless floor's chunk, cold", () => {
     expect(chip().picked).toBe(true)
   })
 
-  /* reviewer-gate on #339 (Y2): the drift offer reads ready(). With the floor
+  /* the review of #339 (Y2): the drift offer reads ready(). With the floor
      out, a keyed tool's block over another gets no shift chip and no drop
      chip, since neither reply can be checked; with only "keep both" left,
      the offer stays unasked (with the floor in, this week asks all three) */

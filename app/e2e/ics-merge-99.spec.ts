@@ -74,8 +74,7 @@
    The clock: ?d=2027-01-13&t=09:40, a Wednesday, with the sample week. The
    meeting sits on Friday 2027-01-15 at 14:00 to 14:30 (moved: 15:00 to
    15:30), where the sample week holds nothing. Every non-local host is
-   refused. Written while local runs were paused: CI's e2e job is its first
-   run. */
+   refused. */
 
 import { expect, test, type BrowserContext, type Page } from '@playwright/test'
 import { boot } from './helpers'

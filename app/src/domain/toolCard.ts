@@ -45,7 +45,8 @@ function str(v: unknown): string | undefined {
     "@after:lunch"): those degrade to the bare verb ("moving it"), which reads
     right for a referent and keeps the raw sentinel off the card. */
 function namedTarget(v: unknown): string | undefined {
-  return typeof v === 'string' && v.startsWith('@') ? undefined : str(v)
+  if (typeof v !== 'string' || v.startsWith('@')) return undefined
+  return str(v.replace(/[\s,]+(?:please|pls|thanks|thank\s+you)[\s.!]*$/i, ''))
 }
 
 function int(v: unknown): number | undefined {
