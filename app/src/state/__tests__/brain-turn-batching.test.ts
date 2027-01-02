@@ -137,7 +137,7 @@ describe('PERF 19: the store commits one turn of day merges', () => {
     useMew.setState({ memory: initial })
     updates = 0
     const pass = batched(initial)
-    pass.now = () => 0
+    Object.assign(pass, { now: () => 0 })
     await mergeDays(pass)
     expect(updates).toBe(2)
     expect(h.folds).toHaveLength(2)
@@ -151,7 +151,7 @@ describe('PERF 19: the store commits one turn of day merges', () => {
     useMew.setState({ memory: initial })
     const pass = batched(initial)
     let now = 0
-    pass.now = () => now
+    Object.assign(pass, { now: () => now })
     const merge = pass.merge!
     pass.merge = async (day, events, slice) => {
       const merged = await merge(day, events, slice)
@@ -172,7 +172,7 @@ describe('PERF 19: the store commits one turn of day merges', () => {
     const initial = Array.from({ length: 10 }, (_, i) => event(i + 1))
     useMew.setState({ memory: initial })
     const pass = batched(initial)
-    pass.now = () => 0
+    Object.assign(pass, { now: () => 0 })
     const flush = pass.flush!
     let flushes = 0
     pass.flush = async () => {
