@@ -26,19 +26,20 @@ export const heldLines = {
   /** task 273: the line's reload, with this window's copy refused on the
       desktop: the page stays, and the line goes on as the web's (leave) */
   refused: "This device refused this window's copy just now, so this page stays open. ",
-  /** task 278: after "download a copy", what that copy holds. The browser
-      names the file, so the line names none. `screen`: this device read
-      nothing, so the copy is the screen's. Task 282: the desktop window
-      hears nothing back from its webview, so its line (`file`: the name MEW
-      asked for) says what MEW did and where to look */
-  downloaded: (screen: boolean, file?: string) => {
+  /** task 278: after "download a copy", what that copy holds. Task 307,
+      RED: today's desktop words stand in, with the file MEW asked for */
+  downloaded: (screen: boolean, saved?: { file: string; folder: string }) => {
     const holds = screen
       ? 'what this window shows: the week, captures, the chat on screen, memory and settings'
       : 'this window as it is now, your latest changes included'
-    return file
-      ? `I handed the system a copy to save as ${file}, holding ${holds}. Look for it in Downloads before you reload MEW.`
+    return saved
+      ? `I handed the system a copy to save as ${saved.file}, holding ${holds}. Look for it in Downloads before you reload MEW.`
       : `The copy you just downloaded holds ${holds}.`
   },
+  /** task 307, RED: today's words stand in */
+  copySaved: (file: string, _folder: string) => `I handed the system a copy to save as ${file}.`,
+  copyRefused: (_reason: string, _chip: string) => 'I handed the system a copy.',
+  copyIn: (file: string, _folder: string) => `Look for ${file} in Downloads.`,
   /** M5: the copy is out of reach at the start; nothing is written to it */
   openFailed:
     'Your week on this device is out of reach just now, so I keep it exactly as it is and write to it once it opens.',

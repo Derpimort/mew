@@ -13918,7 +13918,14 @@ export const useMew = create<MewState>((set, get) => {
                  names the file, so the line names none. Task 282: the
                  desktop window hears nothing back, so its line says what
                  MEW handed over and where to look */
-              post([mewMsg(heldLines.downloaded(screen, isTauri() ? file : undefined))])
+              post([
+                mewMsg(
+                  heldLines.downloaded(
+                    screen,
+                    isTauri() ? { file, folder: 'Downloads' } : undefined
+                  )
+                ),
+              ])
             })
           /* task 109: the reload line's copy comes first, and its "reload
              MEW" stays live for the step after it */

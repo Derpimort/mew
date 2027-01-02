@@ -21,6 +21,7 @@ export type {
   ClaudeSession,
   LinkClick,
   McpEndpoint,
+  SavedCopy,
   TrayAction,
   TrayDot,
 } from './desktopShell'
@@ -218,6 +219,18 @@ export const heldCopies = call('heldCopies', [], [])
 export const endHeldCopy = call('endHeldCopy', null, null)
 export const latestBackupDate = call('latestBackupDate', null, null)
 export const openBackupFolder = call('openBackupFolder', undefined, undefined)
+/* task 307: a copy the owner asks for is written by the shell; the web keeps
+   its own download (adapters/keepCopy.ts), so neither is asked there */
+export const saveBackupCopy = call(
+  'saveBackupCopy',
+  new Refusal('a copy the shell writes needs the desktop app'),
+  RELOAD
+)
+export const revealSavedCopy = call(
+  'revealSavedCopy',
+  new Refusal('showing a copy needs the desktop app'),
+  RELOAD
+)
 export const registerCloseFlush = hook('registerCloseFlush')
 export const focusMainWindow = call('focusMainWindow', undefined, undefined)
 
