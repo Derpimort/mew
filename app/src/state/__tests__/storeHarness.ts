@@ -330,10 +330,13 @@ export const brainMock = () => ({
 export const scriptedModel = {
   chunks: [] as string[],
   midTurn: null as null | ((exec: ToolExecutor) => void | Promise<void>),
+  /** after the last chunk, before the turn ends: a row reads the store mid-turn */
+  end: null as null | (() => void | Promise<void>),
   ctxToday: null as string | null,
   reset() {
     this.chunks = []
     this.midTurn = null
+    this.end = null
     this.ctxToday = null
   },
 }
@@ -348,6 +351,7 @@ export const aiAdapterMock = () => ({
       if (first) yield first
       await scriptedModel.midTurn?.(exec)
       for (const c of rest) yield c
+      await scriptedModel.end?.()
     },
   }),
 })

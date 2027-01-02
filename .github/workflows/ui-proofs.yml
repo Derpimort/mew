@@ -247,6 +247,9 @@ jobs:
       - name: loose-thread rail
         if: matrix.group == 'c'
         run: node scripts/shoot-threads.mjs http://localhost:5198
+      - name: research turn working line
+        if: matrix.group == 'c'
+        run: node scripts/shoot-research-line.mjs http://localhost:5198
       - name: staged update nudge
         if: matrix.group == 'c'
         run: node scripts/shoot-update.mjs http://localhost:5198

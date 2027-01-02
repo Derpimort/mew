@@ -6,6 +6,7 @@ import { clockUrl, SHOOT_DATE } from './lib/shootClock.mjs'
 import { watchCsp } from './lib/cspWatch.mjs'
 import { PROPOSAL_CHIPS, useTheDay } from './lib/dayProposal.mjs'
 import { configure } from './lib/configure.mjs'
+import { fadesDone } from './lib/fadesDone.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5199'
 const outDir = path.resolve('shots/latest')
@@ -224,7 +225,7 @@ const revealClearance = async (where) => {
       if (how === 'keyboard') await arc.focus()
       else await page.mouse.move(...Object.values(await arcPoint(arc)))
       await page.waitForSelector('.focus-row.lit')
-      await page.waitForTimeout(240) // past the 0.14 s chip and 0.18 s callout fades
+      await fadesDone(page) // the 0.14 s chip and 0.18 s callout fades
       const state = await page.evaluate(() => {
         const box = (element) => {
           const rect = element.getBoundingClientRect()
