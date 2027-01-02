@@ -110,7 +110,8 @@ function hostOf(url: string): string {
     its own Documents/MEW backup, the copy it kept of one, the dated copy
     it writes while one is owed (backupDated, #291) and the day of its last
     dated copy (backupDatedDay, PERF 22), and the debrief pages and block
-    events it still owes its brains (tasks 108 and 88). A restore, a bring-back and
+    events it still owes its brains (tasks 108 and 88), and the tags of the
+    way-back copies on its disk (wayBackTags, task 305). A restore, a bring-back and
     the start-up offer's accept never take them from a backup: a backup's
     hold would let a backup be written over one still owed a copy. A
     put-back's copy was taken on this device, so it brings back what it held
@@ -125,6 +126,7 @@ export const MACHINE_KEYS = [
   'backupDatedDay',
   'brainDebriefOwed',
   'brainEventsOwed',
+  'wayBackTags',
 ] as const
 export type MachineKey = (typeof MACHINE_KEYS)[number]
 
@@ -167,16 +169,15 @@ export function putBackDisk(
 
 /** Task 113, by the ruling on review M1: the backfill ledger
     (brainBackfillAt) is each brain's, keyed by the brain it names, and a
-    restore never lowers a mark this profile holds (the backfill appends a
-    timeline line per event, so an older mark sends the brain what it
-    already holds).
+    restore never lowers a mark this profile holds (an older mark re-sends
+    the window, and the pinned brain drops its repeated entries).
     - An endpoint ('endpoint:<url>') is the same brain from any profile: it
       keeps the higher of this profile's mark and the backup's, so a new or
       reinstalled profile on that brain offers it nothing again.
-    - 'sidecar' is this machine's own brain: its mark is this profile's
-      alone, and none when it holds none, since a backup's mark from another
-      machine's sidecar would leave a silent gap in this one; the backfill
-      then offers its window. */
+    - 'sidecar' is this machine's own brain: storage keeps this profile's
+      mark alone, and none when it holds none. At the restore's landing the
+      store may take the backup's mark after this sidecar proves it holds a
+      page in that window; an empty or unanswered sidecar gets the backfill. */
 export function restoredBackfill(
   own: Record<string, number> | undefined,
   backup: Record<string, number> | undefined

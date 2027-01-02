@@ -1,4 +1,4 @@
-/* Task 144: the sentences ui-tester-view typed in #292's browser check that the
+/* Task 144: the sentences typed in #292's browser check that the
    keyless floor still got wrong, each typed exactly, on Wednesday 2026-12-30 at
    08:30 (the check's clock). Real store, keyless floor. Neutral fixtures. */
 
@@ -176,7 +176,7 @@ describe('(1) two things in one line: both are acted on, or the part left is nam
     expect(mewSaid().at(-1)!.body).toMatch(/"gym"/)
   })
 
-  /* reviewer-gate's yellow on #292 (ruling 5222): a joiner before the second span */
+  /* the review of #292: a joiner before the second span */
   it.each([
     'block focus 9-11 and 1-3',
     'block focus 9-11 then 1-3',
@@ -188,7 +188,7 @@ describe('(1) two things in one line: both are acted on, or the part left is nam
     expect(fresh()).toEqual([['focus', TODAY, 540, 660]])
     const offer = chat().findLast((m) => m.body === 'The rest of that line, one tap away:')!
     expect(offer.choices!.map((c) => [c.label, c.reply])).toEqual([['focus 1-3', 'add focus 1-3']])
-    /* the chip sits under the receipt it belongs to (manager 5342) */
+    /* the chip sits under the receipt it belongs to */
     const receipt = chat().findIndex((m) => m.body.startsWith('Done — today 9:00–11:00'))
     expect(receipt).toBeGreaterThan(-1)
     expect(chat().indexOf(offer)).toBeGreaterThan(receipt)
@@ -223,7 +223,7 @@ describe('(1) two things in one line: both are acted on, or the part left is nam
   })
 })
 
-/* manager 5335, from a browser run: "bring it back" typed with no chip on
+/* From a browser run: "bring it back" typed with no chip on
    screen moved a block ("Moved — paperwork now lives today at 15:30") */
 describe('(5) "bring it back" names a way back, and the blocks stay where they are', () => {
   it('right after a change: nothing moves, and "undo that" is one tap away', async () => {
@@ -355,14 +355,14 @@ describe('(3) the words of a time leave the title', () => {
     }
   )
 
-  /* reviewer-gate on #326: after "at", "11h30" is a clock, as many write it */
+  /* the review of #326: after "at", "11h30" is a clock, as many write it */
   it.each([
     ['add meeting at 11h30', TODAY, 690],
     ['add meeting at 9h15 tomorrow', THU, 555],
-    /* reviewer-mem on #326, round 2: "14:30h" after "at" is a clock too */
+    /* the review of #326, round 2: "14:30h" after "at" is a clock too */
     ['add meeting at 14:30h', TODAY, 870],
     ['add meeting at 9:15 h tomorrow', THU, 555],
-    /* reviewer-mem on #326, round 3 (m6): "hrs", "hr", "hour" and "hours"
+    /* the review of #326, round 3 (m6): "hrs", "hr", "hour" and "hours"
        after a clock are the clock's too */
     ['add meeting at 14:30 hrs', TODAY, 870],
     ['add meeting at 9:15 hours tomorrow', THU, 555],
@@ -373,7 +373,7 @@ describe('(3) the words of a time leave the title', () => {
   })
 })
 
-/* reviewer-mem on #326, round 3 (m5): after a resize verb, "to" names a
+/* the review of #326, round 3 (m5): after a resize verb, "to" names a
    length, as the resize reads it; "from … to …" stays a range */
 describe('(3b) a length after a resize verb, a range after "from"', () => {
   const focus: Block = {
@@ -397,7 +397,7 @@ describe('(3b) a length after a resize verb, a range after "from"', () => {
     }
   )
 
-  /* reviewer-mem on #326, round 4 (m7 and the guard's row): after a resize
+  /* the review of #326, round 4 (m7 and the guard's row): after a resize
      verb, an hour of 13 to 23 after "to" is a clock, a clock after "from"
      opens a range, and a length after "from" is the one it had */
   it.each([
@@ -421,7 +421,7 @@ describe('(3b) a length after a resize verb, a range after "from"', () => {
     expect(fresh()).toEqual([])
   })
 
-  /* the manager's ruling on reviewer-mem's m9: a pair that runs forward is
+  /* the review's m9: a pair that runs forward is
      the time range, in any form; one that runs back is the new length. The
      bare "Nh" column of the table, for each verb and each frame: "to" an
      hour of 13 to 23 moves Focus there (the length verbs keep it as a note
@@ -451,7 +451,7 @@ describe('(3b) a length after a resize verb, a range after "from"', () => {
     )
   })
 
-  /* the manager's ruling 6144 on reviewer-mem's review of round 7: after
+  /* the review of round 7: after
      extend or shorten, a forward pair in hours that starts before the
      owner's day start (8:00 here) names lengths, so Focus keeps its start
      and takes the second one; from the day's start on, the pair is the span */
@@ -460,7 +460,7 @@ describe('(3b) a length after a resize verb, a range after "from"', () => {
     ['shorten focus from 1h to 2h', 780, 900],
     ['extend focus from 9h to 11h', 540, 660],
     ['make focus from 1h to 2h', 60, 120],
-  ])('"%s": Focus runs %i–%i (ruling 6144)', async (line, start, end) => {
+  ])('"%s": Focus runs %i–%i', async (line, start, end) => {
     await boot(WED(8, 30), [desk, focus])
     await say(line)
     const b = useMew.getState().blocks.find((x) => x.id === 'focus')!
@@ -485,7 +485,7 @@ describe('(4) seen along the way', () => {
     expect([row.verb, row.target]).toEqual(['placing blocks', 'today 9:30–10:00'])
   })
 
-  /* reviewer-mem on #326, round 2 (m3): a plan asked for today that lands on
+  /* the review of #326, round 2 (m3): a plan asked for today that lands on
      the nearest day with room says that day on its row, as the receipt does */
   it("a plan that lands tomorrow says tomorrow's span on its tool row", async () => {
     await boot(WED(23, 45))

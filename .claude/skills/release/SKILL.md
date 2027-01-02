@@ -22,7 +22,7 @@ DESK_PKG=desktop/package.json
 BUNDLE=desktop/src-tauri/target/release/bundle
 ```
 
-All `gh`/`git`/`curl` on this box: prefix with `RES_OPTIONS=use-vc` if DNS is flaky (WSL2).
+All `gh`/`git`/`curl`: prefix with `RES_OPTIONS=use-vc` if DNS is flaky.
 
 ## Invocation
 
@@ -76,7 +76,7 @@ grep -A1 'name = "time"' "$ROOT/desktop/src-tauri/Cargo.lock" | grep -q '0.3.47'
   || echo "⚠ Cargo.lock 'time' is not pinned 0.3.47 — do NOT run cargo update; restore the pin first"
 ```
 
-**Linux host-dep preflight** (the current WSL dev box lacks these and has no passwordless sudo — fail here with the fix, not inside `tauri build`):
+**Linux host-dep preflight** (a dev box may lack these and have no passwordless sudo — fail here with the fix, not inside `tauri build`):
 
 ```bash
 if [ "$HOST_KIND" = linux ] && echo installers app | grep -qw "$STEPS_INCLUDE_INSTALLERS"; then

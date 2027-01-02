@@ -78,6 +78,7 @@ describe("task 113 — this device's machine keys stay its own through a restore
         endMin: 600,
       },
     ],
+    wayBackTags: { restore: 'restore-made-here', earlier: 'earlier-made-here' },
   }
   const THEIRS: Pick<Settings, MachineKey> = {
     seedPrint: 'print-of-the-backup',
@@ -99,6 +100,7 @@ describe("task 113 — this device's machine keys stay its own through a restore
         endMin: 600,
       },
     ],
+    wayBackTags: { restore: 'restore-in-the-backup' },
   }
 
   it("the one list names each key that describes this device's disk and what it owes its brains", () => {
@@ -111,6 +113,7 @@ describe("task 113 — this device's machine keys stay its own through a restore
       'brainDebriefOwed',
       'brainEventsOwed',
       'seedPrint',
+      'wayBackTags',
     ])
   })
 
