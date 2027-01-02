@@ -248,14 +248,24 @@ test.describe('the Week folds the chat under 1236 px (task 294)', () => {
    "nudge in chat"; a nudge's notice click and the palette's chat hit set the
    same jump) opens the folded chat and lands on that message, and the jump is
    kept until the row lays out. The helpers' clock (09:40 on the sample week)
-   raises the seed's right-size nudge at boot, as core-flows reads it. */
+   raises the seed's right-size nudge at boot, as core-flows reads it, and the
+   learn pass its learn-offer. */
 test.describe('a jump to a chat message opens the folded chat (task 294, round 2)', () => {
-  /* twenty lines after the nudge: the chat opened without the jump shows the newest */
-  const twentyLines = (page: Page) =>
-    page.evaluate(() => {
+  /* twenty lines after the nudges: the chat opened without the jump shows the
+     newest. Round 3: both nudges land a moment after boot, so the lines wait
+     until the chat beside Focus shows them (e2e 53226415834 had the nudges
+     after the lines, in view either way) */
+  const twentyLines = async (page: Page) => {
+    for (const type of ['right-size', 'learn-offer'])
+      await expect(
+        page.locator('.tui-nudge', { hasText: `nudge/${type}` }),
+        `(premise) the seed's ${type} nudge is in the chat before the lines`
+      ).toBeVisible()
+    await page.evaluate(() => {
       for (let i = 1; i <= 20; i++)
         (window as unknown as Hooks).__mewSay?.(`A line of MEW’s own, ${i} (proof).`)
     })
+  }
 
   test('1000 x 800 in the Week: "nudge in chat" opens the chat on that nudge', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 })

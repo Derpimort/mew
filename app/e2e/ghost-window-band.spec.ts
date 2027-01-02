@@ -345,7 +345,7 @@ test.describe('VIEW 5: a ranged option is drawn as its window at each width (#34
             .soft(b.wordsCut, `${at}: the window's line is whole, not cut by the ellipsis`)
             .toBe(false)
           expect.soft(b.title, `${at}: the band carries its title`).toBe('Paperwork')
-          /* as ruled: the title may end in an ellipsis in a narrow column, as a tile's does */
+          /* the title may end in an ellipsis in a narrow column, as a tile's does */
           if (roomy) expect.soft(b.titleCut, `${at}: the title is whole`).toBe(false)
           if (b.wordsBox) {
             /* a wrapped line is clipped by the band's overflow if it runs past its foot */

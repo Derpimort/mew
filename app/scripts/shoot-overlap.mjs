@@ -1012,7 +1012,7 @@ await detect('focus-crowded')
   }
 }
 
-/* 2c · the Week at the owner's window widths (task 294), 800 px tall, in
+/* 2c · the Week at 720 to 1280 px wide (task 294), 800 px tall, in
    carbon and in white, on a fresh sample week at 11:44. The release walk met
    three looks here:
    F1 · at 900 wide the page links lay over the Fri and Sat day headers, Focus
