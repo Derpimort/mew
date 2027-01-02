@@ -678,6 +678,41 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* a link that did not open (LinkNote.tsx), where it was clicked: a tinted,
+   rounded note with the whole address, wrapped, to copy or select, and its
+   two chips; the same look under the chat box, in the key setup and in the
+   tour */
+.link-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: 6px 14px 4px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--ice-soft);
+  box-shadow: inset 0 0 0 1px var(--ice-bd);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.link-note .link-note-text {
+  flex: 1 1 16em;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+/* the address wraps at its <wbr> points (after / . ? & = #), and inside a
+   piece only when that piece is wider than the line */
+.link-note .link-addr {
+  color: var(--ink);
+  user-select: text;
+}
+.link-note .link-note-acts {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+}
 .prompt-hints {
   display: flex;
   align-items: center;
