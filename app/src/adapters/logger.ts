@@ -59,7 +59,7 @@ export type KeyProvider = keyof typeof KEY_PREFIXES
     Code (CLAUDE_CODE_OAUTH_TOKEN): sk-ant-oat01-…, and since Claude Code
     2.1.332 sk-ant-oat02-… as well. It carries Anthropic's prefix, so the
     chat holds it like any key; it belongs to Claude Code, so MEW offers it
-    as no key of its own (task 194, the manager's ruling). */
+    as no key of its own (task 194). */
 export const SIGN_IN_PREFIX = 'sk-ant-oat'
 const ANY_PREFIX = `\\b(?:${Object.values(KEY_PREFIXES).flat().join('|')})`
 /* the chat's shape: twenty or more characters after the prefix, a digit

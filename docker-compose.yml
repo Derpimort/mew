@@ -1,4 +1,4 @@
-# MEW — shared/prod compose. Conventions from aisquare-ec2-dev (bootstrap-docker):
+# MEW — shared/prod compose. Conventions of the dev boxes' `app` helper:
 #   · the `app` helper runs this file with COMPOSE_PROJECT_NAME set per dev,
 #     so no container_name anywhere (it would break project isolation)
 #   · only the shared "main" project should bind the ALB port; per-dev stacks
@@ -8,6 +8,10 @@ services:
   mew:
     build:
       context: ./app
+      # the desktop shell's config, for the version Settings names; it takes the
+      # place of the Dockerfile's stand-in `desktop` stage (Compose 2.17 or later)
+      additional_contexts:
+        desktop: ./desktop/src-tauri
       target: runtime
     ports:
       - "${MEW_PORT:-3000}:8080"

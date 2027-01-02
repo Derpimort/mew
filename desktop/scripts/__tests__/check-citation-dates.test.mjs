@@ -250,7 +250,7 @@ test('an unreadable date is its own verdict, not a comparison against NaN', () =
   assert.equal(classify({ number: 7, introducedAt: ['2026-01-01T00:00:00Z'], localCreatedAt: 'nope' }).verdict, 'undatable')
 })
 
-/* A NUMBER NEITHER REPOSITORY HAS IS NOT A CITATION. Found by runner2 verifying the
+/* A NUMBER NEITHER REPOSITORY HAS IS NOT A CITATION. Found by a peer verifying the
    #195 re-derivation: 15 sites in this repo were being reported as "PROVEN to mean
    Derpimort/mew-archive" when they are CSS hex colours, a test fixture and another
    project's issue. Every one landed in `dead`, so no published live figure moved — but

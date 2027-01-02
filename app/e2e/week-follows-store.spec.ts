@@ -17,8 +17,7 @@
    ends at 18:00). Shifted Date by init script (Wednesday 2027-01-13, 09:40, running, one clock
    for every page of the profile; the night is a jump of the offset, morning-after.spec.ts's
    pattern, since page.clock holds the loading screen), every non-local host blocked, neutral
-   names; 0 page errors, 0 console errors and 0 non-local requests asserted. Written by
-   ui-tester-view while local runs were paused: CI's e2e job is its first run. */
+   names; 0 page errors, 0 console errors and 0 non-local requests asserted. */
 
 import { readFile } from 'node:fs/promises'
 import { expect, test, type BrowserContext, type Page } from '@playwright/test'

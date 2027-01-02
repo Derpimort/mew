@@ -49,10 +49,14 @@ export interface GridDrag {
 }
 
 /** Drives the week-grid drag. `H` is the column height (px); `onArm` fires the
-    instant a press promotes to a real drag (the view clears any hover preview). */
-export function useGridDrag(H: number, onArm: () => void): GridDrag {
+    instant a press promotes to a real drag (the view clears hover and moves the
+    roving stop). `dayBlocks` is Week's existing day index, scoped to the target. */
+export function useGridDrag(
+  H: number,
+  onArm: (id: string) => void,
+  dayBlocks: ReadonlyMap<string, Block[]>
+): GridDrag {
   const dragMove = useMew((s) => s.dragMove)
-  const blocks = useMew((s) => s.blocks)
 
   const [drag, setDrag] = useState<DragState | null>(null)
   const [ghostBox, setGhostBox] = useState<{ left: number; width: number } | null>(null)
@@ -80,18 +84,19 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
   }
   const pressSeedRef = useRef<DragState | null>(null)
   const colRectsRef = useRef<ColRect[]>([])
+  const gridRectRef = useRef<DOMRect | null>(null)
   const suppressClickRef = useRef(false)
 
   /* the listener effect mounts once; everything it reads that can change between
      frames is held in a ref, kept fresh by the effect below — so it never
      re-subscribes and never reads a stale closure. */
-  const blocksRef = useRef(blocks)
+  const dayBlocksRef = useRef(dayBlocks)
   /* the owner's rulebook for the drag in flight (null between drags) */
   const prefsRef = useRef<PrefPayload[] | null>(null)
   const dragMoveRef = useRef(dragMove)
   const onArmRef = useRef(onArm)
   useEffect(() => {
-    blocksRef.current = blocks
+    dayBlocksRef.current = dayBlocks
     dragMoveRef.current = dragMove
     onArmRef.current = onArm
   })
@@ -101,6 +106,7 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
   const captureColumns = () => {
     const grid = gridRef.current
     if (!grid) return
+    gridRectRef.current = grid.getBoundingClientRect()
     colRectsRef.current = [...grid.querySelectorAll<HTMLElement>('[data-daykey]')].map((col) => {
       const r = col.getBoundingClientRect()
       return { dayKey: col.dataset.daykey!, left: r.left, right: r.right }
@@ -155,6 +161,12 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
   }
 
   useEffect(() => {
+    /* one geometry read per gesture (and on scroll), not one per frame */
+    captureColumns()
+    const onScroll = () => {
+      if (pressRef.current) captureColumns()
+    }
+    window.addEventListener('scroll', onScroll, true)
     /* PERF 13: the drag's work (its drop, the blocks it lands beside, the
        ghost) runs once per animation frame, on the frame's last pointer
        position; a release, or Escape, settles the frame still waiting */
@@ -177,7 +189,7 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
         const far = Math.hypot(e.clientX - press.startX, e.clientY - press.startY) >= DRAG_THRESHOLD
         if (!far) return
         press.armed = true
-        onArmRef.current()
+        onArmRef.current(seed.id)
         setDrag(seed)
       }
       pending = { x: e.clientX, y: e.clientY }
@@ -189,7 +201,7 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
       if (!press?.armed || !seed) return
       const grid = gridRef.current
       if (!grid) return
-      const gr = grid.getBoundingClientRect()
+      const gr = gridRectRef.current ?? grid.getBoundingClientRect()
       const cur = dragRef.current ?? seed
       let next: DragState
       if (cur.mode === 'resize') {
@@ -200,14 +212,24 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
         const t = dropTarget(cur, clientX, gr.top, clientY, H, colRectsRef.current)
         next = { ...cur, toDayKey: t.dayKey, toStartMin: t.startMin }
       }
+      /* a frame inside the same snapped target has no new drop to draw or
+         evaluate: keep the last ghost and skip the rulebook reads */
+      if (
+        dragRef.current?.toDayKey === next.toDayKey &&
+        dragRef.current.toStartMin === next.toStartMin &&
+        dragRef.current.durationMin === next.durationMin
+      )
+        return
       dragRef.current = next
       setDrag(next)
       /* honest glow: the drop lands, and these are the blocks its reply will
          name (slice 1b) */
       /* the owner's rulebook, read once per drag: the same one the drop reads */
       const prefs = (prefsRef.current ??= dragRulebook())
-      setDragNoted(new Set(dropNoted(blocksRef.current, next, prefs).map((bl) => bl.id)))
-      setDragOffWindow(dropOffWindow(blocksRef.current, next, prefs))
+      const candidates = dayBlocksRef.current.get(next.toDayKey) ?? []
+      setDragNoted(new Set(dropNoted(candidates, next, prefs).map((bl) => bl.id)))
+      const sourceBlocks = dayBlocksRef.current.get(seed.fromDayKey) ?? []
+      setDragOffWindow(dropOffWindow(sourceBlocks, next, prefs))
       // ghost spans the FULL target column (grid-relative) so a multi-lane drop
       // reads as landing across every occupied lane, not just lane 0
       const col = colRectsRef.current.find((c) => c.dayKey === next.toDayKey)
@@ -309,6 +331,7 @@ export function useGridDrag(H: number, onArm: () => void): GridDrag {
       /* a new grid height re-runs this effect mid-drag: the move still
          waiting for its frame lands now, so the next listeners drop at it */
       settle()
+      window.removeEventListener('scroll', onScroll, true)
       window.removeEventListener('mousemove', onMove)
       window.removeEventListener('mouseup', onUp)
       window.removeEventListener('keydown', onKey)
