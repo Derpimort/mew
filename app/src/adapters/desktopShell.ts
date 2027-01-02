@@ -930,6 +930,15 @@ const siteOf = (href: string): string | null => {
     there is one. */
 export type LinkReport = (url: string, opened: boolean, place?: string) => void
 
+/* the nearest data-link-place on the click's path, the link's own first */
+const placeOf = (path: unknown[]): string | undefined => {
+  for (const node of path) {
+    const place = (node as { dataset?: { linkPlace?: unknown } } | null)?.dataset?.linkPlace
+    if (typeof place === 'string') return place
+  }
+  return undefined
+}
+
 /** The click hook: a left click on a link that asks for a new window
     (target=_blank, whatever key is held, or Ctrl, Shift or Cmd on any link)
     opens it in the system browser when `browserUrl` accepts it, and otherwise
@@ -942,11 +951,11 @@ export function linkClickHook(
   report: LinkReport = () => {}
 ): (event: LinkClick) => void {
   return (event) => {
-    /* red first: Cmd and Alt are left to the webview, and no place is read */
-    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.altKey) return
-    const link = event.composedPath().find(isLink)
+    if (event.defaultPrevented || event.button !== 0) return
+    const path = event.composedPath()
+    const link = path.find(isLink)
     if (!link || typeof link.href !== 'string' || !link.href) return
-    if (link.target !== '_blank' && !event.ctrlKey && !event.shiftKey) return
+    if (link.target !== '_blank' && !event.ctrlKey && !event.shiftKey && !event.metaKey) return
     if (siteOf(link.href) === appOrigin) return
     event.preventDefault()
     const url = browserUrl(link.href)
@@ -954,10 +963,10 @@ export function linkClickHook(
     void Promise.resolve()
       .then(() => open(url))
       .then(
-        () => report(url, true),
+        () => report(url, true, placeOf(path)),
         (err: unknown) => {
           log.warn('link/open', {}, err)
-          report(url, false)
+          report(url, false, placeOf(path))
         }
       )
   }

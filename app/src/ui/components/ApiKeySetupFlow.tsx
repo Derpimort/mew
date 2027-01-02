@@ -113,6 +113,7 @@ export function ApiKeySetupFlow({
           aria-modal="true"
           aria-labelledby="aks-title"
           tabIndex={-1}
+          data-link-place="keys"
         >
           <div className="aks-head">
             <div>

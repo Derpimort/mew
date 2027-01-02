@@ -24,10 +24,18 @@
 //
 // HOW IT SEES THE BROWSER START. A stand-in default browser: for this Windows user, the http and
 // https handlers (and the handler the user's https choice names, when there is one) run a small
-// recorder that writes down the address Windows gave it. Windows starts it the way it starts a
-// browser, so the record is the address the default browser would have opened. New processes
-// whose command line carries the address count too, in case the runner keeps a choice this
-// cannot override.
+// recorder that writes one line per start with the address Windows gave it. Windows starts it
+// the way it starts a browser, so the record is the address the default browser would have
+// opened. New processes whose command line carries the address are recorded too, in case the
+// runner keeps a choice this cannot override.
+//
+// WHAT PASSES A CLICK: that it opened its address ONCE. After the first start the proof waits a
+// little longer, then counts: exactly one openUrl call for the address (resolved), exactly one
+// recorder start with it, and exactly one refusal of the shell plugin's own ask for it. That
+// plugin's script asks for shell.open on every new-window click, and the capability grants no
+// shell permission; its rejection ("shell.open not allowed …") reaches the page unhandled, where
+// the DevTools exception event carries its reason. The ask itself cannot be wrapped from the
+// page: Tauri defines __TAURI_INTERNALS__ and its invoke as read-only.
 //
 // WHAT IT RECORDS PER CLICK, so a red names its cause: a window-level trace (the click's path,
 // and whether it was handled by the time it bubbled back to the window), every call to the
@@ -52,7 +60,7 @@
 // Usage: node desktop/scripts/windows-link-proof.mjs --app <built exe> [--out <dir>]
 //          [--port <devtools port>] [--timeout <seconds>] [--clean-vm]
 // Writes to --out (default ./link-proof): link-proof.json, summary.md, link-proof.log, the
-// app's own output (app.log) and the shots. Exit 0 = each link opened its address, 1 = a link
+// app's own output (app.log) and the shots. Exit 0 = each link opened its address once, 1 = a link
 // did not (each named), 2 = refused or bad usage, 3 = could not test (the app never gave a
 // webview, or the reply never came), so nothing was proven either way, 4 = every link opened,
 // but something the run changed could not be put back (named).
@@ -100,23 +108,55 @@ export const LANDMARKS = [
   { needle: 'http://localhost:11434', file: 'desktop/src-tauri/tauri.conf.json', why: 'the CSP lets the app reach the stand-in model' },
 ]
 
+/** The shell plugin's ask for shell.open, refused by the capability: the rejection's reason,
+    as Tauri words it (tauri ipc/authority.rs: "<plugin>.<command> not allowed. …"). */
+export const SHELL_REFUSAL = /^shell\.open not allowed\b/
+
 /** Pure: what one click came to, from what was recorded around it. `opened` is the addresses
-    the stand-in browser (or a new process) was started with; `calls` the opener's openUrl calls. */
-export function judgeCase({ url, trace = [], calls = [], opened = [] }) {
+    the stand-in browser (or a new process) was started with; `calls` the opener's openUrl calls
+    during this click; `starts` how many recorder lines carry the address; `refusals` how many
+    times the shell plugin's own ask was refused during this click. It opened when every count
+    is exactly one. */
+export function judgeCase({ url, trace = [], calls = [], opened = [], starts = 0, refusals = 0 }) {
   const reasons = []
   const reached = trace.filter((t) => t.phase === 'capture')
   const after = trace.filter((t) => t.phase === 'after')
-  const call = calls.find((c) => c.url === url)
-  const ok = opened.includes(url)
+  const mine = calls.filter((c) => c.url === url)
+  const call = mine[0]
+  const ok = opened.includes(url) && starts === 1 && mine.length === 1 && call.outcome === 'resolved' && refusals === 1
   if (!reached.length) reasons.push('the click never reached the page (no click event at the window)')
   else if (!reached.some((t) => t.link === url)) reasons.push(`the click reached the page but not on the link (its path held ${reached.map((t) => t.link ?? 'no link').join(', ')})`)
   else if (!after.length) reasons.push('the click stopped before it bubbled back to the window')
   else if (!after.some((t) => t.handled)) reasons.push('nothing handled the click by the time it bubbled back to the window, so the webview’s own new-window request took it')
   if (!call) reasons.push('the opener was never asked for this address')
+  else if (mine.length > 1) reasons.push(`the opener was asked ${mine.length} times for this address`)
   else if (call.outcome !== 'resolved') reasons.push(`the opener refused: ${call.error ?? call.outcome}`)
-  if (!ok) reasons.push('Windows did not start the default browser with this address')
-  return { url, opened: ok, reasons: ok ? [] : reasons }
+  if (!opened.includes(url)) reasons.push('Windows did not start the default browser with this address')
+  else if (starts === 0) reasons.push('the stand-in browser has no start with this address, so once cannot be counted')
+  else if (starts > 1) reasons.push(`Windows started the default browser ${starts} times with this address`)
+  if (refusals === 0) reasons.push('the shell plugin’s own ask (shell.open) was not seen refused')
+  else if (refusals > 1) reasons.push(`the shell plugin’s own ask was refused ${refusals} times`)
+  return { url, opened: ok, counts: { calls: mine.length, starts, refusals }, reasons: ok ? [] : reasons }
 }
+
+/** Pure: how many starts the recorder wrote (one JSON line each) with `url` among their
+    arguments; a torn line is not a start. */
+export function startsWith(recordText, url) {
+  let n = 0
+  for (const line of recordText.split(/\r?\n/)) {
+    if (!line.trim()) continue
+    try {
+      if ((JSON.parse(line).args ?? []).some((a) => String(a) === url)) n++
+    } catch {
+      /* a torn line */
+    }
+  }
+  return n
+}
+
+/** Pure: the shell plugin's refused asks among console entries (exceptions with its reason). */
+export const shellRefusals = (entries) =>
+  entries.filter((c) => c.type === 'exception' && SHELL_REFUSAL.test(c.reason ?? '')).length
 
 /** Pure: the addresses the recorder wrote (one JSON line per start) and the new processes'
     command lines that carry one of `urls`. */
@@ -225,7 +265,8 @@ async function main(argv) {
         await click(cdp, fold)
         await sleep(400)
       }
-      await evaluate(cdp, 'window.__linkProof.trace.length = 0')
+      await evaluate(cdp, 'window.__linkProof.trace.length = 0; window.__linkProof.calls.length = 0')
+      const consoleFrom = report.console.length
       const at = await evaluate(cdp, locate(c))
       if (!at) {
         report.cases.push({ ...c, opened: false, reasons: [`${c.what} is not on the page`] })
@@ -235,10 +276,14 @@ async function main(argv) {
       log(`click ${c.name}: ${c.what} at ${Math.round(at.x)},${Math.round(at.y)} (${at.href}, target ${at.target})`)
       await click(cdp, at)
       const opened = await waitOpened(record, before, all, c.url)
+      // a second open would come after the first: wait, then count
+      await sleep(SETTLE_MS)
       const seen = await evaluate(cdp, 'JSON.parse(JSON.stringify(window.__linkProof))')
-      const verdict = judgeCase({ url: c.url, trace: seen.trace, calls: seen.calls, opened })
+      const starts = startsWith(readFileSync(record, 'utf8'), c.url)
+      const refusals = shellRefusals(report.console.slice(consoleFrom))
+      const verdict = judgeCase({ url: c.url, trace: seen.trace, calls: seen.calls, opened, starts, refusals })
       report.cases.push({ ...c, ...verdict, trace: seen.trace, calls: seen.calls, newProcesses: fresh(before, processes()) })
-      log(`${c.name}: ${verdict.opened ? 'OPENED' : 'NOT OPENED'}${verdict.reasons.length ? ' — ' + verdict.reasons.join('; ') : ''}`)
+      log(`${c.name}: ${verdict.opened ? 'OPENED ONCE' : 'NOT OPENED ONCE'} ${JSON.stringify(verdict.counts)}${verdict.reasons.length ? ' — ' + verdict.reasons.join('; ') : ''}`)
       shots.push(await shoot(cdp, out, c.name))
     }
     // the opener asked directly, without a click: tells "never reached the opener" from "refused"
@@ -289,16 +334,17 @@ async function main(argv) {
 export function summarize(report, code) {
   const head =
     code === 0
-      ? 'every link opened its address in the default browser'
+      ? 'every link opened its address in the default browser, once'
       : code === 1
         ? 'a link did not open'
         : code === 4
-          ? 'every link opened, but the run left something behind'
+          ? 'every link opened once, but the run left something behind'
           : 'could not test'
   const lines = [`## Windows link proof: ${head}`, '']
   if (report.elevated != null) lines.push(`MEW ran ${report.elevated ? 'elevated' : 'not elevated'}.`, '')
   for (const c of report.cases) {
-    lines.push(`- ${c.opened ? 'opened' : '**not opened**'}: ${c.what} → ${c.url}`)
+    const n = c.counts ? ` (opener asked ${c.counts.calls}×, browser started ${c.counts.starts}×, the shell plugin’s ask refused ${c.counts.refusals}×)` : ''
+    lines.push(`- ${c.opened ? 'opened once' : '**not opened once**'}: ${c.what} → ${c.url}${n}`)
     for (const r of c.reasons) lines.push(`  - ${r}`)
   }
   if (report.direct) lines.push(`- the opener asked directly (${report.direct.url}): ${report.direct.outcome}${report.direct.error ? ` (${report.direct.error})` : ''}, ${report.direct.opened ? 'opened' : 'not opened'}`)
@@ -440,6 +486,8 @@ function startApp(opts, out, log, extra) {
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+/** How long after a click's first start the proof waits for a second one before it counts. */
+const SETTLE_MS = 3000
 
 /** Until the app has exited, or `ms` pass. */
 async function ended(child, ms) {
@@ -532,8 +580,15 @@ function watch(cdp, report) {
     const p = msg.params
     if (msg.method === 'Runtime.consoleAPICalled' && ['warning', 'error'].includes(p.type))
       report.console.push({ type: p.type, text: p.args.map((a) => a.value ?? a.description ?? '').join(' ').slice(0, 400) })
-    else if (msg.method === 'Runtime.exceptionThrown')
-      report.console.push({ type: 'exception', text: String(p.exceptionDetails?.exception?.description ?? p.exceptionDetails?.text).slice(0, 400) })
+    else if (msg.method === 'Runtime.exceptionThrown') {
+      // a rejected promise's reason: a string rides in `value`, an Error in `description`
+      const ex = p.exceptionDetails?.exception
+      report.console.push({
+        type: 'exception',
+        text: String(ex?.description ?? p.exceptionDetails?.text).slice(0, 400),
+        reason: String(ex?.value ?? ex?.description ?? '').slice(0, 400),
+      })
+    }
     else if (msg.method === 'Network.requestWillBeSent' && /ipc\.localhost|^ipc:/.test(p.request.url)) {
       const entry = { url: decodeURIComponent(p.request.url), body: (p.request.postData ?? '').slice(0, 400) }
       reqs.set(p.requestId, entry)

@@ -70,9 +70,10 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   all-day and calendar blocks stay out.
 - A fresh profile restoring a backup reuses its local brain's backfill mark when that brain holds
   a page in the marked window. An empty or unreachable brain receives its history once.
-- On the desktop, a link in a reply or in the sources under it opens in your default browser;
-  clicking one did nothing. If your browser can't be reached, a line under the chat box says the
-  link did not open and gives its address.
+- On the desktop, links open in your default browser: a link in a reply or in the sources under
+  it, the keys page in the key setup, and the console links in the tour. Clicking one did nothing.
+  Cmd-click and Alt-click open them too. When a link does not open, a note where you clicked it
+  says so, with the address and a "copy link" chip to paste it into your browser.
 
 ## [2026.12.1] — 2027-01-01
 

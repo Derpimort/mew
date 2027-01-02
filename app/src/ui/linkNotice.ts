@@ -18,8 +18,8 @@ export type LinkPlace = 'chat' | 'keys' | 'tour'
 export const LINK_PLACES: readonly LinkPlace[] = ['chat', 'keys', 'tour']
 
 /** The place a click reported, or the chat's for a link outside every place. */
-/* red first: every place is the chat's yet */
-export const linkPlaceOf = (value: unknown): LinkPlace => (void value, 'chat')
+export const linkPlaceOf = (value: unknown): LinkPlace =>
+  LINK_PLACES.find((place) => place === value) ?? 'chat'
 
 export interface LinkNote {
   url: string
@@ -35,9 +35,7 @@ const publish = () => {
 /** The address that did not open, at the place it was clicked, shown until
     the owner closes the note, another link opens, or that place goes. */
 export function showLinkNotOpened(url: string, place: LinkPlace = 'chat'): void {
-  /* red first: the place is not kept yet */
-  void place
-  shown = { url, place: 'chat' }
+  shown = { url, place }
   publish()
 }
 
@@ -67,8 +65,8 @@ export function useLinkNotice(): LinkNote | null {
 
 /** The note's words: true first (the link did not open), then what opens it,
     then the address itself. */
-/* red first: the earlier words */
-export const LINK_NOT_OPENED = 'That link did not open in your browser. Its address:'
+export const LINK_NOT_OPENED =
+  'That link did not open in your browser. Copy it and paste it there to open it:'
 /** After "copy link": it is on the clipboard, or where to copy it by hand. */
 export const LINK_COPIED = 'Copied.'
 export const LINK_COPY_BY_HAND = 'Select the address and copy it.'

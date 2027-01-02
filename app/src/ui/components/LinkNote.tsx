@@ -1,30 +1,50 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
+import { copySignInLink } from '../../adapters/signInLink'
 import {
   clearLinkNotice,
   clearLinkNoticeAt,
+  LINK_COPIED,
+  LINK_COPY_BY_HAND,
   LINK_NOT_OPENED,
   useLinkNotice,
   type LinkPlace,
 } from '../linkNotice'
 import { Button } from '../primitives/Button'
 
-/** red first: the earlier row, with no copy chip and the earlier name */
+/** A link the desktop app could not hand to the browser, said where it was
+    clicked: the words and the address read once (role=status), then "copy
+    link", the copy chip #512's sign-in link uses, and "ok" to close. Pure
+    props, for the SSR rows; the page's own click stays off it, so the address
+    can be selected. */
 export function LinkNoteRow({
   url,
   onClose,
+  copy = copySignInLink,
 }: {
   url: string
   onClose: () => void
   copy?: (url: string) => Promise<boolean>
 }) {
+  /* the last copy's outcome, for this address */
+  const [copied, setCopied] = useState<boolean | null>(null)
   return (
     <div className="link-note" onClick={(e) => e.stopPropagation()}>
       <span className="link-note-text" role="status">
         {LINK_NOT_OPENED} <span className="link-addr">{url}</span>
+        {copied != null && <> {copied ? LINK_COPIED : LINK_COPY_BY_HAND}</>}
       </span>
-      <Button variant="chip" size="sm" onClick={onClose} aria-label="close the link note">
-        ok
-      </Button>
+      <span className="link-note-acts">
+        <button
+          type="button"
+          className="vis-chip det link-chip"
+          onClick={() => void copy(url).then(setCopied)}
+        >
+          copy link
+        </button>
+        <Button variant="chip" size="sm" onClick={onClose} aria-label="ok, close the link note">
+          ok
+        </Button>
+      </span>
     </div>
   )
 }
