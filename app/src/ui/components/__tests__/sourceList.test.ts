@@ -149,7 +149,11 @@ describe('the chip', () => {
   it('its name counts only the sources that are links', () => {
     expect(sourcesName(5, 4)).toBe('sources, 5, 4 of them links')
     expect(sourcesName(3, 1)).toBe('sources, 3, 1 of them a link')
-    expect(sourcesName(2, 0)).toBe('sources, 2, none of them links')
+  })
+
+  it('a list with no link says what it is: plain text (task 312)', () => {
+    expect(sourcesName(2, 0)).toBe('sources, 2, all plain text')
+    expect(sourcesName(1, 0)).toBe('sources, 1, plain text')
   })
 
   it('Escape closes an open list; no other key does, and a closed one ignores it', () => {

@@ -104,10 +104,10 @@ export const sourcesLabel = (n: number) => `sources · ${n}`
 
 /** The chip's name for a screen reader, starting with its visible word: how
     many sources, and how many of them are links (a source whose address is not
-    a web address is plain text). */
+    a web address is plain text, and a list of those says so). */
 export function sourcesName(n: number, links = n): string {
   if (links === n) return `sources, ${n} ${n === 1 ? 'link' : 'links'}`
-  if (links === 0) return `sources, ${n}, none of them links`
+  if (links === 0) return `sources, ${n}, ${n === 1 ? 'plain text' : 'all plain text'}`
   return `sources, ${n}, ${links} of them ${links === 1 ? 'a link' : 'links'}`
 }
 

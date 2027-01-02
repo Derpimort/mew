@@ -1,6 +1,7 @@
 /* One quiet-mode visual proof of the real installed-Claude Settings card, in each state:
    ready (the model choice), and the web, not-installed, signed-out and update-needed lines
-   with their one Check again chip (none on the web).
+   with their one Check again chip (none on the web), and the not-installed line's copy
+   link chip (task 312).
    Task 195: and each route state, so the card's look can be read from CI's artifact
    (ui-proof-shots-b, claude-plan-access.png): a key above the plan with its offer, after
    that tap, a key above a token sign-in with its offer, after that tap, a key alone (with
@@ -52,7 +53,14 @@ try {
   const states = [
     ['ready', {}, ['signed in with your Claude plan'], []],
     ['web', { desktop: false, probe: null }, [], []],
-    ['not-installed', { probe: { ...ready, installed: false, path: null } }, [], ['Check again']],
+    /* task 312: the install line's page opens in the system browser, so its copy
+       chip sits beside Check again */
+    [
+      'not-installed',
+      { probe: { ...ready, installed: false, path: null } },
+      [],
+      ['copy link', 'Check again'],
+    ],
     ['signed-out', { probe: { ...ready, loggedIn: false } }, [], ['Check again']],
     [
       'update-needed',

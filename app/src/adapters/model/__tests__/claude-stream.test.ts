@@ -152,17 +152,20 @@ describe('Claude Code WebSearch in the stream', () => {
     ])
   })
 
-  it('shows every page a search returned when the reply links none, one per URL', async () => {
-    const chunks = await collect([
+  it('shows no page when the reply links none; a page two searches returned shows once', async () => {
+    const lines = (reply: string) => [
       INIT,
       ...search('toolu_1'),
       answered('toolu_1', [A, B]),
       ...search('toolu_2', 'leisure time use'),
       answered('toolu_2', [B], true, 'leisure time use'),
-      delta('text_delta', 'Several studies agree.'),
+      delta('text_delta', reply),
       RESULT,
-    ])
-    expect(chunks.at(-1)).toEqual({ sources: [A, B] })
+    ]
+    const unlinked = await collect(lines('Several studies agree.'))
+    expect(unlinked.some((c) => typeof c === 'object' && 'sources' in c)).toBe(false)
+    const linked = await collect(lines(`Several studies agree ([survey](${B.url})).`))
+    expect(linked.at(-1)).toEqual({ sources: [B] })
   })
 
   it('reads the Links line when the message carries no structured output', async () => {
@@ -170,7 +173,7 @@ describe('Claude Code WebSearch in the stream', () => {
       INIT,
       ...search('toolu_1'),
       answered('toolu_1', [A], false),
-      delta('text_delta', 'One small study.'),
+      delta('text_delta', `One small study ([study](${A.url})).`),
       RESULT,
     ])
     expect(chunks.at(-1)).toEqual({ sources: [A] })
@@ -187,7 +190,10 @@ describe('Claude Code WebSearch in the stream', () => {
       answered('toolu_1', [{ title: 'local', url: 'file:///etc/hosts' }, ...many]),
       /* a MEW tool's answer that happens to look like a search result adds nothing */
       answered('toolu_mcp', [{ title: 'week', url: 'https://week.example/' }]),
-      delta('text_delta', 'Here is what I found.'),
+      delta(
+        'text_delta',
+        `Here is what I found: ${[{ url: 'file:///etc/hosts' }, ...many, { url: 'https://week.example/' }].map((p) => p.url).join(' ')}`
+      ),
       RESULT,
     ])
     expect(chunks.at(-1)).toEqual({ sources: many.slice(0, 5) })
@@ -215,7 +221,7 @@ describe('Claude Code WebSearch in the stream', () => {
       INIT,
       ...search('toolu_1'),
       answered('toolu_1', [A]),
-      delta('text_delta', 'Partway.'),
+      delta('text_delta', `Partway ([trial](${A.url})).`),
       JSON.stringify({ type: 'result', subtype: 'success', is_error: true }),
     ]
     const seen: ConverseChunk[] = []
@@ -230,7 +236,7 @@ describe('Claude Code WebSearch in the stream', () => {
     expect(seen.filter((c) => typeof c === 'string' || !('activity' in c))).toEqual([
       { linkable: [] },
       { linkable: [A.url] },
-      'Partway.',
+      `Partway ([trial](${A.url})).`,
       { sources: [A] },
     ])
   })

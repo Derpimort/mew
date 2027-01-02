@@ -324,13 +324,20 @@ test.describe('a jump to a chat message opens the folded chat (task 294, round 2
     await expect(chat(page), '(premise) the Week folds the chat').toBeHidden()
     const door = page.getByRole('button', { name: 'nudge in chat', exact: true })
     await expect(door, '(premise) a nudge waits in the chat').toBeVisible()
+    /* task 317: the seed's heavy day has its right-size nudge waiting, so the
+       door's words name that day, and its tap opens that nudge, not the newer
+       learn-offer */
+    await expect(
+      page.locator('.week-summary'),
+      'CLAIM: the door names the heavy day'
+    ).toContainText('wants a kinder shape — nudge in chat')
     /* round 4 (m1): by the keyboard, as the browser pass found focus lost */
     await door.focus()
     await page.keyboard.press('Enter')
     await expect.soft(chat(page), 'CLAIM: the jump opens the chat').toBeVisible()
     await expect.soft(toggle(page)).toHaveAttribute('aria-expanded', 'true')
-    /* the door names the newest open nudge with actions */
-    const nudge = page.locator('.tui-nudge').last()
+    /* the nudge the words name: the heavy day's right-size nudge */
+    const nudge = page.locator('.tui-nudge', { hasText: 'nudge/right-size' })
     await expect
       .poll(() => inView(nudge), { message: 'CLAIM: the jump lands on that nudge' })
       .toBe(true)

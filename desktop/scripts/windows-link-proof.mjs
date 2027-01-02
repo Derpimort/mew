@@ -38,6 +38,14 @@
 // ask itself cannot be wrapped from the page: Tauri defines __TAURI_INTERNALS__ and its invoke
 // as read-only.
 //
+// WHEN IT CLICKS: only once the chat has settled, before each case: no new row, the log at the
+// same height and no scroll for QUIET_MS (6 s, longer than the app's 5 s engine tick, whose
+// rows, such as the learn offer, can land after the reply). It finds what it presses inside the
+// reply's own row, scrolls it to the centre, waits until its box holds still, and reads the box
+// again right before the press. After the press on the sources chip it records the chip's
+// aria-expanded, whether the list shows, what was under the pointer and the click's path, and
+// takes a shot, so a miss says "the click did not open the list" and what the press met.
+//
 // WHAT IT RECORDS PER CLICK, so a red names its cause: a window-level trace (the click's path,
 // and whether it was handled by the time it bubbled back to the window), every call to the
 // opener's openUrl and how it ended, the IPC requests the webview sent, console warnings and
@@ -83,11 +91,12 @@ export const REPLY_LINK = { title: 'a short summary', url: 'https://example.org/
 export const DIRECT_URL = 'https://example.org/mew-link-proof/direct'
 export const REPLY = `Keep focus in one unbroken stretch, sized to the work: finishing before you switch keeps your attention whole (${SOURCE.title}). There is [${REPLY_LINK.title}](${REPLY_LINK.url}) too.`
 
-/** The two clicks, in order: the source under the reply, then the link inside it. */
+/** The two clicks, in order: the source under the reply, then the link inside it. Each selector
+    is read inside the reply's own row (the chat row that carries REPLY_LINK), never across the
+    log. The source's link is in the list its sources chip (`opens`) shows. */
 export const CASES = [
-  // the sources row, or the sources chip's open list once the chip replaces that row
-  { name: 'source', what: `the '${SOURCE.title}' source under the reply`, url: SOURCE.url, selector: '.src-list a.md-link', text: SOURCE.title, opens: '.sources .src-chip[aria-expanded="false"]' },
-  { name: 'reply', what: 'the markdown link in the reply', url: REPLY_LINK.url, selector: '[data-msg] a.md-link', text: REPLY_LINK.title },
+  { name: 'source', what: `the '${SOURCE.title}' source under the reply`, url: SOURCE.url, selector: ':scope > .sources .src-list a.md-link', text: SOURCE.title, opens: ':scope > .sources > .src-chip' },
+  { name: 'reply', what: 'the markdown link in the reply', url: REPLY_LINK.url, selector: 'a.md-link', text: REPLY_LINK.title },
 ]
 
 /** Every selector or hook this proof relies on, and the app source it must still be found in
@@ -100,6 +109,9 @@ export const LANDMARKS = [
   { needle: 'className="md-link src-title"', file: 'app/src/ui/components/SessionLog.tsx', why: 'a source’s link in the open list' },
   { needle: 'className="md-link"', file: 'app/src/ui/components/Markdown.tsx', why: 'a reply’s markdown link' },
   { needle: 'data-msg', file: 'app/src/ui/components/SessionLog.tsx', why: 'each message row' },
+  { needle: 'role="log"', file: 'app/src/ui/components/SessionLog.tsx', why: 'the chat’s rows, watched until they settle' },
+  { needle: 'className="session-scroll"', file: 'app/src/ui/components/SessionLog.tsx', why: 'the chat’s scroller, watched until it holds still' },
+  { needle: 'const TICK_MS = ', file: 'app/src/App.tsx', why: 'the engine tick the settle quiet outlasts' },
   { needle: 'ariaLabel="MEW loading"', file: 'app/src/App.tsx', why: 'the boot curtain' },
   { needle: 'className="ob-scrim"', file: 'app/src/ui/components/OnboardingModal.tsx', why: 'the first-run tour, skipped before any click' },
   { needle: 'Skip all', file: 'app/src/ui/components/OnboardingModal.tsx', why: 'the tour’s skip button' },
@@ -141,6 +153,37 @@ export function judgeCase({ url, trace = [], calls = [], opened = [], starts = 0
   if (refusals === 0) reasons.push('the shell plugin’s own ask (shell.open) was not seen refused')
   else if (refusals > 1) reasons.push(`the shell plugin’s own ask was refused ${refusals} times`)
   return { url, opened: ok, counts: { calls: mine.length, starts, refusals }, reasons: ok ? [] : reasons }
+}
+
+/** The chat has settled when no row lands, the log keeps its height and nothing scrolls for this
+    long. The app's engine ticks every 5 s (app/src/App.tsx, TICK_MS) and a tick can post a row
+    after the reply (the learn offer lands on the first regular one), so the quiet is longer
+    than one tick: a row a tick posts lands before the clicks, not between a box and its press. */
+export const QUIET_MS = 6000
+/** The longest the proof waits for that quiet; past it nothing is proven (exit 3). */
+export const SETTLE_SECONDS = 45
+
+/** Pure: how long the chat has held still, in ms: from the first of the latest samples that
+    read alike (the rows, the last row, the log's height, the scroll) to the last sample. */
+export function stillFor(samples) {
+  if (!samples.length) return 0
+  const last = samples[samples.length - 1]
+  const alike = (s) => s.rows === last.rows && s.last === last.last && s.height === last.height && s.top === last.top
+  let first = samples.length - 1
+  while (first > 0 && alike(samples[first - 1])) first--
+  return last.t - samples[first].t
+}
+
+/** Pure: what a press on the sources chip came to when the list did not open, or null when it
+    opened. `expanded` is the chip's aria-expanded after the press (null: no chip in the reply's
+    row), `list` whether the list shows, `under` what was under the pointer at the press and
+    `hit` whether that was the chip; `pressed` is false when there was no chip to press. */
+export function chipMiss({ x, y, under, hit, expanded, list, pressed }) {
+  if (expanded === 'true' && list) return null
+  if (expanded == null) return pressed === false ? 'the reply’s row has no sources chip to press' : 'the reply’s row has no sources chip after the press'
+  const at = `under the pointer at ${Math.round(x)},${Math.round(y)} was ${hit ? `the chip (${under})` : `${under}, not the chip`}`
+  if (expanded === 'true') return `the chip says aria-expanded=true, but no list shows; ${at}`
+  return `the click did not open the list: the chip says aria-expanded=${expanded}; ${at}`
 }
 
 /** Pure: how many starts the recorder wrote (one JSON line each) with `url` among their
@@ -258,27 +301,33 @@ async function main(argv) {
     await evaluate(cdp, INSTRUMENT)
     await evaluate(cdp, `window.__mewConfigure({ modelLocation: 'local', ollamaUrl: 'http://localhost:11434', ollamaModel: 'llama3.2' })`)
     await ask(cdp, log)
-    shots.push(await shoot(cdp, out, 'reply'))
     const all = [...CASES.map((c) => c.url), DIRECT_URL]
     for (const c of CASES) {
-      const before = processes()
       await skipTour(cdp, log)
-      const fold = c.opens && (await evaluate(cdp, CENTER_OF(`document.querySelector(${JSON.stringify(c.opens)})`)))
-      if (fold) {
-        log(`${c.name}: opening ${c.opens}`)
-        await click(cdp, fold)
-        await sleep(400)
+      // no row landing and nothing scrolling, so a box read is still true at its press
+      await settle(cdp, log, c.name)
+      if (c === CASES[0]) shots.push(await shoot(cdp, out, 'settled'))
+      const before = processes()
+      let chip = null
+      if (c.opens) {
+        chip = await openChip(cdp, log, c)
+        shots.push(await shoot(cdp, out, `${c.name}-chip`))
+        const miss = chipMiss(chip)
+        if (miss) {
+          report.cases.push({ ...c, opened: false, chip, reasons: [miss] })
+          log(`${c.name}: ${miss}`)
+          continue
+        }
       }
       await evaluate(cdp, 'window.__linkProof.trace.length = 0; window.__linkProof.calls.length = 0')
       const consoleFrom = report.console.length
-      const at = await evaluate(cdp, locate(c))
+      const at = await press(cdp, inReply(c.selector, c.text))
       if (!at) {
-        report.cases.push({ ...c, opened: false, reasons: [`${c.what} is not on the page`] })
-        log(`${c.name}: not on the page`)
+        report.cases.push({ ...c, opened: false, chip, reasons: [`${c.what} is not in the reply’s row`] })
+        log(`${c.name}: not in the reply’s row`)
         continue
       }
-      log(`click ${c.name}: ${c.what} at ${Math.round(at.x)},${Math.round(at.y)} (${at.href}, target ${at.target})`)
-      await click(cdp, at)
+      log(`click ${c.name}: ${c.what} at ${Math.round(at.x)},${Math.round(at.y)} (${at.href}, target ${at.target}; under the pointer: ${at.under})`)
       const opened = await waitOpened(record, before, all, c.url)
       // a second open would come after the first: wait, then count
       await sleep(SETTLE_MS)
@@ -286,7 +335,7 @@ async function main(argv) {
       const starts = startsWith(readFileSync(record, 'utf8'), c.url)
       const refusals = shellRefusals(report.console.slice(consoleFrom))
       const verdict = judgeCase({ url: c.url, trace: seen.trace, calls: seen.calls, opened, starts, refusals })
-      report.cases.push({ ...c, ...verdict, trace: seen.trace, calls: seen.calls, newProcesses: fresh(before, processes()) })
+      report.cases.push({ ...c, ...verdict, chip, press: at, trace: seen.trace, calls: seen.calls, newProcesses: fresh(before, processes()) })
       log(`${c.name}: ${verdict.opened ? 'OPENED ONCE' : 'NOT OPENED ONCE'} ${JSON.stringify(verdict.counts)}${verdict.reasons.length ? ' — ' + verdict.reasons.join('; ') : ''}`)
       shots.push(await shoot(cdp, out, c.name))
     }
@@ -665,8 +714,8 @@ async function ask(cdp, log) {
   await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', ...enter, text: '\r' })
   await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...enter })
   log(`asked: ${QUESTION}`)
-  await waitFor(cdp, `!!document.querySelector('.sources .src-chip')`, 'the reply’s sources', 60)
-  await sleep(500)
+  await waitFor(cdp, `!!${inReply(CASES[0].opens)}`, 'the sources chip in the reply’s row', 60)
+  log('the reply and its sources chip are in')
 }
 
 /** An expression that scrolls the element into view and answers its centre (or null). */
@@ -678,7 +727,125 @@ const CENTER_OF = (find) => `(() => {
   return { x: r.left + r.width / 2, y: r.top + r.height / 2, href: el.href ?? null, target: el.getAttribute('target') }
 })()`
 
-const locate = (c) => CENTER_OF(`[...document.querySelectorAll(${JSON.stringify(c.selector)})].find((a) => a.textContent.includes(${JSON.stringify(c.text)}))`)
+/** The reply's own row: the chat row that carries the reply's link. */
+const REPLY_ROW = `[...document.querySelectorAll('[role="log"] [data-msg]')].find((row) => [...row.querySelectorAll('a.md-link')].some((a) => a.textContent.includes(${JSON.stringify(REPLY_LINK.title)})))`
+
+/** An expression for the first element in the reply's row that matches `selector` (and holds
+    `text`, when given), or null. */
+const inReply = (selector, text) =>
+  `([...((${REPLY_ROW})?.querySelectorAll(${JSON.stringify(selector)}) ?? [])].find((el) => ${text == null ? 'true' : `el.textContent.includes(${JSON.stringify(text)})`}) ?? null)`
+
+/** In the page: an element said short, for a log line (its tag, classes, name or text, and the
+    chat row it sits in). */
+function describeElement(el) {
+  if (!el) return 'nothing'
+  const cls = typeof el.className === 'string' && el.className.trim() ? '.' + el.className.trim().split(/\s+/).join('.') : ''
+  const words = (el.getAttribute('aria-label') || el.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 48)
+  const row = el.closest('[data-msg]')
+  const inRow = row && row !== el ? ` in the row ${row.className ? '.' + row.className.trim().split(/\s+/)[0] + ' ' : ''}"${row.getAttribute('aria-label') ?? ''}"` : ''
+  return `${el.tagName.toLowerCase()}${cls}${words ? ` "${words}"` : ''}${inRow}`
+}
+
+/** An expression that answers the element's centre and box, what is under that point and
+    whether that is the element (or null when there is no element). With `intoView`, it scrolls
+    the element to the centre of the chat first. */
+const BOX_OF = (find, intoView = false) => `(() => {
+  const describe = ${describeElement}
+  const el = ${find}
+  if (!el) return null
+  ${intoView ? "el.scrollIntoView({ block: 'center' })" : ''}
+  const r = el.getBoundingClientRect()
+  const x = r.left + r.width / 2
+  const y = r.top + r.height / 2
+  const under = document.elementFromPoint(x, y)
+  return { x, y, width: r.width, height: r.height, href: el.href ?? null, target: el.getAttribute('target'), under: describe(under), hit: !!under && (under === el || el.contains(under)) }
+})()`
+
+/** What the chat looks like now: its rows, the last row, the log's height and the scroll. */
+const CHAT_NOW = `(() => {
+  const rows = document.querySelectorAll('[role="log"] [data-msg]')
+  const log = document.querySelector('[role="log"]')
+  const view = document.querySelector('.session-scroll')
+  return { rows: rows.length, last: rows.length ? rows[rows.length - 1].getAttribute('data-msg') : null, height: log ? log.scrollHeight : 0, top: view ? Math.round(view.scrollTop) : 0 }
+})()`
+
+/** Wait until the chat has settled: no new row, the same height and no scroll for QUIET_MS. */
+async function settle(cdp, log, name) {
+  const from = Date.now()
+  const samples = []
+  while (Date.now() - from < SETTLE_SECONDS * 1000) {
+    samples.push({ t: Date.now(), ...(await evaluate(cdp, CHAT_NOW)) })
+    if (stillFor(samples) >= QUIET_MS) {
+      const now = samples[samples.length - 1]
+      log(`${name}: the chat settled (${now.rows} rows, height ${now.height}, scroll ${now.top}, still for ${QUIET_MS / 1000}s) after ${((Date.now() - from) / 1000).toFixed(1)}s`)
+      return now
+    }
+    await sleep(200)
+  }
+  const changes = samples.filter((s, i) => i > 0 && stillFor(samples.slice(0, i + 1)) === 0).slice(-3)
+  throw new Error(
+    `waited ${SETTLE_SECONDS}s for the chat to settle (no new row and no scroll for ${QUIET_MS / 1000}s); its last changes: ${JSON.stringify(changes.map(({ t, ...rest }) => ({ at: `${((t - from) / 1000).toFixed(1)}s`, ...rest })))}`
+  )
+}
+
+/** Press on an element the way a person does, once it holds still: scroll it to the centre,
+    wait until its box reads the same twice in a row, move the pointer there, then read its box
+    again right before the press and press at that centre. Answers the box it pressed (with what
+    was under the pointer), or null when the element is not there. */
+async function press(cdp, find) {
+  let box = await evaluate(cdp, BOX_OF(find, true))
+  if (!box) return null
+  for (let i = 0; i < 20; i++) {
+    await sleep(150)
+    const again = await evaluate(cdp, BOX_OF(find))
+    if (!again) return null
+    const still = again.x === box.x && again.y === box.y
+    box = again
+    if (still) break
+  }
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: box.x, y: box.y })
+  const at = await evaluate(cdp, BOX_OF(find))
+  if (!at) return null
+  const where = { x: at.x, y: at.y, button: 'left', clickCount: 1 }
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', buttons: 1, ...where })
+  await sleep(60)
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', buttons: 0, ...where })
+  return { ...at, moved: at.x !== box.x || at.y !== box.y }
+}
+
+/** Open the sources chip in the reply's row and say what the press came to: where it pressed,
+    what was under the pointer then and after, the click's path at the window, the chip's
+    aria-expanded and whether its list shows. */
+async function openChip(cdp, log, c) {
+  const chipAt = inReply(c.opens)
+  const stateNow = (x, y) =>
+    evaluate(
+      cdp,
+      `(() => {
+        const describe = ${describeElement}
+        const chip = ${chipAt}
+        return { expanded: chip ? chip.getAttribute('aria-expanded') : null, list: !!(${REPLY_ROW})?.querySelector(':scope > .sources .src-list'), underAfter: ${x == null ? 'null' : `describe(document.elementFromPoint(${x}, ${y}))`} }
+      })()`
+    )
+  const was = await stateNow()
+  if (was.expanded === 'true' && was.list) {
+    log(`${c.name}: the sources chip is already open`)
+    return { pressed: false, ...was, x: 0, y: 0, under: 'not pressed', hit: true }
+  }
+  await evaluate(cdp, 'window.__linkProof.trace.length = 0')
+  const at = await press(cdp, chipAt)
+  if (!at) return { pressed: false, expanded: null, list: false }
+  log(`${c.name}: pressed the sources chip at ${Math.round(at.x)},${Math.round(at.y)} (under the pointer: ${at.under}${at.moved ? '; it moved after the pointer came, so the press followed it' : ''})`)
+  const until = Date.now() + 2000
+  let now = await stateNow(at.x, at.y)
+  while (!(now.expanded === 'true' && now.list) && Date.now() < until) {
+    await sleep(100)
+    now = await stateNow(at.x, at.y)
+  }
+  const trace = await evaluate(cdp, 'JSON.parse(JSON.stringify(window.__linkProof.trace))')
+  log(`${c.name}: after the press the chip says aria-expanded=${now.expanded}, the list ${now.list ? 'shows' : 'does not show'}; under the pointer now: ${now.underAfter}; the click at the window: ${JSON.stringify(trace.map((t) => `${t.phase} on ${t.on}${t.cls ? '.' + t.cls : ''}`))}`)
+  return { pressed: true, ...at, ...now, trace }
+}
 
 async function click(cdp, { x, y }) {
   const at = { x, y, button: 'left', clickCount: 1 }
@@ -705,7 +872,7 @@ const INSTRUMENT = `(() => {
   const linkOf = (e) => e.composedPath().find((n) => n && n.nodeName === 'A')
   const note = (phase) => (e) => {
     const a = linkOf(e)
-    proof.trace.push({ phase, trusted: e.isTrusted, handled: e.defaultPrevented, link: a ? a.href : null, target: a ? a.getAttribute('target') : null, on: e.target && e.target.nodeName })
+    proof.trace.push({ phase, trusted: e.isTrusted, handled: e.defaultPrevented, link: a ? a.href : null, target: a ? a.getAttribute('target') : null, on: e.target && e.target.nodeName, cls: e.target && typeof e.target.className === 'string' ? e.target.className : null })
   }
   window.addEventListener('click', note('capture'), true)
   window.addEventListener('click', note('after'))

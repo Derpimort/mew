@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import { isTauri } from '../../adapters/desktop'
+import { CHATGPT_USAGE_URL, isTauri } from '../../adapters/desktop'
 import {
   listChatGptModels,
   signInWithChatGpt,
@@ -18,6 +18,7 @@ import { useMew } from '../../state/store'
 import { CHATGPT_SIGN_IN } from '../../adapters/signInLink'
 import { Button } from '../primitives'
 import { SignInLinkChip } from './SignInLinkChip'
+import { CopyLinkChip } from './CopyLinkChip'
 
 export interface PlanAccessCardProps {
   desktop: boolean
@@ -133,7 +134,10 @@ export function PlanAccessCard({
                     <SignInLinkChip host={CHATGPT_SIGN_IN} />
                   </>
                 ) : (
-                  <Button onClick={onManage}>Manage usage</Button>
+                  <>
+                    <Button onClick={onManage}>Manage usage</Button>
+                    <CopyLinkChip url={CHATGPT_USAGE_URL} what="the ChatGPT usage page" />
+                  </>
                 )}
                 <Button onClick={onSignOut} disabled={busy}>
                   Sign out

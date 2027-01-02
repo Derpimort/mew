@@ -16,6 +16,7 @@ import { asDayDump } from '../../domain/parseWords'
 import { Button } from '../primitives'
 import { LinkNoteSlot } from './LinkNote'
 import { KeyProbeField } from './KeyProbeField'
+import { CopyLinkChip } from './CopyLinkChip'
 import { consoleUrl } from '../../adapters/model/validate'
 import { OAUTH_PORTS, isTauri } from '../../adapters/desktop'
 
@@ -98,6 +99,9 @@ export function OnboardingKeysStep({
   // empty ⇒ let the probe fall back to the contract default (an empty id would
   // 404 as "unknown model"); a real chosen id is confirmed as part of the probe.
   const model = (provider === 'openai' ? openaiModel : anthropicModel).trim() || undefined
+  /* task 312: on the desktop the keys page opens in the system browser, and its
+     chip copies it; a note for that address points at the chip */
+  const copyDoor = desktop ? consoleUrl(provider) : undefined
 
   const save = (key: string) => {
     updateSettings(provider === 'openai' ? { openaiKey: key } : { anthropicKey: key })
@@ -126,8 +130,14 @@ export function OnboardingKeysStep({
         <a href={consoleUrl(provider)} target="_blank" rel="noreferrer noopener">
           open {host} keys ↗
         </a>
+        {copyDoor && (
+          <>
+            {' '}
+            <CopyLinkChip url={copyDoor} what={`the ${host} keys page`} look="row" />
+          </>
+        )}
       </p>
-      <LinkNoteSlot place="tour" />
+      <LinkNoteSlot place="tour" door={copyDoor} />
       <KeyProbeField provider={provider} model={model} onValidated={save} />
       <StepFoot
         laterLabel="later — stay keyless"
@@ -165,6 +175,9 @@ function RedirectUri({ uri }: { uri: string }) {
 }
 
 export function OnboardingCalendarStep({ titleId, bodyId }: OnboardingStepProps) {
+  /* task 312: on the desktop the console opens in the system browser, and its
+     chip copies it; a note for that address points at the chip */
+  const copyDoor = isTauri() ? GOOGLE_CONSOLE_URL : undefined
   const clientId = useMew((s) => s.settings.googleClientId)
   const updateSettings = useMew((s) => s.updateSettings)
   const advance = useMew((s) => s.advanceOnboarding)
@@ -190,9 +203,15 @@ export function OnboardingCalendarStep({ titleId, bodyId }: OnboardingStepProps)
         <a href={GOOGLE_CONSOLE_URL} target="_blank" rel="noreferrer noopener">
           Google Cloud console ↗
         </a>
+        {copyDoor && (
+          <>
+            {' '}
+            <CopyLinkChip url={copyDoor} what="the Google Cloud console" look="row" />
+          </>
+        )}
         , make an OAuth client (Web) and add these three redirect URIs:
       </p>
-      <LinkNoteSlot place="tour" />
+      <LinkNoteSlot place="tour" door={copyDoor} />
       <ul className="ob-uris">
         {OAUTH_PORTS.map((port) => (
           <RedirectUri key={port} uri={`http://localhost:${port}`} />

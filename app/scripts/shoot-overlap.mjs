@@ -1034,13 +1034,18 @@ await detect('focus-crowded')
    The fold itself: in the Week, under 1236 px, the chat folds behind its
    toggle, and never in Focus (1000 wide). On a stage with no room for the Week
    (a 720 px window, or 1000 with the chat opened) the Week gives way to its
-   line alone. */
+   line alone. In Focus at 800 to 859 with the chat open (task 317), the top
+   row keeps each label on one line ("close chat" wrapped to two there), lies
+   inside the stage and over nothing of Focus's. */
 const FOLD_AT = 1236
 /* the Week's line, by what it is true of (round 2): no room in this window, or
    room once the chat that shares the window closes (weekRoom.ts) */
 const ROOM_LINE = 'The Week reads best in a wider window. Focus fits this one.'
 const FOLD_LINE = 'The Week shows whole with the chat closed.'
 const FOLD_WIDTHS = [720, 800, 900, 1000, 1236, 1280]
+const FOCUS_CHAT_WIDTHS = [800, 840, 859]
+/* what the top row must not lie over in Focus */
+const FOCUS_UNDER = '.focus-view button, .focus-now, .focus-row'
 const foldPage = await (
   await browser.newContext({ viewport: { width: 1280, height: 800 } })
 ).newPage()
@@ -1485,6 +1490,39 @@ for (const theme of ['carbon', 'white']) {
     }
   }
   foldProblems(`week-fold-1000-chat-open-${theme}`, openProblems)
+
+  /* task 317: Focus at 800 to 859 with the chat open beside it */
+  await foldPage.setViewportSize({ width: FOCUS_CHAT_WIDTHS[0], height: 800 })
+  await foldPage.click('.seg2 button:has-text("Focus")')
+  await settle(`focus-${FOCUS_CHAT_WIDTHS[0]}-${theme}`, foldPage)
+  if ((await foldPage.locator('.main-chat-toggle').getAttribute('aria-expanded')) !== 'true')
+    await foldPage.locator('.main-chat-toggle').click()
+  for (const width of FOCUS_CHAT_WIDTHS) {
+    const label = `focus-${width}-chat-open-${theme}`
+    await foldPage.setViewportSize({ width, height: 800 })
+    await settle(label, foldPage)
+    const f = await foldPage.evaluate(FOLD_LOOK, FOCUS_UNDER)
+    const problems = [...f.problems]
+    if (!f.chatShown) problems.push('the chat is not open beside Focus')
+    /* the top row stays on the stage: no label runs past its left or right */
+    const outside = await foldPage.evaluate(() => {
+      const s = document.querySelector('.left-stage').getBoundingClientRect()
+      return [...document.querySelectorAll('.stage-nav button')]
+        .filter((el) => el.getClientRects().length)
+        .map((el) => [el.textContent.trim(), el.getBoundingClientRect()])
+        .filter(([, r]) => r.left < s.left - 0.5 || r.right > s.right + 0.5)
+        .map(
+          ([text, r]) =>
+            `"${text}" runs past the stage (${Math.round(r.left)} to ${Math.round(r.right)}; the stage ${Math.round(s.left)} to ${Math.round(s.right)})`
+        )
+    })
+    problems.push(...outside)
+    if (theme === 'carbon') console.log(`  ${label} geometry: ${JSON.stringify(f.geometry)}`)
+    foldProblems(label, problems)
+    await foldPage.screenshot({ path: `${outDir}/${label}.png` })
+  }
+  await foldPage.locator('.main-chat-toggle').click()
+  await foldPage.click('.seg2 button:has-text("Week")')
   await foldPage.setViewportSize({ width: 1280, height: 800 })
 }
 foldProblems(

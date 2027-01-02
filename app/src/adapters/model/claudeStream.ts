@@ -11,8 +11,8 @@ export interface ClaudeStreamOptions {
   /** Claude Code's own WebSearch answered that web search is off or unavailable for
       this sign-in; `switchedOff` when it said an organization setting turned it off. */
   onSearchRefused?: (switchedOff: boolean) => void
-  /** The sources row when the turn's searches returned no pages (MEW's evidence table
-      papers the reply quotes). */
+  /** The sources row when the reply links no page (MEW's evidence table papers the
+      reply quotes). */
   fallbackSources?: (reply: string) => SourceRef[]
 }
 
@@ -191,13 +191,14 @@ export async function* readClaudeStream(
     linkableSent = pages.size
     yield { linkable: [...pages.keys()] }
   }
-  /* the sources row: pages the reply links come first; a reply that links none shows the
-     pages its searches returned; a turn with no pages falls back to the evidence table */
+  /* the sources row: the pages the reply links, or else the evidence-table papers it
+     names; a page the searches returned and the reply left unlinked stays off the row,
+     so a reply that draws on neither gets none (task 309) */
   const sourcesChunk = function* (): Generator<ConverseChunk> {
-    const found = [...pages.values()]
-    const cited = found.filter((page) => replyText.includes(page.url))
-    const picked = (cited.length ? cited : found).slice(0, MAX_SOURCES)
-    const sources = picked.length ? picked : (options.fallbackSources?.(replyText) ?? [])
+    const cited = [...pages.values()]
+      .filter((page) => replyText.includes(page.url))
+      .slice(0, MAX_SOURCES)
+    const sources = cited.length ? cited : (options.fallbackSources?.(replyText) ?? [])
     if (sources.length) yield { sources }
   }
 
