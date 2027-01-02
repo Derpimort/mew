@@ -57,7 +57,6 @@ import {
   expandRrule,
   splitSeriesFrom,
 } from '../domain/recurrence'
-import { moveSeriesDay } from '../domain/seriesDay'
 import { liveNow } from '../domain/liveNow'
 import { aggregates } from '../domain/memory'
 import {
@@ -2290,18 +2289,6 @@ export function createExecutors(ctx: ExecCtx) {
     /* a relative move ("30 min later") is the relative-move path: one block */
     const to = toStartMin
     const membership = week.seriesMembership(s.blocks, target)
-    /* task 174: a new weekday for a live series, in the scope its words gave */
-    if (
-      toKey !== target.dayKey &&
-      (args.scope === 'series' || args.scope === 'following') &&
-      membership &&
-      membership.count > 1 &&
-      target.status === 'open' &&
-      relStartMin == null
-    ) {
-      const out = seriesDay(target, toKey, to, args.scope, todayKey)
-      if (out) return out
-    }
     if (
       to != null &&
       toKey === target.dayKey &&
@@ -3523,76 +3510,6 @@ export function createExecutors(ctx: ExecCtx) {
     if (patch.relDurationMin != null)
       return `make ${base} at ${at} ${Math.max(5, Math.min(720, week.duration(target) + patch.relDurationMin))} min ${w}`
     return `${base} at ${at} ${w}`
-  }
-
-  /** Task 174: the series' weekday moves (domain/seriesDay.ts), and one chip
-      under the receipt holds the other reading, just this one: its preview
-      puts every other block back as it stood (restoreGhosts), and the one
-      asked about keeps its new day as a one-off of the old series. Null when
-      the weekday cannot simply move: the caller moves the one day. */
-  function seriesDay(
-    target: Block,
-    toKey: string,
-    to: number | undefined,
-    scope: 'following' | 'series',
-    todayKey: string
-  ): string | null {
-    const s = get()
-    const newId = uid()
-    const m = moveSeriesDay(s.blocks, target, toKey, to, scope, newId)
-    if (!m) return null
-    setBlocks(m.blocks)
-    /* the new series' fill goes on from where the old one stood (task 81),
-       so no week of it is skipped or filled twice */
-    if (scope === 'following')
-      markSeriesFilled(
-        newId,
-        toKey,
-        s.settings.seriesFill?.[target.recurringBlockId!]?.through ??
-          m.moved.reduce((k, b) => (b.dayKey > k ? b.dayKey : k), toKey)
-      )
-    const landed = m.blocks.find((b) => b.id === target.id)!
-    const one = dayPlanner?.seriesDayOne(landed, target.dayKey, todayKey)
-    if (one) {
-      const ghosts = restoreGhosts(s.blocks, m.blocks).map((g) =>
-        g.blockId === target.id
-          ? {
-              ...ghostOf('resize', landed),
-              restores: {
-                ...target,
-                dayKey: landed.dayKey,
-                startMin: landed.startMin,
-                endMin: landed.endMin,
-              },
-              left: landed,
-            }
-          : g
-      )
-      const msg = choicesMsg(one.body, [
-        {
-          id: 'series-day-one',
-          label: 'just this one',
-          reply: 'just this one',
-          preview: previewOf(todayKey, ghosts, [{ kind: 'back-line', text: one.line }]),
-          appliesPreview: true,
-        },
-      ])
-      if (ctx.turnInFlight) ctx.pendingAltMsgs.push(msg)
-      else queueMicrotask(() => post([msg]))
-    }
-    return (
-      dayPlanner?.seriesDayLine(
-        target,
-        m.moved,
-        target.dayKey,
-        toKey,
-        to,
-        scope,
-        m.earlier,
-        todayKey
-      ) ??
-      `Moved — ${baseOf(target.title)}: ${m.moved.length} block${m.moved.length === 1 ? '' : 's'}.`
-    )
   }
 
   /** Apply an edit to a whole series ('series') or from the target's day forward
