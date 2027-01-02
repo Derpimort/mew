@@ -14,6 +14,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { parseCommand } from '../../domain/parse'
+import { fillSeries } from '../../domain/seriesFill'
 import { addDaysKey } from '../../domain/time'
 import type { Block } from '../../domain/types'
 import {
@@ -174,6 +175,30 @@ describe('task 174 (A): a day change with a series scope moves the series’ wee
     expect
       .soft(receipt(), 'CLAIM: the receipt names the time too')
       .toMatch(/^Moved — gym to Fridays at 19:00 from Friday on: 11 blocks through /)
+  })
+
+  /* the fill (task 81): the new series goes on from the day the old one was
+     filled through, on Fridays, so no week is skipped and none filled twice */
+  it('the new series’ fill goes on from where the old one stood: the first Friday after it, Fridays alone', async () => {
+    await boot()
+    const through = useMew.getState().settings.seriesFill?.['gym-s']?.through
+    expect(through, '(premise) the series has its fill mark').toBeDefined()
+    await say('move gym to friday from now on')
+    const tail = gyms().filter((b) => b.recurringBlockId !== 'gym-s')
+    const out = fillSeries(
+      live(),
+      useMew.getState().settings.seriesFill,
+      tail.at(-1)?.dayKey ?? FRI
+    )
+    const added = byDay(out.added.filter((b) => b.title === 'gym'))
+    let next = addDaysKey(through!, 1)
+    while (weekday(next) !== 'Fri') next = addDaysKey(next, 1)
+    expect
+      .soft(added[0]?.dayKey, 'CLAIM: the first Friday after the day the series was filled through')
+      .toBe(next)
+    expect
+      .soft(new Set(added.map((b) => weekday(b.dayKey))), 'CLAIM: Fridays alone')
+      .toEqual(new Set(['Fri']))
   })
 
   it('"undo that" takes back the blocks and the rule, after either scope', async () => {
