@@ -5,14 +5,15 @@
    web-search tool. The provider runs the searches, so nothing new leaves the
    webview and the CSP is unchanged; the user's key pays for them. At most
    SEARCHES_PER_TURN searches run in one turn, counted across every step of
-   the tool loop. The pages the reply drew on come back as `source` stream
+   the tool loop. The pages the reply cites come back as `source` stream
    parts; `sourceCollector` turns them into the `{ sources }` chunk the store
    pins under the reply.
 
    Factory names are the ones the installed packages export:
-   @ai-sdk/anthropic@4.0.49 `tools.webSearch_20260209` / `tools.webSearch_20250305`
-   (picked per model id by `anthropicWebSearch`), @ai-sdk/openai@4.0.58
-   `tools.webSearch` with the Responses `maxToolCalls` cap.
+   @ai-sdk/anthropic@4.0.49 `tools.webSearch_20250305` on every model
+   (ANTHROPIC_WEB_SEARCH: each search answers in its own block, task 309),
+   @ai-sdk/openai@4.0.58 `tools.webSearch` with the Responses `maxToolCalls`
+   cap.
 
    A provider can turn the tool away: an organization whose admin has web
    search switched off answers any request that carries it with a 400. That
@@ -29,7 +30,7 @@ import { APICallError, type Tool } from 'ai'
 import { sourcePreview } from '../../domain/sources'
 import type { SourceRef } from '../../domain/types'
 import type { AiAdapterSpec } from './aiAdapter'
-import { PROVIDER_CONTRACT, anthropicWebSearch } from './contract'
+import { ANTHROPIC_WEB_SEARCH, PROVIDER_CONTRACT } from './contract'
 import { MAX_SOURCES, SEARCHES_PER_TURN } from './research'
 import { clearSearchRefusals, recordSearchRefusal, searchRefusalFor } from './searchRefusals'
 
@@ -115,12 +116,11 @@ export function resetSearchRefusals(): void {
 }
 
 /** The provider's own search tool for this turn, capped at the per-turn
-    budget; null when search is off for this spec. A fresh tool per turn: the
-    step planner below lowers its cap as the turn spends searches. */
+    budget; null when search is off for this spec. A fresh tool per turn. */
 export function searchToolFor(spec: AiAdapterSpec): Tool | null {
   if (!searchOn(spec)) return null
   if (spec.provider === 'anthropic')
-    return anthropic.tools[anthropicWebSearch(spec.model)]({ maxUses: SEARCHES_PER_TURN }) as Tool
+    return anthropic.tools[ANTHROPIC_WEB_SEARCH]({ maxUses: SEARCHES_PER_TURN }) as Tool
   if (spec.provider === 'openai') return openai.tools.webSearch({}) as Tool
   return null
 }
@@ -136,20 +136,22 @@ type StepLike = { toolCalls: ReadonlyArray<{ toolName: string }> }
 
 /** Searches the turn has already spent, from the SDK's finished steps. The
     provider reports each hosted search as a provider-executed tool call under
-    the tool's key, including searches Anthropic runs from its own code step. */
+    the tool's key. */
 export function searchesSpent(steps: ReadonlyArray<StepLike>): number {
   return steps.reduce((n, s) => n + s.toolCalls.filter((c) => c.toolName === SEARCH_TOOL).length, 0)
 }
 
-/** Per-step plan for the search budget, for streamText's `prepareStep`: each
-    step may run only what the turn has left, and once the budget is spent the
-    search tool leaves the request. `toolNames` is every key in the turn's tool
-    map. Anthropic's cap lives on the tool itself (`max_uses`), which the SDK
-    re-reads for every step, so the planner lowers it in place on this turn's
-    own tool object. */
+/** Per-step plan for the search budget, for streamText's `prepareStep`.
+    OpenAI's cap (`max_tool_calls`) counts one response, so each step may run
+    only what the turn has left, and once the budget is spent the search tool
+    leaves the request. Anthropic counts the turn itself: its web search page
+    says "Searches from earlier requests in that turn count against the limit",
+    so every round keeps the tool at the turn's `max_uses` (lowering it would
+    count the turn's searches twice), and a search past it comes back as a
+    max_uses_exceeded result the working line says. `toolNames` is every key
+    in the turn's tool map. */
 export function searchStepPlanner(
   spec: AiAdapterSpec,
-  tool: Tool,
   toolNames: readonly string[]
 ): (opts: {
   steps: ReadonlyArray<StepLike>
@@ -158,12 +160,10 @@ export function searchStepPlanner(
   | { providerOptions: Record<string, Record<string, number>> }
   | undefined {
   return ({ steps }) => {
+    if (spec.provider !== 'openai') return undefined
     const left = Math.max(0, SEARCHES_PER_TURN - searchesSpent(steps))
     if (left === 0) return { activeTools: toolNames.filter((n) => n !== SEARCH_TOOL) }
-    if (spec.provider === 'openai') return { providerOptions: { openai: { maxToolCalls: left } } }
-    const args = (tool as { args?: { maxUses?: number } }).args
-    if (args) args.maxUses = left
-    return undefined
+    return { providerOptions: { openai: { maxToolCalls: left } } }
   }
 }
 
@@ -174,9 +174,10 @@ type SourcePart = {
   providerMetadata?: Record<string, Record<string, unknown> | undefined>
 }
 
-/** Gathers a turn's `source` parts into the sources row: http(s) pages only,
-    one per URL, at most MAX_SOURCES. Pages the reply cites come first; a turn
-    that searched but cited nothing shows the pages its searches returned. A
+/** Gathers a turn's `source` parts into the sources row: the pages the reply
+    cites, http(s) only, one per URL, at most MAX_SOURCES. A page a search
+    returned and the reply left uncited stays off the row (task 309): the row
+    names what the reply drew on, so a reply that cites nothing gets none. A
     cited page keeps the text the reply cited from it as its preview (the
     search's own words, capped by sourcePreview); a page is never fetched. */
 export function sourceCollector(): {
@@ -186,34 +187,36 @@ export function sourceCollector(): {
   returned(): string[]
 } {
   const cited = new Map<string, SourceRef>()
-  const found = new Map<string, SourceRef>()
+  const found = new Set<string>()
   return {
     add(part) {
       if (part.sourceType !== 'url' || !part.url || !/^https?:\/\//i.test(part.url)) return
       /* Anthropic reports every search hit as a source (metadata: pageAge) and
-         every citation in the text as another (metadata: citedText) */
+         every citation in the text as another (metadata: citedText); a hit
+         only joins the pages a link in the reply may open */
       const meta = part.providerMetadata?.anthropic
-      const hitOnly = !!meta && 'pageAge' in meta && !('citedText' in meta)
-      const into = hitOnly ? found : cited
+      if (meta && 'pageAge' in meta && !('citedText' in meta)) {
+        found.add(part.url)
+        return
+      }
       const preview = sourcePreview(meta?.citedText)
-      const had = into.get(part.url)
+      const had = cited.get(part.url)
       /* a page cited twice keeps its first words; a first cite with none takes the next's */
       if (had) {
         if (preview && !had.preview) had.preview = preview
         return
       }
-      into.set(part.url, {
+      cited.set(part.url, {
         url: part.url,
         ...(part.title ? { title: part.title } : {}),
         ...(preview ? { preview } : {}),
       })
     },
     take() {
-      const pick = cited.size ? cited : found
-      return [...pick.values()].slice(0, MAX_SOURCES)
+      return [...cited.values()].slice(0, MAX_SOURCES)
     },
     returned() {
-      return [...new Set([...found.keys(), ...cited.keys()])]
+      return [...new Set([...found, ...cited.keys()])]
     },
   }
 }

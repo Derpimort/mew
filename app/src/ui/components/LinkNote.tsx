@@ -1,38 +1,46 @@
-import { Fragment, useEffect, useState } from 'react'
-import { copySignInLink } from '../../adapters/signInLink'
+import { Fragment, useEffect } from 'react'
 import {
   addressParts,
   clearLinkNoticeAt,
   closeLinkNote,
-  LINK_COPIED,
-  LINK_COPY_BY_HAND,
   LINK_NOT_OPENED,
+  LINK_NOT_OPENED_BESIDE,
   useLinkNotice,
   type LinkPlace,
   type NoteEdge,
 } from '../linkNotice'
 import { Button } from '../primitives/Button'
+import { CopyLinkChip } from './CopyLinkChip'
+
+/** The site an address is on, for its copy chip's name ("copy link: doi.org"). */
+function siteOf(url: string): string {
+  try {
+    return new URL(url).host || url
+  } catch {
+    return url
+  }
+}
 
 /** A link the desktop app could not hand to the browser, said where it was
     clicked: the words and the address read once (role=status), then "copy
-    link", the copy chip #512's sign-in link uses, and "ok" to close. Pure
-    props, for the SSR rows; the page's own click stays off it, so the address
-    can be selected. */
+    link" (CopyLinkChip, the chip every door to the browser carries) and "ok"
+    to close. `beside`: the door's own chip for this address is on screen
+    beside the link (the key setup, the tour), so the note points at it and
+    carries no second one. Pure props, for the SSR rows; the page's own click
+    stays off it, so the address can be selected. */
 export function LinkNoteRow({
   url,
   onClose,
-  copy = copySignInLink,
+  beside = false,
 }: {
   url: string
   onClose: (from: NoteEdge) => void
-  copy?: (url: string) => Promise<boolean>
+  beside?: boolean
 }) {
-  /* the last copy's outcome, for this address */
-  const [copied, setCopied] = useState<boolean | null>(null)
   return (
     <div className="link-note" onClick={(e) => e.stopPropagation()}>
       <span className="link-note-text" role="status">
-        {LINK_NOT_OPENED}{' '}
+        {beside ? LINK_NOT_OPENED_BESIDE : LINK_NOT_OPENED}{' '}
         <span className="link-addr">
           {addressParts(url).map((part, i) => (
             <Fragment key={i}>
@@ -41,16 +49,9 @@ export function LinkNoteRow({
             </Fragment>
           ))}
         </span>
-        {copied != null && <> {copied ? LINK_COPIED : LINK_COPY_BY_HAND}</>}
       </span>
       <span className="link-note-acts">
-        <button
-          type="button"
-          className="vis-chip det link-chip"
-          onClick={() => void copy(url).then(setCopied)}
-        >
-          copy link
-        </button>
+        {!beside && <CopyLinkChip url={url} what={siteOf(url)} />}
         <Button
           variant="chip"
           size="sm"
@@ -66,10 +67,19 @@ export function LinkNoteRow({
 
 /** The note's spot at one place: it shows the note when the link clicked sat
     there, and takes the note with it when the place goes (a closed dialog, the
-    chat left for Settings), so it never shows up later out of context. */
-export function LinkNoteSlot({ place }: { place: LinkPlace }) {
+    chat left for Settings), so it never shows up later out of context.
+    `door`: the address the place's own copy chip copies, while that chip is
+    on screen; a note for that same address points at it. */
+export function LinkNoteSlot({ place, door }: { place: LinkPlace; door?: string }) {
   const note = useLinkNotice()
   useEffect(() => () => clearLinkNoticeAt(place), [place])
   if (note?.place !== place) return null
-  return <LinkNoteRow key={note.url} url={note.url} onClose={closeLinkNote} />
+  return (
+    <LinkNoteRow
+      key={note.url}
+      url={note.url}
+      onClose={closeLinkNote}
+      beside={door !== undefined && door === note.url}
+    />
+  )
 }

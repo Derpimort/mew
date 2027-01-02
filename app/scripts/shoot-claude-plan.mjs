@@ -1,8 +1,8 @@
 /* One quiet-mode visual proof of the real installed-Claude Settings card, in each state:
    ready (the model choice), and the web, not-installed, signed-out and update-needed lines
-   with their one Check again chip (none on the web). Task 314: signed out and update
-   needed name the install and its own command, with a copy chip; not installed names the
-   folders MEW looks in.
+   with their one Check again chip (none on the web), and the not-installed line's copy
+   link chip (task 312). Task 314: signed out and update needed name the install and its
+   own command, with a copy chip; not installed names the folders MEW looks in.
    Task 195: and each route state, so the card's look can be read from CI's artifact
    (ui-proof-shots-b, claude-plan-access.png): a key above the plan with its offer, after
    that tap, a key above a token sign-in with its offer, after that tap, a key alone (with
@@ -82,7 +82,8 @@ try {
     ['ready', {}, ['signed in with your Claude plan'], []],
     ['web', { desktop: false, probe: null }, [], []],
     /* task 314: each step names the install the shell found, with its own command and a
-       chip that copies it; the update is the owner's case on Windows */
+       chip that copies it; the update is the owner's case on Windows. Task 312: the install
+       line's page opens in the system browser, so its copy chip sits beside Check again */
     [
       'not-installed',
       {
@@ -95,7 +96,7 @@ try {
         },
       },
       ['MEW looks on its PATH and in ~/.local/bin, /usr/local/bin and /usr/bin.'],
-      ['Check again'],
+      ['copy link', 'Check again'],
     ],
     [
       'signed-out',

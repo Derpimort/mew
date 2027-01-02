@@ -29,6 +29,7 @@ import {
 import { useMew } from '../../state/store'
 import { Button } from '../primitives'
 import { CommandCopyChip } from './CommandCopyChip'
+import { CopyLinkChip } from './CopyLinkChip'
 import { recheckOnFocus } from './recheckOnFocus'
 
 export interface ClaudePlanAccessCardProps {
@@ -170,6 +171,11 @@ export function ClaudePlanAccessCard({
       </p>
       {state === null ? null : state !== 'ready' ? (
         <>
+          {/* task 312: the setup link in the line above opens the system browser; its
+              copy sits beside it, out of the line's spoken status */}
+          {!error && state === 'missing' && (
+            <CopyLinkChip url={CLAUDE_SETUP_URL} what="the Claude Code setup page" />
+          )}
           {guide?.step && <StepRows step={guide.step} />}
           {guide?.notes.map((said, i) => (
             <p key={i} className="rs plan-note">

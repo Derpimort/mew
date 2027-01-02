@@ -126,6 +126,9 @@ fast and the heavy suite runs only when it earns its keep:
 - **Releases cut from `main` via a `v*` tag.** Pushing a `v*` tag triggers the
   desktop release (cross-platform installers + the updater manifest) — unchanged
   by the gitflow.
+- **Dependency PRs are reviewed and merged by a person.** Dependabot proposes the
+  update, CI and the audit gates run, and a maintainer decides and merges it; no
+  workflow merges one automatically.
 
 So: open feature work against `develop` and iterate fast; open a `develop → main`
 PR when you're ready to ship and let the full suite vouch for it; tag from `main`

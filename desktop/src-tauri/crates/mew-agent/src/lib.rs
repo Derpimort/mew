@@ -5,10 +5,14 @@ use std::{
     str::FromStr,
 };
 
+mod copies;
 mod hotkey;
 mod install;
 mod shutdown;
 
+pub use copies::{
+    copy_day, copy_folder, copy_name, save_copy, saved_path, CopyFolder, COPIES_A_DAY,
+};
 pub use hotkey::{rebind, release_refused};
 pub use install::{
     claude_install, command_of, find_installs, folder_place, kind_of, known_folders,

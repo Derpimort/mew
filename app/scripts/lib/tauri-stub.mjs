@@ -15,6 +15,9 @@
      refuseRelease  boolean        while true, set_capture_hotkey answers as the
                                    shell does when the OS refuses to release the
                                    key it holds (task 117)
+     copies      [name]            each copy save_backup_copy saved (task 307),
+                                   in Downloads, a taken name becoming "(2)"
+     refuseCopy  string | null     while set, save_backup_copy refuses with it
      claudeProbe    object|undefined  what claude_probe answers (task 314): set it
                                    to stand in for the owner's install changing
                                    outside MEW, then check again
@@ -30,6 +33,8 @@ export function installTauriStub(options = {}) {
     writes: 0,
     files,
     refuseRelease: false,
+    copies: [],
+    refuseCopy: null,
     claudeProbe: options.claudeProbe,
   }
   rec.emit = (name, payload) => {
@@ -108,6 +113,16 @@ export function installTauriStub(options = {}) {
               code_challenge_method: 'S256',
               code_challenge: args.challenge,
             })}`
+          /* task 307: the shell writes a copy the owner asks for */
+          case 'save_backup_copy': {
+            if (rec.refuseCopy) throw rec.refuseCopy
+            const n = rec.copies.filter((c) => c === args.name).length + 1
+            rec.copies.push(args.name)
+            const file = n === 1 ? args.name : args.name.replace(/\.json$/, ` (${n}).json`)
+            return { file, folder: 'Downloads', path: `/Users/you/Downloads/${file}` }
+          }
+          case 'reveal_saved_copy':
+            return null
           case 'claude_probe':
             return rec.claudeProbe
           case 'brain_endpoint':

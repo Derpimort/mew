@@ -199,9 +199,9 @@ threat model, not an afterthought. Two controls run continuously
   known serious CVE.
 - **Dependabot** (`.github/dependabot.yml`) opens PRs for new CVEs across npm,
   Cargo, and the GitHub Actions themselves — typically within 24h of disclosure.
-  Patch/minor bumps of the security-sensitive packages (crypto + AI SDKs +
-  Tauri/serde/tokio) auto-merge *once the audit checks pass*; majors and
-  everything else stay manual.
+  Security-sensitive packages (crypto + AI SDKs + Tauri/serde/tokio) stay
+  grouped for review. Every dependency PR is reviewed and merged by a
+  maintainer after CI and the audit checks pass.
 
 Findings and the dependency graph live on the repo's
 [Security tab](https://github.com/Derpimort/mew/security). Lock files

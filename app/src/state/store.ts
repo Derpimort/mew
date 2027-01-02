@@ -223,6 +223,7 @@ import {
   openBackupFolder,
   registerCloseFlush,
   restoreSnapshotPath,
+  revealSavedCopy,
   safetyBackupPath,
   setCaptureHotkey,
   updateTray,
@@ -345,7 +346,7 @@ import {
   type CloseAsk,
 } from './closeJournal'
 import { heldLines } from './heldLines'
-import { downloadJson } from '../adapters/download'
+import { keepCopy } from '../adapters/keepCopy'
 import type { HeldDoor, OfferDoor } from './backupCare'
 import { executorsChunk, loadAtIdle } from './executorsChunk'
 import type { ExecCtx, Executors } from './executors'
@@ -750,6 +751,9 @@ let heldSends = 0
    settles these alone, so a line from an earlier page, or one whose rows
    were let go, never reads "saved on this device" */
 const heldLineIds = new Set<string>()
+/** Task 307: the lines whose "download a copy" the shell is writing now: a
+    second tap meanwhile waits for the first's answer */
+const copying = new Set<string>()
 /** Task 273 (review m1, m4): rows let go (a replace that lands, a
     read-back's start, a follow) never reach this device: the window lets
     go of its copy's name, so the copy stays offered at the next start, and
@@ -994,6 +998,22 @@ function storageNudge(written: string | null): ChatMessage {
     actions: written
       ? [{ id: 'folder', label: 'open the folder', kind: 'secondary' }]
       : [{ id: 'download', label: 'download a copy', kind: 'primary' }],
+  }
+}
+
+/** Task 307: after "download a copy" on the desktop, where the shell saved
+    it, with "show in folder". The chat keeps this line, so it and its payload
+    name the folder in words and the file by name, never the whole path. */
+function copySavedNudge(screen: boolean, copy: { file: string; folder: string }): ChatMessage {
+  return {
+    id: uid(),
+    role: 'nudge',
+    body: heldLines.downloaded(screen, copy),
+    ts: nowFn(),
+    nudgeType: 'storage',
+    nudgeLabel: 'copy saved',
+    payload: { file: copy.file, folder: copy.folder },
+    actions: [{ id: 'reveal', label: 'show in folder', kind: 'secondary' }],
   }
 }
 
@@ -13977,7 +13997,14 @@ export const useMew = create<MewState>((set, get) => {
           decline()
           break
         /* DATA-SAFETY M5: a system line, not an engine nudge (no outcome stats) */
-        case 'storage:download':
+        case 'storage:download': {
+          /* task 307: on the desktop the shell writes the copy and answers
+             where, so the chip settles once the copy is saved, and a refused
+             copy leaves it live for another try. A tap while the shell
+             writes waits for that answer */
+          const desktop = isTauri()
+          if (desktop && copying.has(msgId)) return
+          if (desktop) copying.add(msgId)
           void storage
             .exportJson()
             .then(
@@ -13988,19 +14015,45 @@ export const useMew = create<MewState>((set, get) => {
                 return [screenCopy(), true] as const
               }
             )
-            .then(([json, screen]) => {
-              const file = `mew-backup-${todayKey}.json`
-              downloadJson(json, file)
+            .then(async ([json, screen]) => {
+              /* the same json either way: the export, or the screen's copy,
+                 each without a key */
+              const kept = await keepCopy(json, `mew-backup-${todayKey}.json`)
+              copying.delete(msgId)
+              if (kept.kind === 'refused') {
+                post([mewMsg(heldLines.copyRefused(kept.reason, label))])
+                return
+              }
               /* task 278: one line says what the copy holds; the browser
-                 names the file, so the line names none. Task 282: the
-                 desktop window hears nothing back, so its line says what
-                 MEW handed over and where to look */
-              post([mewMsg(heldLines.downloaded(screen, isTauri() ? file : undefined))])
+                 names the file, so the web's line names none */
+              if (kept.kind === 'downloaded') {
+                post([mewMsg(heldLines.downloaded(screen))])
+                return
+              }
+              if (!payload.leave) resolveNudge(msgId, label)
+              /* review m1: the desktop side out, so the webview's download
+                 took it, as before the shell wrote copies (task 282) */
+              if (kept.kind === 'handed') {
+                post([mewMsg(heldLines.handed(screen, kept.file))])
+                return
+              }
+              post([copySavedNudge(screen, kept)])
             })
           /* task 109: the reload line's copy comes first, and its "reload
              MEW" stays live for the step after it */
-          if (payload.leave) return
+          if (payload.leave || desktop) return
           break
+        }
+        /* task 307: the saved line's "show in folder" stays live; a copy the
+           shell keeps no path of (saved before MEW started) gets its place
+           in words */
+        case 'storage:reveal': {
+          const file = String(payload.file)
+          void revealSavedCopy(file).catch(() =>
+            post([mewMsg(heldLines.copyIn(file, String(payload.folder)))])
+          )
+          return
+        }
         case 'storage:folder':
           void openBackupFolder()
           if (payload.leave) return
