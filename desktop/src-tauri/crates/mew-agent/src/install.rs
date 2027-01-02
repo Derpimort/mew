@@ -225,9 +225,21 @@ fn sh_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
 }
 
-/// PowerShell's single-quoted text: every character as it is.
+/// The characters PowerShell reads as a single quote: ' and the curly ones.
+const POWERSHELL_SINGLE_QUOTES: [char; 5] = ['\'', '\u{2018}', '\u{2019}', '\u{201A}', '\u{201B}'];
+
+/// PowerShell's single-quoted text: every character as it is, each quote mark doubled.
 fn powershell_quote(text: &str) -> String {
-    format!("'{}'", text.replace('\'', "''"))
+    let mut quoted = String::with_capacity(text.len() + 2);
+    quoted.push('\'');
+    for c in text.chars() {
+        if POWERSHELL_SINGLE_QUOTES.contains(&c) {
+            quoted.push(c);
+        }
+        quoted.push(c);
+    }
+    quoted.push('\'');
+    quoted
 }
 
 /// Where a file or folder is, in words that carry no user name: home-relative, a system
@@ -374,6 +386,11 @@ pub fn claude_install(
     let run = command_of(path, home, platform);
     let update = match kind {
         InstallKind::Native | InstallKind::Other => format!("{run} update"),
+        // PowerShell runs `npm` as npm.ps1, which Windows' default script policy stops; the
+        // .cmd launcher runs under any policy (Claude Code's troubleshooting page)
+        InstallKind::Npm if platform == Platform::Windows => {
+            "npm.cmd install -g @anthropic-ai/claude-code@latest".to_string()
+        }
         InstallKind::Npm => "npm install -g @anthropic-ai/claude-code@latest".to_string(),
         InstallKind::Homebrew => "brew upgrade claude-code".to_string(),
         InstallKind::HomebrewLatest => "brew upgrade claude-code@latest".to_string(),
