@@ -40,6 +40,9 @@ jobs:
       - run: node desktop/scripts/check-changelog.mjs CHANGELOG.md
       - run: node --test desktop/scripts/__tests__/check-changelog.test.mjs
       - run: node --test desktop/scripts/__tests__/launch-smoke.test.mjs
+      # the updater signature check's cases: desktop.yml runs the check itself after each
+      # signed build; its cases (key pairs made per case, never a real key) run here
+      - run: node --test desktop/scripts/__tests__/verify-updater-signatures.test.mjs
       # the promotion closing-block guard (#192). The SCRIPT has a subject only on a
       # promotion PR — closingIssuesReferences is empty for any base but the default
       # branch — so it runs from the runbook at promotion time; its cases are pure and
