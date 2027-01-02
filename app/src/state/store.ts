@@ -8833,7 +8833,8 @@ export const useMew = create<MewState>((set, get) => {
     /* task 103: the life pass, first, so the brief and every count below read
        the tags right; it waits while "undo that" could still act. Its receipt's
        lines load here; the retag and every undo mark stay synchronous. */
-    if (!lifeLines.ready()) await loadLifeLines()
+    const lifeLinesIn = loadLifeLines()
+    if (lifeLinesIn) await lifeLinesIn
     if (!(preMutationSnapshot && (snapshotHolds || turnInFlight))) relabelLifeNow()
     /* task 221: quiet hours hold the offers a tick makes, as they hold its
        nudges ("Queued nudges wait for morning", Settings). The learn, scaffold
@@ -9284,7 +9285,8 @@ export const useMew = create<MewState>((set, get) => {
      together), and at the tick while no undo is pending. A week and rulebook
      it has read already are not read again. A tag set by hand stays. */
   function loadLifeLines() {
-    return lifeNames(rulebookNow()).some((n) => n.tag) ? lifeLines.load() : Promise.resolve(null)
+    if (lifeLines.ready() || !lifeNames(rulebookNow()).some((n) => n.tag)) return null
+    return lifeLines.load()
   }
   let lifeSeen: { blocks: Block[]; print: string } | null = null
   function relabelLifeNow(): void {
