@@ -1,4 +1,4 @@
-/* Task 151 (reviewer-gate SWEEP 2, finding 3): a pass that is running when
+/* Task 151 (review sweep 2, finding 3): a pass that is running when
    the store restarts the outbox (a put-back, a restore) reads, merges and
    marks nothing after the restart, and the new generation waits for it to
    leave the lane. Each pass here is held at one step (a slow disk, a slow

@@ -1,6 +1,5 @@
 /* PERF 17 (task 140): the `app` codeSplitting group's standing check. It runs
-   in check-bundle-size.mjs, the CI bundle step (reviewer-gate on #315,
-   manager 5025).
+   in check-bundle-size.mjs, the CI bundle step (the review of #315).
 
    vite.config.ts's `app` group puts every src/ module rolldown tags
    `$initial` into one eager chunk. The tag reads the import graph BEFORE

@@ -5,8 +5,7 @@
    that file's NOW, Monday June 8 2026 at 08:30, one clock for the page. What the store rows do
    by a call, this does by the screen: the inbox piece is placed by the loose threads' "place",
    a placed copy is started and marked done on its card, chips are tapped where they show.
-   Every non-local host is refused. Written by ui-tester-drag while local runs were paused: CI's
-   e2e job is its first run. */
+   Every non-local host is refused. */
 
 import { readFile } from 'node:fs/promises'
 import { test, expect, type BrowserContext, type Page } from '@playwright/test'

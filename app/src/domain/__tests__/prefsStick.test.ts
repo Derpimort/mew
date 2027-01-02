@@ -147,7 +147,7 @@ describe('mergeActivePrefs — the one merge rule (#15)', () => {
   })
 })
 
-/* peer review of #68 (coderpa): the tombstone is STATE, so correctness never
+/* peer review of #68: the tombstone is STATE, so correctness never
    depends on the brain honoring the retire — it must outlive compaction */
 describe('a forget outlives compaction (#15 review)', () => {
   it('a 70-day-old tombstone is kept by consolidate, and a stubborn brain copy still does not apply', () => {

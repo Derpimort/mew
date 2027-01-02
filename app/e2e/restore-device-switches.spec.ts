@@ -9,8 +9,7 @@
    This device's switches are written to its kv row with the app closed (a same-origin blank page),
    since the web build offers no tool server row and no plan sign-in. The plan route stays idle here: it
    is a chat turn's model, and these cases type nothing. The clock: Wednesday 2026-09-16 at 09:40, on
-   a shifted Date set by an init script. Every host but this one is refused. Written by
-   ui-tester-putback while local runs were paused: CI's e2e job is its first run. */
+   a shifted Date set by an init script. Every host but this one is refused. */
 
 import { readFile } from 'node:fs/promises'
 import { test, expect, type BrowserContext, type Locator, type Page } from '@playwright/test'

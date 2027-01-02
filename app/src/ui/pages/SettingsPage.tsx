@@ -72,6 +72,8 @@ import {
 } from '../../adapters/model/contract'
 import { searchRefusalsVersion, subscribeSearchRefusals } from '../../adapters/model/searchRefusals'
 import { ChatGptPlanAccess } from '../components/PlanAccess'
+import { SignInLinkChip } from '../components/SignInLinkChip'
+import { GOOGLE_SIGN_IN } from '../../adapters/signInLink'
 import { ClaudePlanAccess } from '../components/ClaudePlanAccess'
 import { useLayer } from '../layers'
 import { desktopBrainAllowed } from './brainPolicy'
@@ -648,6 +650,8 @@ function CalendarsCard() {
 
   const todayKey = dayKey(new Date(nowMs))
   const hasLive = settings.calendars.some((c) => c.kind === 'live')
+  /* a paused sync's own sign-in tap, in place of the connect one's */
+  const reconnectShown = hasLive && needsReconnect && !syncing
   const editingCal = settings.calendars.find((c) => c.id === editing)
 
   const colLabel: React.CSSProperties = {
@@ -964,6 +968,8 @@ function CalendarsCard() {
         >
           {connecting ? 'opening google sign-in…' : '+ connect a calendar'}
         </Button>
+        {/* task 296: beside the tap that opened the browser */}
+        {!reconnectShown && <SignInLinkChip host={GOOGLE_SIGN_IN} />}
         <Button variant="ghost" size="md" onClick={() => fileRef.current?.click()}>
           + import .ics
         </Button>
@@ -1001,7 +1007,7 @@ function CalendarsCard() {
                     : 'sync pending…'}
           </span>
         )}
-        {hasLive && needsReconnect && !syncing && (
+        {reconnectShown && (
           <Button
             variant="ghost"
             size="md"
@@ -1011,6 +1017,7 @@ function CalendarsCard() {
             {connecting ? 'opening google sign-in…' : 'reconnect'}
           </Button>
         )}
+        {reconnectShown && <SignInLinkChip host={GOOGLE_SIGN_IN} />}
       </div>
       {/* the live region stays mounted, so a line that arrives in it is read */}
       <div role="status">
