@@ -12,6 +12,7 @@
    chunk: the store shows it while the turn runs and clears it after; it is
    never a chat message, so no backup carries it. */
 
+import { KEY_PREFIXES, SIGN_IN_PREFIX } from '../logger'
 import type { ConverseChunk } from './types'
 
 /** The most characters of the model's query the line shows. */
@@ -23,18 +24,31 @@ export const WEIGHING = 'weighing what came back…'
 export const WRITING = 'writing the answer…'
 export const READING_PAGE = 'reading a page…'
 
-/* a token that reads as a key or token: a provider's prefix, or a long run of
-   key characters with letters and digits both */
-const KEY_PREFIX = /^(?:sk-|sk_|pk_|rk_|ghp_|gho_|ghs_|github_pat_|glpat-|xox[abprs]-|AIza|ya29\.)/i
-const KEY_RUN = /^[A-Za-z0-9_-]{24,}$|^[A-Za-z0-9+/]{32,}={0,2}$/
+/* The prefixes that mark a key or token: every one the logger's redactor and
+   the chat's hold read (KEY_PREFIXES, and Claude Code's sign-in token), and
+   other common ones on top. Each is sought anywhere in a word, after its
+   start or any character that is not a letter or digit, so a key in quotes,
+   after "key=" or "token:", in brackets or inside an address is seen. */
+const PREFIXES = [
+  ...Object.values(KEY_PREFIXES).flat(),
+  SIGN_IN_PREFIX,
+  ...['sk_', 'pk_', 'rk_', 'ghp_', 'gho_', 'ghs_', 'github_pat_', 'glpat-'],
+  ...['xoxa-', 'xoxb-', 'xoxp-', 'xoxr-', 'xoxs-', 'AIza', 'ya29.'],
+]
+const escaped = (prefix: string) => prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const KEY_PREFIX = new RegExp(`(?:^|[^A-Za-z0-9])(?:${PREFIXES.map(escaped).join('|')})`)
+/* a long run of key characters, anywhere in a word */
+const KEY_RUNS = /[A-Za-z0-9_-]{24,}|[A-Za-z0-9+/]{32,}={0,2}/g
 
 /** One word of a query, or '' when it must stay off the screen: anything with
-    an @ inside (a mail address, or an address with credentials in it) and
-    anything shaped like a key. */
+    an @ inside (a mail address, or an address with credentials in it), a
+    key's prefix anywhere in it, or a long run of key characters in it with
+    letters and digits both. */
 function shown(word: string): string {
   if (/\S@\S/.test(word)) return ''
   if (KEY_PREFIX.test(word)) return ''
-  if (KEY_RUN.test(word) && /\d/.test(word) && /[A-Za-z]/.test(word)) return ''
+  for (const run of word.match(KEY_RUNS) ?? [])
+    if (/\d/.test(run) && /[A-Za-z]/.test(run)) return ''
   return word
 }
 
@@ -203,7 +217,7 @@ function inputOf(input: unknown): Record<string, unknown> | null {
     - Anthropic: tool-input-start, then tool-call with { query }, then
       tool-result with the list of pages (an empty list when it found none),
       or tool-error with { errorCode } (max_uses_exceeded, too_many_requests…);
-    - OpenAI (a key, or the ChatGPT plan): tool-input-start and an empty
+    - an OpenAI key: tool-input-start and an empty
       tool-call at the start, then tool-result with { action: { type: 'search',
       query }, sources }, or an action that opens a page (its address stays off
       the line); a result with no action is a search that did not run. */
