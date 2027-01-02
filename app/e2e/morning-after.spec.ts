@@ -17,7 +17,7 @@ const WED_NIGHT = new Date(2026, 8, 16, 23, 55).getTime() // a Wednesday
 const THU_MORNING = new Date(2026, 8, 17, 8, 29, 40).getTime()
 const MORNING_SETTLE_CHUNK = /\/assets\/morningSettle-[\w-]+\.js/
 const MORNING_RELOAD =
-  /^your morning notes are one reload away: reloading mew brings back the brief, wrap and weekly invite, with your week and chats as they are\.$/i
+  /^your morning brief is one reload away: reloading mew brings it, with your week and chats as they are\.$/i
 
 /** The page's Date, `startAt` from the first load on, real time after. */
 async function shiftedClock(page: Page, startAt: number) {

@@ -107,9 +107,11 @@ describe('the morning settle, cold', () => {
     expect(useMew.getState().chat.map((m) => m.body)).not.toContain(QUEUED.body)
     const line = useMew.getState().chat.find((m) => m.body === NOT_LOADED.morning)!
     expect(line).toMatchObject({ nudgeType: 'reload', body: NOT_LOADED.morning })
-    expect(line.body).toBe(
-      'Your morning notes are one reload away: reloading MEW brings back the brief, wrap and weekly invite, with your week and chats as they are.'
-    )
+    expect
+      .soft(line.body)
+      .toBe(
+        'Your morning brief is one reload away: reloading MEW brings it, with your week and chats as they are.'
+      )
     expect(line.actions).toEqual([{ id: 'reload', label: 'reload MEW', kind: 'primary' }])
     expect(line.body).not.toMatch(NEGATION)
 
@@ -119,7 +121,23 @@ describe('the morning settle, cold', () => {
     expect(useMew.getState().queuedNudges).toEqual([])
     expect(useMew.getState().chat.map((m) => m.body)).toContain(QUEUED.body)
     expect(useMew.getState().chat.find((m) => m.id === line.id)?.resolved).toBe(
-      'your morning notes are here'
+      'the morning notes are checked'
+    )
+  })
+
+  it('a retry that lets a stale note go says the notes are checked', async () => {
+    const stale = { ...QUEUED, nudgeType: 'heads-up' as const, payload: { blockId: 'gone' } }
+    useMew.setState({ queuedNudges: [stale] })
+    chunk.fail = true
+    await useMew.getState().tick()
+    const line = useMew.getState().chat.find((m) => m.body === NOT_LOADED.morning)!
+
+    chunk.fail = false
+    await useMew.getState().tick()
+    expect(useMew.getState().queuedNudges).toEqual([])
+    expect(useMew.getState().chat.map((m) => m.body)).not.toContain(stale.body)
+    expect(useMew.getState().chat.find((m) => m.id === line.id)?.resolved).toBe(
+      'the morning notes are checked'
     )
   })
 })
