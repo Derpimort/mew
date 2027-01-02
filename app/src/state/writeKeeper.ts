@@ -253,7 +253,6 @@ export function keepWrites<S extends StoragePort>(
        A start's new held rows get a round of their own. */
     if (replacing || copies !== copy) {
       retrying = false
-      if (heldCount() && !timer) schedule()
       return
     }
     for (const table of open ? TABLES : []) {
