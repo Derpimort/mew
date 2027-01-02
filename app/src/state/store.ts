@@ -11698,7 +11698,7 @@ export const useMew = create<MewState>((set, get) => {
           } else {
             for (const m of settled.chat)
               if (m.nudgeType === 'reload' && m.body === NOT_LOADED.morning && !m.resolved)
-                resolveNudge(m.id, 'your morning notes are here')
+                resolveNudge(m.id, 'the morning notes are checked')
             const due = morning.settleQueued(settled.queuedNudges, nudgeCtxNow())
             set({ queuedNudges: [] })
             /* this morning's brief, let go because its time has moved past now:
