@@ -36,6 +36,7 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
 ### Changed
 
 - Tapping or dragging a block in the Week does less work behind the scenes.
+- Installing MEW on Windows is one click: run the setup and MEW opens when it is done. No pages to click through and no admin prompt; it installs just for you, and installing over an earlier MEW keeps your week and settings. If MEW is open, setup says so first: OK closes it and setup goes on, and quitting MEW from its tray icon before you run setup takes a backup first.
 
 ### Fixed
 
@@ -67,6 +68,8 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   next start, once, including after a weekend. A start inside quiet hours holds it until they end;
   a block done, moved or removed meanwhile gets none, and MEW's own meals and breathers, optional,
   all-day and calendar blocks stay out.
+- A fresh profile restoring a backup reuses its local brain's backfill mark when that brain holds
+  a page in the marked window. An empty or unreachable brain receives its history once.
 
 ## [2026.12.1] — 2027-01-01
 
