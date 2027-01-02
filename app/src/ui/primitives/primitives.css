@@ -251,6 +251,96 @@
   padding: 6px 14px;
 }
 
+/* "copy link" (task 312), beside each door to the system browser. On a card
+   it is the sign-in chip above with its line beside it; in a list, in an
+   onboarding card and after a link in a reply it is the compact chip below,
+   a tinted rounded pill of the same hue on a solid ground (in a reply it
+   shows over the text). Tokens only, so both themes follow. */
+.link-copy-card {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.link-copy-card .link-copy-said {
+  font-size: 10.5px;
+  color: var(--ink);
+}
+.link-copy-card .keyfield {
+  width: 100%;
+}
+.link-copy-row {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+  vertical-align: middle;
+}
+.link-copy-field {
+  flex-basis: 100%;
+  width: min(360px, 100%);
+}
+.stl button.link-copy {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  /* a chip is a tap target: 24 px or more */
+  min-height: 24px;
+  padding: 0 9px;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 7px;
+  white-space: nowrap;
+  color: var(--ice);
+  background: linear-gradient(var(--ice-soft), var(--ice-soft)), var(--panel2);
+  box-shadow: inset 0 0 0 1px var(--ice-bd);
+  transition: background 0.18s ease;
+}
+.stl button.link-copy:hover {
+  background:
+    linear-gradient(
+      color-mix(in srgb, var(--ice) 22%, transparent),
+      color-mix(in srgb, var(--ice) 22%, transparent)
+    ),
+    var(--panel2);
+}
+.stl button.link-copy:focus-visible {
+  outline: 2px solid var(--ice);
+  outline-offset: 2px;
+}
+/* In a reply's running text the chip takes no room: it sits where the link
+   ends (its static place, over the text after it) and shows while the link
+   or the chip is hovered or holds focus. At rest it is see-through and lets
+   the pointer pass, and Tab still reaches it right after its link. Its left
+   padding meets the link's last letter, so the pointer crosses no gap. */
+.md-link-at .link-copy-pop {
+  position: absolute;
+  z-index: 2;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding-left: 3px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+.md-link-at:hover .link-copy-pop,
+.md-link-at:focus-within .link-copy-pop {
+  opacity: 1;
+  pointer-events: auto;
+}
+.md-link-at .link-copy-field {
+  width: min(360px, 70vw);
+}
+@media (prefers-reduced-motion: reduce) {
+  .md-link-at .link-copy-pop,
+  .stl button.link-copy {
+    transition: none;
+  }
+}
+
 .keyfield {
   font-family: 'JetBrains Mono', monospace;
   font-size: 11px;

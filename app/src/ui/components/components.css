@@ -539,6 +539,29 @@
   line-clamp: 2;
   overflow: hidden;
 }
+/* task 312: on the desktop a web row carries its "copy link" chip on the
+   right, beside its title and site lines */
+.sources .src-row.has-copy {
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 10px;
+}
+.sources .src-row.has-copy > .src-title,
+.sources .src-row.has-copy > .src-site,
+.sources .src-row.has-copy > .src-preview {
+  grid-column: 1;
+}
+.sources .src-row .link-copy-row {
+  display: contents;
+}
+.sources .src-row .link-copy {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+}
+.sources .src-row .link-copy-field {
+  grid-column: 1 / -1;
+  width: 100%;
+}
 @keyframes srcOpen {
   from {
     opacity: 0;
