@@ -159,64 +159,97 @@ function why(lines: string[]): string {
   expect(said, 'no tip to connect the model the owner connected').not.toMatch(CONNECT_TIP)
   return lines.at(-1) ?? ''
 }
+/* the store closes a transport's line so when the floor answered the turn */
+const handled = (line: string) => `(${line} — I handled this one myself.)`
+const usageLimit = (status: number) =>
+  apiError(
+    status,
+    'subscription_sharing_usage_limit_exceeded',
+    'You have reached your usage limit for this app.'
+  )
 
+/* Each row reads its whole line aloud: true first, and one next step in
+   plain words (sign in in Settings, check the connection, wait for the
+   limit, try again, or switch to a key), never a promise about when. */
 describe('task 313: a failed ChatGPT-plan turn says why, in plain words', () => {
-  it('not signed in (the sign-in never finished): says so, and names the way to sign in', async () => {
+  it('the plan chosen and no sign-in held (a sign-in that did not finish): says so and names Continue with ChatGPT', async () => {
     plan.session = 'none'
-    const line = why(await turn())
+    expect(why(await turn())).toBe(
+      handled(
+        "Your ChatGPT plan isn't signed in on this device. Choose Continue with ChatGPT in Settings to sign in"
+      )
+    )
     expect(requests, 'nothing goes to OpenAI').toBe(0)
-    expect(line).toMatch(/ChatGPT plan isn't signed in/)
-    expect(line).toMatch(/Continue with ChatGPT in Settings/)
   })
 
-  it("the sign-in expired (the shell's renewal was refused for good): says it expired", async () => {
+  it("the sign-in expired (the shell's renewal was refused for good)", async () => {
     plan.session = {
       refuse: 'Choose Continue with ChatGPT to sign in again; the saved session expired.',
     }
-    const line = why(await turn())
+    expect(why(await turn())).toBe(
+      handled(
+        'Your ChatGPT sign-in has expired. Choose Continue with ChatGPT in Settings to sign in again'
+      )
+    )
     expect(requests).toBe(0)
-    expect(line).toMatch(/ChatGPT sign-in has expired/)
-    expect(line).toMatch(/Continue with ChatGPT in Settings/)
   })
 
-  it("the shell could not renew the sign-in (no answer from OpenAI's sign-in): says the connection", async () => {
+  it("the shell could not renew the sign-in (no answer from OpenAI's sign-in)", async () => {
     plan.session = { refuse: 'ChatGPT could not renew the session; try again shortly.' }
-    const line = why(await turn())
+    expect(why(await turn())).toBe(
+      handled(
+        "MEW couldn't reach OpenAI to renew your ChatGPT sign-in. Check this device's connection, then try again"
+      )
+    )
     expect(requests).toBe(0)
-    expect(line).toMatch(/couldn't reach OpenAI to renew your ChatGPT sign-in/)
-    expect(line).toMatch(/connection/)
   })
 
-  it('the saved sign-in could not be read on this device: says so', async () => {
+  it('the saved sign-in could not be read on this device', async () => {
     plan.session = { refuse: 'the OS secret store could not be read' }
-    const line = why(await turn())
-    expect(line).toMatch(/couldn't read your saved ChatGPT sign-in/)
+    expect(why(await turn())).toBe(
+      handled(
+        "MEW couldn't read your saved ChatGPT sign-in on this device. Choose Continue with ChatGPT in Settings to sign in again"
+      )
+    )
   })
 
-  it('no network (the request never reached OpenAI): says OpenAI could not be reached', async () => {
+  it('any other refusal from the shell: its own words, which carry their step', async () => {
+    plan.session = { refuse: "MEW's ChatGPT session changed in another window; try again." }
+    expect(why(await turn())).toBe(
+      handled(
+        "Your ChatGPT sign-in could not be used: MEW's ChatGPT session changed in another window; try again"
+      )
+    )
+  })
+
+  it('no network (the request never reached OpenAI)', async () => {
     answer = () => {
       throw new TypeError('Failed to fetch')
     }
-    const line = why(await turn())
-    expect(line).toMatch(/couldn't reach OpenAI/)
-    expect(line).toMatch(/connection/)
-    expect(line).not.toMatch(/busy/)
+    expect(why(await turn())).toBe(
+      handled("MEW couldn't reach OpenAI. Check this device's connection, then try again")
+    )
   })
 
-  it('the plan limit (429 subscription_sharing_usage_limit_exceeded): says the limit and where to see it', async () => {
-    answer = () =>
-      apiError(
-        429,
-        'subscription_sharing_usage_limit_exceeded',
-        'You have reached your usage limit for this app.'
+  it('any other failure on the way: its reason, and try again', async () => {
+    answer = () => {
+      throw new Error('socket closed by a proxy')
+    }
+    expect(why(await turn())).toBe(
+      handled('The request to your ChatGPT plan failed: socket closed by a proxy. Try again')
+    )
+  })
+
+  it('the plan limit (429 subscription_sharing_usage_limit_exceeded): wait for it to reset, no time promised', async () => {
+    answer = () => usageLimit(429)
+    expect(why(await turn())).toBe(
+      handled(
+        "Your ChatGPT plan has reached its usage limit for MEW. Wait for it to reset; ChatGPT's settings show it under Usage"
       )
-    const line = why(await turn())
-    expect(line).toMatch(/usage limit/)
-    expect(line).toMatch(/Usage/)
-    expect(line).not.toMatch(/busy/)
+    )
   })
 
-  it('the plan limit arriving as response.failed inside the stream: the same words', async () => {
+  it('the plan limit arriving as response.failed inside the stream: the same line', async () => {
     answer = () =>
       sse([
         created(0),
@@ -230,24 +263,56 @@ describe('task 313: a failed ChatGPT-plan turn says why, in plain words', () => 
           }),
         },
       ])
-    const line = why(await turn())
-    expect(line).toMatch(/usage limit/)
-    expect(line).not.toMatch(/busy/)
+    expect(why(await turn())).toBe(
+      handled(
+        "Your ChatGPT plan has reached its usage limit for MEW. Wait for it to reset; ChatGPT's settings show it under Usage"
+      )
+    )
   })
 
-  it('not eligible (403 subscription_sharing_user_not_eligible): says the account or workspace cannot use its plan here', async () => {
+  it('any other response.failed inside the stream: OpenAI stopped the reply, with its reason', async () => {
+    answer = () =>
+      sse([
+        created(0),
+        created(1),
+        {
+          type: 'response.failed',
+          sequence_number: 2,
+          response: responseObject('failed', {
+            code: 'server_error',
+            message: 'The server had an error while processing your request.',
+          }),
+        },
+      ])
+    expect(why(await turn())).toBe(
+      handled(
+        'OpenAI stopped the reply: The server had an error while processing your request. Try again'
+      )
+    )
+  })
+
+  it('a reply in a shape the SDK cannot read', async () => {
+    answer = () => sse([{ type: 'response.created', sequence_number: 0, response: { id: 'x' } }])
+    expect(why(await turn())).toBe(
+      handled("OpenAI's reply came in a shape MEW can't read. Try again")
+    )
+  })
+
+  it('not eligible (403 subscription_sharing_user_not_eligible): Settings can switch to a key', async () => {
     answer = () =>
       apiError(
         403,
         'subscription_sharing_user_not_eligible',
         'ChatGPT plan usage is not available for this user.'
       )
-    const line = why(await turn())
-    expect(line).toMatch(/account or workspace/)
-    expect(line).not.toMatch(/API key/)
+    expect(why(await turn())).toBe(
+      handled(
+        "OpenAI says this ChatGPT account or workspace can't use its plan in other apps. Settings can switch MEW to a key of your own"
+      )
+    )
   })
 
-  it('a refused request (400 subscription_sharing_unsupported_capability): says OpenAI refused it, with its own short reason', async () => {
+  it('a refused request (400 subscription_sharing_unsupported_capability): its own short reason', async () => {
     answer = () =>
       apiError(
         400,
@@ -255,44 +320,90 @@ describe('task 313: a failed ChatGPT-plan turn says why, in plain words', () => 
         "The 'tools[0]' input is not supported with ChatGPT plan usage.",
         'tools[0]'
       )
-    const line = why(await turn())
-    expect(line).toMatch(/^\(OpenAI refused the request: /)
-    expect(line).toMatch(/The 'tools\[0\]' input is not supported with ChatGPT plan usage/)
+    expect(why(await turn())).toBe(
+      handled(
+        "OpenAI refused the request: The 'tools[0]' input is not supported with ChatGPT plan usage. Settings can switch MEW to a key of your own"
+      )
+    )
   })
 
-  it('the subscriber could not be validated (401 subscription_sharing_invalid_user): says the sign-in was not accepted', async () => {
+  it('the subscriber could not be validated (401 subscription_sharing_invalid_user)', async () => {
     answer = () =>
       apiError(
         401,
         'subscription_sharing_invalid_user',
         'The subscriber context could not be validated.'
       )
-    const line = why(await turn())
-    expect(line).toMatch(/didn't accept your ChatGPT sign-in/)
-    expect(line).toMatch(/Continue with ChatGPT in Settings/)
-    expect(line).not.toMatch(/API key/)
+    expect(why(await turn())).toBe(
+      handled(
+        "OpenAI didn't accept your ChatGPT sign-in. Choose Continue with ChatGPT in Settings to sign in again"
+      )
+    )
   })
 
   it('direct admission turned the request away before a stream opened (401 {"detail"})', async () => {
     answer = () => json(401, { detail: 'Signed identity was not accepted.' })
-    const line = why(await turn())
-    expect(line).toMatch(/didn't accept your ChatGPT sign-in/)
-    expect(line).not.toMatch(/API key/)
+    expect(why(await turn())).toBe(
+      handled(
+        "OpenAI didn't accept your ChatGPT sign-in (Signed identity was not accepted). Choose Continue with ChatGPT in Settings to sign in again"
+      )
+    )
   })
 
-  it('direct admission refused by policy (403 {"detail"}): says OpenAI turned it away, with the reason', async () => {
+  it('direct admission refused by policy (403 {"detail"}): the reason', async () => {
     answer = () => json(403, { detail: 'Requests from this region are not permitted.' })
-    const line = why(await turn())
-    expect(line).toMatch(/Requests from this region are not permitted/)
-    expect(line).not.toMatch(/API key/)
+    expect(why(await turn())).toBe(
+      handled(
+        'OpenAI refused the request: Requests from this region are not permitted. Settings can switch MEW to a key of your own'
+      )
+    )
   })
 
   it('plan requests unavailable just now (503 {"detail"}, 503 subscription_sharing_usage_unavailable)', async () => {
+    const line = handled("OpenAI couldn't take ChatGPT plan requests just now. Try again")
     answer = () => json(503, { detail: 'Direct routing is unavailable.' })
-    expect(why(await turn())).toMatch(/OpenAI couldn't take ChatGPT plan requests just now/)
+    expect(why(await turn())).toBe(line)
     answer = () =>
       apiError(503, 'subscription_sharing_usage_unavailable', 'Usage could not be checked.')
-    expect(why(await turn())).toMatch(/OpenAI couldn't take ChatGPT plan requests just now/)
+    expect(why(await turn())).toBe(line)
+  })
+
+  it('a rate limit without the plan code (429 rate_limit_exceeded)', async () => {
+    answer = () => apiError(429, 'rate_limit_exceeded', 'Rate limit reached.')
+    expect(why(await turn())).toBe(handled('OpenAI asked MEW to slow down just now. Try again'))
+  })
+
+  it('after the turn acted, the line says so: everything above did go through', async () => {
+    answer = () =>
+      requests === 1
+        ? sse([
+            {
+              type: 'response.output_item.done',
+              output_index: 0,
+              item: {
+                type: 'function_call',
+                status: 'completed',
+                id: 'fc_place',
+                call_id: 'call_place',
+                name: 'plan_blocks',
+                arguments: JSON.stringify({
+                  places: [{ title: 'deck outline', tag: 'work', startMin: 900, durationMin: 60 }],
+                }),
+                namespace: 'mew',
+              },
+            },
+            {
+              type: 'response.completed',
+              sequence_number: 1,
+              response: responseObject('completed'),
+            },
+          ])
+        : usageLimit(429)
+    const lines = await turn()
+    expect(lines.at(-1)).toBe(
+      "(Your ChatGPT plan has reached its usage limit for MEW. Wait for it to reset; ChatGPT's settings show it under Usage. Everything above did go through.)"
+    )
+    expect(useMew.getState().blocks.filter((b) => b.title === 'deck outline')).toHaveLength(1)
   })
 
   it('no token, request or account id, or email reaches a line, a log line or storage', async () => {
@@ -321,11 +432,15 @@ describe('task 313: a failed ChatGPT-plan turn says why, in plain words', () => 
       expect(stored, `storage carries ${secret}`).not.toContain(secret)
     }
     /* the reason still reads, with what was taken out marked */
-    expect(lines.at(-1)).toMatch(/OpenAI refused the request: .*input is not supported/)
+    expect(lines.at(-1)).toBe(
+      handled(
+        "OpenAI refused the request: Request … for … (…) used …: the 'tools[0]' input is not supported. Settings can switch MEW to a key of your own"
+      )
+    )
   })
 })
 
-describe('task 313 CONTROL: the key route keeps its own words', () => {
+describe('task 313 CONTROL: the key route and a device with no model keep their own words', () => {
   it('a rejected API key (401 on a key, not the plan) still says the key was rejected', async () => {
     await freshStore(useMew, {
       at: WED,
@@ -342,5 +457,23 @@ describe('task 313 CONTROL: the key route keeps its own words', () => {
     answer = () => apiError(401, 'invalid_api_key', 'Incorrect API key provided.')
     const lines = await turn()
     expect(lines.at(-1)).toMatch(/your API key was rejected/)
+  })
+
+  it('with no model set, the floor keeps its tip to connect one', async () => {
+    await freshStore(useMew, {
+      at: WED,
+      settings: {
+        sustenance: 'off',
+        modelLocation: 'remote',
+        remoteProvider: 'openai',
+        modelAccess: 'key',
+        openaiKey: '',
+        webResearch: 'off',
+      },
+      pristine,
+    })
+    const lines = await turn()
+    expect(requests).toBe(0)
+    expect(lines.join('\n')).toMatch(CONNECT_TIP)
   })
 })
