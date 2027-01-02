@@ -283,20 +283,37 @@ for (const mode of ['carbon', 'white']) {
     `${mode}: the chip sits where the link ends, inside the reply`
   )
   await shot(page, path.join(out, `copy-link-2-reply-hover-${mode}.png`))
-  /* the pointer moves from the link's end onto the chip: it stays */
-  const box = await chipOf(1).boundingBox()
-  const end = await link(1).evaluate((a) => {
-    const r = [...a.getClientRects()].at(-1)
-    return { x: r.right - 2, y: r.top + r.height / 2 }
-  })
-  let stayed = true
+  /* the pointer moves from the link's end onto the chip: it stays. Each step
+     reads where the two are now (a message landing meanwhile can move the
+     log), and waits out the chip's fade before it looks */
+  const trail = []
   for (let step = 0; step <= 6; step++) {
-    const x = end.x + ((box.x + box.width / 2 - end.x) * step) / 6
-    await page.mouse.move(x, end.y)
-    await page.waitForTimeout(40)
-    stayed &&= (await shownNow())[1]
+    const at = await reply.evaluate((el, k) => {
+      const w = el.querySelectorAll('.md-link-at')[1]
+      const end = [...w.querySelector('a').getClientRects()].at(-1)
+      const b = w.querySelector('.link-copy').getBoundingClientRect()
+      const from = end.right - 2
+      return { x: from + ((b.left + b.width / 2 - from) * k) / 6, y: end.top + end.height / 2 }
+    }, step)
+    await page.mouse.move(at.x, at.y)
+    await page.waitForTimeout(160)
+    const under = await page.evaluate(
+      ({ x, y }) => document.elementFromPoint(x, y)?.className ?? '',
+      at
+    )
+    trail.push({
+      step,
+      x: Math.round(at.x),
+      y: Math.round(at.y),
+      shown: (await shownNow())[1],
+      under,
+    })
   }
-  check(stayed, `${mode}: the chip stays while the pointer moves from the link onto it`)
+  const stayed = trail.every((p) => p.shown)
+  check(
+    stayed,
+    `${mode}: the chip stays while the pointer moves from the link onto it${stayed ? '' : ` ${JSON.stringify(trail)}`}`
+  )
   await rest()
 
   /* keyboard focus: the link's chip shows; Tab reaches it right after its link */
