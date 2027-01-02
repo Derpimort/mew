@@ -1,8 +1,8 @@
 /* Task 105 through the REAL store: a block moved to make room lands where its
    own rules allow, the receipt that moved it carries one tap that puts it
    back, a chip names what its tap would move, and a drag that takes a block
-   away from its own rule asks once. Steps from #287's browser check (rlx team
-   show 4114: checks 7a, 10c and 4) and the scenario walk (4128, finding 9).
+   away from its own rule asks once. Steps from #287's browser check (checks
+   7a, 10c and 4) and the scenario walk (finding 9).
    Keyless floor, fixed clock, neutral fixtures; storeHarness fakes the
    adapters. The reports typed spans ("block 9:00 to 10:00"), #287's grammar,
    still open; these type the same spans the way the floor reads them here
@@ -323,7 +323,7 @@ describe('task 105 — one tap puts the moved blocks back', () => {
     expect(chipMsg('drift-back')!.choices![0].label).toBe('put Q3 deck v2 back')
   })
 
-  it('a braindump whose own items collide: a new block the act also moved is named by where the tap returns it (ui-tester-putback, c6-dump-tap)', async () => {
+  it('a braindump whose own items collide: a new block the act also moved is named by where the tap returns it', async () => {
     /* tomorrow's afternoon is a workshop, so what the morning's new blocks
        clear lands on Thursday: the deck, and then report, which review
        cleared after report had cleared the deck (both work: since #298,
@@ -348,7 +348,7 @@ describe('task 105 — one tap puts the moved blocks back', () => {
     const offer = chipMsg('drift-back')!
     /* "keeps" names only what the tap leaves where it is: report is named
        by where the tap returns it, the morning it was asked for. Round 2
-       (reviewer-mem m2): each move is paired with what it cleared, and the
+       (review m2): each move is paired with what it cleared, and the
        line names everything each returned block then shares time with */
     expect(offer.body).toBe(
       'Moved Q3 deck v2 to Thursday 9:00 for report, and report to Thursday 13:00 for review. Putting them back returns report to tomorrow 8:00–9:00 and keeps review at 8:30–9:00 too. Then Q3 deck v2 shares 8:00–12:00 with report, review, team sync, partner time and gaming, and report shares 8:30–9:00 with review.'
@@ -456,7 +456,7 @@ describe('task 105 — a drag that takes a block away from its own rule asks onc
     expect(at(byId('fit'))).toEqual({ dayKey: TOMORROW, startMin: h(12, 5), endMin: h(13, 5) })
   })
 
-  /* ui-tester-putback's c5: fitness (a usual 5:45) dragged onto a Breather,
+  /* browser check c5: fitness (a usual 5:45) dragged onto a Breather,
      with Lunch held in its window just after */
   const c5 = () =>
     boot(
@@ -504,7 +504,7 @@ describe('task 105 — a drag that takes a block away from its own rule asks onc
     expect(byId('br').startMin).toBe(h(13, 45))
   })
 
-  it('a drag over held time with no rule: one line says the move, the shared time and the way back (ui-tester-drag, 4676)', async () => {
+  it('a drag over held time with no rule: one line says the move, the shared time and the way back', async () => {
     /* the tip's walk: Walk dragged from 16:00 onto a protected 17:00 call
        posted "Walk sits today 17:05–18:05, as you asked …" beside "Moved —
        Walk now lives today at 17:05 …": the same move, twice */

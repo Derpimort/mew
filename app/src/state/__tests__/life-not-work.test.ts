@@ -280,7 +280,7 @@ describe('the history read through the rules stays one array while only the week
   })
 })
 
-describe('round-299 R3: the pass says what it moved, with one tap that puts it back', () => {
+describe('the pass says what it moved, with one tap that puts it back', () => {
   const lifeLine = () => chat().filter((m) => /apart from work now/.test(m.body))
   const pick = async (id: string) => {
     const msg = chat().find((m) => m.choices?.some((c) => c.id === id))!

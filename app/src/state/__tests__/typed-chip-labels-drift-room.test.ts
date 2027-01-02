@@ -333,7 +333,7 @@ describe('#139 slice 2 — the room offer answers to its own labels', () => {
 
 describe('#139 — an ambiguous exact match refuses rather than falling through', () => {
   /* Found as a surviving mutant while reviewing #159 and carried here per the
-     manager's ruling. The exact pass runs first; when it finds TWO chips reading
+     review's outcome. The exact pass runs first; when it finds TWO chips reading
      the same way it must REFUSE, not hand the question to the looser pass —
      because a looser reading of a THIRD chip would then answer, and answering
      with a chip the owner did not name is worse than not answering at all.

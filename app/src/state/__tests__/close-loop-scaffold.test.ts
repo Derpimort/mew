@@ -1,5 +1,5 @@
 /* close-the-loop never lists MEW's own scaffolding (#123's class on another
-   surface, from coderpb's #138 review): a lunch or dinner the sustenance
+   surface, from the #138 review): a lunch or dinner the sustenance
    scaffold seeded isn't unfinished work. It doesn't hold the day open, the
    evening close-the-loop never offers to roll it, and the day-end rest log
    doesn't count it as work left open. A meal the owner named still is theirs.

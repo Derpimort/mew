@@ -19,8 +19,7 @@
    Shifted Date by init script (Wednesday 2027-01-13, 09:40, running, one clock for every page of
    the profile), every non-local host blocked, neutral names; 0 page errors, 0 console errors
    (the cut model call's own lines aside, by their URL), 0 dialogs and 0 non-local requests
-   asserted. Written by ui-tester-view while local runs were paused: CI's e2e job is its first
-   run. */
+   asserted. */
 
 import { expect, test, type BrowserContext, type Page } from '@playwright/test'
 
