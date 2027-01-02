@@ -38,6 +38,7 @@
     "shoot:one-writer": "node scripts/shoot-one-writer.mjs",
     "shoot:review": "node scripts/shoot-review.mjs",
     "shoot:readable": "node scripts/shoot-readable.mjs",
+    "shoot:research-line": "node scripts/shoot-research-line.mjs",
     "shoot:rescue": "node scripts/shoot-rescue.mjs",
     "shoot:sustenance": "node scripts/shoot-sustenance.mjs",
     "shoot:threads": "node scripts/shoot-threads.mjs",
