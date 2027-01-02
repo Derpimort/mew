@@ -18,7 +18,6 @@ const { CLAUDE_SETUP_URL } = await import('../../../adapters/desktop')
 
 const READY = {
   installed: true,
-  path: '/test/claude',
   version: '2.1.336 (Claude Code)',
   supported: true,
   loggedIn: true,
@@ -59,11 +58,26 @@ const text = (html: string) => html.replace(/<[^>]+>/g, '').replace(/&#x27;/g, "
 const PLAN_CLAIM =
   /signed in with your Claude plan|so (?:these turns|they) count toward your plan|Your Claude plan is signed in|Run on your plan here/
 
+/* task 314: the shell names the install it found, with its commands */
+const NATIVE_LINUX = {
+  system: 'linux' as const,
+  install: {
+    kind: 'native' as const,
+    place: '~/.local/bin/claude',
+    run: '~/.local/bin/claude',
+    update: '~/.local/bin/claude update',
+    signIn: '~/.local/bin/claude auth login',
+    powershell: false,
+  },
+  others: [],
+  looked: ['~/.local/bin', '/usr/local/bin', '/usr/bin'],
+}
+
 const STATES: [string, Partial<CardProps>][] = [
   ['web', { desktop: false, probe: null }],
-  ['not installed', { probe: { ...READY, installed: false, path: null } }],
-  ['update needed', { probe: { ...READY, version: '2.1.220', supported: false } }],
-  ['signed out', { probe: { ...READY, loggedIn: false } }],
+  ['not installed', { probe: { ...READY, ...NATIVE_LINUX, install: null, installed: false } }],
+  ['update needed', { probe: { ...READY, ...NATIVE_LINUX, version: '2.1.220', supported: false } }],
+  ['signed out', { probe: { ...READY, ...NATIVE_LINUX, loggedIn: false } }],
 ]
 
 beforeEach(() => opened.setup.mockReset())
@@ -169,13 +183,18 @@ describe('Claude plan Settings card', () => {
   it('the lines read as chat says them, with the setup page as a link and commands as code', () => {
     expect(text(card(STATES[0][1]))).toContain(CLAUDE_PROBE_FIXES.web)
     expect(text(card(STATES[1][1]))).toContain(CLAUDE_PROBE_FIXES.missing)
-    expect(text(card(STATES[2][1]))).toContain(CLAUDE_PROBE_FIXES.update)
-    expect(text(card(STATES[3][1]))).toContain(CLAUDE_PROBE_FIXES['signed-out'])
+    /* task 314: what MEW found and where, then the install's own command */
+    expect(text(card(STATES[2][1]))).toContain(
+      'Claude Code 2.1.220 at ~/.local/bin/claude is older than MEW needs: 2.1.221 or newer.'
+    )
+    expect(text(card(STATES[3][1]))).toContain(
+      'Claude Code 2.1.336 at ~/.local/bin/claude is signed out.'
+    )
     expect(card(STATES[1][1])).toContain(
       '<a class="md-link" href="https://code.claude.com/docs/en/setup">code.claude.com/docs/en/setup</a>'
     )
-    expect(card(STATES[2][1])).toContain('<code>claude update</code>')
-    expect(card(STATES[3][1])).toContain('<code>claude auth login</code>')
+    expect(card(STATES[2][1])).toContain('<code>~/.local/bin/claude update</code>')
+    expect(card(STATES[3][1])).toContain('<code>~/.local/bin/claude auth login</code>')
   })
 
   it('the setup link opens Claude Code’s page through the desktop opener', () => {

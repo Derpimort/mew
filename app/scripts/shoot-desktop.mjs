@@ -7,7 +7,9 @@
    It also shoots (task 117) the Global quick-capture row after the OS refused to
    release the key: desktop-4-hotkey-held.png, and (task 307) Settings' note after
    its "download", saved and refused, in both themes: desktop-5-copy-saved(-white).png
-   and desktop-5-copy-refused(-white).png.
+   and desktop-5-copy-refused(-white).png. Task 314: the Claude plan card's guide
+   for the owner's install, too old, signed out and missing, in both themes
+   (desktop-6/7/8-claude-*.png), with its copy chip and its check that clears it.
    Owns canon: shots/desktop-1-restore-offer.png · shots/desktop-2-settings-row.png ·
                shots/desktop-3-restored.png, and the way back (MEMORY S6b): the ask,
                the put-back, and what "bring it back" says, each also in the white theme
@@ -495,6 +497,155 @@ for (const vp of [
     await scrollTo(waitRow, 'end')
     await shot(p, `${out}/small-truths-${size}-${theme}-reload.png`)
   }
+  await ctx.close()
+}
+
+/* 6 · task 314: the Claude plan card guides the owner's own install, in the states the
+   owner hit on Windows: the native installer's folder outside MEW's PATH, one patch below
+   the floor, with a second install beside it; then signed out; then Claude Code missing.
+   Each state is shot in both themes. The copy chip puts exactly the command the card
+   shows on the clipboard, and MEW's own check (Check again, or the window's focus coming
+   back) clears the card once the install is ready, with no restart. The stand-in answers
+   claude_probe as the shell's search would for that install. */
+{
+  const run = '& "$env:USERPROFILE\\.local\\bin\\claude.exe"'
+  const install = {
+    kind: 'native',
+    place: '~\\.local\\bin\\claude.exe',
+    run,
+    update: `${run} update`,
+    signIn: `${run} auth login`,
+    powershell: true,
+  }
+  const found = {
+    installed: true,
+    version: '2.1.220 (Claude Code)',
+    supported: false,
+    loggedIn: true,
+    authMethod: 'claude.ai',
+    install,
+    others: [{ kind: 'npm', place: '~\\AppData\\Roaming\\npm\\claude.cmd' }],
+    looked: [
+      '~\\.local\\bin',
+      '~\\AppData\\Roaming\\npm',
+      '~\\AppData\\Local\\Microsoft\\WinGet\\Links',
+    ],
+    system: 'windows',
+  }
+  const signedOut = { ...found, version: '2.1.336 (Claude Code)', supported: true, loggedIn: false }
+  const missing = {
+    ...found,
+    installed: false,
+    version: null,
+    supported: false,
+    loggedIn: false,
+    authMethod: null,
+    install: null,
+    others: [],
+  }
+  const ready = { ...signedOut, loggedIn: true, others: [] }
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+  await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base })
+  const p = await ctx.newPage()
+  p.on('pageerror', (e) => pageErrors.push(e.message))
+  await p.addInitScript(installTauriStub, { claudeProbe: found })
+  await boot(p, base)
+  await configure(p, { modelLocation: 'remote', remoteProvider: 'anthropic', modelAccess: 'plan' })
+  await p.click('.navlink:has-text("settings")')
+  const claudeCard = p.locator('section.set-card[aria-label="Use your Claude plan"]')
+  const status = claudeCard.locator('p[role="status"]').first()
+  const said = async (words) =>
+    !!(await until(async () => (await status.textContent())?.includes(words) && true, 6000))
+  const bothThemes = async (name) => {
+    await claudeCard.scrollIntoViewIfNeeded()
+    await shot(claudeCard, `${out}/${name}.png`)
+    await configure(p, { themeMode: 'white' })
+    await p.waitForTimeout(200)
+    await shot(claudeCard, `${out}/${name}-white.png`)
+    await configure(p, { themeMode: 'carbon' })
+    await p.waitForTimeout(200)
+  }
+  /* the chip's copy is exactly the code the card shows */
+  const copies = async (command, what) => {
+    /* a card with no command to copy is a check's red, not a stop */
+    const box = claudeCard.locator('.plan-cmd code')
+    if (!(await until(async () => (await box.count()) > 0, 3000))) {
+      check(false, `${what}: the card shows a command to copy`)
+      return
+    }
+    const code = (await box.textContent()) ?? ''
+    check(code === command, `${what}: the card shows the install's own command (${code})`)
+    await claudeCard.locator('.plan-cmd button', { hasText: 'copy' }).click()
+    let last = ''
+    const copied = await until(async () => {
+      last = await p.evaluate(() => navigator.clipboard.readText().catch(() => ''))
+      return last === code ? last : null
+    }, 3000)
+    check(copied === code, `${what}: the chip copies exactly that command (${last || 'nothing'})`)
+    check(
+      (await claudeCard.locator('.cmd-copy-said').textContent()) === 'Copied.',
+      `${what}: the chip says "Copied."`
+    )
+  }
+
+  check(
+    await said('Claude Code 2.1.220 at ~\\.local\\bin\\claude.exe is older than MEW needs'),
+    'too old: the card names the version and the place, home-relative'
+  )
+  const text = async () => ((await claudeCard.innerText()) ?? '').replace(/\s+/g, ' ')
+  check((await text()).includes('In PowerShell, update it:'), 'too old: run in PowerShell')
+  check(
+    (await text()).includes(
+      'MEW runs the one at ~\\.local\\bin\\claude.exe; the one at ~\\AppData\\Roaming\\npm\\claude.cmd is a separate install'
+    ),
+    'two installs: the card says which one MEW runs and names the other'
+  )
+  check(
+    (await text()).includes('One in the Windows Subsystem for Linux is a separate install'),
+    "Windows: the card says Windows' own install, apart from one in the Windows Subsystem for Linux"
+  )
+  await copies(install.update, 'too old')
+  await bothThemes('desktop-6-claude-update')
+
+  /* the owner updates; Check again reads the install again: now signed out */
+  await p.evaluate((probe) => (window.__tauri.claudeProbe = probe), signedOut)
+  await claudeCard.locator('button', { hasText: 'Check again' }).click()
+  check(
+    await said('Claude Code 2.1.336 at ~\\.local\\bin\\claude.exe is signed out.'),
+    'Check again: the card moves on to the sign-in, with no restart'
+  )
+  check((await text()).includes('In PowerShell, sign in:'), 'signed out: run in PowerShell')
+  await copies(install.signIn, 'signed out')
+  await bothThemes('desktop-7-claude-sign-in')
+
+  /* missing: the setup page, and where MEW looks */
+  await p.evaluate((probe) => (window.__tauri.claudeProbe = probe), missing)
+  await p.evaluate(() => window.dispatchEvent(new Event('focus')))
+  check(
+    await said('Install Claude Code from code.claude.com/docs/en/setup'),
+    'missing: the setup page'
+  )
+  check(
+    (await text()).includes(
+      'MEW looks on its PATH and in ~\\.local\\bin, ~\\AppData\\Roaming\\npm and ~\\AppData\\Local\\Microsoft\\WinGet\\Links.'
+    ),
+    'missing: the card names the folders MEW looks in'
+  )
+  check((await claudeCard.locator('.plan-cmd').count()) === 0, 'missing: no command to copy')
+  await bothThemes('desktop-8-claude-missing')
+
+  /* the owner's return: the focus check finds the install ready and the card clears */
+  await p.evaluate((probe) => (window.__tauri.claudeProbe = probe), ready)
+  await p.evaluate(() => window.dispatchEvent(new Event('focus')))
+  check(
+    await said('Claude Code 2.1.336 · signed in with your Claude plan.'),
+    "the owner's return: the card clears itself once the install is ready"
+  )
+  check((await claudeCard.locator('.plan-step').count()) === 0, 'ready: the step is gone')
+  const probes = await p.evaluate(
+    () => window.__tauri.invokes.filter((i) => i.cmd === 'claude_probe').length
+  )
+  check(probes >= 4, `each check asked the shell again (${probes} probes)`)
   await ctx.close()
 }
 

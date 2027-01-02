@@ -1,7 +1,8 @@
 /* One quiet-mode visual proof of the real installed-Claude Settings card, in each state:
    ready (the model choice), and the web, not-installed, signed-out and update-needed lines
    with their one Check again chip (none on the web), and the not-installed line's copy
-   link chip (task 312).
+   link chip (task 312). Task 314: signed out and update needed name the install and its
+   own command, with a copy chip; not installed names the folders MEW looks in.
    Task 195: and each route state, so the card's look can be read from CI's artifact
    (ui-proof-shots-b, claude-plan-access.png): a key above the plan with its offer, after
    that tap, a key above a token sign-in with its offer, after that tap, a key alone (with
@@ -33,7 +34,6 @@ try {
   )
   const ready = {
     installed: true,
-    path: '/test/claude',
     version: '2.1.336 (Claude Code)',
     supported: true,
     loggedIn: true,
@@ -48,25 +48,85 @@ try {
     asideMethod: 'claude.ai',
   }
   const setAside = { ...keyAbovePlan, authMethod: 'claude.ai', route: 'withoutKeys' }
+  /* task 314: installs as the shell's search names them */
+  const windowsRun = '& "$env:USERPROFILE\\.local\\bin\\claude.exe"'
+  const windowsNative = {
+    system: 'windows',
+    install: {
+      kind: 'native',
+      place: '~\\.local\\bin\\claude.exe',
+      run: windowsRun,
+      update: `${windowsRun} update`,
+      signIn: `${windowsRun} auth login`,
+      powershell: true,
+    },
+    others: [],
+    looked: [],
+  }
+  const homebrew = {
+    system: 'mac',
+    install: {
+      kind: 'homebrew',
+      place: '/opt/homebrew/bin/claude',
+      run: '/opt/homebrew/bin/claude',
+      update: 'brew upgrade claude-code',
+      signIn: '/opt/homebrew/bin/claude auth login',
+      powershell: false,
+    },
+    others: [],
+    looked: [],
+  }
   const gateway = { ...ready, route: 'asIs', environmentKey: false, environmentGateway: true }
   /* each state: its props, and the words and chips its card shows */
   const states = [
     ['ready', {}, ['signed in with your Claude plan'], []],
     ['web', { desktop: false, probe: null }, [], []],
-    /* task 312: the install line's page opens in the system browser, so its copy
-       chip sits beside Check again */
+    /* task 314: each step names the install the shell found, with its own command and a
+       chip that copies it; the update is the owner's case on Windows. Task 312: the install
+       line's page opens in the system browser, so its copy chip sits beside Check again */
     [
       'not-installed',
-      { probe: { ...ready, installed: false, path: null } },
-      [],
+      {
+        probe: {
+          ...ready,
+          installed: false,
+          install: null,
+          system: 'linux',
+          looked: ['~/.local/bin', '/usr/local/bin', '/usr/bin'],
+        },
+      },
+      ['MEW looks on its PATH and in ~/.local/bin, /usr/local/bin and /usr/bin.'],
       ['copy link', 'Check again'],
     ],
-    ['signed-out', { probe: { ...ready, loggedIn: false } }, [], ['Check again']],
+    [
+      'signed-out',
+      { probe: { ...ready, ...homebrew, loggedIn: false } },
+      [
+        'Claude Code 2.1.336 at /opt/homebrew/bin/claude is signed out.',
+        'In a terminal, sign in:',
+        '/opt/homebrew/bin/claude auth login',
+      ],
+      ['copy', 'Check again'],
+    ],
     [
       'update-needed',
-      { probe: { ...ready, version: '2.1.220', supported: false } },
-      [],
-      ['Check again'],
+      {
+        probe: {
+          ...ready,
+          ...windowsNative,
+          version: '2.1.220 (Claude Code)',
+          supported: false,
+          others: [{ kind: 'npm', place: '~\\AppData\\Roaming\\npm\\claude.cmd' }],
+        },
+      },
+      [
+        'Claude Code 2.1.220 at ~\\.local\\bin\\claude.exe is older than MEW needs: 2.1.221 or newer.',
+        'In PowerShell, update it:',
+        '& "$env:USERPROFILE\\.local\\bin\\claude.exe" update',
+        'MEW runs the one at ~\\.local\\bin\\claude.exe; the one at ~\\AppData\\Roaming\\npm\\claude.cmd is a separate install',
+        'One in the Windows Subsystem for Linux is a separate install',
+      ],
+      ['copy', 'Check again'],
     ],
     [
       'key above the plan: the offer',

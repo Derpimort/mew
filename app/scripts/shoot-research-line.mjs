@@ -1,7 +1,7 @@
 /* The working line of a research turn: while a turn searches, the line beside
    the dots says what MEW is doing (the search, its query in the model's words,
    what came back, the weighing, the writing), a failed or empty search says
-   so, and a plain turn keeps "thinking it through…".
+   so and no more, and a plain turn keeps "thinking it through…".
 
    Keyless, against the built preview. The line's words and when each comes are
    the adapters' rows (research-line*.test.ts, claude-stream.test.ts) and the
@@ -51,8 +51,8 @@ const STATES = [
   ['reading', 'reading what came back · 5 pages…'],
   ['weighing', 'weighing what came back…'],
   ['writing', 'writing the answer…'],
-  ['failed', "this turn's searches are all used; writing from what came back…"],
-  ['empty', 'the search came back empty; writing from what MEW knows…'],
+  ['failed', "this turn's searches are all used"],
+  ['empty', 'the search came back empty'],
   ['plain', 'thinking it through…'],
 ]
 const LONGEST =

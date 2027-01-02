@@ -18,7 +18,10 @@
      copies      [name]            each copy save_backup_copy saved (task 307),
                                    in Downloads, a taken name becoming "(2)"
      refuseCopy  string | null     while set, save_backup_copy refuses with it
-   options: { files?: Record<string,string>, oauthPort?: number } */
+     claudeProbe    object|undefined  what claude_probe answers (task 314): set it
+                                   to stand in for the owner's install changing
+                                   outside MEW, then check again
+   options: { files?: Record<string,string>, oauthPort?: number, claudeProbe?: object } */
 
 export function installTauriStub(options = {}) {
   const files = new Map(Object.entries(options.files ?? {}))
@@ -32,6 +35,7 @@ export function installTauriStub(options = {}) {
     refuseRelease: false,
     copies: [],
     refuseCopy: null,
+    claudeProbe: options.claudeProbe,
   }
   rec.emit = (name, payload) => {
     for (const cb of listeners.get(name) ?? []) cb({ payload })
@@ -119,6 +123,8 @@ export function installTauriStub(options = {}) {
           }
           case 'reveal_saved_copy':
             return null
+          case 'claude_probe':
+            return rec.claudeProbe
           case 'brain_endpoint':
             return null
           case 'brain_status':
