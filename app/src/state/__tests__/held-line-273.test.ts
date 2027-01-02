@@ -270,6 +270,9 @@ const DOWNLOADED =
 /** task 307: the desktop window's line after "download a copy": the file
     the shell saved, its folder in words, and what it holds */
 const SAVED_IN = (file: string, holds: string) => `Saved ${file} in Downloads, holding ${holds}.`
+/* task 307 review m1: the copy the webview's download took, the desktop side out */
+const HANDED = (file: string, holds: string) =>
+  `I handed the system a copy to save as ${file}, holding ${holds}. Look for it in Downloads before you reload MEW.`
 /** task 307: a copy the shell refused, with its reason */
 const REFUSED_COPY = (reason: string) =>
   `This device refused that copy just now (${reason}). "download a copy" tries again whenever you like.`
@@ -1284,7 +1287,28 @@ describe('task 307: in the desktop window, "download a copy" is saved by the she
         .getState()
         .chat.slice(before)
         .map((m) => m.body)
-    ).toEqual([`${COPY} is in Downloads.`])
+    ).toEqual([`${COPY} was saved in Downloads.`])
+  })
+
+  it('with MEW\'s desktop side out, "download a copy" is the webview\'s download, as before the shell wrote copies: the line says what was handed over, and the tap settles (review m1)', async () => {
+    vi.doMock('../../adapters/desktopShell', () => {
+      throw new TypeError('Failed to fetch dynamically imported module')
+    })
+    try {
+      const a = await held()
+      const webGot: string[] = []
+      files.got = (json) => void webGot.push(json)
+      const line = downloadLine(a)
+      const said = await downloadOn(a, line)
+      expect(webGot, 'the webview download ran, once').toHaveLength(1)
+      bothMoved(webGot[0])
+      expect(sh.copies, 'the shell is out of reach').toEqual([])
+      expect(said.map((m) => m.body)).toEqual([HANDED(COPY, WINDOW_HOLDS)])
+      expect(said[0].actions ?? []).toEqual([])
+      expect(live(a, line), 'the tap settles, as a download did').toBe(false)
+    } finally {
+      vi.doUnmock('../../adapters/desktopShell')
+    }
   })
 
   it('the tapped line settles once the copy is saved, and not before', async () => {

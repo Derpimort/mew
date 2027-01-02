@@ -13953,6 +13953,7 @@ export const useMew = create<MewState>((set, get) => {
                 post([mewMsg(heldLines.downloaded(screen))])
                 return
               }
+              if (kept.kind === 'handed') return // red: never returned yet
               if (!payload.leave) resolveNudge(msgId, label)
               post([copySavedNudge(screen, kept)])
             })

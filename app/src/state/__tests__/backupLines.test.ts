@@ -61,6 +61,9 @@ const forms: Record<keyof typeof backupLines | keyof typeof heldLines, () => str
     heldLines.copyRefused('the Downloads and Documents folders are out of reach', 'download'),
   ],
   copyIn: () => [heldLines.copyIn(SAVED.file, SAVED.folder)],
+  /* task 307 review m1: the copy the webview's download took, the desktop side out */
+  handed: () => [heldLines.handed(false, SAVED.file), heldLines.handed(true, SAVED.file)],
+  copyHanded: () => [heldLines.copyHanded(SAVED.file)],
   heldOffer: () => [
     backupLines.heldOffer(PATH, 'today 9:00'),
     backupLines.heldOffer(PATH, 'Wed Dec 30'),
@@ -132,6 +135,25 @@ describe('what MEW says about this device and its backups is positive', () => {
       'This device refused that copy just now (Access is denied. (os error 5)). "download a copy" tries again whenever you like.'
     )
     expect(line).not.toMatch(/\bsaved\b/i)
+  })
+
+  it('task 307 review n1: "show in folder" with the folder closed says where the copy was saved, a fact of the save', () => {
+    expect(heldLines.copyIn(SAVED.file, SAVED.folder)).toBe(
+      'mew-backup-2026-12-30.json was saved in Downloads.'
+    )
+  })
+
+  it('task 307 review m1: with the desktop side out, the lines say what MEW handed over and where to look, never "Saved"', () => {
+    expect(heldLines.copyHanded(SAVED.file)).toBe(
+      'I handed the system a copy to save as mew-backup-2026-12-30.json. Look for it in Downloads.'
+    )
+    for (const screen of [false, true]) {
+      const line = heldLines.handed(screen, SAVED.file)
+      expect(line).toMatch(
+        /^I handed the system a copy to save as mew-backup-2026-12-30\.json, holding .+\. Look for it in Downloads before you reload MEW\.$/
+      )
+      expect(line).not.toMatch(/\bsaved\b/i)
+    }
   })
 
   it('the storage line still says plainly where the changes are and what keeps them', () => {

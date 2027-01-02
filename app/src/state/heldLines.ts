@@ -40,6 +40,9 @@ export const heldLines = {
       ? `Saved ${saved.file} in ${saved.folder}, holding ${holds}.`
       : `The copy you just downloaded holds ${holds}.`
   },
+  /* red: the handed lines, named for the rows */
+  handed: (_screen: boolean, _file: string) => 'red stub line',
+  copyHanded: (_file: string) => 'red stub line',
   /** task 307: Settings' confirmation of a copy the shell wrote; the whole
       path follows it there, on screen only */
   copySaved: (file: string, folder: string) => `Saved ${file} in ${folder}:`,

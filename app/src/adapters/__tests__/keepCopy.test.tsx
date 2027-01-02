@@ -10,7 +10,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { dayKey } from '../../domain/time'
 import { DEFAULT_SETTINGS } from '../../domain/types'
-import { CopyNote } from '../../ui/components/CopyNote'
+import { CopyNote, CopyNoteSlot } from '../../ui/components/CopyNote'
 import { keepBackupCopy, keepCopy } from '../keepCopy'
 import { createDexieStorage } from '../storage'
 
@@ -117,6 +117,44 @@ describe('task 307: a copy the owner asks for', () => {
     expect(kept).toEqual({ kind: 'refused', reason: 'the copy reads nothing' })
     expect(asked).toEqual([])
   })
+
+  it("two taps on Settings' download while its copy is on its way make one copy, and both hear its answer (review n2)", async () => {
+    let release = () => {}
+    const asked = desktop(
+      (cmd, args) => new Promise((done) => (release = () => done(saves(cmd, args))))
+    )
+    const first = keepBackupCopy(async () => '{"week":1}', NOW)
+    const second = keepBackupCopy(async () => '{"week":2}', NOW)
+    await vi.waitFor(() => expect(asked).toHaveLength(1))
+    release()
+    const answers = await Promise.all([first, second])
+    expect(answers[1]).toEqual(answers[0])
+    expect(answers[0].kind).toBe('saved')
+    expect(asked.map((a) => a.args.json)).toEqual(['{"week":1}'])
+    /* once it is answered, the next tap asks again */
+    const asks = asked.length
+    const third = keepBackupCopy(async () => '{"week":3}', NOW)
+    await vi.waitFor(() => expect(asked).toHaveLength(asks + 1))
+    release()
+    expect((await third).kind).toBe('saved')
+  })
+
+  it("with MEW's desktop side out (one reload away), the copy is the webview's download, as before the shell wrote copies, and the answer says it was handed over (review m1)", async () => {
+    const asked = desktop(saves)
+    vi.resetModules()
+    vi.doMock('../desktopShell', () => {
+      throw new TypeError('Failed to fetch dynamically imported module')
+    })
+    try {
+      const out = await import('../keepCopy')
+      expect(await out.keepCopy('{"week":1}', NAME)).toEqual({ kind: 'handed', file: NAME })
+      expect(web.got).toEqual([{ json: '{"week":1}', name: NAME }])
+      expect(asked, 'the shell is out of reach: nothing asked').toEqual([])
+    } finally {
+      vi.doUnmock('../desktopShell')
+      vi.resetModules()
+    }
+  })
 })
 
 describe("task 307: Settings' note under its download", () => {
@@ -132,7 +170,7 @@ describe("task 307: Settings' note under its download", () => {
     expect(html).toContain('class="copy-note"')
     expect(html).toMatch(
       new RegExp(
-        `role="status">Saved ${NAME.replace(/\./g, '\\.')} in Downloads: <span class="copy-path">`
+        `class="copy-note-text">Saved ${NAME.replace(/\./g, '\\.')} in Downloads: <span class="copy-path">`
       )
     )
     expect(html).toContain(`${HOME}/Downloads/${NAME}`)
@@ -149,12 +187,39 @@ describe("task 307: Settings' note under its download", () => {
     expect(html).not.toMatch(/Saved|show in folder|copy-path/)
   })
 
+  it('a copy handed to the webview\'s download (the desktop side out): its name and where to look, with no path and no "show in folder" (review m1)', () => {
+    const html = renderToStaticMarkup(<CopyNote kept={{ kind: 'handed', file: NAME }} />)
+    expect(html).toContain('data-copy="handed"')
+    expect(html).toContain(
+      `I handed the system a copy to save as ${NAME}. Look for it in Downloads.`
+    )
+    expect(html).not.toMatch(/Saved|show in folder|copy-path|refused/)
+  })
+
+  it("the note's live region is on the page before any copy is asked, and each note arrives inside it, the one region (review m2)", () => {
+    expect(renderToStaticMarkup(<CopyNoteSlot kept={null} />)).toBe(
+      '<div class="copy-slot" role="status"></div>'
+    )
+    for (const kept of [
+      saved,
+      { kind: 'handed' as const, file: NAME },
+      { kind: 'refused' as const, reason: 'Access is denied. (os error 5)' },
+    ]) {
+      const html = renderToStaticMarkup(<CopyNoteSlot kept={kept} reveal={async () => {}} />)
+      expect(html.startsWith('<div class="copy-slot" role="status"><div class="copy-note"')).toBe(
+        true
+      )
+      expect(html.match(/role="status"/g), 'one live region, the slot').toHaveLength(1)
+    }
+  })
+
   it('"download" in Settings keeps the export through the same adapter, and the note sits under its row', () => {
     const page = readFileSync(new URL('../../ui/pages/SettingsPage.tsx', import.meta.url), 'utf8')
     expect(page).toContain('keepBackupCopy(exportData, new Date())')
     expect(page).not.toContain('downloadJson(')
     const row = page.indexOf('t="Backup &amp; restore"')
-    const note = page.indexOf('{copyNote && <CopyNote kept={copyNote} />}')
+    /* the slot is there on the desktop before any copy (review m2) */
+    const note = page.indexOf('{isTauri() && <CopyNoteSlot kept={copyNote} />}')
     const webRow = page.indexOf('{!isTauri() && storageKept === false && (')
     expect(row).toBeGreaterThan(0)
     expect(note).toBeGreaterThan(row)

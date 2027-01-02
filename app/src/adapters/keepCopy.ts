@@ -9,8 +9,12 @@ import { backupDownloadName, downloadJson } from './download'
    in: the export the download always used, which carries no key. */
 
 /** What became of a copy the owner asked for. */
+/* red: 'handed' is named for the rows; nothing returns it yet */
 export type KeptCopy =
-  { kind: 'downloaded' } | ({ kind: 'saved' } & SavedCopy) | { kind: 'refused'; reason: string }
+  | { kind: 'downloaded' }
+  | ({ kind: 'saved' } & SavedCopy)
+  | { kind: 'handed'; file: string }
+  | { kind: 'refused'; reason: string }
 
 /** The words of a refusal: the shell's reason, or an error's message. */
 export const reasonOf = (err: unknown): string =>
