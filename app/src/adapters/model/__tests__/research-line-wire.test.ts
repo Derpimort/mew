@@ -18,6 +18,7 @@ import {
   streamedSearch,
   textTurn,
   thinkingBlock,
+  toolUse,
   type Ev,
 } from './anthropicSse'
 import { BRAIN_PIECE, BRAIN_TOKEN, CRED, CRED_PIECE, KEY, KEY_PIECE, KEYS } from './keyShapes'
@@ -54,6 +55,15 @@ function wire(respond: () => Response) {
   vi.stubGlobal(
     'fetch',
     vi.fn(async () => respond())
+  )
+}
+
+/** one answer per step of the turn, in order */
+function wireSteps(...steps: (() => Response)[]) {
+  let step = 0
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => steps[Math.min(step++, steps.length - 1)]())
   )
 }
 
@@ -160,7 +170,7 @@ describe('Anthropic: a search that comes back empty or with its error code says 
     expect(story(await run(ANTHROPIC()))).toEqual([
       SEARCH_STARTS,
       'searching: focus block length studies…',
-      'the search came back empty; writing from what MEW knows…',
+      'the search came back empty',
       WRITING,
       '¶',
     ])
@@ -183,13 +193,13 @@ describe('Anthropic: a search that comes back empty or with its error code says 
     expect(story(await run(ANTHROPIC()))).toEqual([
       SEARCH_STARTS,
       'searching: focus block length studies…',
-      `${words}; writing from what MEW knows…`,
+      words,
       WRITING,
       '¶',
     ])
   })
 
-  it('an error after a search that found pages writes from what came back', async () => {
+  it('an error after a search that found pages says the error alone', async () => {
     wire(() =>
       anthropicSse([
         start(),
@@ -199,9 +209,47 @@ describe('Anthropic: a search that comes back empty or with its error code says 
         ...finish('end_turn'),
       ])
     )
-    expect(lines(await run(ANTHROPIC()))).toContain(
-      "this turn's searches are all used; writing from what came back…"
+    expect(lines(await run(ANTHROPIC()))).toContain("this turn's searches are all used")
+  })
+})
+
+/* The case a browser check walked: the first search came back busy, the turn
+   then listed the week's blocks and searched again, and found pages. The line
+   had said 'writing from what MEW knows…' at the busy search, an ending that
+   did not come. */
+describe('the walked case: a busy search, a tool, then a search that finds pages', () => {
+  it('no line says what did not happen: the busy line says that alone, and writing comes with the answer', async () => {
+    wireSteps(
+      () =>
+        anthropicSse([
+          start(),
+          ...streamedSearch(0, 'srv_1', 'focus block length studies', {
+            error_code: 'too_many_requests',
+          }),
+          ...toolUse(2, 'toolu_1', 'list_blocks', {}),
+          ...finish('tool_use'),
+        ]),
+      () =>
+        anthropicSse([
+          start(),
+          ...streamedSearch(0, 'srv_2', 'focus block length studies', HITS),
+          ...answer(2),
+          ...finish('end_turn'),
+        ])
     )
+    const said = story(await run(ANTHROPIC()))
+    expect(said).toEqual([
+      SEARCH_STARTS,
+      'searching: focus block length studies…',
+      'the search is busy just now',
+      SEARCH_STARTS,
+      'searching: focus block length studies…',
+      'reading what came back · 2 pages…',
+      WRITING,
+      '¶',
+    ])
+    /* before the answer's first words, no line says MEW is writing it */
+    for (const line of said.slice(0, said.indexOf(WRITING))) expect(line).not.toMatch(/writ/)
   })
 })
 
