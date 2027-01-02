@@ -16,8 +16,7 @@
 
    Shifted Date by init script (Wednesday 2027-01-13, 09:40, running), every non-local host
    blocked, neutral names; 0 page errors and 0 console errors (the cut chunk's own aside, by name)
-   and 0 non-local requests asserted. Written by ui-tester-view while local runs were paused:
-   CI's e2e job is its first run. */
+   and 0 non-local requests asserted. */
 
 import { expect, test, type BrowserContext, type Page } from '@playwright/test'
 

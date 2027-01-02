@@ -584,7 +584,7 @@ function planParts(
 /** "add" made a block beside one of the same name that day (task 73): the
     ask under the receipt. One tap takes the new block back and moves the one
     already there to its time; the other keeps both. It rides the reader chunk
-    (the bundle rule, board 4486), so a plan made before the reader is in
+    (the bundle rule), so a plan made before the reader is in
     names the twin in its receipt and offers the tap from the next one on. */
 export function twinOffer(
   made: Block,

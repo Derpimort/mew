@@ -41,8 +41,7 @@
    Expected RED on the tip: frames in carbon's background from the first paint until the store
    loads. The message gives every frame, as runs of one colour with their times.
    Clock: helpers.ts's ?t=09:40, no page.clock (nothing here waits on the time). Every host but
-   this machine is refused; 0 page errors, 0 console errors and 0 refused requests asserted.
-   Written by ui-tester-view while local runs were paused: CI's e2e job is its first run. */
+   this machine is refused; 0 page errors, 0 console errors and 0 refused requests asserted. */
 
 import { expect, test, type BrowserContext, type Page } from '@playwright/test'
 import { AT, boot } from './helpers'

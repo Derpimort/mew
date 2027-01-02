@@ -12,11 +12,21 @@ How MEW ships, and how a release entry becomes a GitHub Release.
   installers for 7 days as an artifact named `mew-<version>-<os>-<arch>`, so a release candidate
   can be installed before any tag: `gh workflow run desktop.yml --ref <rc branch>`, then
   `gh run download <run id> --name mew-<version>-windows-x64` (or `-linux-x64`, `-macos-arm64`).
+  On Windows the file to download and to name in release notes is the one-click setup,
+  `MEW_<version>_x64-setup.exe`: no pages, no admin prompt, installed for the signed-in user, and
+  MEW opens when it is done. The `.msi` beside it is for IT: per-machine (Program Files, admin),
+  with Windows Installer's own wizard. See *Install proof* below.
+  Installed, a build says its version on the last line of Settings (`MEW <version>`, as the shell
+  itself reports it): read it there before ticking a candidate or a release as the one under test.
 - **Web** (`app/dist`) ships from the same tree, dockerized and deployed separately — the
   multi-stage image runs tests and typecheck inside the build, then serves the static bundle on
   unprivileged nginx with a strict CSP. See the `Makefile` (`make image` / `make up` /
-  `make refresh`) and `docker-compose.yml`. The web build carries no version of its own; it
-  rides the same [`CHANGELOG.md`](../CHANGELOG.md) story as the matching desktop tag.
+  `make refresh`) and `docker-compose.yml`. The web build names the version `tauri.conf.json`
+  held when it was built, on the same last line of Settings. The image builds from `app/`, and
+  `docker-compose.yml` hands it that file as a named build context (Compose 2.17 or later); a
+  plain `docker build app/` needs `--build-arg MEW_VERSION=<version>`, and a build with no
+  version stops rather than ship Settings without the line. It rides the same
+  [`CHANGELOG.md`](../CHANGELOG.md) story as the matching desktop tag.
 
 Both surfaces share one source of release notes: the [`CHANGELOG.md`](../CHANGELOG.md) at the
 repo root, in [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format.
@@ -66,6 +76,204 @@ anything that needs a desktop session: the container has no session bus, so the 
 notifications and the global shortcut are not exercised, and the `gbrain` sidecar's health is not
 asserted. It runs on a dry-run only and does not gate the tag path; whether it should is the
 owner's call.
+
+## Install proof: the Windows setup is one click
+
+The Windows setup skips every wizard page: `desktop/src-tauri/windows/hooks.nsh` (Tauri's
+`bundle.windows.nsis.installerHooks`) turns a double-click into the NSIS template's own passive
+run, opens MEW when it is done, and asks once, at the start, before closing a MEW that is open,
+whether it runs from the per-user folder or from an MSI install that setup is about to remove
+(`desktop/src-tauri/windows/English.nsh` holds the prompt's words, which the uninstaller shows too).
+The install is per-user (`installMode: currentUser`): the program goes to `%LOCALAPPDATA%\MEW`, and
+the data lives apart from it, where it always has: the week and settings in the webview profile under
+`%LOCALAPPDATA%\com.derpimort.mew\EBWebView`, the shell's own files under
+`%APPDATA%\com.derpimort.mew` and `%LOCALAPPDATA%\com.derpimort.mew`, and the backups in
+`Documents\MEW`. The uninstaller leaves all of them unless its "Delete the application data" box is
+ticked, and never touches `Documents\MEW`.
+
+A dry-run's Windows leg proves it on its clean runner
+(`desktop/scripts/windows-install-proof.ps1`): a double-click that finishes with no input and opens
+MEW once, for this user, with no admin rights asked; the uninstaller as Windows Settings runs it
+with MEW open (its page, its question in words that fit it, and Cancel leaving MEW open) and the
+data a silent uninstall leaves; an upgrade over the newest published release's per-user install,
+with that MEW open (setup asks in a box that stays above other windows, OK goes on; one copy, the
+data folders untouched); the updater's own passive run (`/P /UPDATE /R`) starting MEW exactly once;
+a double-click on the same version with MEW open, where Cancel ends setup with no window left and
+MEW still open, and OK is the one click before MEW opens again once; a switch from the MSI, whose
+own removal question is the one click; and the same switch with the MSI's MEW open, where setup
+asks about it first and OK comes before msiexec's question. The screenshots, the log and a summary
+table land in the artifact `mew-<version>-windows-x64-install-proof`, and the table in the job summary.
+The script shoots the whole screen and installs, closes and removes MEW, so it refuses to start off
+CI (exit 2, before it writes anything) unless `-CleanVm` says it is on a clean virtual machine made
+for it; the step checks that refusal first.
+
+**What OK costs.** Setup closes an open MEW the way a Windows shutdown does, as the earlier
+installer did: the saved week and settings stay, but the backup that was waiting is not written,
+and a change MEW had not yet saved can be lost. Quitting MEW from its tray icon before running
+setup takes that backup first; the prompt says so.
+
+**What it does not prove.** The runner is elevated with UAC off, so the admin prompt an MSI user
+meets when the setup removes the MSI is not on screen. The setup is unsigned, so on a normal
+machine SmartScreen can stop it first ("Windows protected your PC": More info, then Run anyway)
+until the file has a reputation; signing it is the owner's decision. The data folders are checked
+by a file the proof leaves in each, not by reading the week. Like the Linux smoke, it runs on a
+dry-run only and does not gate the tag path.
+
+## The updater's signing key (set from 2026.12.1)
+
+An installed MEW accepts an update only when the update's signature verifies against the public
+key it was built with (`plugins.updater.pubkey` in `desktop/src-tauri/tauri.conf.json`). The
+updater cannot skip that check.
+
+- **Where the key lives.** The public half is committed in `plugins.updater.pubkey` (minisign key
+  id `B1600916CDAB4720`). The private half and its password are the repository secrets
+  `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. The maintainer holds the
+  private half and its password; no one else reads, asks for or handles them, and no log,
+  artifact, pull request or note carries them.
+- **What each build does with it.** With the secret set, `desktop.yml`'s build job:
+  - signs the updater artifacts (Windows: the `.msi` and the NSIS `-setup.exe`; macOS: the
+    `.app.tar.gz`; Linux: the `.deb`) and, on a tag, uploads `latest.json` with an entry for each;
+  - then verifies every signature it just made against the committed public key, the way the
+    updater does (`desktop/scripts/verify-updater-signatures.mjs`, step "Verify the updater
+    signatures against the committed public key"). A pair that does not match fails that step by
+    name, and on a tag `publish` never makes the release live.
+  A Linux install updates from the new `.deb`.
+- **What "restart now" does on each platform.**
+  - Windows: MEW's exit routine runs (the backup that waits, then the brain and Claude Code
+    stop), the installer takes over, and MEW exits. The installer starts the new version when
+    it is done.
+  - macOS: the updater swaps the app bundle in place, asking for an administrator password when
+    its folder is not writable. Then MEW shuts down the way a quit does and starts the new
+    version. The system starts it without bringing it to the front (`open -n -g`).
+  - Linux: the updater installs the new `.deb` with `dpkg -i`, asking for the system password
+    through pkexec. If pkexec is missing or the password is declined there, a second password
+    box follows where zenity or kdialog is installed (a separate program MEW opens), and that
+    password goes to `sudo -S`: the owner may be asked twice. Then MEW shuts down the way a quit
+    does and starts the new version.
+  An install that fails keeps the old version running. MEW says why in chat ("The update is on
+  hold: …") and offers the update again at its next start.
+- **If that check goes red on a tag.** The build has already put the signed installers and
+  `latest.json` into the tag's draft release when the check runs. The red fails the `release`
+  job, so `publish` never makes that draft live and no install sees it. To recover:
+  1. delete that draft release;
+  2. fix the pair: set the secrets to the private half of the committed key, or, if the
+     committed public key is the wrong half, merge the right one through a pull request;
+  3. tag again. If the committed key changed, delete the tag (`git push origin
+     :refs/tags/vYYYY.M.PATCH`, and `git tag -d` locally) and tag the fixed commit. If only the
+     secrets changed, re-run **all** jobs of the tag's run: a re-run of the failed jobs alone
+     would leave the Linux `.deb` out of the new draft.
+- **The half-set-up state fails early.** A signing secret with the placeholder (or an empty)
+  public key fails the promotion and tag guards (`check-release-version.mjs --promotion` and
+  `--tag`, which see `HAS_SIGNING_KEY`).
+- **Losing or rotating the key costs one manual reinstall on every install.** Each install trusts
+  only the public key it shipped with. Lose the private key or its password, or replace the pair,
+  and no later update verifies on an existing install: each one must install a build carrying the
+  new public key by hand, once; updates flow again after that. The maintainer keeps a backup of
+  both.
+- **2026.12.0 and earlier shipped the placeholder.** Those installs can verify no update at all, so
+  2026.12.1 must be installed by hand on them once. From 2026.12.1 on, MEW updates itself.
+
+## Proving an update by hand (macOS and Linux)
+
+No CI run installs an update. The dry-run proves that MEW builds, signs and bundles, and the Linux
+launch smoke installs a fresh `.deb`, not an update. Only a real update on a real desktop shows:
+
+- the install itself (pkexec needs a desktop session with a polkit agent; the macOS bundle swap);
+- MEW starting again, as the new version;
+- the one-MEW lock handed over to the new process (a session bus name on Linux, a socket on
+  macOS);
+- the new window showing the week.
+
+Do this once per platform for a release that changes the updater or the way out. Use a throwaway
+signing pair made for the test, never the release key.
+
+1. From `desktop/`, make the throwaway pair in a folder outside the repository:
+   `pnpm tauri signer generate -w <scratch>/test.key`.
+2. Write `<scratch>/test-a.json`. It puts the test key and a local endpoint in place of the
+   release's for these builds alone; nothing committed changes:
+   ```json
+   {
+     "bundle": { "createUpdaterArtifacts": true },
+     "plugins": {
+       "updater": {
+         "pubkey": "<the one line in test.key.pub>",
+         "endpoints": ["http://127.0.0.1:8765/latest.json"],
+         "dangerousInsecureTransportProtocol": true
+       }
+     }
+   }
+   ```
+   Copy it to `<scratch>/test-b.json` and add `"version": "2026.12.99"` (any version above A's).
+3. Build both with the test pair, after the sidecar (`node scripts/build-sidecar.mjs`). Set
+   `TAURI_SIGNING_PRIVATE_KEY` to `<scratch>/test.key` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`
+   to its password in the shell. Then build A, the version under test, with
+   `pnpm tauri build --config <scratch>/test-a.json`, and keep its installer. Build B the same
+   way with `test-b.json`.
+4. Put B's update and a `latest.json` in a folder, and serve it with
+   `python3 -m http.server 8765`. The update is the `.deb` on Linux, or `MEW.app.tar.gz` on
+   macOS, with its `.sig` beside it:
+   ```json
+   {
+     "version": "2026.12.99",
+     "platforms": {
+       "linux-x86_64-deb": {
+         "signature": "<the .deb.sig's text>",
+         "url": "http://127.0.0.1:8765/<B's .deb>"
+       },
+       "darwin-aarch64": {
+         "signature": "<MEW.app.tar.gz.sig's text>",
+         "url": "http://127.0.0.1:8765/MEW.app.tar.gz"
+       }
+     }
+   }
+   ```
+   On an Intel Mac, use `darwin-x86_64`.
+5. Install A as the owner would:
+   - on Linux, `sudo dpkg -i` A's `.deb`;
+   - on macOS, move A's app into `/Applications` first. An app started from the disk image, or
+     from Downloads without moving it, runs from a translocated path, and its update fails.
+   Start MEW and make one edit. On Linux, start it from the app menu, not from the terminal
+   that ran `sudo`: the updater's last try is a plain `sudo`, which would ask in that terminal,
+   or go ahead without asking while that terminal's `sudo` is still fresh. Wait for the line
+   "v2026.12.99 is downloaded and ready", then tap "restart now".
+6. Check each point and record it in the release's notes:
+   - the password prompt. On Linux, pkexec asks: give it the password. On macOS an admin
+     account gets none (see below);
+   - MEW closes and comes back by itself, as B. On macOS, About MEW shows 2026.12.99. On Linux,
+     `dpkg -s <name>` shows B's version (`dpkg-deb -f <B's .deb> Package` gives the name), and
+     the running MEW's `/proc/<pid>/exe` does not end in `(deleted)`;
+   - the edit made before the tap is there;
+   - one MEW runs: one MEW process and one tray icon. A second launch brings the same window
+     forward;
+   - no brain or Claude Code process is left from A: note their process ids before the tap;
+     they are gone after it. B starts its own brain; Claude Code starts again with the first
+     turn that uses it;
+   - where the window comes up. On macOS the system starts MEW without bringing it to the
+     front: note whether the window sits behind the app in front, and that a click on MEW's
+     Dock icon raises it. On Linux, note whether the new window takes focus (the window
+     manager decides);
+   - on Linux, a quit from the tray before the install answers closes MEW, and it stays
+     closed. That is the designed outcome, not a failure. A quit while pkexec's box is up
+     (only where the tray stays reachable: GNOME's box holds the pointer and the keys), or
+     while `dpkg` runs: pkexec and `dpkg` go on without MEW, and once they finish, the next
+     start runs B. A quit while MEW's own box is up (decline pkexec to reach it): that box
+     stays on screen after MEW closes. Cancel it: a password given there goes nowhere, nothing
+     installs, and the next start offers the update again. A quit after the install answers is
+     held and ends in the restart, but that window is one backup flush with nothing on screen,
+     too short to reach by hand. The rows prove it
+     (`an_update_installed_outside_windows_shuts_mew_down_then_restarts_it`).
+
+   Then the refusal: reinstall A, start it the same way, wait for the line again, tap "restart
+   now", and decline every password prompt. MEW keeps running A and says "The update is on
+   hold: …". On Linux, pkexec asks, then MEW's own box where zenity or kdialog is installed. On
+   macOS an admin account gets no prompt: the bundle's folder is writable, so the update
+   installs. To reach a prompt there, run this pass from a standard account, or with the app's
+   folder not writable. That also takes the updater's admin path, which the plain swap never
+   reaches.
+
+   Last, on Linux where zenity or kdialog is installed, MEW's own box: reinstall A, start it
+   the same way, tap "restart now", decline pkexec, and give the password to MEW's own box. MEW
+   comes back as B.
 
 ## Versioning: CalVer (since 2026.9.0)
 
@@ -133,6 +341,18 @@ continuation lines — which collides with every other open PR's bullet and, wor
 of releases that already shipped. Their text is what every audit of these notes rests on, so it stays
 byte-identical once a version is cut. Match the surrounding style by hand (a `###` heading followed
 straight by its bullets) and check the edit with `node desktop/scripts/check-changelog.mjs CHANGELOG.md`.
+
+The shell's lockfile, `desktop/src-tauri/Cargo.lock`, is checked in the same workflow, as its last
+step, on every PR that touches it or one of the shell's `Cargo.toml` files. `cargo metadata --locked`
+resolves the whole workspace against the lock, for every platform, without compiling. It fails when
+a requirement in any of those `Cargo.toml` files is not met by the lock (cargo would have to rewrite
+it), and when a checksum in the lock is not the one crates.io records for that version. Two gates
+already hold the lock that way, with a compile: `mew-bridge.yml`'s `cargo test --locked` on PRs that
+touch `desktop/src-tauri/**`, and `desktop.yml`'s `cargo check --locked` on PRs into `main`. This
+step gives the same answer in seconds, as a named step of the check PRs into the RC read. It does
+not say the lock is the newest it could be, nor that every version in it is still published: a
+locked version that was since yanked still resolves. The release job's own `tauri build` still runs
+without `--locked`.
 
 Releases before 2026.9.0 (`v0.1.1` … `v0.7.0`) were SemVer; their tags and changelog sections stand.
 

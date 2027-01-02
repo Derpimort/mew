@@ -10,6 +10,20 @@ import { toolCardLabel } from '../toolCard'
 
 /** a Tuesday — offsets land on nameable weekdays (2 → Thursday) */
 const TODAY = '2026-06-09'
+const QUERY_TOOLS = [
+  'complete',
+  'uncomplete',
+  'move',
+  'edit',
+  'remove',
+  'resize',
+  'duplicate',
+  'relativeMove',
+  'split',
+  'merge',
+  'batch',
+  'retag',
+]
 
 describe('#282 — per-tool verbs and targets', () => {
   it('plan: places → "placing blocks" with day + time range', () => {
@@ -71,6 +85,12 @@ describe('#282 — per-tool verbs and targets', () => {
       verb: 'taking it off',
       target: 'gym',
     })
+  })
+
+  it.each(QUERY_TOOLS)('%s: the target drops only a trailing courtesy', (name) => {
+    for (const courtesy of ['please', 'pls', 'thanks', 'thank you'])
+      expect(toolCardLabel(name, { query: `deck review ${courtesy}` }).target).toBe('deck review')
+    expect(toolCardLabel(name, { query: 'please review' }).target).toBe('please review')
   })
 
   it('a #320 referent sentinel degrades to the bare verb, never the raw @query', () => {

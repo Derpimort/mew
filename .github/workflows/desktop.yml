@@ -55,6 +55,9 @@ jobs:
       # PR (head = vYYYY.MM-rcN, e.g. v2026.09-rc1; the legacy v*-rc spelling matches too).
       - name: Guard the release version (promotion)
         if: startsWith(github.head_ref, 'v') && contains(github.head_ref, '-rc')
+        # a signing key set with the placeholder public key fails here (#353)
+        env:
+          HAS_SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
         run: node desktop/scripts/check-release-version.mjs --promotion
       - run: sudo apt-get update && sudo apt-get install -y $APT_DEPS
       - uses: dtolnay/rust-toolchain@stable
@@ -206,6 +209,12 @@ jobs:
   #   Linux .deb is launched and checked (the launch smoke)
   release:
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    # Whether the updater's signing key is set, for every step below: the tag guard (a
+    # signing key with the placeholder public key fails it, #353), the switch that makes
+    # signed updater artifacts, and the check that they verify. The `secrets` context is
+    # not available in a step's `if:`, so it is resolved here (job env can read secrets).
+    env:
+      HAS_SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -233,6 +242,8 @@ jobs:
         run: node desktop/scripts/check-release-version.mjs --shape
       - name: Guard the release version (tag matches config)
         if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          HAS_SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
         run: node desktop/scripts/check-release-version.mjs --tag ${{ github.ref_name }}
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y $APT_DEPS
@@ -254,12 +265,10 @@ jobs:
       # from. node (not jq) so the patch is identical on Linux and Windows; the
       # committed file is never touched — no key → no flip → keyless build
       # succeeds and self-update simply stays dormant (graceful degradation).
-      # the `secrets` context isn't available in a step `if:`, so resolve the
-      # gate into an env bool first (env values CAN read secrets) and branch on it
+      # the `secrets` context isn't available in a step `if:`, so the gate is the
+      # job's HAS_SIGNING_KEY (set from the secret in the job's env, above)
       - name: Enable signed updater artifacts (only when a signing key is set)
         if: env.HAS_SIGNING_KEY == 'true'
-        env:
-          HAS_SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
         run: node -e "const f='desktop/src-tauri/tauri.conf.json',c=require('./'+f);c.bundle.createUpdaterArtifacts=true;require('fs').writeFileSync(f,JSON.stringify(c,null,2)+'\n');console.log('createUpdaterArtifacts set true (signing key present)')"
       - uses: tauri-apps/tauri-action@v1
         env:
@@ -282,6 +291,18 @@ jobs:
           # …and only assemble + upload latest.json when those signatures exist.
           # (tauri-action v1 renamed includeUpdaterJson → uploadUpdaterJson; #245)
           uploadUpdaterJson: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+      # The signing secret and the committed public key must be a pair: an installed MEW
+      # accepts an update only if its signature verifies against plugins.updater.pubkey, so
+      # a mismatched pair ships updates every client drops without a word. Verify each
+      # updater signature this build just made against the committed key, the way the
+      # updater does, and fail by name if one does not (desktop/scripts/
+      # verify-updater-signatures.mjs). Every leg must have made some (--require): Windows
+      # the msi and nsis, macOS the app.tar.gz, Linux the deb (tauri-cli signs a .deb too,
+      # and latest.json carries it). On a tag a red fails the build job, so `publish` never
+      # makes the draft live.
+      - name: Verify the updater signatures against the committed public key
+        if: env.HAS_SIGNING_KEY == 'true'
+        run: node desktop/scripts/verify-updater-signatures.mjs --require
       # Dry-run only: keep the installers this build just made as a workflow
       # artifact, so a release candidate can be installed and tried before any
       # tag. A tag build skips both steps — it publishes to the GitHub Release,
@@ -332,6 +353,46 @@ jobs:
         with:
           name: ${{ steps.dryrun.outputs.name }}-launch-smoke
           path: launch-smoke/
+          if-no-files-found: warn
+          retention-days: 7
+      # Dry-run only, Windows only: the one-click setup, the way a person meets it
+      # (task 291). desktop/scripts/windows-install-proof.ps1 double-clicks the setup just
+      # built on this clean runner and fails unless it finishes with no input and MEW opens
+      # once, for this user. Then, in order: the uninstaller with MEW open and the data it
+      # leaves; an upgrade over the newest published release's per-user install, with that
+      # MEW open; the updater's own passive run; a double-click while MEW is open; a switch
+      # from the MSI, then the same with the MSI's MEW open. It runs after the upload above,
+      # like the Linux smoke. See .github/RELEASES.md.
+      - name: Install proof (Windows setup, one click)
+        id: installproof
+        if: runner.os == 'Windows' && github.event_name == 'workflow_dispatch'
+        timeout-minutes: 30
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # off CI and without -CleanVm the script refuses before it shoots or writes anything:
+          # checked first, with the Actions variable cleared, as on a personal machine
+          $refused = pwsh -NoProfile -Command '$env:GITHUB_ACTIONS = $null; ./desktop/scripts/windows-install-proof.ps1 -Setup x -Msi x -OldSetup x -Version x -Out refused-run; exit $LASTEXITCODE'
+          $code = $LASTEXITCODE
+          if ($code -ne 2 -or (Test-Path refused-run) -or "$refused" -notmatch 'CleanVm') { throw "off CI the proof did not refuse: exit $code, '$refused'" }
+          Write-Host "off CI the proof refuses (exit $code, nothing written): $refused"
+          $version = node -p "require('./desktop/src-tauri/tauri.conf.json').version"
+          $setup = (Get-ChildItem desktop/src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1).FullName
+          $msi = (Get-ChildItem desktop/src-tauri/target/release/bundle/msi/*.msi | Select-Object -First 1).FullName
+          # the earlier MEW: the newest published release that is not this version
+          $tag = gh release list --repo "$env:GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 10 --json tagName --jq '.[].tagName' |
+            Where-Object { $_ -ne "v$version" } | Select-Object -First 1
+          gh release download $tag --repo "$env:GITHUB_REPOSITORY" --pattern '*x64-setup.exe' --dir earlier
+          $old = (Get-ChildItem earlier/*-setup.exe | Select-Object -First 1).FullName
+          ./desktop/scripts/windows-install-proof.ps1 -Setup $setup -Msi $msi -OldSetup $old -Version $version -Out install-proof
+      # what the proof saw, pass or fail: the screenshots, its log and its summary
+      - name: Keep the install proof's screenshots and log
+        if: ${{ !cancelled() && steps.installproof.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.dryrun.outputs.name }}-install-proof
+          path: install-proof/
           if-no-files-found: warn
           retention-days: 7
 

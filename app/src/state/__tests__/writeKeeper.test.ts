@@ -536,12 +536,27 @@ describe('task 139: what is on its way, for the journal a close writes', () => {
    first, and asks before it writes whether that copy is still the one here.
    A restore, a put-back or a wipe that landed meanwhile, or a start that read
    the copy again, means no: the copy it belonged to is gone. The rows read
-   the keeper through a cast, so the release fails them at their claims. */
-type Copies = { replaced?: () => number; same?: (copy: number) => Promise<boolean> }
+   the keeper through a cast, so the release fails them at their claims.
+   Task 277: the check is writeIn's (the write it starts, here one that
+   writes nothing, runs only on a yes); before it, same's. */
+type Copies = {
+  replaced?: () => number
+  same?: (copy: number) => Promise<boolean>
+  writeIn?: (copy: number, write: () => Promise<void>, change?: boolean) => Promise<boolean>
+  /* task 302 */
+  mark?: () => () => boolean
+}
 type Kept = ReturnType<typeof keepWrites<StoragePort>>
 const copyNow = (s: Kept) => (s.keeper as unknown as Copies).replaced?.()
-const stillOn = (s: Kept, copy: number | undefined) =>
-  (s.keeper as unknown as Copies).same?.(copy as number) ?? Promise.resolve(undefined)
+const writeIn = (s: Kept, copy: number | undefined, write: () => Promise<void>, change?: boolean) =>
+  (s.keeper as unknown as Copies).writeIn?.(copy as number, write, change) ??
+  Promise.resolve(undefined)
+const stillOn = (s: Kept, copy: number | undefined) => {
+  const k = s.keeper as unknown as Copies
+  return k.writeIn
+    ? writeIn(s, copy, async () => {})
+    : (k.same?.(copy as number) ?? Promise.resolve(undefined))
+}
 const REPLACES: [string, (s: Kept) => Promise<unknown>][] = [
   ['a restore', (s) => s.importJson('{}', { restore: true })],
   ['a put-back', (s) => s.importJson('{}', { putBack: 'restore-1' })],
@@ -672,5 +687,308 @@ describe('task 281: recovered waits for every write on its way, held or sent', (
     await wait(RETRY_MS[0])
     expect(db.tables.blocks.get('b'), 'SPEC: the retry landed it').toEqual({ id: 'b', v: 2 })
     expect(h.recovered).toHaveBeenCalledTimes(1)
+  })
+})
+
+/* Task 277: the copy check and the write are one step for a replace. A yes
+   starts the write in the turn of the answer, so its transaction opens
+   before any later replace's; the write counts as admitted until it settles,
+   and a replace that begins meanwhile lets it land first, for up to 3 s from
+   its start. No write is admitted while a replace runs, so the two waits
+   never meet: a write asked then waits for the replace and is told the copy
+   moved. */
+describe('task 277: a write past its copy check lands before a replace that begins while it runs', () => {
+  /** a write that waits until `land()` */
+  const heldWrite = () => {
+    let land!: () => void
+    const at = new Promise<void>((done) => (land = done))
+    return { write: () => at, land }
+  }
+  /** the keeper over a store whose import and wipe say when they run */
+  const watched = () => {
+    const { port } = fakeStore()
+    const ran: string[] = []
+    port.importJson = async (_json: string, opts?: { putBack?: string }) => {
+      ran.push(opts?.putBack ? 'put-back' : 'restore')
+    }
+    return { s: keepWrites(port, hooks()), ran }
+  }
+
+  it('a yes starts the write in the turn of the answer', () => {
+    const { s } = watched()
+    const calls: string[] = []
+    void writeIn(s, copyNow(s), async () => {
+      calls.push('write')
+    })
+    expect(calls, 'the write started before the answer returned').toEqual(['write'])
+  })
+
+  it('a restore that begins while the write runs waits for it, then lands', async () => {
+    const { s, ran } = watched()
+    const w = heldWrite()
+    const writing = writeIn(s, copyNow(s), w.write)
+    const restoring = s.importJson('{}', { restore: true })
+    await wait(1_000)
+    expect(ran, 'the import waits while the write runs').toEqual([])
+    w.land()
+    expect(await writing, 'the write was in its copy').toBe(true)
+    await restoring
+    expect(ran, 'then the import lands').toEqual(['restore'])
+  })
+
+  it("past 3 s from the write's start, the replace goes on", async () => {
+    const { s, ran } = watched()
+    const w = heldWrite()
+    void writeIn(s, copyNow(s), w.write)
+    const restoring = s.importJson('{}', { restore: true })
+    await wait(2_900)
+    expect(ran, 'within 3 s the import waits').toEqual([])
+    await wait(200)
+    await restoring
+    expect(ran, 'past 3 s it goes on').toEqual(['restore'])
+    w.land()
+  })
+
+  it('a write asked while a replace waits for one admitted waits for the replace, and is told the copy moved: no cycle', async () => {
+    const { s, ran } = watched()
+    const w = heldWrite()
+    const before = copyNow(s)
+    void writeIn(s, before, w.write)
+    const restoring = s.importJson('{}', { restore: true })
+    let answer: boolean | undefined | 'waiting' = 'waiting'
+    const late = vi.fn(async () => {})
+    void writeIn(s, before, late).then((a) => (answer = a))
+    await wait(0)
+    expect(answer, 'it waits for the replace').toBe('waiting')
+    w.land()
+    await restoring
+    await wait(0)
+    expect(ran).toEqual(['restore'])
+    expect(answer, 'the replace landed: the copy moved').toBe(false)
+    expect(late, 'and it wrote nothing').not.toHaveBeenCalled()
+  })
+
+  it('two replaces that begin while the write runs both wait for it, then land in order', async () => {
+    const { s, ran } = watched()
+    const w = heldWrite()
+    void writeIn(s, copyNow(s), w.write)
+    const restoring = s.importJson('{}', { restore: true })
+    const puttingBack = s.importJson('{}', { putBack: 'restore-1' })
+    await wait(1_000)
+    expect(ran, 'neither runs while the write does').toEqual([])
+    w.land()
+    await restoring
+    await puttingBack
+    expect(ran, 'then both land, in order').toEqual(['restore', 'put-back'])
+  })
+})
+
+/* Task 302: a restore or a put-back reads its copy of the way back, then
+   its import replaces the copy. A write past its copy check in between
+   lands in the copy the import clears, and is in neither. The keeper marks
+   the read and, asked as the replace begins, says whether such a write
+   went: one on its way at the mark that no export lays over (the brain
+   ledger's, which goes past send), or one let in since. A write through
+   send is laid over every export while it is on its way (task 276), so it
+   is in the copy. A fold only tidies, so none counts. The rows read the
+   keeper through a cast, so the release fails them at their claims. */
+describe('task 302: a mark at the way back says whether a write past its copy check lands after it', () => {
+  const heldWrite = () => {
+    let land!: () => void
+    const at = new Promise<void>((done) => (land = done))
+    return { write: () => at, land }
+  }
+  const markOf = (s: Kept) => (s.keeper as unknown as Copies).mark?.()
+  const memoryIn = async (s: Kept) =>
+    (JSON.parse(await s.exportJson()) as { memory: Row[] }).memory.map((r) => r.id)
+
+  it('CONTROL: with nothing let in, the mark says nothing', () => {
+    const s = keepWrites(fakeStore().port, hooks())
+    expect(markOf(s)?.(), 'nothing went').toBe(false)
+  })
+
+  it('a write that goes past send, on its way at the mark: it says so, and still does once it lands', async () => {
+    const s = keepWrites(fakeStore().port, hooks())
+    const w = heldWrite()
+    const writing = writeIn(s, copyNow(s), w.write)
+    const mark = markOf(s)
+    expect(mark?.(), 'it was on its way as the copy was read').toBe(true)
+    w.land()
+    expect(await writing, 'SPEC: it was let in').toBe(true)
+    expect(mark?.(), 'and it landed after that read').toBe(true)
+  })
+
+  it('a write through send, on its way at the mark, is in the copy: it says nothing', async () => {
+    const { db, port } = fakeStore()
+    const s = keepWrites(port, hooks())
+    db.hold.add('memory put')
+    void writeIn(s, copyNow(s), () => s.putMemory([{ id: 'r' } as never]))
+    expect(await memoryIn(s), 'SPEC: the export lays it over the copy').toEqual(['r'])
+    expect(markOf(s)?.(), 'the copy holds it').toBe(false)
+  })
+
+  it('a write let in after the mark says so, landed or on its way, through send or not', async () => {
+    const s = keepWrites(fakeStore().port, hooks())
+    const mark = markOf(s)
+    expect(
+      await writeIn(s, copyNow(s), () => s.putMemory([{ id: 'r' } as never])),
+      'SPEC: let in, and landed'
+    ).toBe(true)
+    expect(mark?.(), 'a write through send, after the read').toBe(true)
+    const other = markOf(s)
+    const w = heldWrite()
+    void writeIn(s, copyNow(s), w.write)
+    expect(other?.(), 'a write past send, on its way').toBe(true)
+    w.land()
+  })
+
+  it('CONTROL: a write that landed before the mark says nothing', async () => {
+    const s = keepWrites(fakeStore().port, hooks())
+    expect(await writeIn(s, copyNow(s), async () => {}), 'SPEC: let in, and landed').toBe(true)
+    expect(markOf(s)?.(), 'the copy read after it holds it').toBe(false)
+  })
+
+  it('CONTROL: a fold let in after the mark only tidies: it says nothing', async () => {
+    const s = keepWrites(fakeStore().port, hooks())
+    const mark = markOf(s)
+    const w = heldWrite()
+    void writeIn(s, copyNow(s), w.write, false)
+    expect(mark?.(), 'a fold is no change of the owner').toBe(false)
+    w.land()
+  })
+
+  it('CONTROL: a write told the copy moved was not let in: it says nothing', async () => {
+    const s = keepWrites(fakeStore().port, hooks())
+    const before = copyNow(s)
+    const mark = markOf(s)
+    await s.importJson('{}', { restore: true })
+    expect(await writeIn(s, before, async () => {}), 'SPEC: the copy moved').toBe(false)
+    expect(mark?.(), 'nothing went after the read').toBe(false)
+  })
+})
+
+/* Task 303: reopen is an await too. A restore begun while it waits must not
+   get the rows the round held for the copy before. The retry's own write is
+   held separately, so the row lands after the restore on the unfixed keeper. */
+describe('task 303: a retry after reopen writes only into the copy it was made for', () => {
+  const setup = () => {
+    const { db, port } = fakeStore()
+    const h = hooks()
+    let reopenGate: Promise<void> | null = null
+    let open = () => {}
+    let reopens = 0
+    port.reopen = () => {
+      reopens++
+      return reopenGate ?? Promise.resolve()
+    }
+    const put = port.putBlocks
+    let landRetry = () => {}
+    port.putBlocks = async (rows) => {
+      if (db.refuse.has('blocks')) return put(rows)
+      await new Promise<void>((done) => (landRetry = done))
+      for (const row of rows) db.tables.blocks.set(row.id, row)
+    }
+    let landRestore = () => {}
+    port.importJson = () =>
+      new Promise<void>((done) => {
+        landRestore = () => {
+          db.tables.blocks.clear()
+          db.tables.blocks.set('new', { id: 'new' })
+          done()
+        }
+      })
+    const s = keepWrites(port, h)
+    return {
+      db,
+      h,
+      s,
+      holdReopen() {
+        reopenGate = new Promise<void>((done) => (open = done))
+      },
+      open: () => open(),
+      reopens: () => reopens,
+      landRetry: () => landRetry(),
+      landRestore: () => landRestore(),
+    }
+  }
+
+  const afterTrouble = async () => {
+    const setupDone = setup()
+    setupDone.db.refuse.add('blocks')
+    await quiet(setupDone.s.putBlocks([{ id: 'old' } as never]))
+    await wait(RETRY_MS[0] + RETRY_MS[1] + RETRY_MS[2])
+    expect(setupDone.h.trouble, 'the existing line tells the owner').toHaveBeenCalledTimes(1)
+    setupDone.db.refuse.clear()
+    setupDone.holdReopen()
+    return setupDone
+  }
+
+  it('a restore begun during reopen never gets the held row, and the owner already has the line', async () => {
+    const { db, h, s, open, reopens, landRetry, landRestore } = await afterTrouble()
+    const round = wait(RETRY_EVERY_MS)
+    await wait(0)
+    expect(reopens(), 'SPEC: the retry waits at reopen').toBe(4)
+    const restoring = s.importJson('{}', { restore: true })
+    open()
+    await wait(0)
+    landRestore()
+    await restoring
+    landRetry()
+    await round
+    await wait(0)
+    expect([...db.tables.blocks.keys()], 'the restored copy holds none of the copy before').toEqual(
+      ['new']
+    )
+    /* green on the base too (review n1): the landing's forget() lets the held
+       row go. What the fix makes true is the claim above */
+    expect(s.keeper.held(), 'nothing stays held for the copy that is gone').toBe(0)
+    expect(h.trouble, 'the existing line said the write was held').toHaveBeenCalledTimes(1)
+  })
+
+  it('CONTROL: with no replace, the same retry lands and says the held write recovered', async () => {
+    const { db, h, s, open, reopens, landRetry } = await afterTrouble()
+    const round = wait(RETRY_EVERY_MS)
+    await wait(0)
+    expect(reopens(), 'SPEC: the retry waits at reopen').toBe(4)
+    open()
+    await wait(0)
+    landRetry()
+    await round
+    await wait(0)
+    expect(db.tables.blocks.get('old'), 'the retry lands as today').toEqual({ id: 'old' })
+    expect(s.keeper.held()).toBe(0)
+    expect(h.recovered, 'the existing recovery line follows').toHaveBeenCalledTimes(1)
+  })
+
+  /* review m1: a write refused while the round waits at reopen schedules no
+     round (the round is under way), and neither does a replace that ends
+     then. Only the round that waited, on finding the copy replaced, gives
+     that write a round of its own */
+  it('a replace that begins and lands while the reopen is held, then a refused write for the new copy: the round that waited schedules the next, and the write lands', async () => {
+    const { db, s, holdReopen, open, landRetry, landRestore } = setup()
+    db.refuse.add('blocks')
+    await quiet(s.putBlocks([{ id: 'old' } as never]))
+    holdReopen()
+    await wait(RETRY_MS[0])
+    /* the round waits at reopen: a restore begins and lands meanwhile */
+    const restoring = s.importJson('{}', { restore: true })
+    await wait(0)
+    landRestore()
+    await restoring
+    expect(s.keeper.held(), 'SPEC: the landing let the row before go').toBe(0)
+    /* the round still waits: a write for the new copy is refused */
+    await quiet(s.putBlocks([{ id: 'after' } as never]))
+    expect(s.keeper.held(), 'SPEC: the write for the new copy is held').toBe(1)
+    db.refuse.clear()
+    open()
+    await wait(0)
+    await wait(RETRY_MS[0])
+    landRetry()
+    await wait(0)
+    expect(s.keeper.held(), 'a round of its own sends it: nothing stays held').toBe(0)
+    expect([...db.tables.blocks.keys()].sort(), 'and it lands in the new copy').toEqual([
+      'after',
+      'new',
+    ])
   })
 })
