@@ -7,7 +7,7 @@ import {
 } from '../claudeStream'
 import type { ConverseChunk } from '../types'
 import { INIT, answered, delta, search } from './claudeLines'
-import { CRED, CRED_PIECE, KEY, KEY_PIECE } from './keyShapes'
+import { BRAIN_PIECE, BRAIN_TOKEN, CRED, CRED_PIECE, KEY, KEY_PIECE, KEYS } from './keyShapes'
 
 async function collect(
   lines: string[],
@@ -413,5 +413,20 @@ describe('Claude Code WebSearch: the working line follows the search', () => {
     const said = JSON.stringify(lines(chunks))
     expect(said).not.toContain(KEY_PIECE)
     expect(said).not.toContain(CRED_PIECE)
+  })
+
+  it('a key glued to punctuation or a brain token in the query never reaches the line', async () => {
+    const query = `key=${KEY} quota token:${KEYS[4]} (${BRAIN_TOKEN})`
+    const chunks = await collect([
+      INIT,
+      ...streamedSearch('toolu_1', query),
+      ...search('toolu_1', query).slice(1),
+      answered('toolu_1', [A], true, query),
+      delta('text_delta', 'Ok.'),
+      RESULT,
+    ])
+    expect(lines(chunks)).toContain('searching: quota…')
+    const said = JSON.stringify(lines(chunks))
+    for (const piece of [KEY_PIECE, BRAIN_PIECE]) expect(said).not.toContain(piece)
   })
 })

@@ -19,7 +19,7 @@ import {
   searchPartLine,
 } from '../researchLine'
 import type { ConverseChunk } from '../types'
-import { CRED, CRED_PIECE, KEY, KEYS } from './keyShapes'
+import { BRAIN_PIECE, CRED, CRED_PIECE, GLUED, KEY, KEY_PIECE, KEYS } from './keyShapes'
 
 const labels = (chunks: ConverseChunk[]) =>
   chunks.map((c) => (typeof c === 'object' && 'activity' in c ? c.activity : String(c)))
@@ -31,7 +31,7 @@ describe('the query the line shows is only ever the search words', () => {
 
   it(`caps the words at ${QUERY_MAX} characters, with an ellipsis`, () => {
     const long = 'how long should a deep focus block last for a software engineer who also mentors'
-    const shown = queryWords(long)!
+    const shown = queryWords(long) ?? ''
     expect(shown.length).toBe(QUERY_MAX)
     expect(shown.endsWith('…')).toBe(true)
     expect(long.startsWith(shown.slice(0, -1))).toBe(true)
@@ -42,6 +42,14 @@ describe('the query the line shows is only ever the search words', () => {
       const shown = queryWords(`rate limits for ${key} billing`)
       expect(shown).toBe('rate limits for billing')
       expect(shown).not.toContain(key.slice(0, 6))
+    }
+  })
+
+  it('a key glued to punctuation, inside an address, or a brain token never reaches the line', () => {
+    for (const [query, line] of GLUED) {
+      const shown = queryWords(query)
+      expect(shown, query).toBe(line)
+      for (const piece of [KEY_PIECE, BRAIN_PIECE]) expect(shown ?? '', query).not.toContain(piece)
     }
   })
 

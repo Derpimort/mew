@@ -20,7 +20,7 @@ import {
   thinkingBlock,
   type Ev,
 } from './anthropicSse'
-import { CRED, CRED_PIECE, KEY, KEY_PIECE } from './keyShapes'
+import { BRAIN_PIECE, BRAIN_TOKEN, CRED, CRED_PIECE, KEY, KEY_PIECE, KEYS } from './keyShapes'
 
 const ctx: WeekContext = {
   todayKey: '2026-06-18',
@@ -221,6 +221,22 @@ describe('the query on the line is only ever the search words', () => {
     expect(said).not.toContain(KEY_PIECE)
     expect(said).not.toContain(CRED_PIECE)
     expect(said).not.toContain('@')
+  })
+
+  it('a key glued to punctuation, inside an address, or a brain token never leaves the adapter', async () => {
+    const query = `why "${KEY}" fails (${BRAIN_TOKEN}) callback https://example.com/cb?token=${KEYS[4]}`
+    wire(() =>
+      anthropicSse([
+        start(),
+        ...streamedSearch(0, 'srv_1', query, HITS),
+        ...answer(2),
+        ...finish('end_turn'),
+      ])
+    )
+    const chunks = await run(ANTHROPIC())
+    expect(lines(chunks)).toContain('searching: why fails callback…')
+    const said = JSON.stringify(lines(chunks))
+    for (const piece of [KEY_PIECE, BRAIN_PIECE]) expect(said).not.toContain(piece)
   })
 })
 

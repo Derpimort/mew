@@ -21,3 +21,19 @@ export const KEY_PIECE = 'Zx9Qw8'
 export const CRED = k('https://owner', ':', 'hunter2', '@', 'calendar.example/feed')
 /** the password in CRED, which must never be on the line */
 export const CRED_PIECE = 'hunter2'
+
+/** a brain token (gbrain_…, a prefix from the logger's own list) */
+export const BRAIN_TOKEN = k('gbrain', '_', 'a1b2c3d4e5f6')
+/** a piece of BRAIN_TOKEN that must never be on the line */
+export const BRAIN_PIECE = 'a1b2c3'
+
+/** keys glued to punctuation, as a query can carry them, each with what the
+    line shows (null: nothing is left of the query) */
+export const GLUED: [query: string, line: string | null][] = [
+  [`why "${KEY}" fails`, 'why fails'],
+  [`key=${KEY} error`, 'error'],
+  [`(${KEY}) 401`, '401'],
+  [`token:${KEYS[4]}`, null],
+  [`callback https://example.com/cb?token=${KEYS[4]} fails`, 'callback fails'],
+  [`${BRAIN_TOKEN} brain`, 'brain'],
+]
