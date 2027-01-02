@@ -22,8 +22,37 @@ describe('each source shows a title and its site', () => {
       key: '0:https://www.example.org/walks',
       title: 'Walking study',
       site: 'example.org',
+      path: 'walks',
       href: 'https://www.example.org/walks',
     })
+  })
+
+  it('the common case (a plan route sends a title and an address only): the site line carries the path', () => {
+    const rows = sourceRows([
+      {
+        url: 'https://pmc.ncbi.nlm.nih.gov/articles/PMC6534416/',
+        title: 'Ultradian rhythms in task performance, self-evaluation, and EEG activity',
+      },
+      { url: 'https://www.example.org/blog/deep-work-blocks.html', title: 'How long to focus' },
+      { url: 'https://example.com/', title: 'Example home' },
+    ])
+    expect(rows.map(({ title, site, path }) => [title, site, path])).toEqual([
+      [
+        'Ultradian rhythms in task performance, self-evaluation, and EEG activity',
+        'pmc.ncbi.nlm.nih.gov',
+        'articles › PMC6534416',
+      ],
+      ['How long to focus', 'example.org', 'blog › deep work blocks'],
+      /* a front page has no path to add */
+      ['Example home', 'example.com', undefined],
+    ])
+  })
+
+  it('a row with a preview, or whose title is already its path, adds no path', () => {
+    expect(
+      sourceRow({ url: 'https://example.org/a/b', title: 'A', preview: 'Words.' }, 0)
+    ).not.toHaveProperty('path')
+    expect(sourceRow({ url: 'https://example.org/a/b' }, 0)).not.toHaveProperty('path')
   })
 
   it('a page with no title reads its path, with its site beside it (no bare host)', () => {
@@ -102,9 +131,9 @@ describe('the preview', () => {
       { url: 'https://doi.org/10.1016/j.obhdp.2009.04.002', title: 'Leroy, 2009' },
       { url: 'http://example.net/paper' },
     ])
-    expect(rows.map(({ title, site }) => [title, site])).toEqual([
-      ['Leroy, 2009', 'doi.org'],
-      ['Paper', 'example.net'],
+    expect(rows.map(({ title, site, path }) => [title, site, path])).toEqual([
+      ['Leroy, 2009', 'doi.org', '10.1016 › j.obhdp.2009.04.002'],
+      ['Paper', 'example.net', undefined],
     ])
     for (const row of rows) expect(row).not.toHaveProperty('preview')
   })

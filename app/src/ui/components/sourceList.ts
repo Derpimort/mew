@@ -17,6 +17,8 @@ export interface SourceRow {
   title: string
   /** the page's site (host, without www.); empty for an address that is not a web page */
   site: string
+  /** a titled row with no preview: its path in readable form, for the site line */
+  path?: string
   /** the link, for an http(s) address only */
   href: string | null
   preview?: string

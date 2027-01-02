@@ -69,12 +69,35 @@ describe('the open list: a title, a site and a preview per page', () => {
     expect(html.match(/class="src-preview"/g)).toHaveLength(1)
   })
 
+  it('the common case, titles and addresses only: each row reads whole, its path beside its site', () => {
+    const html = list([
+      {
+        url: 'https://pmc.ncbi.nlm.nih.gov/articles/PMC6534416/',
+        title: 'Ultradian rhythms in task performance, self-evaluation, and EEG activity',
+      },
+      { url: 'https://pmc.ncbi.nlm.nih.gov/articles/PMC2796445/' },
+      { url: 'https://www.example.org/blog/deep-work-blocks.html', title: 'How long to focus' },
+    ])
+    expect(html).toContain(
+      '>Ultradian rhythms in task performance, self-evaluation, and EEG activity</a><span class="src-site">pmc.ncbi.nlm.nih.gov › articles › PMC6534416</span>'
+    )
+    expect(html).toContain(
+      '>Articles › PMC2796445</a><span class="src-site">pmc.ncbi.nlm.nih.gov</span>'
+    )
+    expect(html).toContain(
+      '>How long to focus</a><span class="src-site">example.org › blog › deep work blocks</span>'
+    )
+    expect(html).not.toContain('src-preview')
+  })
+
   it('an old message with sources and no previews shows titles and sites', () => {
     const html = list([
       { url: 'https://doi.org/10.1016/j.obhdp.2009.04.002', title: 'Leroy, 2009' },
       { url: 'http://example.net/paper' },
     ])
-    expect(html).toContain('>Leroy, 2009</a><span class="src-site">doi.org</span>')
+    expect(html).toContain(
+      '>Leroy, 2009</a><span class="src-site">doi.org › 10.1016 › j.obhdp.2009.04.002</span>'
+    )
     expect(html).toContain('href="http://example.net/paper"')
     expect(html).toContain('>Paper</a><span class="src-site">example.net</span>')
     expect(html).not.toContain('src-preview')

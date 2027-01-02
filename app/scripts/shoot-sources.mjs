@@ -1,20 +1,28 @@
 /* The sources under a reply: one tinted chip, "sources · N", that opens in place
-   into a list of links, each with its site and a short preview.
+   into a list of links, each with its site and, when the search returned one, a
+   short preview.
 
-   Keyless, against the built preview. A research question the evidence table
-   answers pins its paper (with the paper's finding as the preview); then a
-   seeded reply carries five sources of every kind a chat can hold: a titled
-   page with the words the search cited, a page the search sent with no title,
-   a paper, an address that is not a web page (a restored backup can carry
-   one), and a plain titled page. The proof checks:
+   Keyless, against the built preview. Three replies:
+   1. a research question the evidence table answers pins its paper, with the
+      paper's finding as the preview;
+   2. THE COMMON CASE, first: a reply on a plan route, whose search sends each
+      page's title and address only (one page with no title at all). Each row
+      must read finished by itself: its title, and its site with the path;
+   3. a reply with five sources of every other kind a chat can hold: a titled
+      page with the words the search cited, a page with no title, a paper, an
+      address that is not a web page (a restored backup can carry one), and a
+      plain titled page.
+   The proof checks:
    - the chip and its count, closed by default, with its name for a screen reader;
    - keyboard: Tab reaches the chip, Enter opens, Escape from a link inside
-     closes and hands focus back to the chip, Space opens, Escape closes;
+     closes and hands focus back to the chip, Space opens, Escape closes; and
+     Escape on a closed chip still reaches the chat, which folds;
    - every row shows a title, every web row its site, no row is a bare host,
      only web addresses are links, the preview shows where there is one;
-   - the open list fits its column, no row cut, at 1280 wide, at the narrowest
-     desktop window (520 wide, the chat open) in the Week and in Focus, and in
-     a 320-wide browser window, where the chat column is at its floor;
+   - the open list fits its column, no row cut, every line at 4.5:1 or more,
+     at 1280 wide, at the narrowest desktop window (520 wide, the chat open) in
+     the Week and in Focus, and in a 320-wide browser window, where the chat
+     column is at its floor;
    - carbon and white, closed and open.
    Writes to shots/latest (shotsDir), so a run leaves the tracked canon as it is.
    Usage: node scripts/shoot-sources.mjs [baseUrl]  (default http://localhost:5199) */
@@ -39,7 +47,23 @@ const out = shotsDir()
 const { browser, page, pageErrors } = await launch()
 const { check, finish } = checks()
 
-const SEEDED = [
+/* a plan route's sources: a title and an address each, or the address alone */
+const PLAN = [
+  {
+    url: 'https://pmc.ncbi.nlm.nih.gov/articles/PMC6534416/',
+    title: 'Ultradian rhythms in task performance, self-evaluation, and EEG activity',
+  },
+  { url: 'https://pmc.ncbi.nlm.nih.gov/articles/PMC2796445/' },
+  {
+    url: 'https://www.example.org/blog/deep-work-blocks.html',
+    title: 'How long should a focus block be?',
+  },
+  { url: 'https://research.example.com/focus', title: 'Focus and breaks: a review' },
+]
+const PLAN_REPLY =
+  'Most studies find attention dips after about an hour of steady work, so a short break between blocks helps.'
+
+const MIXED = [
   {
     url: 'https://www.example.org/studies/walks-and-mood',
     title: 'Short walks and mood across a working day',
@@ -56,31 +80,37 @@ const SEEDED = [
   { url: 'file:///restored/notes.txt', title: 'A note from a restored backup' },
   { url: 'https://research.example.com/focus', title: 'Focus and breaks: a review' },
 ]
-const REPLY = 'Short breaks between focus blocks help most people; here is what I drew on.'
+const MIXED_REPLY = 'Short breaks between focus blocks help most people; here is what I drew on.'
 
-const lastChip = () => page.locator('.sources .src-chip').last()
-const lastList = () => page.locator('.sources .src-list').last()
-const expanded = async () => (await lastChip().getAttribute('aria-expanded')) === 'true'
-const chipFocused = () => lastChip().evaluate((el) => el === document.activeElement)
+/* the reply under test: its chip and its list */
+let box = page.locator('.sources').last()
+const chip = () => box.locator('.src-chip')
+const list = () => box.locator('.src-list')
+const expanded = async () => (await chip().getAttribute('aria-expanded')) === 'true'
+const chipFocused = () => chip().evaluate((el) => el === document.activeElement)
+const post = async (body, sources) => {
+  const before = await page.locator('.sources').count()
+  await page.evaluate(({ b, s }) => window.__mewSay?.(b, 'mew', s), { b: body, s: sources })
+  await until(async () => (await page.locator('.sources').count()) > before)
+  box = page.locator('.sources').nth(before)
+}
+
 /* a shot shows the chip at rest: no focus ring, no hover tint, the chip and its
-   list at the top of the log */
-const still = async (file) => {
+   list at the top of the log (or the chip at its foot, when closed) */
+const still = async (file, block = 'start') => {
   await page.evaluate(() => document.activeElement?.blur?.())
   await page.mouse.move(1, 1)
-  await page
-    .locator('.sources')
-    .last()
-    .evaluate((el) => el.scrollIntoView({ block: 'start' }))
+  await box.evaluate((el, b) => el.scrollIntoView({ block: b }), block)
   await shot(page, path.join(out, file))
 }
 
-/* every row of the open list: its title, site, preview, link, and whether any
-   part of it is cut or outside the chat column */
+/* every row of the open list: its title, site line, preview, link, whether any
+   part of it is cut or outside the chat column, and the lowest contrast of any
+   line on the list's own surface */
 const rows = () =>
-  lastList().evaluate((list) => {
-    const col = list.closest('.right-col')?.getBoundingClientRect()
-    const box = list.getBoundingClientRect()
-    /* the lowest contrast of any text in the list on the list's own surface */
+  list().evaluate((el) => {
+    const col = el.closest('.right-col')?.getBoundingClientRect()
+    const rect = el.getBoundingClientRect()
     const rgb = (c) => (c.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number)
     const lum = (c) => {
       const [r, g, b] = rgb(c).map((v) => {
@@ -89,19 +119,18 @@ const rows = () =>
       })
       return 0.2126 * r + 0.7152 * g + 0.0722 * b
     }
-    const bg = lum(getComputedStyle(list).backgroundColor)
-    const ratios = [...list.querySelectorAll('.src-title, .src-site, .src-preview')].map((el) => {
-      const fg = lum(getComputedStyle(el).color)
+    const bg = lum(getComputedStyle(el).backgroundColor)
+    const ratios = [...el.querySelectorAll('.src-title, .src-site, .src-preview')].map((t) => {
+      const fg = lum(getComputedStyle(t).color)
       return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05)
     })
     return {
       contrast: Math.round(Math.min(...ratios) * 100) / 100,
-      inColumn: !!col && box.left >= col.left - 0.5 && box.right <= col.right + 0.5,
-      listWidth: Math.round(box.width),
+      inColumn: !!col && rect.left >= col.left - 0.5 && rect.right <= col.right + 0.5,
+      listWidth: Math.round(rect.width),
       colWidth: col ? Math.round(col.width) : 0,
-      rows: [...list.querySelectorAll('.src-row')].map((row) => {
+      rows: [...el.querySelectorAll('.src-row')].map((row) => {
         const r = row.getBoundingClientRect()
-        const parts = [...row.children]
         return {
           title: row.querySelector('.src-title')?.textContent ?? '',
           link: row.querySelector('a.src-title')?.getAttribute('href') ?? null,
@@ -109,7 +138,7 @@ const rows = () =>
           preview: row.querySelector('.src-preview')?.textContent ?? '',
           uncut:
             row.scrollWidth <= row.clientWidth + 1 &&
-            parts.every((p) => {
+            [...row.children].every((p) => {
               const b = p.getBoundingClientRect()
               return b.left >= r.left - 0.5 && b.right <= r.right + 0.5
             }),
@@ -118,12 +147,9 @@ const rows = () =>
     }
   })
 
-const checkOpenList = async (where) => {
+const checkOpenList = async (where, count) => {
   const got = await rows()
-  check(
-    got.rows.length === SEEDED.length,
-    `${where}: the open list shows all ${SEEDED.length} sources`
-  )
+  check(got.rows.length === count, `${where}: the open list shows all ${count} sources`)
   check(
     got.inColumn,
     `${where}: the list sits inside the chat column (${got.listWidth} of ${got.colWidth} px)`
@@ -136,6 +162,10 @@ const checkOpenList = async (where) => {
     got.contrast >= 4.5,
     `${where}: every line in the list reads at ${got.contrast}:1 (4.5 or more)`
   )
+  check(
+    got.rows.every((r) => r.title && (r.link ? r.site && r.title !== r.site : !r.site)),
+    `${where}: every row has a title; every web row its site, never a bare host as its title`
+  )
   return got
 }
 
@@ -146,13 +176,14 @@ check(
   !!(await until(async () => (await page.locator('.sources .src-chip').count()) > 0, 6000)),
   'the evidence answer shows a sources chip'
 )
-check((await lastChip().textContent())?.startsWith('sources · 1'), 'the chip counts its one paper')
+box = page.locator('.sources').last()
+check((await chip().textContent())?.startsWith('sources · 1'), 'the chip counts its one paper')
 check(!(await expanded()), 'the chip is closed by default')
 check(
   !/# sources/.test((await page.textContent('.session-scroll')) ?? ''),
   'the old "# sources:" row is gone'
 )
-await lastChip().click()
+await chip().click()
 const paper = (await rows()).rows[0]
 check(
   paper?.title === 'Leroy, 2009' &&
@@ -162,47 +193,43 @@ check(
 )
 check(paper?.link === 'https://doi.org/10.1016/j.obhdp.2009.04.002', 'the paper title is its link')
 check(
-  (await lastList().locator('a').first().getAttribute('target')) === '_blank',
+  (await list().locator('a').first().getAttribute('target')) === '_blank',
   'a source opens outside the MEW window'
 )
-await lastChip().click()
+await chip().click()
 
-/* 2 · a reply with five sources of every kind */
-await page.evaluate(({ body, sources }) => window.__mewSay?.(body, 'mew', sources), {
-  body: REPLY,
-  sources: SEEDED,
-})
-await until(async () => (await lastChip().textContent())?.startsWith('sources · 5'))
-check((await lastChip().textContent())?.startsWith('sources · 5'), 'the chip counts five sources')
+/* 2 · the common case: a plan route's titles and addresses, no previews */
+await post(PLAN_REPLY, PLAN)
+check((await chip().textContent())?.startsWith('sources · 4'), 'the plan reply counts four sources')
+await chip().click()
+const plan = await checkOpenList('plan route, 1280', PLAN.length)
 check(
-  (await lastChip().getAttribute('aria-label')) === 'sources, 5 links',
+  plan.rows.every((r) => !r.preview),
+  'a plan route sends no page text, so its rows show no preview'
+)
+check(
+  plan.rows[0]?.site === 'pmc.ncbi.nlm.nih.gov › articles › PMC6534416' &&
+    plan.rows[2]?.site === 'example.org › blog › deep work blocks',
+  `a titled row with no preview carries its path on the site line: ${JSON.stringify(plan.rows.map((r) => r.site))}`
+)
+check(
+  plan.rows[1]?.title === 'Articles › PMC2796445' && plan.rows[1]?.site === 'pmc.ncbi.nlm.nih.gov',
+  `the page sent with no title reads its path, beside its site: ${JSON.stringify(plan.rows[1])}`
+)
+await still('sources-1-plan-open-carbon.png')
+const planBox = box
+
+/* 3 · five sources of every other kind */
+await post(MIXED_REPLY, MIXED)
+check((await chip().textContent())?.startsWith('sources · 5'), 'the chip counts five sources')
+check(
+  (await chip().getAttribute('aria-label')) === 'sources, 5 links',
   'a screen reader hears "sources, 5 links"'
 )
 check(!(await expanded()), 'closed by default, so the reply stays a reply')
-await lastChip().evaluate((el) => el.scrollIntoView({ block: 'end' }))
-await shot(page, path.join(out, 'sources-1-closed-carbon.png'))
-await lastChip().click()
-await still('sources-2-open-carbon.png')
-await lastChip().click()
-
-/* keyboard: Tab reaches the chip from the focusable before it */
-await lastChip().evaluate((chip) => {
-  const all = [
-    ...document.querySelectorAll(
-      'a[href], button:not([disabled]), textarea, input, [tabindex="0"]'
-    ),
-  ].filter((el) => el.getClientRects().length > 0)
-  all[all.indexOf(chip) - 1]?.focus()
-})
-await page.keyboard.press('Tab')
-check(await chipFocused(), 'Tab reaches the chip')
-await page.keyboard.press('Enter')
-check(await expanded(), 'Enter opens the list')
-const open = await checkOpenList('1280')
-check(
-  open.rows.every((r) => r.title && (r.link ? r.site && r.title !== r.site : !r.site)),
-  'every row has a title; every web row its site, never a bare host as its title'
-)
+await still('sources-2-closed-carbon.png', 'end')
+await chip().click()
+const open = await checkOpenList('1280', MIXED.length)
 check(
   open.rows[1]?.title === 'Articles › PMC6534416' && open.rows[1]?.site === 'pmc.ncbi.nlm.nih.gov',
   `a page with no title reads its path: ${JSON.stringify(open.rows[1])}`
@@ -212,12 +239,30 @@ check(
   'an address that is not a web page is plain text'
 )
 check(
-  open.rows.filter((r) => r.preview).length === 2,
-  'a preview shows where the search gave one, and nowhere else'
+  open.rows.filter((r) => r.preview).length === 2 &&
+    open.rows[0]?.site === 'example.org' &&
+    open.rows[2]?.site === 'doi.org',
+  'a preview shows where the search gave one, and its row keeps the site alone'
 )
+await still('sources-3-open-carbon.png')
+await chip().click()
+
+/* keyboard: Tab reaches the chip from the focusable before it */
+await chip().evaluate((el) => {
+  const all = [
+    ...document.querySelectorAll(
+      'a[href], button:not([disabled]), textarea, input, [tabindex="0"]'
+    ),
+  ].filter((e) => e.getClientRects().length > 0)
+  all[all.indexOf(el) - 1]?.focus()
+})
+await page.keyboard.press('Tab')
+check(await chipFocused(), 'Tab reaches the chip')
+await page.keyboard.press('Enter')
+check(await expanded(), 'Enter opens the list')
 await page.keyboard.press('Tab')
 check(
-  await lastList().evaluate((list) => list.contains(document.activeElement)),
+  await list().evaluate((el) => el.contains(document.activeElement)),
   'Tab moves into the open list'
 )
 await page.keyboard.press('Escape')
@@ -228,23 +273,25 @@ check(await expanded(), 'Space opens the list')
 await page.keyboard.press('Escape')
 check(!(await expanded()) && (await chipFocused()), 'Escape on the chip closes it; focus stays')
 
-/* 3 · white: closed and open */
+/* 4 · white: the plan list open, the mixed list closed and open */
 await configure(page, { themeMode: 'white' })
 await page.waitForTimeout(300)
-await page.evaluate(() => document.activeElement?.blur?.())
-await page.mouse.move(1, 1)
-await lastChip().evaluate((el) => el.scrollIntoView({ block: 'end' }))
-await shot(page, path.join(out, 'sources-3-closed-white.png'))
-await lastChip().click()
-await checkOpenList('1280, white')
-await still('sources-4-open-white.png')
+box = planBox
+await checkOpenList('plan route, white', PLAN.length)
+await still('sources-4-plan-open-white.png')
+await chip().click()
+box = page.locator('.sources').last()
+await still('sources-5-closed-white.png', 'end')
+await chip().click()
+await checkOpenList('1280, white', MIXED.length)
+await still('sources-6-open-white.png')
 
-/* 4 · the narrowest window (the desktop minimum, 520 wide), the chat open, in
-   the Week and in Focus: the view is picked at full width, then the window narrows */
+/* 5 · the narrowest desktop window (520 wide), the chat open, in the Week and
+   in Focus: the view is picked at full width, then the window narrows */
 const toggle = page.locator('.main-chat-toggle')
 for (const [view, file] of [
-  ['Week', 'sources-5-narrow-week.png'],
-  ['Focus', 'sources-6-narrow-focus.png'],
+  ['Week', 'sources-7-narrow-week.png'],
+  ['Focus', 'sources-8-narrow-focus.png'],
 ]) {
   await page.setViewportSize({ width: 1280, height: 840 })
   await page.getByRole('button', { name: view, exact: true }).click()
@@ -252,17 +299,30 @@ for (const [view, file] of [
   await toggle.waitFor()
   if (!(await page.locator('.main-page.chat-open').count())) await toggle.click()
   await page.locator('.right-col').waitFor()
-  if (!(await expanded())) await lastChip().click()
-  await checkOpenList(`520 wide, ${view}`)
+  if (!(await expanded())) await chip().click()
+  await checkOpenList(`520 wide, ${view}`, MIXED.length)
   await still(file)
 }
 
-/* 5 · past the desktop minimum: a 320-wide browser window, where the chat
+/* Escape belongs to the chat while the list is closed: on a closed chip it
+   folds the chat column, as anywhere else in it */
+await chip().focus()
+await page.keyboard.press('Escape')
+check(!(await expanded()), 'the first Escape closes the open list')
+check(!!(await page.locator('.main-page.chat-open').count()), 'and the chat stays open')
+await page.keyboard.press('Escape')
+check(
+  !!(await until(async () => (await page.locator('.main-page.chat-open').count()) === 0, 2000)),
+  'on the closed chip, Escape reaches the chat, which folds'
+)
+
+/* 6 · past the desktop minimum: a 320-wide browser window, where the chat
    column is at its floor (the column is 452 px wide at every desktop width) */
 await page.setViewportSize({ width: 320, height: 720 })
+if (!(await page.locator('.main-page.chat-open').count())) await toggle.click()
 await page.locator('.right-col').waitFor()
-if (!(await expanded())) await lastChip().click()
-await checkOpenList('320 wide')
-await still('sources-7-narrowest-320.png')
+if (!(await expanded())) await chip().click()
+await checkOpenList('320 wide', MIXED.length)
+await still('sources-9-narrowest-320.png')
 
 await finish(browser, pageErrors, 'sources chip: closed and open, keys, rows and widths asserted')
