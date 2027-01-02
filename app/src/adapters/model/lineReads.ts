@@ -282,9 +282,10 @@ function twoReadings(
 }
 
 /** Task 174 (C'): "change focus from 9h to 11h" is the range (task 144).
-    Focus at 9:00 already says the range: no chip. A range outside the
-    owner's hours ("make focus from 1h to 2h": 1:00–2:00) leaves the length:
-    MEW acts on it and says why, as twoReadings does. Focus 9h long now says
+    Focus at 9:00 already says the range: no chip. A range wholly outside
+    the owner's hours ("make focus from 1h to 2h": 1:00–2:00) leaves the
+    length: MEW acts on it and says why, as twoReadings does; one that runs
+    into them ("from 7h to 9h" from 8:00) is an early start, the range. Focus 9h long now says
     the length as much as the range: the week stays as it is and both are
     chips. Otherwise the range, and one chip holds the length where 11h fits
     the day from where Focus starts. */
@@ -314,7 +315,7 @@ function pairLength(
   }
   const said = `"${p[0].replace(/^from\s+/i, '')}" reads as`
   const asLength = `make ${intent.query} at ${fmtTime(b.startMin)} ${to} min`
-  if (from < hours.startMin || to > hours.endMin)
+  if (to <= hours.startMin || from >= hours.endMin)
     return saying(
       `${said} a length here: ${range.label} is outside your hours (${fmtTime(hours.startMin)}–${fmtTime(hours.endMin)}).`,
       run(ruleParse(asLength, now), asLength)
