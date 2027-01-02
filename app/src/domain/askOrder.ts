@@ -35,12 +35,12 @@ import {
 import { spanText } from './ledger'
 import { outranks, rankFor, workStopMin } from './plannerTerms'
 import { matchesPref, parseTimeValue } from './prefs'
-import type { GhostBlock, PlacementNote } from './preview'
+import { previewFresh, previewOf, type GhostBlock, type PlacementNote } from './preview'
 import { scoreSlots, type SlotCandidate, type SlotQuery } from './scheduler'
 import { asPlannerPrefs } from './standing'
 import { mealClassOf, olderMealRule } from './sustenance'
 import { dayWord, fmtDowLong, fmtTime, fromDayKey } from './time'
-import type { Block, PlannableHours, PrefPayload, Tag } from './types'
+import type { Block, ChatChoice, ChatMessage, PlannableHours, PrefPayload, Tag } from './types'
 import { freeWindows, isAllDay, isBackground, isFixedTime } from './week'
 
 export interface AskOrder {
@@ -163,16 +163,40 @@ export function realOffers(
     const backs = givenBack(a)
     if (a.alternative && backs.length) {
       /* its tap gives the rested pieces back too, and the line says so (M1);
-         a trimmed piece comes back whole (task 173) */
+         a trimmed piece comes back whole (task 173), and the line says what
+         it then shares, as the reply's way back does (round 3) */
+      const shares = sharesOf(backs, blocks, self.id)
       const back: PlacementNote = {
         kind: 'yields',
-        text: `${andList(backs.map((b) => base(b.title)))} back at ${andList(backs.map(span))}`,
+        text: `${andList(backs.map((b) => base(b.title)))} back at ${andList(backs.map(span))}${shares.length ? `, where ${andList(shares)}` : ''}`,
       }
       if (!a.alternative.notes.some((n) => n.text === back.text))
         a.alternative = { ...a.alternative, notes: [...a.alternative.notes, back] }
     }
     if (a.alternative) offered.push(a.alternative)
   }
+}
+
+/** What each piece, back at the span it gave, then shares its time with in
+    `blocks` (leaving out `skip`, the ask an other option moves away). */
+function sharesOf(all: readonly Block[], blocks: readonly Block[], skip?: string): string[] {
+  return all.flatMap((b) => {
+    const with_ = blocks.filter(
+      (o) =>
+        o.id !== b.id &&
+        o.id !== skip &&
+        o.status === 'open' &&
+        o.dayKey === b.dayKey &&
+        o.startMin < b.endMin &&
+        b.startMin < o.endMin
+    )
+    if (!with_.length) return []
+    const from = Math.max(b.startMin, Math.min(...with_.map((o) => o.startMin)))
+    const to = Math.min(b.endMin, Math.max(...with_.map((o) => o.endMin)))
+    return [
+      `${all.length === 1 ? 'it' : base(b.title)} then shares ${span({ startMin: from, endMin: to })} with ${andList(with_.map((o) => base(o.title)))}`,
+    ]
+  })
 }
 
 /** The reply's own way back for the pieces that gave their time (round 3):
@@ -197,22 +221,7 @@ export function yieldBackOffer(
     })
   )
   const inbox = rested.some((b) => !b.recurringBlockId)
-  const shares = all.flatMap((b) => {
-    const with_ = blocks.filter(
-      (o) =>
-        o.id !== b.id &&
-        o.status === 'open' &&
-        o.dayKey === b.dayKey &&
-        o.startMin < b.endMin &&
-        b.startMin < o.endMin
-    )
-    if (!with_.length) return []
-    const from = Math.max(b.startMin, Math.min(...with_.map((o) => o.startMin)))
-    const to = Math.min(b.endMin, Math.max(...with_.map((o) => o.endMin)))
-    return [
-      `${one ? 'it' : base(b.title)} then shares ${span({ startMin: from, endMin: to })} with ${andList(with_.map((o) => base(o.title)))}`,
-    ]
-  })
+  const shares = sharesOf(all, blocks)
   return {
     body: `Putting ${name} back returns ${one ? 'it' : 'them'} to ${where}${inbox ? ` and takes ${one ? 'it' : 'what waits there'} out of your inbox` : ''}${shares.length ? `; ${shares.join('; ')}` : ''}.`,
     label: `put ${name} back`,
@@ -275,6 +284,59 @@ export function foldGiven(gave: readonly Given[]): {
       shape([...first.values()].filter((f) => f.at === at).map((f) => f.block))
     ),
   }
+}
+
+/** The reply's lasting way back again (task 173, round 3). When several asks
+    took from one piece, an ask's other option gives back only what that ask
+    took, so its tap leaves the piece short of its whole span and the way back
+    (`id`) stale. The newest way back that tap left stale (fresh in `was`, the
+    week before it) comes again from where each piece now stands inside its
+    whole span; a piece still at rest comes back from the inbox as before.
+    Null when no piece stands short of its span. */
+export function backAgain(
+  chat: readonly ChatMessage[],
+  id: string,
+  was: readonly Block[],
+  blocks: readonly Block[],
+  todayKey: string
+): { body: string; chip: ChatChoice } | null {
+  const fresh = (week: readonly Block[], c: ChatChoice) =>
+    !!c.preview && previewFresh([...week], c.preview, todayKey)
+  const old = chat
+    .flatMap((m) => m.choices ?? [])
+    .reverse()
+    .find((c) => c.id === id && fresh(was, c) && !fresh(blocks, c))
+  const rested: Block[] = []
+  const trims: Trim[] = []
+  for (const g of old?.preview?.ghosts ?? []) {
+    const w = g.restores
+    const b = w && blocks.find((x) => x.id === w.id)
+    if (w && !b && g.kind === 'add') rested.push(w)
+    else if (
+      w &&
+      b &&
+      b.status === 'open' &&
+      b.dayKey === w.dayKey &&
+      w.startMin <= b.startMin &&
+      b.endMin <= w.endMin &&
+      b.endMin - b.startMin < w.endMin - w.startMin
+    )
+      trims.push({ block: w, keep: { startMin: b.startMin, endMin: b.endMin } })
+  }
+  const back = trims.length ? yieldBackOffer(rested, blocks, todayKey, trims) : null
+  return (
+    back && {
+      body: back.body,
+      chip: {
+        id,
+        label: back.label,
+        reply: back.reply,
+        preview: previewOf(todayKey, back.ghosts),
+        appliesPreview: true,
+        lasting: true,
+      },
+    }
+  )
 }
 
 /** The ghost that gives a trimmed piece its whole span back (task 173): a

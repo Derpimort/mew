@@ -8249,6 +8249,7 @@ export const useMew = create<MewState>((set, get) => {
       asks.length &&
       asks.length + giveBack.length + regrow.length + clears === p.ghosts.length
     ) {
+      const was = get().blocks
       snapshotForUndo()
       try {
         const line = runChange('move', { query: asks.map((g) => g.title).join(', ') }, () => {
@@ -8275,14 +8276,13 @@ export const useMew = create<MewState>((set, get) => {
             ? dayPlanner!.wayBack(get().blocks, regrow)
             : { back: new Map<string, Block>(), since: '' }
           if (grown.back.size) setBlocks(get().blocks.map((b) => grown.back.get(b.id) ?? b))
-          const spans = [...plain, ...grown.back.values()].map(
-            (b) =>
-              `${b.title.split('—')[0].trim()} ${dayLabel(b.dayKey, dayKey(new Date(get().nowMs)))} ${fmtTime(b.startMin)}–${fmtTime(b.endMin)}`
-          )
+          /* task 173 (round 3): each by the span it is back at, which may be
+             part of the owner's when several asks took from it */
+          const gave = [...plain, ...grown.back.values()]
           return [
             moved,
-            spans.length
-              ? `${Cap(andList(spans))} ${spans.length > 1 ? 'are' : 'is'} back ${grown.since ? 'where' : 'as'} ${spans.length > 1 ? 'they were' : 'it was'}.${grown.since}`
+            gave.length
+              ? `${Cap(andList(gave.map((b) => b.title.split('—')[0].trim())))} ${gave.length > 1 ? 'are' : 'is'} back at ${andList(gave.map((b) => `${dayLabel(b.dayKey, dayKey(new Date(get().nowMs)))} ${fmtTime(b.startMin)}–${fmtTime(b.endMin)}`))}.${grown.since}`
               : '',
             ...fates.flatMap((f) => (f.line ? [f.line] : [])),
           ]
@@ -8290,6 +8290,16 @@ export const useMew = create<MewState>((set, get) => {
             .join(' ')
         })
         post([mewMsg(line)])
+        /* task 173 (round 3): a piece given back short of the reply's way
+           back leaves it stale; it comes again from where the piece stands */
+        const again = dayPlanner?.backAgain(
+          get().chat,
+          YIELD_BACK,
+          was,
+          get().blocks,
+          dayKey(new Date(get().nowMs))
+        )
+        if (again) post([choicesMsg(again.body, [again.chip])])
       } catch (err) {
         log.error('pickChoice/applyPreview', {}, err)
       }

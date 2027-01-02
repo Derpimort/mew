@@ -827,6 +827,7 @@ export {
   foldGiven,
   regrowGhost,
   yieldBackOffer,
+  backAgain,
 } from './askOrder'
 /* task 90: a block placed in a taught meal window says why the meal still fits */
 export { mealRoomNotes } from './mealRoom'
