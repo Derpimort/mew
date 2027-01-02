@@ -178,7 +178,6 @@ describe('PERF 6 — the desktop calls, in a plain browser', () => {
     await expect(d.openClaudeSetup()).resolves.toBeUndefined()
     await expect(d.claudeProbe()).resolves.toEqual({
       installed: false,
-      path: null,
       version: null,
       supported: false,
       loggedIn: false,

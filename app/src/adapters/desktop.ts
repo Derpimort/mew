@@ -16,7 +16,10 @@ export type {
   ChatGptAccount,
   ChatGptSignOutResult,
   ClaudeExit,
+  ClaudeInstall,
+  ClaudeInstallKind,
   ClaudeLine,
+  ClaudeOtherInstall,
   ClaudePlanRoute,
   ClaudeSession,
   LinkClick,
@@ -193,7 +196,6 @@ const CHATGPT = new Refusal('ChatGPT sign-in needs the desktop app')
 const CLAUDE = new Refusal('Claude Code needs the desktop app')
 const NO_CLAUDE = Object.freeze({
   installed: false,
-  path: null,
   version: null,
   supported: false,
   loggedIn: false,

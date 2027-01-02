@@ -2,8 +2,10 @@
    in the chat's status line beside the dots. It names the search in the
    model's own query words, then that MEW is reading what came back (with the
    count of pages when the search gave it), then that it is writing. A search
-   that comes back empty or out of reach says so instead of going quiet. A
-   plain turn keeps its calm "thinking it through…".
+   that comes back empty or out of reach says so instead of going quiet, and
+   says that alone: what the model does next (answer, search again, look at
+   the week) is not MEW's to announce, and the next real step replaces the
+   line. A plain turn keeps its calm "thinking it through…".
 
    Both search routes share it: the keyed route (aiAdapter.ts, where the
    provider runs the search) and the Claude plan route (claudeStream.ts, where
@@ -72,9 +74,8 @@ export function readingLine(pages: number | null, query?: string | null): string
   return query ? `reading what came back for ${query}${count}…` : `reading what came back${count}…`
 }
 
-/** A search that came back empty: what the answer is written from. */
-export const emptyLine = (haveSome: boolean) =>
-  `the search came back empty; writing from what ${haveSome ? 'came back before' : 'MEW knows'}…`
+/** A search that came back empty: the fact alone, with no next step named. */
+export const SEARCH_EMPTY = 'the search came back empty'
 
 /* What each of the provider's search error codes says, in plain words
    (Anthropic's web_search_tool_result_error; the plan route's codes are read
@@ -91,12 +92,10 @@ const MISSES: Record<string, string> = {
 }
 
 /** A search the provider could not run, in the words of its error code where it
-    gave one; a general line only when no code came back. */
-export function missLine(code: string | null, haveSome: boolean): string {
-  const from = haveSome ? 'what came back' : 'what MEW knows'
-  const said =
-    (code && Object.hasOwn(MISSES, code) && MISSES[code]) || 'that search did not come back'
-  return `${said}; writing from ${from}…`
+    gave one; a general line only when no code came back. The fact alone, with
+    no next step named. */
+export function missLine(code: string | null): string {
+  return (code && Object.hasOwn(MISSES, code) && MISSES[code]) || 'that search did not come back'
 }
 
 /** The error code in the text of a failed search's answer (the plan route,
@@ -161,7 +160,7 @@ export function researchLine(): ResearchLine {
     },
     results(found, rawQuery) {
       searched = true
-      if (found === 0) return say(emptyLine(got))
+      if (found === 0) return say(SEARCH_EMPTY)
       got = true
       return say(readingLine(found, queryWords(rawQuery)))
     },
@@ -171,7 +170,7 @@ export function researchLine(): ResearchLine {
     },
     failed(code) {
       searched = true
-      return say(missLine(typeof code === 'string' ? code : null, got))
+      return say(missLine(typeof code === 'string' ? code : null))
     },
     text() {
       if (!searched || wrote) return []

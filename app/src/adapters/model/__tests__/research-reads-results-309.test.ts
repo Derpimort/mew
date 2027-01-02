@@ -331,7 +331,7 @@ describe('Anthropic: each search answers in its own block', () => {
     )
     const { chunks, err } = await run(ANTHROPIC())
     expect(err).toBeNull()
-    expect(activities(chunks)).toContain(missLine('too_many_requests', false))
+    expect(activities(chunks)).toContain(missLine('too_many_requests'))
     const result = blocks(messagesOf(captured[1]).at(-2)!).find(
       (b) => b.type === 'web_search_tool_result'
     )

@@ -1033,9 +1033,33 @@ export function installLinkHook(report?: LinkReport): () => void {
     ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN in it set aside. */
 export type ClaudePlanRoute = 'asIs' | 'withoutKeys'
 
+/** How Claude Code came onto the system (mew-agent InstallKind, task 314): it decides the
+    command that updates it. */
+export type ClaudeInstallKind =
+  'native' | 'npm' | 'homebrew' | 'homebrewLatest' | 'winget' | 'apt' | 'dnf' | 'apk' | 'other'
+
+/** The install MEW runs (task 314). `place` names the home as "~" (or a system folder as
+    it is, or the file's name alone), so it carries no user name; `run` is the install as a
+    command's first word, and `update` and `signIn` are the commands as the owner runs them:
+    in PowerShell on Windows (`powershell`), in a terminal elsewhere. MEW shows them and
+    never runs them. */
+export interface ClaudeInstall {
+  kind: ClaudeInstallKind
+  place: string
+  run: string
+  update: string
+  signIn: string
+  powershell: boolean
+}
+
+/** A second install MEW found and does not run. */
+export interface ClaudeOtherInstall {
+  kind: ClaudeInstallKind
+  place: string
+}
+
 export interface AgentProbe {
   installed: boolean
-  path: string | null
   version: string | null
   /** The version meets the floor; Rust owns it (mew-agent MIN_CLAUDE_VERSION). */
   supported: boolean
@@ -1049,6 +1073,12 @@ export interface AgentProbe {
   environmentGateway?: boolean
   /** The sign-in Claude Code reports with those two set aside, when it reports one. */
   asideMethod?: string | null
+  /** Task 314: the install MEW runs, the others it found, the known folders it looked in
+      after its PATH (as places), and the system. The file's full path stays in the shell. */
+  install?: ClaudeInstall | null
+  others?: ClaudeOtherInstall[]
+  looked?: string[]
+  system?: 'windows' | 'mac' | 'linux'
 }
 
 export interface ClaudeSession {
@@ -1073,7 +1103,6 @@ export async function claudeProbe(keysAside = false): Promise<AgentProbe> {
   if (!t)
     return {
       installed: false,
-      path: null,
       version: null,
       supported: false,
       loggedIn: false,
