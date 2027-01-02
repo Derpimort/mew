@@ -358,6 +358,22 @@ describe('task 314: Claude Code missing', () => {
     expect(html).not.toContain('plan-cmd')
   })
 
+  it('the set-up link’s copy chip sits under its line, before where MEW looks (the copy link of task 312)', () => {
+    const html = card(MISSING)
+    const link = html.indexOf('href="https://code.claude.com/docs/en/setup"')
+    const chip = html.indexOf('aria-label="copy link: the Claude Code setup page"')
+    const looked = html.indexOf('MEW looks on its PATH')
+    const check = html.indexOf('Check again')
+    expect(link, 'the set-up link').toBeGreaterThan(-1)
+    expect(chip, 'its copy link, after the link').toBeGreaterThan(link)
+    expect(looked, 'where MEW looks, after the copy link').toBeGreaterThan(chip)
+    expect(check, 'Check again, last').toBeGreaterThan(looked)
+    expect(html.split('aria-label="copy link:').length - 1, 'one copy link').toBe(1)
+    /* a found install's step has its command's copy, and no copy link */
+    for (const probe of [tooOld(WINDOWS_NATIVE), signedOut(WINDOWS_NATIVE)])
+      expect(card(probe)).not.toContain('aria-label="copy link:')
+  })
+
   it('on a Mac, the folders alone', () => {
     const mac = {
       ...MISSING,

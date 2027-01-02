@@ -3,11 +3,11 @@
    owner pastes it into PowerShell or a terminal as written. MEW never runs it. The
    command lives in the chip alone: no store, no log, no chat, no backup. When the
    webview refuses the clipboard, the command shows in a read-only field that takes
-   focus and selects itself, to copy by hand. The look is the sign-in link's chip
-   (#512), the one the card's other copy uses. */
+   focus and selects itself, to copy by hand. The look and the clipboard write are
+   the copy-link chip's (task 312, clipboard.ts), the card's other copy. */
 import { useState } from 'react'
 import { CLAUDE_COMMAND_BY_HAND, CLAUDE_COMMAND_COPIED } from '../../adapters/model/claudeProbe'
-import { copySignInLink } from '../../adapters/signInLink'
+import { copyText } from '../../adapters/clipboard'
 
 export interface CommandCopyChipProps {
   /** the command exactly as the card shows it: the chip copies this string */
@@ -18,7 +18,7 @@ export interface CommandCopyChipProps {
   copy?: (text: string) => Promise<boolean>
 }
 
-export function CommandCopyChip({ command, what, copy = copySignInLink }: CommandCopyChipProps) {
+export function CommandCopyChip({ command, what, copy = copyText }: CommandCopyChipProps) {
   /* the last copy's outcome, for this command */
   const [copied, setCopied] = useState<{ command: string; ok: boolean } | null>(null)
   const outcome = copied?.command === command ? copied : null
