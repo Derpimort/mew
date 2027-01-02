@@ -384,9 +384,10 @@ check((await chipOf(0).textContent()) === 'copied', 'the chip reads "copied" aft
 /* a refused clipboard: the address in a read-only field that takes focus and
    selects it, on its own line under the reply, in flow. The chip stays at its
    link's end, the link still opens with a click, and the field goes when a
-   copy works, on Escape, or when focus leaves it with the pointer off it. The
-   pointer moves by hand here: a box over the link would make a locator's
-   click fail before the open is counted. */
+   copy works, on Escape, when focus leaves the reply by keyboard, or once a
+   click that ended outside the reply is done; a press inside the reply (its
+   link, a chip) keeps it. The pointer moves by hand here: a box over the link
+   would make a locator's click fail before the open is counted. */
 await rest()
 const refuseClipboard = () =>
   page.evaluate(() => {
@@ -412,15 +413,15 @@ const middleOf = (loc) =>
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
   })
 /** the third link's chip, tapped with the clipboard refused: is the field up? */
-async function refusedTap() {
+async function refusedTap(r = reply) {
   await refuseClipboard()
-  const at = await middleOf(link(2))
+  const at = await middleOf(r.locator('.md-link-at > a').nth(2))
   await page.mouse.move(at.x, at.y, { steps: 4 })
   await settle()
-  const chip = await middleOf(chipOf(2))
+  const chip = await middleOf(r.locator('.md-link-at .link-copy').nth(2))
   await page.mouse.move(chip.x, chip.y, { steps: 4 })
   await page.mouse.click(chip.x, chip.y)
-  return !!(await until(async () => (await field.count()) === 1, 3000))
+  return !!(await until(async () => (await r.locator('input.link-copy-field').count()) === 1, 3000))
 }
 const thirdOpened = (await opened()).find((u) => u.startsWith('https://research.example.com/'))
 check(await refusedTap(), 'a refused clipboard leaves the address in a read-only field')
@@ -495,8 +496,8 @@ check(
   `with the field up, a click on the middle of the link opens it once (${afterClick.length - opensBefore} opens; the pointer found ${found})`
 )
 
-/* its three ways out: Escape; focus leaving with the pointer off it; a copy
-   that works */
+/* its ways out: Escape; focus leaving the reply by keyboard; a copy that
+   works; a click that ended outside the reply */
 await rest()
 check(await refusedTap(), 'refused again, the field is up')
 await page.keyboard.press('Escape')
@@ -514,7 +515,7 @@ await settle()
 check((await field.count()) === 1, 'the field stays while it holds focus, with the pointer away')
 await page.keyboard.press('Tab')
 await settle()
-check((await field.count()) === 0, 'once focus leaves it, with the pointer off it, the field goes')
+check((await field.count()) === 0, 'once focus leaves the reply by keyboard (Tab), the field goes')
 const again = await middleOf(link(2))
 await page.mouse.move(again.x, again.y, { steps: 4 })
 await settle()
@@ -523,15 +524,116 @@ check((await field.count()) === 0, 'and a later hover on the link does not bring
 await rest()
 check(await refusedTap(), 'refused again, the field is up')
 await restoreClipboard()
-const onField = await middleOf(field)
-await page.mouse.move(onField.x, onField.y, { steps: 4 })
+await page.mouse.move(1, 1)
 await page.keyboard.press('Shift+Tab')
 await settle()
-check((await field.count()) === 1, 'with the pointer on it, the field stays as focus moves off')
+check(
+  (await field.count()) === 1 && (await chipOf(2).evaluate((b) => b === document.activeElement)),
+  'Shift+Tab to its own chip keeps the field, the pointer away: focus is still in the reply'
+)
 const worked = await copies(chipOf(2), 'enter')
 check(
   worked === thirdOpened && !!(await until(async () => (await field.count()) === 0, 3000)),
   `a copy that works takes the field away (${worked})`
+)
+await rest()
+
+/* a fresh reply at the log's end, where every reply lands: the field's line
+   grows the log, which keeps its end, so the reply moves up under a still
+   pointer. The chip stays shown all the same, and a press inside the reply
+   (its link, its chip) keeps the field and the layout until the click is
+   done, so the click lands where it was aimed. */
+const endBefore = await page.locator('[data-msg]').count()
+await page.evaluate((b) => window.__mewSay?.(b, 'mew'), REPLY)
+await until(async () => (await page.locator('[data-msg]').count()) > endBefore)
+const endId = await page.locator('[data-msg]').last().getAttribute('data-msg')
+const fresh = page.locator(`[data-msg="${endId}"]`)
+const endLink = fresh.locator('.md-link-at > a').nth(2)
+const endChip = fresh.locator('.md-link-at .link-copy').nth(2)
+const endField = fresh.locator('input.link-copy-field')
+const endSaid = () => fresh.locator('.md-link-at').nth(2).locator('[role="status"]').textContent()
+const endShown = () =>
+  fresh
+    .locator('.md-link-at .link-copy-pop')
+    .nth(2)
+    .evaluate((p) => getComputedStyle(p).opacity === '1')
+const log = page.locator('.session-scroll')
+/** the log's place, and whether the fresh reply is its last row, in view */
+const logNow = () =>
+  log.evaluate((el, id) => {
+    const view = el.getBoundingClientRect()
+    const rows = el.querySelectorAll('[data-msg]')
+    const r = el.querySelectorAll(`[data-msg="${id}"] .md-link-at > a`)[2].getBoundingClientRect()
+    return {
+      top: Math.round(el.scrollTop),
+      scrolls: el.scrollHeight > el.clientHeight + 40,
+      atEnd: el.scrollHeight - el.clientHeight - el.scrollTop <= 1,
+      last: rows[rows.length - 1]?.getAttribute('data-msg') === id,
+      linkIn: r.top >= view.top && r.bottom <= view.bottom,
+    }
+  }, endId)
+const toEnd = async () => {
+  await log.evaluate((el) => (el.scrollTop = el.scrollHeight))
+  await settle()
+}
+await rest()
+await toEnd()
+const end = await logNow()
+check(
+  end.scrolls && end.atEnd && end.last && end.linkIn,
+  `the log scrolls and sits at its end, the fresh reply its last row, in view (${JSON.stringify(end)})`
+)
+check(await refusedTap(fresh), "at the log's end, a refused tap brings the field up")
+await settle()
+const grown = await logNow()
+check(
+  grown.atEnd && grown.top > end.top && (await endShown()),
+  `the chip stays shown after the refused tap, though the log moved the reply up under the pointer (${grown.top - end.top} px)`
+)
+const endOpens = (await opened()).length
+const endMid = await middleOf(endLink)
+await page.mouse.move(endMid.x, endMid.y, { steps: 4 })
+await settle()
+await page.mouse.click(endMid.x, endMid.y)
+await page.waitForTimeout(300)
+const endOpened = await opened()
+check(
+  endOpened.length === endOpens + 1 && endOpened.at(-1) === thirdOpened,
+  `at the log's end, with the field up, a click on the middle of the link opens it once (${endOpened.length - endOpens} opens)`
+)
+check((await endField.count()) === 1, 'a click inside the reply keeps the field')
+await rest()
+await until(async () => (await endField.count()) === 0, 1000)
+await toEnd()
+check(await refusedTap(fresh), "at the log's end, refused again, the field is up")
+await settle()
+await restoreClipboard()
+await page.evaluate(() => navigator.clipboard.writeText(''))
+const retap = await middleOf(endChip)
+await page.mouse.move(retap.x, retap.y, { steps: 4 })
+await settle()
+await page.mouse.click(retap.x, retap.y)
+const retapped = await until(async () => (await clip()) || null, 3000)
+check(
+  retapped === thirdOpened &&
+    (await endChip.textContent()) === 'copied' &&
+    (await endSaid()) === 'Copied.',
+  `a second tap on the chip, the clipboard working, copies and says so (${retapped ?? 'nothing copied'})`
+)
+check(
+  !!(await until(async () => (await endField.count()) === 0, 3000)),
+  'and the field goes with that copy'
+)
+await rest()
+await toEnd()
+check(await refusedTap(fresh), "at the log's end, refused once more, the field is up")
+await restoreClipboard()
+const composer = page.locator('.prompt-card textarea')
+await composer.click()
+check(
+  !!(await until(async () => (await endField.count()) === 0, 3000)) &&
+    (await composer.evaluate((c) => c === document.activeElement)),
+  'a click outside the reply takes the field away once it is done: the composer has the click'
 )
 await rest()
 
