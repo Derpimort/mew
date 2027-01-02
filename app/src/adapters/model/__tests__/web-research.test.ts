@@ -9,7 +9,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { PROVIDER_CONTRACT, anthropicWebSearch, webResearchNote } from '../contract'
+import { PROVIDER_CONTRACT, webResearchNote } from '../contract'
 import { createAiAdapter, type AiAdapterSpec } from '../aiAdapter'
 import {
   MAX_SOURCES,
@@ -109,12 +109,12 @@ afterEach(() => {
 })
 
 describe('the outgoing request carries the search tool when on', () => {
-  it('Anthropic 5-family: web_search_20260209, capped at three, with the guidance', async () => {
+  it('Anthropic 5-family: web_search_20250305, capped at three, with the guidance', async () => {
     const captured = captureFetch(reject400)
     await run(ANTHROPIC('claude-sonnet-5', { webResearch: true }))
     const tool = searchOf(captured[0])
     expect(tool).toMatchObject({
-      type: 'web_search_20260209',
+      type: 'web_search_20250305',
       name: 'web_search',
       max_uses: SEARCHES_PER_TURN,
     })
@@ -198,26 +198,27 @@ describe('three searches a turn, across every step of the tool loop', () => {
     ],
   })
 
-  it('Anthropic: each step may spend what is left; a spent budget drops the tool', () => {
+  it("Anthropic: the tool keeps three for the whole turn; Anthropic counts the turn's searches", () => {
     const spec = ANTHROPIC('claude-sonnet-5', { webResearch: true })
     const tool = searchToolFor(spec)!
-    const plan = searchStepPlanner(spec, tool, ['plan_blocks', SEARCH_TOOL])
+    const plan = searchStepPlanner(spec, ['plan_blocks', SEARCH_TOOL])
     const maxUses = () => (tool as unknown as { args: { maxUses: number } }).args.maxUses
     expect(plan({ steps: [] })).toBeUndefined()
     expect(maxUses()).toBe(3)
-    plan({ steps: [step(2, 1)] })
-    expect(maxUses()).toBe(1)
-    expect(plan({ steps: [step(2, 1), step(1, 1)] })).toEqual({ activeTools: ['plan_blocks'] })
+    expect(plan({ steps: [step(2, 1)] })).toBeUndefined()
+    expect(maxUses()).toBe(3)
+    expect(plan({ steps: [step(2, 1), step(1, 1)] })).toBeUndefined()
+    expect(maxUses()).toBe(3)
   })
 
   it('OpenAI: the step carries max_tool_calls for what is left', () => {
     const spec = OPENAI({ webResearch: true })
-    const plan = searchStepPlanner(spec, searchToolFor(spec)!, ['plan_blocks', SEARCH_TOOL])
+    const plan = searchStepPlanner(spec, ['plan_blocks', SEARCH_TOOL])
     expect(plan({ steps: [step(1)] })).toEqual({ providerOptions: { openai: { maxToolCalls: 2 } } })
     expect(plan({ steps: [step(3)] })).toEqual({ activeTools: ['plan_blocks'] })
   })
 
-  it('on the wire: two searches then one, and the third request carries no search tool', async () => {
+  it('on the wire: two searches then one, and every request carries the tool at three', async () => {
     const captured = captureFetch((n) =>
       n === 1
         ? anthropicSse(searchTurn(2, 'srv_a'))
@@ -228,10 +229,11 @@ describe('three searches a turn, across every step of the tool loop', () => {
     const { err } = await run(ANTHROPIC('claude-sonnet-5', { webResearch: true }))
     expect(err).toBeNull()
     expect(captured).toHaveLength(3)
-    expect(searchOf(captured[0])?.max_uses).toBe(3)
-    expect(searchOf(captured[1])?.max_uses).toBe(1)
-    expect(searchOf(captured[2])).toBeUndefined()
-    // MEW's own tools stay available after the budget is spent
+    /* Anthropic counts a turn's searches across its requests ("Searches from
+       earlier requests in that turn count against the limit"), so each request
+       asks for the turn's three and Anthropic answers a fourth with
+       max_uses_exceeded */
+    expect(captured.map((c) => searchOf(c)?.max_uses)).toEqual([3, 3, 3])
     expect(toolsOf(captured[2]).map((t) => t.name)).toContain('list_blocks')
   })
 })
@@ -273,11 +275,12 @@ describe('a source part yields { sources }', () => {
     ])
   })
 
-  it("a cited page's preview is the text the search cited, folded and capped; a hit has none", () => {
+  it("a cited page's preview is the text the search cited, folded and capped; a hit alone is no source", () => {
     const c = sourceCollector()
     const hit = { sourceType: 'url', url: 'https://example.org/hit', title: 'Hit' }
     c.add({ ...hit, providerMetadata: { anthropic: { pageAge: null } } })
-    expect(c.take()).toEqual([{ url: 'https://example.org/hit', title: 'Hit' }])
+    expect(c.take()).toEqual([])
+    expect(c.returned()).toEqual(['https://example.org/hit'])
     const page = { sourceType: 'url', url: 'https://example.org/page', title: 'Page' }
     /* a first cite with no words takes the next cite's words; a later cite keeps the first */
     c.add({ ...page, providerMetadata: { anthropic: { citedText: '' } } })
@@ -293,7 +296,7 @@ describe('a source part yields { sources }', () => {
     expect(c.take()).toHaveLength(1)
   })
 
-  it('a search with no citation shows the pages it returned; caps at MAX_SOURCES', () => {
+  it('a search with no citation shows no pages; cited pages cap at MAX_SOURCES', () => {
     const c = sourceCollector()
     for (let i = 0; i < 8; i++)
       c.add({
@@ -303,8 +306,15 @@ describe('a source part yields { sources }', () => {
       })
     c.add({ sourceType: 'url', url: 'javascript:alert(1)' })
     c.add({ sourceType: 'document' })
+    expect(c.take()).toEqual([])
+    for (let i = 0; i < 8; i++)
+      c.add({
+        sourceType: 'url',
+        url: `https://example.org/${i}`,
+        providerMetadata: { anthropic: { citedText: `Said ${i}.` } },
+      })
     expect(c.take()).toHaveLength(MAX_SOURCES)
-    expect(c.take()[0]).toEqual({ url: 'https://example.org/0' })
+    expect(c.take()[0]).toEqual({ url: 'https://example.org/0', preview: 'Said 0.' })
   })
 
   it('a turn with no sources yields no sources chunk', async () => {
@@ -640,11 +650,16 @@ describe('the guidance and the Settings line', () => {
     expect(DEFAULT_SETTINGS.webResearch).toBe('on')
   })
 
-  it('the Anthropic variant follows the model generation', () => {
-    expect(anthropicWebSearch('claude-sonnet-5')).toBe('webSearch_20260209')
-    expect(anthropicWebSearch('claude-opus-4-6')).toBe('webSearch_20260209')
-    expect(anthropicWebSearch('claude-haiku-4-5')).toBe('webSearch_20250305')
-    expect(anthropicWebSearch('claude-3-5-sonnet-20241022')).toBe('webSearch_20250305')
+  it('every Anthropic model takes the search whose results come back as their own blocks', () => {
+    for (const model of [
+      'claude-sonnet-5',
+      'claude-opus-4-6',
+      'claude-haiku-4-5',
+      'claude-3-5-sonnet-20241022',
+    ])
+      expect(searchToolFor(ANTHROPIC(model, { webResearch: true }))).toMatchObject({
+        id: 'anthropic.web_search_20250305',
+      })
   })
 })
 

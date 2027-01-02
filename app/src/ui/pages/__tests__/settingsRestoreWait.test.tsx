@@ -43,14 +43,22 @@ const text = (html: string) =>
     .replace(/&quot;/g, '"')
     .replace(/\s+/g, ' ')
 
-/** The Backup & restore row and what follows it, up to the next row's title. */
+/* "download a copy"'s live region (CopyNote.tsx): on the desktop it is
+   mounted empty before any note, so the note is heard when it comes. The rows
+   below look at the restore line's own status, so they take it out. */
+const EMPTY_COPY_SLOT = '<div class="copy-slot" role="status"></div>'
+
+/** The Backup & restore row and what follows it, up to the next row's title,
+    with the empty copy slot taken out. */
 function restoreRow(wait: 'needs-reload' | 'copy-waits' | null) {
   useMew.setState({ restoreWait: wait })
   const html = renderToStaticMarkup(<SettingsPage />)
   const at = html.indexOf('Backup &amp; restore')
   expect(at).toBeGreaterThan(-1)
   const next = html.indexOf('Desktop auto-backup', at)
-  return { html: html.slice(at, next), all: html }
+  const row = html.slice(at, next)
+  expect(row.split(EMPTY_COPY_SLOT)).toHaveLength(2)
+  return { html: row.replace(EMPTY_COPY_SLOT, ''), all: html }
 }
 
 afterEach(() => {

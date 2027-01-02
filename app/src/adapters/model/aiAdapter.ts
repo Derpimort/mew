@@ -209,7 +209,7 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
           yield { linkable: urls }
         }
         /* the reply's words, so a keyed answer that quotes the evidence table
-           can pin its paper when the provider returned no pages */
+           can pin its paper when the reply cites no page */
         let replyText = ''
         // v7 routes stream errors to onError and ends the stream WITHOUT throwing.
         // Capture it and rethrow after the stream so the store's chain sees the
@@ -267,9 +267,10 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
           messages: thread.map((t) => ({ role: t.role, content: t.text })),
           tools,
           stopWhen: isStepCount(MAX_STEPS),
-          /* the per-turn search budget (PLANNER 4): each step may spend only
-           what the turn has left; a spent budget takes the tool off the request */
-          ...(search ? { prepareStep: searchStepPlanner(spec, search, Object.keys(tools)) } : {}),
+          /* the per-turn search budget (PLANNER 4): on OpenAI each step may
+           spend only what the turn has left, and a spent budget takes the tool
+           off the request; Anthropic counts the turn's searches itself */
+          ...(search ? { prepareStep: searchStepPlanner(spec, Object.keys(tools)) } : {}),
           // normalized by the SDK to each provider's real field — no max_tokens vs
           // max_completion_tokens. Ceiling from the shared contract (#149); Ollama
           // declares none (contract null), so the local server default governs,
@@ -347,9 +348,11 @@ export function createAiAdapter(spec: AiAdapterSpec): ModelPort {
          and only a turn that truly ran out of steps mid-plan gets the pause. */
         const epilogue = function* (): Generator<ConverseChunk> {
           /* the pages the reply drew on (PLANNER 4), pinned under it whatever
-           happens next: a reply that streamed keeps its sources */
-          const found = sources.take()
-          const refs = found.length ? found : evidenceCited(thread, replyText)
+           happens next: a reply that streamed keeps its sources. Those are the
+           pages it cites, or else the evidence-table papers it names; a reply
+           that draws on neither gets no row (task 309) */
+          const cited = sources.take()
+          const refs = cited.length ? cited : evidenceCited(thread, replyText)
           if (refs.length) yield { sources: refs }
           if (streamErr) throw streamErr
           if (signal?.aborted) throw new DOMException('the user stopped this turn', 'AbortError')

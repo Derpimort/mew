@@ -83,12 +83,14 @@
   align-self: flex-end;
   margin: -4px 24px -30px 0;
 }
-/* Task 294 (round 2): in the Week each link keeps its label on one line (the
-   row wraps between links, never inside one: "close chat" wrapped to two
-   lines beside the opened chat). Where the stage shows the Week's line in its
-   place (week-cramped), no ‹ this week › control sits under the row, so it
-   may run to the wordmark's edge (MEW at 28 px, about 60 px wide) */
-.left-stage.week-stage > .stage-nav .navlink {
+/* Task 294 (round 2), task 317: each link keeps its label on one line, in
+   the Week and in Focus ("close chat" wrapped to two lines beside the opened
+   chat, in the Week and in Focus at 800 to 859 px). The row wraps between the
+   view switch and the links; the links stay one row. Where the stage shows
+   the Week's line in its place (week-cramped), no ‹ this week › control sits
+   under the row, so it may run to the wordmark's edge (MEW at 28 px, about
+   60 px wide) */
+.stage-nav .navlink {
   white-space: nowrap;
 }
 .left-stage.week-stage.week-cramped > .stage-nav {
@@ -595,6 +597,29 @@
   -webkit-line-clamp: 2;
   line-clamp: 2;
   overflow: hidden;
+}
+/* task 312: on the desktop a web row carries its "copy link" chip on the
+   right, beside its title and site lines */
+.sources .src-row.has-copy {
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 10px;
+}
+.sources .src-row.has-copy > .src-title,
+.sources .src-row.has-copy > .src-site,
+.sources .src-row.has-copy > .src-preview {
+  grid-column: 1;
+}
+.sources .src-row .link-copy-row {
+  display: contents;
+}
+.sources .src-row .link-copy {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+}
+.sources .src-row .link-copy-field {
+  grid-column: 1 / -1;
+  width: 100%;
 }
 @keyframes srcOpen {
   from {

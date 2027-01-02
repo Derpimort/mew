@@ -7,7 +7,15 @@
 
 import { logger } from './logger'
 import type { Caller, McpHttpRequest, McpHttpResponse } from './mcp/server'
-import { CLAUDE_SETUP_URL, isTauri, OAUTH_PORTS, SNAPSHOT_FILE, type Snapshot } from './desktop'
+import { browserUrl } from '../domain/links'
+import {
+  CHATGPT_USAGE_URL,
+  CLAUDE_SETUP_URL,
+  isTauri,
+  OAUTH_PORTS,
+  SNAPSHOT_FILE,
+  type Snapshot,
+} from './desktop'
 import { OAUTH_RESPONSE_HTML } from './oauthLandingPage'
 import { publishSignInLink, shareableLink } from './signInLink'
 
@@ -413,6 +421,37 @@ export async function latestBackupDate(): Promise<string | null> {
   } catch {
     return null
   }
+}
+
+/** Task 307: a copy the owner asked for, as the shell wrote it. */
+export interface SavedCopy {
+  /** its name in the folder: mew-backup-<day>.json, or "… (2).json" and on
+      when that name is taken, as the shell never writes over a file */
+  file: string
+  /** the folder as stored text names it: "Downloads", or "Documents/MEW"
+      on a computer with no Downloads folder */
+  folder: string
+  /** the whole path, which carries the system user's name: for the
+      confirmation while it is on screen, never a chat line, a backup or a log */
+  path: string
+}
+
+/** Task 307: the shell writes `json` as a new file (save_backup_copy in the
+    shell's lib.rs, mew_agent::save_copy). Rejects with the shell's reason, in
+    words that name no path. */
+export async function saveBackupCopy(name: string, json: string): Promise<SavedCopy> {
+  const t = api()
+  if (!t) throw new Error('a copy the shell writes needs the desktop app')
+  return t.core.invoke<SavedCopy>('save_backup_copy', { name, json })
+}
+
+/** Task 307: "show in folder": the shell opens the folder with the copy
+    selected, for a copy it saved under `file` since MEW started. Rejects for
+    any other name. */
+export async function revealSavedCopy(file: string): Promise<void> {
+  const t = api()
+  if (!t) throw new Error('showing a copy needs the desktop app')
+  await t.core.invoke('reveal_saved_copy', { file })
 }
 
 export async function openBackupFolder(): Promise<void> {
@@ -851,7 +890,7 @@ export async function chatGptSignOut(): Promise<ChatGptSignOutResult | null> {
 export async function openChatGptUsage(): Promise<void> {
   const t = api()
   if (!t) return
-  await t.opener.openUrl('https://chatgpt.com/settings/usage')
+  await t.opener.openUrl(CHATGPT_USAGE_URL)
 }
 
 export async function openClaudeSetup(): Promise<void> {
@@ -882,18 +921,7 @@ export async function openClaudeSetup(): Promise<void> {
    stays in the bubble phase, after the page's own handlers: a link that opens itself
    (the Claude Code setup link) answers first, and the hook finds the click
    handled and leaves it, so nothing opens twice. */
-const BROWSER_SCHEMES = new Set(['http:', 'https:'])
-
-/** The address a link click hands to the system browser: an absolute http or
-    https URL, normalised; null for any other scheme or an unparsable href. */
-export function browserUrl(href: string): string | null {
-  try {
-    const url = new URL(href)
-    return BROWSER_SCHEMES.has(url.protocol) ? url.href : null
-  } catch {
-    return null
-  }
-}
+export { browserUrl }
 
 /** The parts of a click the hook reads — a DOM MouseEvent fits as is. */
 export interface LinkClick {

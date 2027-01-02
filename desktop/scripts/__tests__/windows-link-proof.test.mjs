@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { CASES, judgeCase, LANDMARKS, madeByTheRun, openedAddresses, REPLY, shellRefusals, SOURCE, startsWith, summarize } from '../windows-link-proof.mjs'
+import { CASES, chipMiss, judgeCase, LANDMARKS, madeByTheRun, openedAddresses, QUIET_MS, REPLY, shellRefusals, SOURCE, stillFor, startsWith, summarize } from '../windows-link-proof.mjs'
 
 const url = SOURCE.url
 const capture = (link = url) => ({ phase: 'capture', trusted: true, handled: false, link })
@@ -113,4 +113,59 @@ test('every landmark the proof relies on is still in the app source', () => {
     const text = readFileSync(new URL(`../../../${file}`, import.meta.url), 'utf8')
     assert.ok(text.includes(needle), `${file} no longer has ${needle} (${why})`)
   }
+})
+
+// the chat settles before the clicks, and a press on the sources chip that opens nothing names
+// what it met (a red run pressed the chip while a row was landing and said only "not on the page")
+
+const sample = (t, over = {}) => ({ t, rows: 4, last: 'm4', height: 900, top: 300, ...over })
+
+test('the chat holds still from the first of the latest samples that read alike', () => {
+  assert.equal(stillFor([]), 0)
+  assert.equal(stillFor([sample(0)]), 0)
+  assert.equal(stillFor([sample(0), sample(200), sample(400)]), 400)
+  // a new row, the log growing, a scroll, a row replaced at the end: each starts the quiet again
+  assert.equal(stillFor([sample(0), sample(200, { rows: 5, last: 'm5' }), sample(400, { rows: 5, last: 'm5' })]), 200)
+  assert.equal(stillFor([sample(0), sample(200), sample(400, { height: 1020 })]), 0)
+  assert.equal(stillFor([sample(0), sample(200, { top: 420 }), sample(400, { top: 420 }), sample(600, { top: 420 })]), 400)
+  assert.equal(stillFor([sample(0), sample(200, { last: 'm9' })]), 0)
+})
+
+test('the quiet outlasts the app’s engine tick, so a row a tick posts lands before the clicks', () => {
+  const app = readFileSync(new URL('../../../app/src/App.tsx', import.meta.url), 'utf8')
+  const tick = Number(/const TICK_MS = ([\d_]+)/.exec(app)?.[1].replace(/_/g, ''))
+  assert.ok(tick > 0, 'App.tsx still names its tick TICK_MS')
+  assert.ok(QUIET_MS > tick, `the quiet (${QUIET_MS} ms) is longer than one tick (${tick} ms)`)
+})
+
+const chip = { x: 680, y: 486, under: 'button.src-chip "sources · 1"', hit: true, expanded: 'true', list: true }
+
+test('a press that opened the list has no miss', () => {
+  assert.equal(chipMiss(chip), null)
+})
+
+test('a press that did not open the list says so, with what was under the pointer', () => {
+  const closed = chipMiss({ ...chip, expanded: 'false', list: false })
+  assert.match(closed, /^the click did not open the list: /)
+  assert.match(closed, /aria-expanded=false/)
+  assert.match(closed, /under the pointer at 680,486 was the chip \(button\.src-chip "sources · 1"\)/)
+  const elsewhere = chipMiss({ ...chip, hit: false, under: 'div.tui-nudge "you\'ve been blocking"', expanded: 'false', list: false })
+  assert.match(elsewhere, /^the click did not open the list: /)
+  assert.match(elsewhere, /under the pointer at 680,486 was div\.tui-nudge "you've been blocking", not the chip/)
+  assert.match(chipMiss({ ...chip, list: false }), /the chip says aria-expanded=true, but no list shows/)
+  assert.match(chipMiss({ ...chip, expanded: null, list: false }), /the reply’s row has no sources chip after the press/)
+})
+
+test('the summary of a missed chip says the click did not open the list, not that the source is missing', () => {
+  const miss = chipMiss({ ...chip, expanded: 'false', list: false })
+  const s = summarize({ cases: [{ what: CASES[0].what, url, opened: false, reasons: [miss] }], direct: null }, 1)
+  assert.match(s, /the click did not open the list/)
+  assert.doesNotMatch(s, /not on the page/)
+})
+
+test('each case finds what it presses inside the reply’s own row', () => {
+  const source = CASES.find((c) => c.name === 'source')
+  assert.equal(source.opens, ':scope > .sources > .src-chip')
+  assert.equal(source.selector, ':scope > .sources .src-list a.md-link')
+  for (const c of CASES) assert.doesNotMatch(c.selector, /\[data-msg\]/, `${c.name} looks in the reply’s row, not across the log`)
 })

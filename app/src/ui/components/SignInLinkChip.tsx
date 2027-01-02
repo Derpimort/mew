@@ -16,6 +16,7 @@ import {
   subscribeSignInLinks,
 } from '../../adapters/signInLink'
 import { fmtTime, minOfDay } from '../../domain/time'
+import { COPIED, COPY_BY_HAND } from '../copyWords'
 
 export function SignInLinkChip({ host, door }: { host: string; door?: string }) {
   const all = useSyncExternalStore(subscribeSignInLinks, signInLinks, signInLinks)
@@ -25,7 +26,7 @@ export function SignInLinkChip({ host, door }: { host: string; door?: string }) 
   const [copied, setCopied] = useState<{ url: string; ok: boolean } | null>(null)
   if (!link || (door !== undefined && !held.includes(door))) return null
   const outcome = copied?.url === link.url ? copied : null
-  const lead = !outcome ? '' : outcome.ok ? 'Copied. ' : 'Select the link below and copy it. '
+  const lead = !outcome ? '' : `${outcome.ok ? COPIED : COPY_BY_HAND} `
   const line = `${lead}Works in any browser on this computer until ${fmtTime(minOfDay(new Date(link.until)))}.`
   return (
     <span

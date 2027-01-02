@@ -7,9 +7,8 @@
 # Note on location: Dependabot ONLY reads .github/dependabot.yml (not a repo-root
 # .dependabot.yml), so the config lives here to actually run.
 #
-# Auto-merge: dependabot.yml cannot merge on its own — patch/minor bumps of the
-# security-sensitive crates/packages (grouped below) are auto-merged once the
-# audit + desktop checks pass, by .github/workflows/dependabot-auto-merge.yml.
+# A maintainer reviews and merges each PR after those gates pass. MEW merges
+# nothing automatically; the security-sensitive packages stay grouped below.
 version: 2
 updates:
   # ── JS/TS: the app workspace (what ships to users) ──────────────────────
@@ -25,8 +24,8 @@ updates:
       prefix: 'deps(app)'
     groups:
       # crypto + AI SDKs carry the highest blast radius (key handling, on-device
-      # encryption). Grouped so the auto-merge workflow can fast-track their
-      # patch/minor bumps once CI is green.
+      # encryption). Grouped so their patch/minor bumps share one human review
+      # once CI and the audit are green.
       security:
         applies-to: version-updates
         patterns:

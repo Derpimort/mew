@@ -26,6 +26,7 @@ import {
   dayThroughputMin,
 } from '../../domain/insights'
 import { findHeavyDay } from '../../domain/nudges/engine'
+import { weekDoor } from '../../domain/nudges/weekDoor'
 import { clockDeg, nxwY, rPolar, sector } from './dialGeometry'
 import { sidePlacement, type Rect } from './hoverPreview'
 import { layoutLanes } from './lanes'
@@ -451,11 +452,10 @@ export function WeekColumns() {
     return total ? `${kept}/${total}` : null
   }, [memory, todayKey])
 
-  const pendingNudge = useMew((s) =>
-    [...s.chat]
-      .reverse()
-      .find((m) => m.role === 'nudge' && !m.resolved && (m.actions?.length ?? 0) > 0)
-  )
+  /* the summary's door (task 317): one nudge gives its words and its target */
+  const heavyDay = heavy?.dayKey ?? null
+  const doorId = useMew((s) => weekDoor(s.chat, heavyDay)?.id ?? null)
+  const doorDay = useMew((s) => weekDoor(s.chat, heavyDay)?.dayKey ?? null)
 
   const cols = '34px ' + keys.map((k) => (k === selectedKey ? '2.3fr' : '1fr')).join(' ')
 
@@ -736,12 +736,12 @@ export function WeekColumns() {
             · rest kept <span className="life">{restKept}</span>
           </>
         )}
-        {pendingNudge ? (
+        {doorId ? (
           <>
             {' '}
             ·{' '}
-            {heavy
-              ? `${fmtDow(String(pendingNudge.payload?.dayKey ?? heavy.dayKey)).toLowerCase()} wants a kinder shape`
+            {doorDay
+              ? `${fmtDow(doorDay).toLowerCase()} wants a kinder shape`
               : 'something is waiting'}{' '}
             —{' '}
             <button
@@ -749,7 +749,7 @@ export function WeekColumns() {
               className="att"
               onClick={(e) => {
                 e.stopPropagation()
-                useMew.setState({ scrollToMsgId: pendingNudge.id })
+                useMew.setState({ scrollToMsgId: doorId })
               }}
             >
               nudge in chat

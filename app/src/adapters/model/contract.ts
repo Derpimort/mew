@@ -96,15 +96,19 @@ function anthropicVersion(model: string): { major: number; minor: number } {
   return { major: m ? parseInt(m[1], 10) : 0, minor: m?.[2] ? parseInt(m[2], 10) : 0 }
 }
 
-/** Which web-search tool a given Anthropic model takes (PLANNER 4), parsed from
-    the id the same way as the thinking shape: 4.6+ and the 5 family take
-    `web_search_20260209` (results filtered server-side before they reach the
-    context); older models take `web_search_20250305`. The names are the
-    factory names @ai-sdk/anthropic@4.0.49 exports. */
-export function anthropicWebSearch(model: string): 'webSearch_20260209' | 'webSearch_20250305' {
-  const { major, minor } = anthropicVersion(model)
-  return major > 4 || (major === 4 && minor >= 6) ? 'webSearch_20260209' : 'webSearch_20250305'
-}
+/** The web-search tool every Anthropic model takes (PLANNER 4, task 309):
+    `web_search_20250305`, the factory name @ai-sdk/anthropic@4.0.49 exports.
+    Anthropic's Server tools page: "The _20260209 versions of the web tools
+    default to the code execution caller only; earlier versions default to
+    ["direct"]." Called directly, each search answers in its own
+    web_search_tool_result block that the next round of MEW's tool loop sends
+    back and the model reads, a failed search is its own error block, and no
+    code container holds the owner's query. The later versions run the search
+    from code (dynamic filtering): a code run that searches past max_uses ends
+    with an error, and its state lives in a container MEW's rounds would have
+    to carry. The installed factory for 20260209 cannot set `allowed_callers`,
+    so the direct default of this version is the documented way to it. */
+export const ANTHROPIC_WEB_SEARCH = 'webSearch_20250305'
 
 /** How to ask a given Anthropic model to think (#166). The wire changed under
     us: 4.6+ models (and the whole 5 family) take `thinking: {type: 'adaptive'}`
