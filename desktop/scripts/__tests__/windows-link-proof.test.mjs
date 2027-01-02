@@ -62,6 +62,15 @@ test('the shell plugin’s refused asks are read from the page’s exceptions by
   assert.equal(shellRefusals([]), 0)
 })
 
+test('the refusal as a release build words it, the one the proof meets, is read too', () => {
+  /* the built exe's console in desktop run 53266292455: one per click (tauri webview/mod.rs
+     rejects with this outside debug builds) */
+  const refused = { type: 'exception', text: 'Uncaught (in promise)', reason: 'Command plugin:shell|open not allowed by ACL' }
+  assert.equal(shellRefusals([refused]), 1)
+  assert.equal(shellRefusals([refused, refused]), 2)
+  assert.equal(shellRefusals([{ type: 'exception', text: 'Uncaught (in promise)', reason: 'Command plugin:opener|open_url not allowed by ACL' }]), 0)
+})
+
 test('openedAddresses reads the recorder’s lines and the new processes, and skips a torn line', () => {
   const text = `${JSON.stringify({ at: 1, args: [url] })}\n{"at":2,"ar\n`
   const procs = [{ CommandLine: '"msedge.exe" --single-argument https://example.org/mew-link-proof/reply' }, { CommandLine: null }]
