@@ -12,8 +12,11 @@ import { LinkNoteRow } from '../../ui/components/LinkNote'
 import { Markdown } from '../../ui/components/Markdown'
 import { OnboardingCalendarStep, OnboardingKeysStep } from '../../ui/components/OnboardingSteps'
 import {
+  addressParts,
   clearLinkNotice,
   clearLinkNoticeAt,
+  closeLinkNote,
+  focusAfterNote,
   getLinkNotice,
   LINK_COPIED,
   LINK_COPY_BY_HAND,
@@ -21,6 +24,7 @@ import {
   linkPlaceOf,
   showLinkNotOpened,
   subscribeLinkNotice,
+  type NoteEdge,
 } from '../../ui/linkNotice'
 import { desktopShellReady, installLinkHook } from '../desktop'
 import { browserUrl, linkClickHook, type LinkClick } from '../desktopShell'
@@ -163,7 +167,8 @@ describe('SEC 3 — the click hook', () => {
     linkClickHook(async () => {}, APP, report)(click('https://example.org/chat'))
     await settle()
     await settle()
-    expect(report).toHaveBeenCalledWith('https://example.org/keys', false, 'keys')
+    const link = path.find((n) => (n as { nodeName?: string }).nodeName === 'A')
+    expect(report).toHaveBeenCalledWith('https://example.org/keys', false, 'keys', link)
     expect(report).toHaveBeenCalledWith('https://example.org/chat', true, undefined)
   })
 
@@ -277,13 +282,18 @@ describe('SEC 3 — the click hook', () => {
     for (const l of [...listeners]) l(event)
     await settle()
     await settle()
-    expect(report).toHaveBeenCalledWith('https://example.org/paper', false, undefined)
+    expect(report).toHaveBeenCalledWith(
+      'https://example.org/paper',
+      false,
+      undefined,
+      expect.objectContaining({ nodeName: 'A', href: 'https://example.org/paper' })
+    )
   })
 
   it('main.tsx shows a link that did not open at its place, and clears it on the next open', () => {
     const main = readFileSync(new URL('../../main.tsx', import.meta.url), 'utf8')
     expect(main).toMatch(
-      /installLinkHook\(\(url, opened, place\) =>\s*opened \? clearLinkNotice\(\) : showLinkNotOpened\(url, linkPlaceOf\(place\)\)\s*\)/
+      /installLinkHook\(\(url, opened, place, link\) =>\s*opened \? clearLinkNotice\(\) : showLinkNotOpened\(url, linkPlaceOf\(place\), link\)\s*\)/
     )
   })
 
@@ -333,7 +343,9 @@ describe('a link that did not open says so, where it was clicked', () => {
       'That link did not open in your browser. Copy it and paste it there to open it:'
     )
     expect(html).toMatch(/<span class="link-note-text" role="status">That link did not open/)
-    expect(html).toContain(`<span class="link-addr">${DOI}</span>`)
+    const addr = /<span class="link-addr">(.*?)<\/span>/.exec(html)?.[1] ?? ''
+    expect(addr.replace(/<wbr\/>/g, ''), 'the whole address').toBe(DOI)
+    expect(addr.split('<wbr/>')).toEqual(addressParts(DOI))
     expect(html).toMatch(/<button type="button" class="vis-chip det link-chip">copy link<\/button>/)
     expect([LINK_COPIED, LINK_COPY_BY_HAND]).toEqual(['Copied.', 'Select the address and copy it.'])
   })
@@ -349,6 +361,84 @@ describe('a link that did not open says so, where it was clicked', () => {
     expect(chips.map((c) => c.text)).toEqual(['copy link', 'ok'])
     for (const { text, name } of chips)
       expect(name.startsWith(text), `${name} / ${text}`).toBe(true)
+  })
+
+  it('the address may end a line after a slash, a dot or a query mark, never inside a word or the scheme', () => {
+    expect(addressParts('https://console.anthropic.com/keys')).toEqual([
+      'https://console.',
+      'anthropic.',
+      'com/',
+      'keys',
+    ])
+    expect(addressParts('https://example.org/a?b=1&c=2#d')).toEqual([
+      'https://example.',
+      'org/',
+      'a?',
+      'b=',
+      '1&',
+      'c=',
+      '2#',
+      'd',
+    ])
+    for (const url of [DOI, 'https://example.org/', 'mailto:x'])
+      expect(addressParts(url).join('')).toBe(url)
+  })
+
+  /* a stand-in page: focusable elements, and a dialog listing its controls */
+  const el = (inNote = false, connected = true) => ({
+    isConnected: connected,
+    focus: vi.fn(),
+    closest: (sel: string) => (inNote && sel === '.link-note' ? {} : null),
+  })
+  const edge = (dialog: ReturnType<typeof el>[] | null): NoteEdge => ({
+    closest: (sel) =>
+      sel === '[role="dialog"]' && dialog ? { querySelectorAll: () => dialog } : null,
+  })
+
+  it('"ok" hands focus back to the link that did not open, while it is on the page', () => {
+    const link = el()
+    showLinkNotOpened('https://example.org/keys', 'keys', link)
+    expect(getLinkNotice()).toEqual({ url: 'https://example.org/keys', place: 'keys', link })
+    const composer = el()
+    expect(focusAfterNote(getLinkNotice(), edge([el()]), () => composer)).toBe(link)
+  })
+
+  it('with the link gone, focus lands on the dialog’s first control outside the note, else on the composer, never the page', () => {
+    const copyChip = el(true)
+    const next = el()
+    const composer = el()
+    const note = { url: 'https://example.org/keys', place: 'keys' as const, link: el(false, false) }
+    expect(focusAfterNote(note, edge([copyChip, next]), () => composer)).toBe(next)
+    expect(focusAfterNote({ ...note, place: 'chat' }, edge(null), () => composer)).toBe(composer)
+    expect(
+      focusAfterNote({ url: 'https://example.org/a', place: 'chat' }, edge(null), () => composer)
+    ).toBe(composer)
+  })
+
+  it('"ok" moves focus first, then closes the note', () => {
+    const link = el()
+    showLinkNotOpened('https://example.org/paper', 'chat', link)
+    let whileFocusing: unknown = 'unset'
+    link.focus.mockImplementation(() => {
+      whileFocusing = getLinkNotice()
+    })
+    closeLinkNote(edge(null), () => null)
+    expect(link.focus).toHaveBeenCalledTimes(1)
+    expect(whileFocusing, 'the note is still there as focus moves').not.toBeNull()
+    expect(getLinkNotice()).toBeNull()
+  })
+
+  it('a page element the hook passes is kept only when focus can land on it', () => {
+    showLinkNotOpened('https://example.org/a', 'chat', { nodeName: 'A' })
+    expect(getLinkNotice()).toEqual({ url: 'https://example.org/a', place: 'chat' })
+  })
+
+  it('every note’s "ok" closes through closeLinkNote, from the chip itself', () => {
+    const src = readFileSync(new URL('../../ui/components/LinkNote.tsx', import.meta.url), 'utf8')
+    expect(src).toMatch(
+      /<LinkNoteRow key=\{note\.url\} url=\{note\.url\} onClose=\{closeLinkNote\} \/>/
+    )
+    expect(src).toMatch(/onClick=\{\(e\) => onClose\(e\.currentTarget\)\}/)
   })
 
   it('the key setup says it in its own dialog, beside its keys page link', () => {

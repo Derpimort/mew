@@ -21,9 +21,16 @@ export const LINK_PLACES: readonly LinkPlace[] = ['chat', 'keys', 'tour']
 export const linkPlaceOf = (value: unknown): LinkPlace =>
   LINK_PLACES.find((place) => place === value) ?? 'chat'
 
+/** What the note hands focus back to when it closes. */
+export interface Focusable {
+  focus(): void
+  isConnected?: boolean
+}
+
 export interface LinkNote {
   url: string
   place: LinkPlace
+  link?: Focusable
 }
 
 let shown: LinkNote | null = null
@@ -34,7 +41,7 @@ const publish = () => {
 
 /** The address that did not open, at the place it was clicked, shown until
     the owner closes the note, another link opens, or that place goes. */
-export function showLinkNotOpened(url: string, place: LinkPlace = 'chat'): void {
+export function showLinkNotOpened(url: string, place: LinkPlace = 'chat', _link?: unknown): void {
   shown = { url, place }
   publish()
 }
@@ -61,6 +68,28 @@ export const getLinkNotice = (): LinkNote | null => shown
 
 export function useLinkNotice(): LinkNote | null {
   return useSyncExternalStore(subscribeLinkNotice, getLinkNotice, getLinkNotice)
+}
+
+/* red: the address stays whole; "ok" only clears */
+export function addressParts(url: string): string[] {
+  return [url]
+}
+
+export interface NoteEdge {
+  closest(selector: string): { querySelectorAll(selector: string): ArrayLike<NoteControl> } | null
+}
+type NoteControl = Focusable & { closest(selector: string): unknown }
+
+export function focusAfterNote(
+  _note: LinkNote | null,
+  _from: NoteEdge,
+  _composer: () => Focusable | null
+): Focusable | null {
+  return null
+}
+
+export function closeLinkNote(_from: NoteEdge, _composer?: () => Focusable | null): void {
+  clearLinkNotice()
 }
 
 /** The note's words: true first (the link did not open), then what opens it,
