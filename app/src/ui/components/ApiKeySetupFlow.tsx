@@ -13,6 +13,7 @@
 import { useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Button } from '../primitives'
+import { LinkNoteSlot } from './LinkNote'
 import { useLayer } from '../layers'
 import { KeyProbeField } from './KeyProbeField'
 import { CopyLinkChip } from './CopyLinkChip'
@@ -114,6 +115,7 @@ export function ApiKeySetupFlow({
           aria-modal="true"
           aria-labelledby="aks-title"
           tabIndex={-1}
+          data-link-place="keys"
         >
           <div className="aks-head">
             <div>
@@ -180,6 +182,8 @@ export function ApiKeySetupFlow({
                     <CopyLinkChip url={consoleUrl(provider)} what={`the ${host} keys page`} />
                   )}
                 </div>
+                {/* a keys page the desktop could not open says so here, in the dialog */}
+                <LinkNoteSlot place="keys" />
                 <p className="aks-copy aks-floor">
                   It opens in a new tab — come back here when you have the key.
                 </p>

@@ -20,6 +20,7 @@ export type {
   ClaudePlanRoute,
   ClaudeSession,
   LinkClick,
+  LinkReport,
   McpEndpoint,
   TrayAction,
   TrayDot,
