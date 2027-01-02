@@ -54,6 +54,7 @@ import {
   windowStart,
 } from './sessionWindow'
 import { collapseToolRuns } from './toolSteps'
+import { LinkNoteSlot } from './LinkNote'
 import { SignInLinkChip } from './SignInLinkChip'
 import { GOOGLE_SIGN_IN } from '../../adapters/signInLink'
 
@@ -1227,6 +1228,7 @@ function Prompt({ inputRef }: { inputRef: React.RefObject<HTMLTextAreaElement | 
         />
       </div>
       {queued != null && <QueuedRow text={queued} onCancel={cancelQueuedSpeak} />}
+      <LinkNoteSlot place="chat" />
       <div className="prompt-hints" id={PROMPT_HINTS_ID}>
         <span className="hint">
           <span className="k">shift+↵</span> newline
