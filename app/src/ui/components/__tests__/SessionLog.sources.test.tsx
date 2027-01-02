@@ -48,6 +48,16 @@ describe('the sources chip under a reply', () => {
     expect(html).not.toContain('# sources')
   })
 
+  it('its name counts the links alone: a source that is plain text is not one', () => {
+    const html = renderToStaticMarkup(
+      <LogLine
+        msg={reply([...FIVE.slice(0, 4), { url: 'file:///notes/walking.txt', title: 'A note' }])}
+      />
+    )
+    expect(html).toContain('sources · 5')
+    expect(html).toContain('aria-label="sources, 5, 4 of them links"')
+  })
+
   it('a reply with no sources shows no chip', () => {
     const html = renderToStaticMarkup(<LogLine msg={reply([])} />)
     expect(html).not.toContain('src-chip')

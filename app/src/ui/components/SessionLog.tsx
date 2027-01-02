@@ -1050,7 +1050,7 @@ function SourcesChip({ msgId, sources }: { msgId: string; sources: readonly Sour
         className="src-chip"
         aria-expanded={open}
         aria-controls={open ? listId : undefined}
-        aria-label={sourcesName(rows.length)}
+        aria-label={sourcesName(rows.length, rows.filter((row) => row.href).length)}
         onClick={() => setOpen((was) => !was)}
       >
         {sourcesLabel(rows.length)}

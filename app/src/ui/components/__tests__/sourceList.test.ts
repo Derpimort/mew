@@ -142,8 +142,14 @@ describe('the preview', () => {
 describe('the chip', () => {
   it('counts its sources, and its name starts with its visible word', () => {
     expect(sourcesLabel(5)).toBe('sources · 5')
-    expect(sourcesName(5)).toBe('sources, 5 links')
-    expect(sourcesName(1)).toBe('sources, 1 link')
+    expect(sourcesName(5, 5)).toBe('sources, 5 links')
+    expect(sourcesName(1, 1)).toBe('sources, 1 link')
+  })
+
+  it('its name counts only the sources that are links', () => {
+    expect(sourcesName(5, 4)).toBe('sources, 5, 4 of them links')
+    expect(sourcesName(3, 1)).toBe('sources, 3, 1 of them a link')
+    expect(sourcesName(2, 0)).toBe('sources, 2, none of them links')
   })
 
   it('Escape closes an open list; no other key does, and a closed one ignores it', () => {

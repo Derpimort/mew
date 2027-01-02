@@ -169,6 +169,68 @@ const checkOpenList = async (where, count) => {
   return got
 }
 
+/* a link looks like one at rest: every link title in the open list has the
+   chat's link look (its gold, underlined) and the plain title the ink with no
+   underline; a hover tints only what opens, the link, never a row or its
+   plain parts. Colours are read from the tokens as the page computes them */
+const checkLinkLook = async (where) => {
+  const look = await list().evaluate((el) => {
+    const probe = (token) => {
+      const s = document.createElement('span')
+      s.style.color = `var(${token})`
+      el.appendChild(s)
+      const c = getComputedStyle(s).color
+      s.remove()
+      return c
+    }
+    const gold = probe('--gold')
+    const ink = probe('--ink')
+    return [...el.querySelectorAll('.src-title')].map((t) => {
+      const css = getComputedStyle(t)
+      return {
+        link: t.tagName === 'A',
+        underline: css.textDecorationLine.includes('underline'),
+        gold: css.color === gold,
+        ink: css.color === ink,
+      }
+    })
+  })
+  check(
+    look.some((t) => t.link) && look.filter((t) => t.link).every((t) => t.gold && t.underline),
+    `${where}: at rest, every link title is the chat's link, gold and underlined`
+  )
+  check(
+    look.filter((t) => !t.link).every((t) => t.ink && !t.underline),
+    `${where}: at rest, a plain title is ink with no underline`
+  )
+  const clear = (c) => c === 'rgba(0, 0, 0, 0)' || c === 'transparent'
+  const bg = (loc) => loc.evaluate((e) => getComputedStyle(e).backgroundColor)
+  const plainRow = list()
+    .locator('.src-row')
+    .filter({ hasNot: page.locator('a') })
+    .first()
+  await plainRow.hover()
+  const plainBg = await bg(plainRow)
+  const linkRow = list()
+    .locator('.src-row')
+    .filter({ has: page.locator('.src-preview') })
+    .first()
+  await linkRow.locator('.src-preview').hover()
+  const previewRowBg = await bg(linkRow)
+  const link = linkRow.locator('a.src-title')
+  await link.hover()
+  const [linkBg, rowBg] = [await bg(link), await bg(linkRow)]
+  check(
+    clear(plainBg) && clear(previewRowBg),
+    `${where}: hovering a plain row or a row's preview tints nothing (${plainBg}, ${previewRowBg})`
+  )
+  check(
+    !clear(linkBg) && clear(rowBg),
+    `${where}: hovering a link tints the link alone (${linkBg}; its row ${rowBg})`
+  )
+  await page.mouse.move(1, 1)
+}
+
 /* 1 · the keyless evidence answer pins its paper behind a chip */
 await boot(page, base)
 await say(page, 'is a 90-minute focus block better?')
@@ -223,8 +285,8 @@ const planBox = box
 await post(MIXED_REPLY, MIXED)
 check((await chip().textContent())?.startsWith('sources · 5'), 'the chip counts five sources')
 check(
-  (await chip().getAttribute('aria-label')) === 'sources, 5 links',
-  'a screen reader hears "sources, 5 links"'
+  (await chip().getAttribute('aria-label')) === 'sources, 5, 4 of them links',
+  'a screen reader hears "sources, 5, 4 of them links": the plain row is not a link'
 )
 check(!(await expanded()), 'closed by default, so the reply stays a reply')
 await still('sources-2-closed-carbon.png', 'end')
@@ -244,6 +306,7 @@ check(
     open.rows[2]?.site === 'doi.org',
   'a preview shows where the search gave one, and its row keeps the site alone'
 )
+await checkLinkLook('1280')
 await still('sources-3-open-carbon.png')
 await chip().click()
 
@@ -273,6 +336,20 @@ check(await expanded(), 'Space opens the list')
 await page.keyboard.press('Escape')
 check(!(await expanded()) && (await chipFocused()), 'Escape on the chip closes it; focus stays')
 
+/* the Escape that closes the list is the list's alone: its default goes with it,
+   as the composer's does (dispatchEvent answers false once it is prevented) */
+await chip().click()
+const escapeKept = await list()
+  .locator('a')
+  .first()
+  .evaluate((a) =>
+    a.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    )
+  )
+check(!escapeKept, 'the Escape that closes the list has its default prevented')
+check(!!(await until(async () => !(await expanded()), 1000)), 'and that Escape closed the list')
+
 /* 4 · white: the plan list open, the mixed list closed and open */
 await configure(page, { themeMode: 'white' })
 await page.waitForTimeout(300)
@@ -284,6 +361,7 @@ box = page.locator('.sources').last()
 await still('sources-5-closed-white.png', 'end')
 await chip().click()
 await checkOpenList('1280, white', MIXED.length)
+await checkLinkLook('1280, white')
 await still('sources-6-open-white.png')
 
 /* 5 · the narrowest desktop window (520 wide), the chat open, in the Week and
