@@ -24,8 +24,9 @@ import { brainMock, desktopMock, fakeDb, freshStore, notifyMock, storageMock } f
 /* the plan's session as the desktop shell holds it */
 const plan = vi.hoisted(() => ({
   token: 'stand-in-plan-access-7Qx3',
-  /* 'in': a token; 'none': nothing held; or a string the shell rejects with */
-  session: 'in' as 'in' | 'none' | { refuse: string },
+  /* 'in': a token; 'none': nothing held; a string the shell rejects with; or
+     an Error the desktop seam rejects with (its side did not load) */
+  session: 'in' as 'in' | 'none' | { refuse: string } | { error: string },
 }))
 
 vi.mock('../../adapters/storage', () => storageMock())
@@ -35,6 +36,7 @@ vi.mock('../../adapters/desktop', () => ({
   ...desktopMock(),
   chatGptAccessToken: async () => {
     if (plan.session === 'none') return null
+    if (plan.session !== 'in' && 'error' in plan.session) throw new Error(plan.session.error)
     if (plan.session !== 'in') throw plan.session.refuse
     return { token: plan.token, expiresAt: Date.now() + 3_600_000 }
   },
@@ -43,6 +45,7 @@ vi.mock('../../adapters/desktop', () => ({
 import { useMew } from '../store'
 import { setLoggerSink } from '../../adapters/logger'
 import { setChatGptPlanIssue } from '../../adapters/model/planState'
+import { NOT_LOADED } from '../firstUse'
 
 const pristine = useMew.getState()
 const WED = new Date(2026, 5, 10, 9, 40)
@@ -90,6 +93,8 @@ const created = (n: number) => ({
 let answer: (() => Response | Promise<Response>) | null = null
 let requests = 0
 const logged: string[] = []
+/* each log call's level and arguments, as the sink got them */
+const entries: { level: string; args: unknown[] }[] = []
 
 beforeAll(async () => {
   await import('../../adapters/model/aiAdapter')
@@ -103,14 +108,25 @@ beforeEach(async () => {
   answer = null
   requests = 0
   logged.length = 0
+  entries.length = 0
   setChatGptPlanIssue(null)
-  const keep = (...args: unknown[]) =>
-    logged.push(
-      args
-        .map((a) => (a instanceof Error ? `${a.message} ${a.stack ?? ''}` : JSON.stringify(a)))
-        .join(' ')
-    )
-  setLoggerSink({ error: keep, warn: keep, info: keep, debug: keep, log: keep } as never)
+  const keep =
+    (level: string) =>
+    (...args: unknown[]) => {
+      entries.push({ level, args })
+      logged.push(
+        args
+          .map((a) => (a instanceof Error ? `${a.message} ${a.stack ?? ''}` : JSON.stringify(a)))
+          .join(' ')
+      )
+    }
+  setLoggerSink({
+    error: keep('error'),
+    warn: keep('warn'),
+    info: keep('info'),
+    debug: keep('debug'),
+    log: keep('log'),
+  } as never)
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: RequestInfo | URL) => {
@@ -194,13 +210,40 @@ describe('task 313: a failed ChatGPT-plan turn says why, in plain words', () => 
     expect(requests).toBe(0)
   })
 
-  it("the shell could not renew the sign-in (no answer from OpenAI's sign-in)", async () => {
+  it('the shell could not renew the sign-in: no answer, or an answer that was not a final refusal', async () => {
+    /* mew-chatgpt raises both when the refresh request never went out and when
+       OpenAI answered with a status that does not end the session; the identity
+       keys' text the same way. The line blames neither the connection nor OpenAI */
+    const line = handled("MEW couldn't renew your ChatGPT sign-in just now. Try again")
     plan.session = { refuse: 'ChatGPT could not renew the session; try again shortly.' }
+    expect(why(await turn())).toBe(line)
+    plan.session = { refuse: 'ChatGPT identity keys could not be fetched; try again.' }
+    expect(why(await turn())).toBe(line)
+    expect(requests).toBe(0)
+  })
+
+  it('the shell could not build its connection at all: its own sentence and step (the certificate store, then a restart)', async () => {
+    plan.session = {
+      refuse:
+        "ChatGPT networking is unavailable; check this device's certificate store and restart MEW.",
+    }
     expect(why(await turn())).toBe(
       handled(
-        "MEW couldn't reach OpenAI to renew your ChatGPT sign-in. Check this device's connection, then try again"
+        "Your ChatGPT sign-in could not be used: ChatGPT networking is unavailable; check this device's certificate store and restart MEW"
       )
     )
+    expect(requests).toBe(0)
+  })
+
+  it("MEW's desktop side did not load: its own sentence, one step (reload), no try again", async () => {
+    plan.session = { error: NOT_LOADED.desktop }
+    const line = why(await turn())
+    expect(line).toBe(
+      handled(
+        "MEW's desktop side (backups, the tray, updates, sign-in) is one reload away: reloading MEW brings it, and your week and chats stay as they are"
+      )
+    )
+    expect(line).not.toMatch(/try again/i)
     expect(requests).toBe(0)
   })
 
@@ -295,6 +338,36 @@ describe('task 313: a failed ChatGPT-plan turn says why, in plain words', () => 
     answer = () => sse([{ type: 'response.created', sequence_number: 0, response: { id: 'x' } }])
     expect(why(await turn())).toBe(
       handled("OpenAI's reply came in a shape MEW can't read. Try again")
+    )
+  })
+
+  it("a model the plan cannot run (404): names the model and the plan's model choice in Settings", async () => {
+    answer = () =>
+      apiError(
+        404,
+        'model_not_found',
+        'The model `gpt-test-plan` does not exist or you do not have access to it.',
+        'model'
+      )
+    expect(why(await turn())).toBe(
+      handled(
+        "OpenAI can't run the model gpt-test-plan on your ChatGPT plan. Choose another model under Use your ChatGPT plan in Settings"
+      )
+    )
+  })
+
+  it("the plan turns the model away (400 subscription_sharing_unsupported_capability, param 'model'): the same line", async () => {
+    answer = () =>
+      apiError(
+        400,
+        'subscription_sharing_unsupported_capability',
+        "The model 'gpt-test-plan' is not supported with ChatGPT plan usage.",
+        'model'
+      )
+    expect(why(await turn())).toBe(
+      handled(
+        "OpenAI can't run the model gpt-test-plan on your ChatGPT plan. Choose another model under Use your ChatGPT plan in Settings"
+      )
     )
   })
 
@@ -407,17 +480,20 @@ describe('task 313: a failed ChatGPT-plan turn says why, in plain words', () => 
   })
 
   it('no token, request or account id, or email reaches a line, a log line or storage', async () => {
-    const planted = [
-      plan.token,
-      'req_8f3a2b1c9d0e7f6a5b4c',
-      'user-Zq81LmN0pQ2rS3tU',
-      'owner@example.com',
-    ]
+    /* ids built here, so no literal id sits in the source; the digit-free ones
+       are as likely as any: OpenAI's ids are mixed-case letters and digits */
+    const letters = (n: number) => 'AbCdEfGhIjKlMnOpQrStUvWxYz'.repeat(2).slice(0, n)
+    const reqId = ['req', '8f3a2b1c9d0e7f6a5b4c'].join('_')
+    const userId = ['user', 'Zq81LmN0pQ2rS3tU'].join('-')
+    const bareUser = ['user', letters(24)].join('-')
+    const bareReq = ['req', letters(24).toLowerCase()].join('_')
+    const bareOrg = ['org', letters(16)].join('-')
+    const planted = [plan.token, reqId, userId, bareUser, bareReq, bareOrg, 'owner@example.com']
     answer = () =>
       apiError(
         400,
         'subscription_sharing_unsupported_capability',
-        `Request req_8f3a2b1c9d0e7f6a5b4c for user-Zq81LmN0pQ2rS3tU (owner@example.com) used ${plan.token}: the 'tools[0]' input is not supported.`,
+        `Request ${reqId} for ${userId} (owner@example.com) used ${plan.token}; then ${bareReq} for ${bareUser} in ${bareOrg}: the 'tools[0]' input is not supported.`,
         'tools[0]'
       )
     const lines = await turn()
@@ -432,11 +508,78 @@ describe('task 313: a failed ChatGPT-plan turn says why, in plain words', () => 
       expect(stored, `storage carries ${secret}`).not.toContain(secret)
     }
     /* the reason still reads, with what was taken out marked */
-    expect(lines.at(-1)).toBe(
-      handled(
-        "OpenAI refused the request: Request … for … (…) used …: the 'tools[0]' input is not supported. Settings can switch MEW to a key of your own"
-      )
+    const line =
+      "OpenAI refused the request: Request … for … (…) used …; then … for … in …: the 'tools[0]' input is not supported. Settings can switch MEW to a key of your own"
+    expect(lines.at(-1)).toBe(handled(line))
+    /* the error the store logs is that line and nothing more of OpenAI's answer */
+    expect(logged.join('\n')).toContain(line)
+  })
+
+  it("a classified failure logs its class, the HTTP status and OpenAI's code at warn, and nothing else", async () => {
+    const warned = () =>
+      entries
+        .filter((e) => e.level === 'warn' && String(e.args[0]).endsWith('model/plan-failed'))
+        .map((e) => e.args.slice(1))
+    answer = () => usageLimit(429)
+    await turn()
+    expect(warned()).toEqual([
+      [{ class: 'limit', status: 429, code: 'subscription_sharing_usage_limit_exceeded' }],
+    ])
+    entries.length = 0
+    answer = () => json(503, { detail: 'Direct routing is unavailable.' })
+    await turn()
+    expect(warned()).toEqual([[{ class: 'unavailable', status: 503, code: null }]])
+    entries.length = 0
+    plan.session = { refuse: 'ChatGPT could not renew the session; try again shortly.' }
+    await turn()
+    expect(warned()).toEqual([[{ class: 'renew', status: null, code: null }]])
+    entries.length = 0
+    plan.session = 'none'
+    await turn()
+    expect(warned()).toEqual([[{ class: 'notSignedIn', status: null, code: null }]])
+  })
+
+  it('a reason cut short ends with one mark: the ellipsis, then the next sentence', async () => {
+    const long =
+      'Requests from this region are not permitted for ChatGPT plan usage at this time, and this request asked for one of the regions the plan does not serve; ask your workspace admin about the serving regions.'
+    answer = () => json(403, { detail: long })
+    const refused = why(await turn())
+    expect(refused).toMatch(
+      /… Settings can switch MEW to a key of your own — I handled this one myself\.\)$/
     )
+    expect(refused).not.toContain('….')
+    /* a shell sentence cut short at the end of the line, on a turn that had acted */
+    answer = () => {
+      if (requests > 1) throw new Error('(premise) the second request never goes out')
+      plan.session = {
+        refuse: `MEW's ChatGPT session changed in another window while this turn ran. ${long}`,
+      }
+      return sse([
+        {
+          type: 'response.output_item.done',
+          output_index: 0,
+          item: {
+            type: 'function_call',
+            status: 'completed',
+            id: 'fc_place',
+            call_id: 'call_place',
+            name: 'plan_blocks',
+            arguments: JSON.stringify({
+              places: [{ title: 'deck outline', tag: 'work', startMin: 900, durationMin: 60 }],
+            }),
+            namespace: 'mew',
+          },
+        },
+        { type: 'response.completed', sequence_number: 1, response: responseObject('completed') },
+      ])
+    }
+    requests = 0
+    const acted = (await turn()).at(-1) ?? ''
+    expect(acted).toMatch(
+      /^\(Your ChatGPT sign-in could not be used: MEW's ChatGPT session changed/
+    )
+    expect(acted).toMatch(/… Everything above did go through\.\)$/)
+    expect(acted).not.toContain('….')
   })
 })
 
