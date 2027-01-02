@@ -14,8 +14,18 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { linkClickHook, openChatGptUsage, openClaudeSetup } from '../../../adapters/desktopShell'
 import type { SourceRef } from '../../../domain/types'
+import { COPIED, COPY_BY_HAND } from '../../copyWords'
+import {
+  clearLinkNotice,
+  getLinkNotice,
+  LINK_NOT_OPENED,
+  LINK_NOT_OPENED_BESIDE,
+  showLinkNotOpened,
+  type LinkPlace,
+} from '../../linkNotice'
 import { ApiKeySetupFlow } from '../ApiKeySetupFlow'
 import { ClaudePlanAccessCard } from '../ClaudePlanAccess'
+import { LinkNoteRow } from '../LinkNote'
 import { Markdown } from '../Markdown'
 import { OnboardingCalendarStep, OnboardingKeysStep } from '../OnboardingSteps'
 import { PlanAccessCard, type PlanAccessCardProps } from '../PlanAccess'
@@ -322,8 +332,9 @@ describe('what a copy keeps and how it shows', () => {
     const chip = source('../CopyLinkChip.tsx')
     const clipboard = source('../../../adapters/clipboard.ts')
     const from = (text: string) => [...text.matchAll(/from '([^']+)'/g)].map(([, m]) => m)
-    expect(from(chip)).toEqual(['react', '../../adapters/clipboard'])
+    expect(from(chip)).toEqual(['react', '../../adapters/clipboard', '../copyWords'])
     expect(from(clipboard)).toEqual([])
+    expect(from(source('../../copyWords.ts'))).toEqual([])
     expect(clipboard).toMatch(/clipboard\.writeText\(text\)/)
     expect(clipboard).not.toMatch(/localStorage|indexedDB|console\.|logger/)
   })
@@ -342,5 +353,126 @@ describe('what a copy keeps and how it shows', () => {
     )
     expect(shown).toMatch(/opacity:\s*1/)
     expect(shown).toMatch(/pointer-events:\s*auto/)
+  })
+})
+
+/* With #536: a link the desktop could not open says so where it was clicked,
+   with its address. That note's copy is this chip, so a failed open shows one
+   copy, one look and one by-hand line. Beside a door that has its own chip
+   (the key setup, the tour), the note points at that chip and has none of its
+   own; in the chat it keeps one, since a reply's chip takes no room at rest
+   and the note sits under the box you type in. */
+describe('the note for a link that did not open: one copy, one look, one by-hand line', () => {
+  afterEach(() => clearLinkNotice())
+  const DOI = REPLY_LINKS[0][1]
+
+  /** Each door the note may sit beside, with the name of the door's own chip. */
+  const BESIDE: [place: LinkPlace, door: string, render: () => string][] = [
+    [
+      'keys',
+      'the key setup',
+      () =>
+        renderToStaticMarkup(
+          <ApiKeySetupFlow
+            provider="anthropic"
+            onClose={() => {}}
+            onDone={() => {}}
+            initialStep={1}
+          />
+        ),
+    ],
+    [
+      'tour',
+      'the tour’s keys card',
+      () => renderToStaticMarkup(<OnboardingKeysStep titleId="t" bodyId="b" desktop />),
+    ],
+    [
+      'tour',
+      'the tour’s calendar card',
+      () => renderToStaticMarkup(<OnboardingCalendarStep titleId="t" bodyId="b" />),
+    ],
+  ]
+
+  it('in the chat the note carries the one copy chip, named for the address’s site', () => {
+    onDesktop()
+    const html = renderToStaticMarkup(<LinkNoteRow url={DOI} onClose={() => {}} />)
+    expect(unescape(html)).toContain(LINK_NOT_OPENED)
+    const chip = onlyChip(html, /^copy link: doi\.org$/)
+    expect(chip.copies).toBe(DOI)
+    expect(attrs(chip.tag).class).toBe('vis-chip det link-chip')
+    reachable(chip)
+  })
+
+  it('beside a door with its own chip, the note points at that chip and has none of its own', async () => {
+    onDesktop()
+    for (const [place, door, render] of BESIDE) {
+      const [link] = links(render())
+      const opened = (await hookOpens(link.href))!
+      showLinkNotOpened(opened, place)
+      const html = render()
+      const words = unescape(html)
+      expect(html, door).toContain('class="link-note"')
+      expect(words, door).toContain(LINK_NOT_OPENED_BESIDE)
+      expect(words, door).not.toContain(LINK_NOT_OPENED)
+      /* one chip on screen: the door's, and it copies the address the note shows */
+      const all = chips(html)
+      expect(
+        all.map((c) => c.copies),
+        door
+      ).toEqual([opened])
+      expect(all[0].name, door).toMatch(
+        /^copy link: the ((Anthropic|OpenAI) keys page|Google Cloud console)$/
+      )
+    }
+  })
+
+  it('the note points only while a chip for its address is on screen, and keeps its own otherwise', async () => {
+    onDesktop()
+    /* the tour's keys card off the desktop: no door chip, so the note keeps its own */
+    const off = () =>
+      renderToStaticMarkup(<OnboardingKeysStep titleId="t" bodyId="b" desktop={false} />)
+    const keys = (await hookOpens(links(off())[0].href))!
+    showLinkNotOpened(keys, 'tour')
+    const alone = off()
+    expect(unescape(alone)).toContain(LINK_NOT_OPENED)
+    expect(unescape(alone)).not.toContain(LINK_NOT_OPENED_BESIDE)
+    expect(
+      onlyChip(alone, /^copy link: (console\.anthropic\.com|platform\.openai\.com)$/).copies
+    ).toBe(keys)
+
+    /* another address at the key setup: the door's chip copies a different one */
+    const other = 'https://example.org/elsewhere'
+    showLinkNotOpened(other, 'keys')
+    const flow = BESIDE[0][2]()
+    expect(unescape(flow)).toContain(LINK_NOT_OPENED)
+    expect(unescape(flow)).not.toContain(LINK_NOT_OPENED_BESIDE)
+    expect(chips(flow).map((c) => c.copies)).toContain(other)
+
+    /* whenever the note points, a chip on screen copies the address it shows:
+       each door's own address (it points) and another one (it does not) */
+    let pointed = 0
+    for (const [place, door, render] of BESIDE)
+      for (const url of [other, (await hookOpens(links(render())[0].href))!]) {
+        showLinkNotOpened(url, place)
+        const html = render()
+        if (!unescape(html).includes(LINK_NOT_OPENED_BESIDE)) continue
+        pointed++
+        expect(
+          chips(html).map((c) => c.copies),
+          door
+        ).toContain(getLinkNotice()!.url)
+      }
+    expect(pointed, 'the note points beside each door, for its own address').toBe(BESIDE.length)
+  })
+
+  it('every copy of a link says the same after a tap: one by-hand line', () => {
+    expect([COPIED, COPY_BY_HAND]).toEqual(['Copied.', 'Select the address and copy it.'])
+    for (const file of [
+      '../CopyLinkChip.tsx',
+      '../SignInLinkChip.tsx',
+      '../LinkNote.tsx',
+      '../../linkNotice.ts',
+    ])
+      expect(source(file), file).not.toMatch(/Copied\.|Select the /)
   })
 })

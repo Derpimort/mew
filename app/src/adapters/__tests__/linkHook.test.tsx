@@ -7,6 +7,7 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { COPIED, COPY_BY_HAND } from '../../ui/copyWords'
 import { ApiKeySetupFlow } from '../../ui/components/ApiKeySetupFlow'
 import { LinkNoteRow } from '../../ui/components/LinkNote'
 import { Markdown } from '../../ui/components/Markdown'
@@ -18,8 +19,6 @@ import {
   closeLinkNote,
   focusAfterNote,
   getLinkNotice,
-  LINK_COPIED,
-  LINK_COPY_BY_HAND,
   LINK_NOT_OPENED,
   linkPlaceOf,
   showLinkNotOpened,
@@ -346,8 +345,12 @@ describe('a link that did not open says so, where it was clicked', () => {
     const addr = /<span class="link-addr">(.*?)<\/span>/.exec(html)?.[1] ?? ''
     expect(addr.replace(/<wbr\/>/g, ''), 'the whole address').toBe(DOI)
     expect(addr.split('<wbr/>')).toEqual(addressParts(DOI))
-    expect(html).toMatch(/<button type="button" class="vis-chip det link-chip">copy link<\/button>/)
-    expect([LINK_COPIED, LINK_COPY_BY_HAND]).toEqual(['Copied.', 'Select the address and copy it.'])
+    /* the copy chip every door to the browser carries (CopyLinkChip, task 312),
+       named for the address's site; what it says after a tap is copyWords' */
+    expect(html).toMatch(
+      /<button type="button" class="vis-chip det link-chip" aria-label="copy link: doi\.org" value="https:\/\/doi\.org\/10\.1016\/j\.obhdp\.2009\.04\.002">copy link<\/button>/
+    )
+    expect([COPIED, COPY_BY_HAND]).toEqual(['Copied.', 'Select the address and copy it.'])
   })
 
   it('each chip’s spoken name holds its visible word', () => {
