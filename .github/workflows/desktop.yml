@@ -334,9 +334,11 @@ jobs:
       # Dry-run only, Windows only: a link in a reply opens in the default browser, in the
       # built app. desktop/scripts/windows-link-proof.mjs starts the release exe this leg just
       # built (the file the installers carry), gets a real reply with a source under it from a
-      # stand-in model on localhost, clicks the source and the reply's own link with trusted
+      # stand-in model on localhost, waits for the chat to settle (no new row and no scroll
+      # for 6 s), clicks the source and the reply's own link inside the reply's row with trusted
       # input, and fails unless Windows started a stand-in default browser with exactly each
-      # address. Off CI it refuses, which is checked first. See .github/RELEASES.md.
+      # address. A press on the sources chip that opens nothing says what was under the pointer.
+      # Off CI it refuses, which is checked first. See .github/RELEASES.md.
       - name: Link proof (Windows, the built app)
         id: linkproof
         if: runner.os == 'Windows' && github.event_name == 'workflow_dispatch'
