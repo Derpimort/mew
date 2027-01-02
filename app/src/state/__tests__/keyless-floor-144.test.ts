@@ -459,7 +459,7 @@ describe('(3b) a length after a resize verb, a range after "from"', () => {
     ['extend focus from 1h to 2h', 780, 900],
     ['shorten focus from 1h to 2h', 780, 900],
     ['extend focus from 9h to 11h', 540, 660],
-    ['make focus from 1h to 2h', 780, 900],
+    ['make focus from 1h to 2h', 60, 120],
   ])('"%s": Focus runs %i–%i', async (line, start, end) => {
     await boot(WED(8, 30), [desk, focus])
     await say(line)

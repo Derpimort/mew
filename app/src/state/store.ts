@@ -7985,13 +7985,10 @@ export const useMew = create<MewState>((set, get) => {
               `${b.title.split('—')[0].trim()} ${b.dayKey === todayKey ? '' : `${dayInWords(b.dayKey, todayKey)} `}${fmtTime(b.startMin)}–${fmtTime(b.endMin)}`
           )
         const shares = sharesNamed ? restored.map(sharesLine).filter(Boolean) : []
-        /* task 174: a way back that says its own line (a series' weekday) */
-        const own = p.notes.find((n) => n.kind === 'back-line')?.text
         return [
-          own ??
-            (spans.length
-              ? `Back ${since ? 'where' : 'as'} it was — ${andList(spans)}${links.length ? ', your calendar events linked to your calendar again' : ''}.${since}`
-              : ''),
+          spans.length
+            ? `Back ${since ? 'where' : 'as'} it was — ${andList(spans)}${links.length ? ', your calendar events linked to your calendar again' : ''}.${since}`
+            : '',
           ...told,
           ...shares,
         ]

@@ -43,14 +43,6 @@ same tree (`app/dist`, dockerized) and rides the same notes. How releases are cu
   when the search returned one (the words a search on your Anthropic key cited, or an evidence
   paper's finding). A page sent without a title shows its address in readable form. Escape closes
   the list and keeps your place.
-- "Move gym to friday from now on" (or "to fridays across the whole series") moves a weekly
-  series to its new weekday, with a receipt that says from when and how many; "undo that" takes
-  it back, and a "just this one" chip keeps only the one you named on the new day. "Update
-  standup to 9h30" could be a length or a time: where both fit, MEW changes nothing and offers
-  both as chips; where only one fits, it acts on that one and says why. "Change focus from 9h
-  to 11h" still sets the range, with a chip for 11 hours long; when Focus runs 9 hours now, both
-  readings are chips. A range outside your hours, as in "make focus from 1h to 2h", is read as
-  the length, and MEW says why.
 - The Week shows whole on a window under 1236 px wide: there the chat folds behind the "chat"
   toggle in the top row, as it does under 860 px, and the toggle counts what MEW says meanwhile.
   What you typed or were offered waits in it, and Focus keeps the chat beside it. A chat you open
