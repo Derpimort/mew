@@ -656,7 +656,9 @@ export function onUpdateReady(cb: (version: string) => void): void {
   void t.event.listen<string>('mew://update-ready', (e) => cb(String(e.payload)))
 }
 
-/** Hand the staged update to the installer — exits the app by design. */
+/** Hand the staged update to the installer. On Windows the installer takes over and MEW
+    exits; on macOS and Linux the shell installs it, shuts MEW down as a quit does and starts
+    it again. Either way MEW goes by design; an install that fails rejects with its words. */
 export async function applyUpdate(): Promise<void> {
   const t = api()
   if (!t) throw new Error('updates need the desktop shell')

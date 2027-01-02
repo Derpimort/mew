@@ -20,8 +20,7 @@
 
    The clock: one shifted Date for the context, a Wednesday at 09:40 (Q3 deck
    runs; Monday and Tuesday are past, with done blocks). Every non-local host
-   is refused; 0 page errors. Written while local runs were paused: CI's e2e
-   job is its first run. */
+   is refused; 0 page errors. */
 
 import { test, expect, type BrowserContext, type Page } from '@playwright/test'
 import { boot } from './helpers'

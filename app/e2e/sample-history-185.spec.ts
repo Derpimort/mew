@@ -16,8 +16,7 @@
      stand-in at this origin's /brainstub; 2026.9.0 had no brainRecords, so the RC asks once).
    The blocks and chat stay as the RC's boot left them. The clock: Wednesday 2026-09-30 09:40, on a
    shifted Date set by an init script, so the connect's 30-day backfill reaches the sample's last
-   week. Every host but this one is refused. Written by ui-tester-putback while local runs were
-   paused: CI's e2e job is its first run. */
+   week. Every host but this one is refused. */
 
 import {
   test,

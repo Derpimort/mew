@@ -174,7 +174,7 @@ describe('task 161: "undo that" takes back exactly what moved', () => {
   })
 })
 
-/* round 5 (the manager's ruling): the owner typed the series, so a plain
+/* round 5: the owner typed the series, so a plain
    "every <weekday> | day | weekday" line makes it at once; the receipt says
    how far it runs, "undo that" takes it all back, and one chip holds the
    other reading: just that day, with the rest of the series taken back */
@@ -240,7 +240,7 @@ describe('task 161: "add gym every wednesday at 7am" makes the weekly series, wi
     expect(new Set(gyms().map((b) => b.recurringBlockId)).size).toBe(1)
   })
 
-  /* reviewer-gate r5 (Y1): the tap takes back what is still open, as a
+  /* review round 5 (Y1): the tap takes back what is still open, as a
      series removal does; an occurrence already done stays as it is */
   it('the chip takes back only what is still open: two Wednesdays already done stay done, and the line says so', async () => {
     await boot()
@@ -263,7 +263,7 @@ describe('task 161: "add gym every wednesday at 7am" makes the weekly series, wi
     )
   })
 
-  /* reviewer-gate r6 (Y2), ruled required: the done ones the chip keeps keep their
+  /* review round 6 (Y2), required: the done ones the chip keeps keep their
      series id and lose its rule, so nothing reads them as the series' head, and a
      fill once the series' mark falls behind brings nothing back */
   it('the done ones the chip keeps carry no rule: a fill a day past the mark adds nothing', async () => {
@@ -505,18 +505,32 @@ describe('task 161: "every <day>" reads as the series, in parse', () => {
 
   /* round 3 (B1): "repeat" is the series chip's verb: a line that names no
      series MEW makes reads as before it (each of these waited in the inbox) */
-  it.each([
-    'repeat that',
-    'repeat last week',
-    'repeat yesterday',
-    'repeat the quiz at 3pm',
-    /* a repeat MEW does not make is no series either */
-    'repeat rent every month',
-  ])('"%s" names no series, so it waits in the inbox, as before', (ask) => {
+  it.each(
+    [
+      'repeat that',
+      'repeat last week',
+      'repeat yesterday',
+      'repeat the quiz at 3pm',
+      /* a repeat MEW does not make is no series either */
+      'repeat rent every month',
+    ].flatMap((ask) => [ask, ask.charAt(0).toUpperCase() + ask.slice(1)])
+  )('"%s" names no series, so it waits in the inbox, as before', (ask) => {
     expect(parseCommand(ask, now)).toMatchObject({ kind: 'capture' })
   })
 
-  /* round 4 (B1; the manager's ruling): a pointer is no name, so the line asks
+  it.each(['repeat gym every monday', 'Repeat gym every Monday'])(
+    '"%s" makes the series, with no one-day offer',
+    (ask) => {
+      const place = parseCommand(ask, now).places![0]
+      expect(place).toMatchObject({
+        title: 'gym',
+        rrule: { freq: 'WEEKLY', byday: ['MO'] },
+      })
+      expect(place).not.toHaveProperty('offer')
+    }
+  )
+
+  /* round 4 (B1): a pointer is no name, so the line asks
      which block repeats, and naming it is the step past */
   it.each([
     ['repeat that every day', 'every day'],

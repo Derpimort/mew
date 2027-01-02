@@ -26,8 +26,7 @@
    places. Shifted Date by init script (Wednesday 2027-01-13, 09:40, running, one clock for every
    page of the profile), every non-local host blocked, neutral names; 0 page errors, 0 console
    errors and 0 non-local requests asserted (the cut-off case leaves out only the errors that
-   name the chunk it cuts). Written by ui-tester-view while local runs were paused: CI's e2e job
-   is its first run. */
+   name the chunk it cuts). */
 
 import { expect, test, type BrowserContext, type Page, type Route } from '@playwright/test'
 

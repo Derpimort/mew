@@ -70,6 +70,9 @@ const h = vi.hoisted(() => ({
   hold: null as { slug: string; until: Promise<void>; reached: boolean } | null,
   /* review m1: the brain goes quiet right after it takes this older page */
   quietAfter: null as string | null,
+  /* task 279 (b): the brain takes this page, and its answer is lost (an
+     ingest answers false, a putRecord throws), once */
+  lostAnswer: null as string | null,
   /* the desktop: a restore's way back is a file (the web keeps it in the tab) */
   tauri: false,
   /* the way back's file, and the one temp file its writes share */
@@ -79,6 +82,15 @@ const h = vi.hoisted(() => ({
   others: {} as Record<string, string>,
   /* the next write of the way back's file waits before its rename */
   copyHold: null as { until: Promise<void>; reached: boolean } | null,
+  /* task 279 (review m2): the way back's file is there and does not open
+     (task 141: a cloud-only file while offline) */
+  unreadable: false,
+  /* task 279 (review m3): each read of the way back's file waits here until
+     the row lets it go */
+  reads: null as (() => void)[] | null,
+  /* task 290: the next put-back's import commits, with its mark, and the
+     window closes before it lands on screen */
+  cutAfterImport: false,
 }))
 
 /* the backup shape, as brain-putback.test.ts has it: an export and an
@@ -117,6 +129,10 @@ vi.mock('../../adapters/storage', async () => {
             }).settings
           if (opts.putBack) h.kv.set(PUT_BACK_LANDED_KEY, opts.putBack)
           else h.kv.delete(PUT_BACK_LANDED_KEY)
+          if (opts.putBack && h.cutAfterImport) {
+            h.cutAfterImport = false
+            throw new Error('the window closed')
+          }
         },
         putBackLanded: async () => (h.kv.get(PUT_BACK_LANDED_KEY) as string | undefined) ?? null,
         putBackSaid: async (id: string) => {
@@ -163,8 +179,14 @@ vi.mock('../../adapters/desktop', () => ({
     h.temp = null
     return true
   },
-  readRestoreSnapshot: async (which = 'restore') =>
-    !h.tauri ? null : which === 'restore' ? h.file : (h.others[which] ?? null),
+  readRestoreSnapshot: async (which = 'restore') => {
+    if (!h.tauri) return null
+    if (which !== 'restore') return h.others[which] ?? null
+    if (h.unreadable) throw new Error('the copy does not open')
+    const reads = h.reads
+    if (reads) await new Promise<void>((go) => reads.push(go))
+    return h.file
+  },
 }))
 vi.mock('../../adapters/notify', () => notifyMock())
 vi.mock('../../adapters/brain/gbrainHttp', async () => {
@@ -198,6 +220,10 @@ vi.mock('../../adapters/brain/gbrainHttp', async () => {
         h.writes.push(`ingest ${page.slug}`)
         write(page.slug, page.body, page.tags ?? [])
         if (h.quietAfter === page.slug) h.down = true
+        if (h.lostAnswer === page.slug) {
+          h.lostAnswer = null
+          return false
+        }
         return true
       },
       async putRecord(page: BrainRecordPage) {
@@ -205,6 +231,10 @@ vi.mock('../../adapters/brain/gbrainHttp', async () => {
         await held(page.slug)
         h.writes.push(`put ${page.slug}`)
         write(page.slug, page.body, page.tags)
+        if (h.lostAnswer === page.slug) {
+          h.lostAnswer = null
+          throw new Error('the answer was lost')
+        }
       },
       async getPage(slug: string): Promise<BrainPage | null> {
         if (!cfg.enabled() || h.down) throw new Error('brain is not answering')
@@ -264,7 +294,7 @@ vi.mock('../../adapters/brain/gbrainHttp', async () => {
 })
 vi.mock('../../adapters/model/aiAdapter', () => aiAdapterMock())
 
-import { activePrefsFrom, useMew } from '../store'
+import { activePrefsFrom, refreshBrainPrefs, useMew } from '../store'
 import { setBrainRecords } from '../brainSync'
 
 const pristine = useMew.getState()
@@ -425,6 +455,39 @@ const fileId = () =>
   h.file
     ? ((JSON.parse(h.file) as { restoreSnapshot?: { id?: string } }).restoreSnapshot?.id ?? null)
     : null
+/** the rules the way back's file notes its restore's replay sent */
+const fileNotes = () =>
+  h.file
+    ? (
+        (JSON.parse(h.file) as { restoreSnapshot?: { brainSent?: { match: string }[] } })
+          .restoreSnapshot?.brainSent ?? []
+      )
+        .map((s) => s.match)
+        .sort()
+    : null
+/** the brain's list a way back's copy keeps (task 290), as the rulebook
+    prints it, less this device's own gym (a boot's replay sends the brain a
+    copy of it, and a put-back takes gym from its copy either way); null
+    where the copy keeps none, 'none' where it says nothing */
+const hadIn = (json: string | null | undefined) => {
+  const had = json
+    ? (JSON.parse(json) as { restoreSnapshot?: { had?: PrefPayload[] | null } }).restoreSnapshot
+        ?.had
+    : undefined
+  return had
+    ? had
+        .map((p) => `${p.match} ${p.value}`)
+        .filter((r) => r !== 'gym starts 07:00')
+        .sort()
+    : (had ?? 'none')
+}
+/** the brain's own two rules, as it held them before any restore */
+const BRAIN_OWN = ['swim starts 06:00', 'yoga starts 19:00']
+/** the restore a copy belongs to */
+const idIn = (json: string | null | undefined) =>
+  json
+    ? ((JSON.parse(json) as { restoreSnapshot?: { id?: string } }).restoreSnapshot?.id ?? null)
+    : null
 /** review M1: the brain holds the next write of `slug` until `open()` */
 const holdAt = (slug: string) => {
   let open = () => {}
@@ -480,11 +543,15 @@ beforeEach(() => {
   h.down = false
   h.hold = null
   h.quietAfter = null
+  h.lostAnswer = null
   h.tauri = false
   h.file = null
   h.temp = null
   h.others = {}
   h.copyHold = null
+  h.unreadable = false
+  h.reads = null
+  h.cutAfterImport = false
   setBrainRecords(false)
 })
 afterEach(() => {
@@ -728,5 +795,548 @@ describe("review (#470 m3): a restore's first copy goes in the line its notes ar
     const now = useMew.getState().restoreSnapshot?.id
     expect(now, 'SPEC: a second way back is held').not.toBe(first)
     expect(fileId(), "the file holds the second restore's copy").toBe(now)
+  })
+})
+
+describe('task 279: a put-back takes back what the restore sent the brain on the paths #465 left', () => {
+  /* the rulebook here before each row's restore: this device's gym, and
+     the two rules only the brain holds */
+  const BEFORE = ['gym starts 07:00', 'swim starts 06:00', 'yoga starts 19:00']
+
+  /* (a) the desktop, where the way back is a file a start reads. The brain
+     is away at the restore, so its replay sends nothing then; MEW restarts,
+     and the brain answers at that start, whose replay is the first to send
+     the backup's rules */
+  it("(a) a replay that first runs after a restart: after the put-back and one start, the backup's piano is let go on the brain, and the rulebook is as before", async () => {
+    h.tauri = true
+    brainHolds(pref('swim', 'starts 06:00'))
+    brainHolds(pref('yoga', 'starts 19:00'))
+    await boot('http://brain-after-restart.example.test:3131')
+    expect(rulebook(), 'SPEC: the rulebook before the restore').toEqual(BEFORE)
+
+    h.down = true
+    await restore()
+    const id = useMew.getState().restoreSnapshot?.id
+    expect(fileId(), "SPEC: the restore's way back is on disk").toBe(id)
+    expect(olderPage('piano'), 'SPEC: the brain heard nothing at the restore').toBeNull()
+
+    h.down = false
+    await relaunch()
+    expect(
+      useMew.getState().restoreSnapshot,
+      'SPEC: after a start the copy on disk alone'
+    ).toBeNull()
+    expect(olderPage('piano'), "SPEC: the start's replay sent the backup's piano").toBe(
+      'starts 18:00'
+    )
+    expect(olderPage('yoga'), "SPEC: and the backup's yoga over the brain's").toBe('starts 20:00')
+
+    await putBack()
+    expect(
+      mewSaid(/^Put back: your data is as it was before the restore\./),
+      'SPEC: the put-back is said'
+    ).toHaveLength(1)
+    expect(ownRules(), "SPEC: this device's own rules are as before").toEqual(['gym starts 07:00'])
+    await relaunch()
+    expect.soft(olderPage('piano'), "the backup's piano is let go on the brain").toBe('let go')
+    expect.soft(olderPage('yoga'), "yoga goes back to the brain's own copy").toBe('starts 19:00')
+    expect.soft(olderPage('swim'), 'swim, which the brain held, stays').toBe('starts 06:00')
+    expect(rulebook(), 'the week plans as before the restore: no piano').toEqual(BEFORE)
+  })
+
+  /* review m1: a start's replay writes what it notes into the copy on disk,
+     which is all a later start has. (The harness's relaunch keeps the
+     store's module, so the notes in memory outlive it here: the claim is
+     the copy itself, and the put-back after a further start stands beside
+     it.) */
+  it("(a) and a further start before the put-back: the copy on disk holds what the start's replay sent, and after the put-back and one start piano is let go", async () => {
+    h.tauri = true
+    brainHolds(pref('swim', 'starts 06:00'))
+    brainHolds(pref('yoga', 'starts 19:00'))
+    await boot('http://brain-further-start.example.test:3131')
+    expect(rulebook(), 'SPEC: the rulebook before the restore').toEqual(BEFORE)
+
+    h.down = true
+    await restore()
+    expect(fileNotes(), 'SPEC: the copy on disk notes nothing sent at the restore').toEqual([])
+
+    h.down = false
+    await relaunch()
+    expect(
+      useMew.getState().restoreSnapshot,
+      'SPEC: after a start the copy on disk alone'
+    ).toBeNull()
+    expect(olderPage('piano'), "SPEC: the start's replay sent the backup's piano").toBe(
+      'starts 18:00'
+    )
+    expect(fileNotes(), "the copy on disk notes what the start's replay sent").toEqual([
+      'gym',
+      'piano',
+      'yoga',
+    ])
+
+    const wrote = h.writes.length
+    await relaunch()
+    expect(
+      h.writes.slice(wrote).filter((w) => w.includes('pref/')),
+      "SPEC: the further start's replay sends no rule"
+    ).toEqual([])
+
+    await putBack()
+    expect(
+      mewSaid(/^Put back: your data is as it was before the restore\./),
+      'SPEC: the put-back is said'
+    ).toHaveLength(1)
+    expect(ownRules(), "SPEC: this device's own rules are as before").toEqual(['gym starts 07:00'])
+    await relaunch()
+    expect.soft(olderPage('piano'), "the backup's piano is let go on the brain").toBe('let go')
+    expect.soft(olderPage('yoga'), "yoga goes back to the brain's own copy").toBe('starts 19:00')
+    expect(rulebook(), 'the week plans as before the restore: no piano').toEqual(BEFORE)
+  })
+
+  /* review m2: the copy is there at a start and does not open (task 141);
+     that start's replay sends nothing of the backup's, and the next start,
+     where it opens, sends and notes */
+  it("(a) a start where the copy on disk does not open: its replay sends no rule of the backup's; the next start's does, and after the put-back and one start piano is let go", async () => {
+    h.tauri = true
+    brainHolds(pref('swim', 'starts 06:00'))
+    brainHolds(pref('yoga', 'starts 19:00'))
+    await boot('http://brain-copy-unread.example.test:3131')
+    expect(rulebook(), 'SPEC: the rulebook before the restore').toEqual(BEFORE)
+
+    h.down = true
+    await restore()
+    expect(olderPage('piano'), 'SPEC: the brain heard nothing at the restore').toBeNull()
+
+    h.down = false
+    h.unreadable = true
+    await relaunch()
+    expect(chip(), 'SPEC: the way back is still offered').not.toBeNull()
+    expect(
+      olderPage('piano'),
+      "while the copy does not open, the start's replay sends no rule of the backup's"
+    ).toBeNull()
+
+    h.unreadable = false
+    await relaunch()
+    expect(olderPage('piano'), "SPEC: the brain holds the backup's piano").toBe('starts 18:00')
+
+    await putBack()
+    expect(
+      mewSaid(/^Put back: your data is as it was before the restore\./),
+      'SPEC: the put-back is said'
+    ).toHaveLength(1)
+    expect(ownRules(), "SPEC: this device's own rules are as before").toEqual(['gym starts 07:00'])
+    await relaunch()
+    expect.soft(olderPage('piano'), "the backup's piano is let go on the brain").toBe('let go')
+    expect.soft(olderPage('yoga'), "yoga goes back to the brain's own copy").toBe('starts 19:00')
+    expect(rulebook(), 'the week plans as before the restore: no piano').toEqual(BEFORE)
+  })
+
+  /* review m3: two replays at a start, the second asked while the first
+     reads the copy on disk; the second's own read comes after the first has
+     sent and noted */
+  it('(a) two replays at a start: what the first one notes stays noted, in the copy on disk, and after the put-back and one start piano is let go', async () => {
+    h.tauri = true
+    brainHolds(pref('swim', 'starts 06:00'))
+    brainHolds(pref('yoga', 'starts 19:00'))
+    await boot('http://brain-two-replays.example.test:3131')
+    expect(rulebook(), 'SPEC: the rulebook before the restore').toEqual(BEFORE)
+
+    h.down = true
+    await restore()
+    await relaunch()
+    expect(olderPage('piano'), 'SPEC: the brain heard nothing yet').toBeNull()
+
+    h.down = false
+    const reads: (() => void)[] = []
+    h.reads = reads
+    refreshBrainPrefs()
+    await run(1_000)
+    expect(reads, 'SPEC: the first replay waits at its read of the copy').toHaveLength(1)
+    refreshBrainPrefs()
+    await run(1_000)
+    expect(reads, 'SPEC: the second waits behind it').toHaveLength(1)
+    reads.shift()!()
+    await run(1_000)
+    expect(olderPage('piano'), "SPEC: the first replay sent the backup's piano").toBe(
+      'starts 18:00'
+    )
+    h.reads = null
+    while (reads.length) reads.shift()!()
+    await run(5_000)
+    expect(fileNotes(), 'the copy on disk holds what the first replay sent').toEqual([
+      'gym',
+      'piano',
+      'yoga',
+    ])
+
+    await putBack()
+    expect(
+      mewSaid(/^Put back: your data is as it was before the restore\./),
+      'SPEC: the put-back is said'
+    ).toHaveLength(1)
+    expect(ownRules(), "SPEC: this device's own rules are as before").toEqual(['gym starts 07:00'])
+    await relaunch()
+    expect.soft(olderPage('piano'), "the backup's piano is let go on the brain").toBe('let go')
+    expect.soft(olderPage('yoga'), "yoga goes back to the brain's own copy").toBe('starts 19:00')
+    expect(rulebook(), 'the week plans as before the restore: no piano').toEqual(BEFORE)
+  })
+
+  /* (b) the brain takes the replay's piano page, and its answer is lost */
+  it("(b) a brain never moved whose answer to the replay's piano page is lost (the ingest answers false): after the put-back and one start, piano is let go there, and the rulebook is as before", async () => {
+    brainHolds(pref('swim', 'starts 06:00'))
+    brainHolds(pref('yoga', 'starts 19:00'))
+    await boot('http://brain-lost-ingest.example.test:3131')
+    expect(rulebook(), 'SPEC: the rulebook before the restore').toEqual(BEFORE)
+
+    h.lostAnswer = prefSlug({ kind: 'time-default', match: 'piano' })
+    await restore()
+    expect(h.lostAnswer, "SPEC: the replay's piano page went, and its answer was lost").toBeNull()
+    expect(olderPage('piano'), 'SPEC: the brain holds it').toBe('starts 18:00')
+
+    await putBack()
+    expect(
+      mewSaid(/^Put back: your data is as it was before the restore\./),
+      'SPEC: the put-back is said'
+    ).toHaveLength(1)
+    expect(ownRules(), "SPEC: this device's own rules are as before").toEqual(['gym starts 07:00'])
+    await relaunch()
+    expect.soft(olderPage('piano'), "the backup's piano is let go on the brain").toBe('let go')
+    expect.soft(olderPage('yoga'), "yoga goes back to the brain's own copy").toBe('starts 19:00')
+    expect(rulebook(), 'the week plans as before the restore: no piano').toEqual(BEFORE)
+  })
+
+  it("(b) a brain MEW moved into whose answer to piano's record is lost (the putRecord throws after the write): after the put-back and one start, piano is retired there", async () => {
+    const meta = renderRecord({
+      rec: 'meta',
+      format: RECORD_V,
+      brainId: 'brain-lost-record',
+      migratedAt: 0,
+    })
+    h.pages.set(META_SLUG, { body: meta.body, tags: meta.tags, updatedAt: 1, deletedAt: null })
+    await boot('http://brain-lost-record.example.test:3131')
+    expect(recordOf('gym'), 'SPEC: the launch sent gym as its record').toEqual({
+      status: 'active',
+      value: 'starts 07:00',
+    })
+
+    h.lostAnswer = recordSlug('piano')
+    await restore()
+    expect(h.lostAnswer, "SPEC: piano's record went, and its answer was lost").toBeNull()
+    expect(recordOf('piano'), 'SPEC: the brain holds it').toEqual({
+      status: 'active',
+      value: 'starts 18:00',
+    })
+
+    await putBack()
+    expect(
+      mewSaid(/^Put back: your data is as it was before the restore\./),
+      'SPEC: the put-back is said'
+    ).toHaveLength(1)
+    expect(ownRules(), "SPEC: this device's own rules are as before").toEqual(['gym starts 07:00'])
+    await relaunch()
+    expect
+      .soft(rulebook(), 'the week plans as before the restore: no piano')
+      .toEqual(['gym starts 07:00'])
+    expect(recordOf('piano')?.status, "the backup's piano is retired on the brain").toBe('retired')
+  })
+
+  /* (c) the switch turned on between the restore and its put-back, on a
+     brain MEW moved into: the restore's replay sent the backup's piano as
+     this device's record, and the start the switch makes keeps it there */
+  it('(c) the switch turned on between the restore and the put-back: piano is retired on the brain after the put-back and one start, and the rulebook is as before', async () => {
+    const meta = renderRecord({
+      rec: 'meta',
+      format: RECORD_V,
+      brainId: 'brain-switched-on',
+      migratedAt: 0,
+    })
+    h.pages.set(META_SLUG, { body: meta.body, tags: meta.tags, updatedAt: 1, deletedAt: null })
+    await boot('http://brain-switched-on.example.test:3131')
+    expect(recordOf('gym'), 'SPEC: the launch sent gym as its record').toEqual({
+      status: 'active',
+      value: 'starts 07:00',
+    })
+
+    await restore()
+    expect(recordOf('piano'), "SPEC: the restore's replay sent the backup's piano").toEqual({
+      status: 'active',
+      value: 'starts 18:00',
+    })
+
+    useMew.getState().updateSettings({ brainRecords: true })
+    await run(5_000)
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    await run(5_000)
+    expect(recordOf('piano')?.status, 'SPEC: with the switch on, piano is still there').toBe(
+      'active'
+    )
+
+    await putBack()
+    expect(
+      mewSaid(/^Put back: your data is as it was before the restore\./),
+      'SPEC: the put-back is said'
+    ).toHaveLength(1)
+    expect(ownRules(), "SPEC: this device's own rules are as before").toEqual(['gym starts 07:00'])
+    expect
+      .soft(recordOf('piano')?.status, 'right after the put-back, piano is retired on the brain')
+      .toBe('retired')
+    await relaunch()
+    expect(rulebook(), 'the week plans as before the restore: no piano').toEqual([
+      'gym starts 07:00',
+    ])
+    expect(recordOf('piano')?.status, "the backup's piano is retired on the brain").toBe('retired')
+  })
+})
+
+describe("task 290: a put-back with the switch turned on since the restore keeps the brain's own rules", () => {
+  /* the rulebook here before each row's restore: this device's gym, and
+     the two rules only the brain holds */
+  const BEFORE = ['gym starts 07:00', 'swim starts 06:00', 'yoga starts 19:00']
+
+  /* a brain never moved, the switch turned on between the restore and the
+     put-back: the move writes every rule this device holds then as its
+     record, the backup's and the ones the brain held as older pages; the
+     put-back's import brings the copy from before, which holds none of the
+     brain's (#500's review, M1) */
+  it("a brain never moved, the switch turned on between the restore and the put-back: after the put-back and one start piano is retired there, the brain's own swim and yoga stay as they were, and the rulebook is as before", async () => {
+    brainHolds(pref('swim', 'starts 06:00'))
+    brainHolds(pref('yoga', 'starts 19:00'))
+    await boot('http://brain-switched-on-older.example.test:3131')
+    expect(rulebook(), 'SPEC: the rulebook before the restore').toEqual(BEFORE)
+    expect(h.pages.has(META_SLUG), 'SPEC: a brain MEW never moved into').toBe(false)
+
+    await restore()
+    expect(olderPage('piano'), "SPEC: the restore's replay sent the backup's piano").toBe(
+      'starts 18:00'
+    )
+
+    useMew.getState().updateSettings({ brainRecords: true })
+    await run(5_000)
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    await run(5_000)
+    expect(h.pages.has(META_SLUG), 'SPEC: the switch moved MEW in').toBe(true)
+    expect(recordOf('piano'), "SPEC: the move wrote piano as this device's record").toEqual({
+      status: 'active',
+      value: 'starts 18:00',
+    })
+
+    await putBack()
+    expect(
+      mewSaid(/^Put back: your data is as it was before the restore\./),
+      'SPEC: the put-back is said'
+    ).toHaveLength(1)
+    await relaunch()
+    expect
+      .soft(recordOf('piano')?.status, "the backup's piano is retired on the brain")
+      .toBe('retired')
+    expect.soft(recordOf('swim'), 'swim, which the brain held, stays').toEqual({
+      status: 'active',
+      value: 'starts 06:00',
+    })
+    expect.soft(recordOf('yoga'), "yoga goes back to the brain's own copy").toEqual({
+      status: 'active',
+      value: 'starts 19:00',
+    })
+    expect(rulebook(), 'the week plans as before the restore').toEqual(BEFORE)
+  })
+
+  /* task 290: the brain's list rides the restore's copy on disk (its last
+     copy), so a put-back after a start reads it there */
+  it("the restore's copy on disk keeps the brain's list as it stood before the restore sent anything", async () => {
+    h.tauri = true
+    brainHolds(pref('swim', 'starts 06:00'))
+    brainHolds(pref('yoga', 'starts 19:00'))
+    await boot('http://brain-list-on-disk.example.test:3131')
+    expect(rulebook(), 'SPEC: the rulebook before the restore').toEqual(BEFORE)
+
+    await restore()
+    expect(fileId(), "SPEC: the restore's way back is on disk").toBe(
+      useMew.getState().restoreSnapshot?.id
+    )
+    expect(olderPage('piano'), "SPEC: the restore's replay sent the backup's piano").toBe(
+      'starts 18:00'
+    )
+    expect(
+      hadIn(h.file),
+      "the copy on disk keeps the brain's list from before the restore"
+    ).toEqual(BRAIN_OWN)
+  })
+
+  /* task 290: a start between the restore and the switch; the put-back
+     reads the brain's list from the copy on disk. (The harness's relaunch
+     keeps the store's module, so the row before claims the copy itself.)
+     The put-back's own copy, the data it sets aside, is no restore's way
+     back and keeps no list */
+  it("a start between the restore and the switch turned on: after the put-back and one start the brain's own swim and yoga stay, and the rulebook is as before", async () => {
+    h.tauri = true
+    brainHolds(pref('swim', 'starts 06:00'))
+    brainHolds(pref('yoga', 'starts 19:00'))
+    await boot('http://brain-start-then-switch.example.test:3131')
+    expect(rulebook(), 'SPEC: the rulebook before the restore').toEqual(BEFORE)
+
+    await restore()
+    await relaunch()
+    expect(
+      useMew.getState().restoreSnapshot,
+      'SPEC: after a start the copy on disk alone'
+    ).toBeNull()
+
+    useMew.getState().updateSettings({ brainRecords: true })
+    await run(5_000)
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    await run(5_000)
+    expect(h.pages.has(META_SLUG), 'SPEC: the switch moved MEW in').toBe(true)
+
+    await putBack()
+    expect(
+      mewSaid(/^Put back: your data is as it was before the restore\./),
+      'SPEC: the put-back is said'
+    ).toHaveLength(1)
+    expect.soft(hadIn(h.others['put-back']), "the put-back's own copy keeps no list").toBe('none')
+    await relaunch()
+    expect
+      .soft(recordOf('piano')?.status, "the backup's piano is retired on the brain")
+      .toBe('retired')
+    expect.soft(recordOf('swim'), 'swim, which the brain held, stays').toEqual({
+      status: 'active',
+      value: 'starts 06:00',
+    })
+    expect.soft(recordOf('yoga'), "yoga goes back to the brain's own copy").toEqual({
+      status: 'active',
+      value: 'starts 19:00',
+    })
+    expect(rulebook(), 'the week plans as before the restore').toEqual(BEFORE)
+  })
+
+  /* task 290: the brain away since launch, so its list is not known at the
+     restore; the first replay that sends takes it, and writes it into the
+     copy on disk */
+  it("the brain away since launch and at the restore: the first replay that sends writes the brain's list into the copy on disk", async () => {
+    h.tauri = true
+    brainHolds(pref('swim', 'starts 06:00'))
+    brainHolds(pref('yoga', 'starts 19:00'))
+    h.down = true
+    await boot('http://brain-away-at-launch.example.test:3131')
+    expect(olderPage('gym'), 'SPEC: the brain has heard nothing of this device').toBeNull()
+
+    await restore()
+    h.down = false
+    await relaunch()
+    expect(olderPage('piano'), "SPEC: the start's replay sent the backup's piano").toBe(
+      'starts 18:00'
+    )
+    expect(hadIn(h.file), "the copy on disk keeps the brain's list that replay sent over").toEqual(
+      BRAIN_OWN
+    )
+  })
+
+  /* task 290: a second restore keeps the first one's way back whole (the
+     earlier copy), its brain list with it */
+  it("a second restore keeps the first one's way back with the brain's list it held", async () => {
+    h.tauri = true
+    brainHolds(pref('swim', 'starts 06:00'))
+    brainHolds(pref('yoga', 'starts 19:00'))
+    await boot('http://brain-two-lists.example.test:3131')
+    await restore()
+    const first = fileId()
+    await restore()
+    expect(fileId(), 'SPEC: the second way back is on disk').not.toBe(first)
+    expect(idIn(h.others.earlier), "SPEC: the first one's is kept as the earlier copy").toBe(first)
+    expect(
+      hadIn(h.others.earlier),
+      "the earlier copy keeps the first restore's brain list"
+    ).toEqual(BRAIN_OWN)
+  })
+
+  /* task 290, a neighbour from #465's Limits: a put-back cut after its
+     import committed is finished at the next start; one where the copy does
+     not open waits for a start where it does, so it still takes back what
+     the restore sent */
+  it('a put-back finished at a start where the copy does not open waits for one where it does: piano is let go then, and the rulebook is as before', async () => {
+    h.tauri = true
+    brainHolds(pref('swim', 'starts 06:00'))
+    brainHolds(pref('yoga', 'starts 19:00'))
+    await boot('http://brain-finish-unread.example.test:3131')
+    await restore()
+    const id = useMew.getState().restoreSnapshot?.id
+    expect(olderPage('piano'), "SPEC: the restore's replay sent the backup's piano").toBe(
+      'starts 18:00'
+    )
+
+    h.cutAfterImport = true
+    await putBack()
+    expect(h.cutAfterImport, "SPEC: the put-back's import committed and was cut").toBe(false)
+    expect(h.kv.get('putBackLanded'), 'SPEC: its mark says it landed').toBe(id)
+    expect(olderPage('piano'), 'SPEC: nothing was taken back yet').toBe('starts 18:00')
+
+    h.unreadable = true
+    await relaunch()
+    expect
+      .soft(h.kv.get('putBackLanded'), 'while the copy does not open, the put-back waits')
+      .toBe(id)
+    expect
+      .soft(
+        mewSaid(/^Put back: your data is as it was before the restore\./),
+        'and its line waits with it'
+      )
+      .toHaveLength(0)
+
+    h.unreadable = false
+    await relaunch()
+    expect(
+      mewSaid(/^Put back: your data is as it was before the restore\./),
+      'SPEC: the put-back is said'
+    ).toHaveLength(1)
+    await relaunch()
+    expect.soft(olderPage('piano'), "the backup's piano is let go on the brain").toBe('let go')
+    expect.soft(olderPage('yoga'), "yoga goes back to the brain's own copy").toBe('starts 19:00')
+    expect(rulebook(), 'the week plans as before the restore').toEqual(BEFORE)
+  })
+
+  /* task 290: with the switch on since the restore, a put-back cut after
+     its import committed is finished at the next start, which reads the
+     brain's list from the copy as the tap does */
+  it("the switch turned on since the restore, a put-back cut after its import: the start that finishes it keeps the brain's own swim and yoga, and the rulebook is as before", async () => {
+    h.tauri = true
+    brainHolds(pref('swim', 'starts 06:00'))
+    brainHolds(pref('yoga', 'starts 19:00'))
+    await boot('http://brain-switch-on-finish.example.test:3131')
+    await restore()
+    const id = useMew.getState().restoreSnapshot?.id
+    expect(olderPage('piano'), "SPEC: the restore's replay sent the backup's piano").toBe(
+      'starts 18:00'
+    )
+
+    useMew.getState().updateSettings({ brainRecords: true })
+    await run(5_000)
+    await settle((ms) => vi.advanceTimersByTime(ms))
+    await run(5_000)
+    expect(h.pages.has(META_SLUG), 'SPEC: the switch moved MEW in').toBe(true)
+
+    h.cutAfterImport = true
+    await putBack()
+    expect(h.cutAfterImport, "SPEC: the put-back's import committed and was cut").toBe(false)
+    expect(h.kv.get('putBackLanded'), 'SPEC: its mark says it landed').toBe(id)
+
+    await relaunch()
+    expect(
+      mewSaid(/^Put back: your data is as it was before the restore\./),
+      'SPEC: the start finished the put-back'
+    ).toHaveLength(1)
+    await relaunch()
+    expect
+      .soft(recordOf('piano')?.status, "the backup's piano is retired on the brain")
+      .toBe('retired')
+    expect.soft(recordOf('swim'), 'swim, which the brain held, stays').toEqual({
+      status: 'active',
+      value: 'starts 06:00',
+    })
+    expect.soft(recordOf('yoga'), "yoga goes back to the brain's own copy").toEqual({
+      status: 'active',
+      value: 'starts 19:00',
+    })
+    expect(rulebook(), 'the week plans as before the restore').toEqual(BEFORE)
   })
 })
