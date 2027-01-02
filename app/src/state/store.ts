@@ -2346,7 +2346,7 @@ export function livedMemory(
   const records = brainRecordsOn()
   const c = livedCache
   /* a drag changes the week and not its hand tags: the same history, the
-     same array (reviewer-gate's yellow on #299) */
+     same array (review of #299) */
   const owned = c?.blocks === s.blocks ? c.owned : ownedWork(s.blocks)
   if (
     c?.memory === s.memory &&
@@ -3210,8 +3210,8 @@ function loadReplyReader(): Promise<void> {
    hydrate starts it, the morning pass waits for it before it burns its key,
    and propose_day awaits it. */
 export let dayPlanner: typeof import('../domain/dayProposal') | null = null
-/** what a failed planner load tells the owner (lazy-load rule 7, the
-    manager's ruling on reviewer-gate's line): a reload is the way through,
+/** what a failed planner load tells the owner (lazy-load rule 7): a
+    reload is the way through,
     and the day it was asked about stays as it is */
 export const plannerReload = (word: string, many = false) =>
   `The day planner is one reload away: reloading MEW brings it, and ${word} ${many ? 'stay as they are' : 'stays as it is'}.`
@@ -5391,7 +5391,7 @@ export const useMew = create<MewState>((set, get) => {
       file it reads) says what brings it: the reload line when the desktop
       side is not in, or (task 141) that the copy is out of reach just now,
       when it is there and does not open, in the backup lines' words
-      (snapshotUnread, as for a copy that does not parse; reviewer-mem m1).
+      (snapshotUnread, as for a copy that does not parse; review m1).
       The next tap or the next start reads it again. */
   const UNREAD = Symbol('unread')
   function keptUnread(err: unknown): typeof UNREAD
@@ -6401,7 +6401,7 @@ export const useMew = create<MewState>((set, get) => {
           if (!id || !seated()) return
           /* its import landed: it lands on screen as the tap's does (the
              hydrate, DS-1's lines), whether or not the tap got that far, and
-             with the desktop side out too (ui-tester-putback, B) */
+             with the desktop side out too (browser check B) */
           await whileLanding(async () => {
             await landImport('put-back')
             if (!seated()) return
@@ -7354,7 +7354,7 @@ export const useMew = create<MewState>((set, get) => {
             c.preview?.ghosts.some((g) => g.blockId === blockId && g.from?.dayKey === dayKey)
         )
     )
-  /* PLANNER 8 (the manager's ruling on #268): a block at a time the owner
+  /* PLANNER 8 (#268): a block at a time the owner
      named (in words, by a standing time rule, or by a drag), on the other
      side of the Y their "X after Y" (or, task 83, "X before Y") names that
      day. The time stands: this gives the line that says so, and the slot
@@ -8092,7 +8092,7 @@ export const useMew = create<MewState>((set, get) => {
   /** The proposal as one message with its chips. `applied` is the day just
       set (propose_day with apply): the chips then offer the other shapes, each
       taking that day's pieces back first. */
-  /** Why each standing time in a proposal is held (ruling 4386), said the
+  /** Why each standing time in a proposal is held, said the
       first time: a reason already in the chat is left to it. */
   function standingWhy(pr: DayProposal): string {
     const chat = get().chat
@@ -9408,7 +9408,7 @@ export const useMew = create<MewState>((set, get) => {
     const by = new Map(rows.map((e) => [e.id, e]))
     set((st) => ({ memory: st.memory.map((e) => by.get(e.id) ?? e) }))
   }
-  /** The life pass's line (round-299 R3): what it counts apart from work now
+  /** The life pass's line (the round of #299, R3): what it counts apart from work now
       and the titles that moved (task 145), with "put them back" (the blocks it
       moved, as the preview's touches) */
   function lifeMovedMsg(changed: Block[], names: string[]): ChatMessage {
@@ -9927,7 +9927,7 @@ export const useMew = create<MewState>((set, get) => {
             todayKey
           )
         : false
-    /* PLANNER 8 (the manager's ruling on #268): the owner's own time before
+    /* PLANNER 8 (#268): the owner's own time before
        the Y their order puts first stands; the line says so, and the slot
        after Y is the one tap */
     const ownTime = offerBack !== 'none' && (toStartMin != null || relStartMin != null)
@@ -13757,7 +13757,7 @@ export const useMew = create<MewState>((set, get) => {
           const calId = String(payload.calId)
           if (calId)
             answered = withCalendar(
-              (c) => c.actions.retryCalendarDisconnect(calendarDeps, calId),
+              (c) => c.actions.retryCalendarDisconnect(calendarDeps, calId, msgId),
               NOT_LOADED.calendarSettings,
               true
             )

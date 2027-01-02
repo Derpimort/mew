@@ -1,4 +1,4 @@
-/* Task 195, the manager's ruling on review round 2: the owner's tap that runs Claude Code
+/* Task 195, review round 2: the owner's tap that runs Claude Code
    here on the plan, with the ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN in MEW's
    environment set aside, is this device's own switch. It joins task 184's device-own
    list: a restore keeps it, and a backup carries none, so a backup restored on another

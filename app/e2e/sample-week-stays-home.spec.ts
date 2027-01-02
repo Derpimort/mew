@@ -32,9 +32,7 @@
    found by a speaker's mark; no hidden text is read; IndexedDB is read on one page load
    (the Settings and week switches are in-page, no navigation); each element found by text
    is the only one (the status line by its whole text, the one calendar's "edit" proved
-   single).
-
-   Written while local runs were paused: CI's e2e job is its first run. */
+   single). */
 
 import { test, expect, type BrowserContext, type Page } from '@playwright/test'
 import { boot } from './helpers'

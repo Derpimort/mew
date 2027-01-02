@@ -30,8 +30,7 @@
    (morning-after.spec.ts); it is read back before any step. Every host but this machine is
    refused; 0 page errors, 0 console errors and 0 non-local requests asserted. Every step reads
    the DOM: the Week's [data-daykey] columns and their tiles' names (weekKeys.ts blockAriaLabel,
-   "Walk, 16:00 to 17:00, held"), the Inbox page's rows, and the chat's rows. Written while local
-   runs were paused: CI's e2e job is its first run. */
+   "Walk, 16:00 to 17:00, held"), the Inbox page's rows, and the chat's rows. */
 
 import { expect, test, type BrowserContext, type Page } from '@playwright/test'
 

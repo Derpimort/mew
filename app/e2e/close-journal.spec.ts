@@ -1,5 +1,5 @@
 /* Task 139 through the built app: the last edit before a close is kept.
-   ui-tester-drag's c9 run (640 closes): an edit whose IndexedDB transaction
+   The c9 browser run (640 closes): an edit whose IndexedDB transaction
    was still open at pagehide was lost 91 of 129 times, silently. Here the
    page closes at once after each edit, with nothing waited for, and the next
    start (a new page of the same profile) has it. And the replay's chunk, cut

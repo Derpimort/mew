@@ -410,6 +410,112 @@ fn an_exit_with_nobody_to_ask_stops_the_children_at_once() {
     assert!(started.elapsed() < Duration::from_secs(2));
 }
 
+/// Task 301: the shell's answer to each exit request. A restart goes on; the first quit runs
+/// the routine while the exit is held; a quit while one is on its way is held and starts
+/// nothing; once the routine has run, the exit goes on.
+#[test]
+fn an_exit_request_goes_on_holds_or_runs_the_routine() {
+    let exits = ExitFlags::default();
+    assert_eq!(exits.exit_requested(true), ExitStep::Go, "a restart goes on");
+    assert_eq!(exits.exit_requested(false), ExitStep::RunRoutine, "the first quit");
+    assert_eq!(exits.exit_requested(false), ExitStep::Hold, "a second quit meanwhile");
+    assert_eq!(exits.exit_requested(true), ExitStep::Go, "a restart goes on meanwhile too");
+    exits.routine_ran();
+    assert_eq!(exits.exit_requested(false), ExitStep::Go, "the routine has run");
+}
+
+/// Task 301: the steps `install_in_order` takes after the owner's "restart", in order. The
+/// installer answers `installed`, and its Windows hook ran or not. At the routine and at the
+/// restart, each step also notes what a quit landing right then would get.
+fn install_steps(
+    windows: bool,
+    exits: &ExitFlags,
+    installed: Result<(), &'static str>,
+    hook_ran: bool,
+) -> (Result<(), &'static str>, Vec<String>) {
+    use std::cell::RefCell;
+    let steps = RefCell::new(Vec::new());
+    let answer = install_in_order(
+        windows,
+        exits,
+        || {
+            steps.borrow_mut().push("install".to_string());
+            installed
+        },
+        || {
+            steps.borrow_mut().push("hook ran?".to_string());
+            hook_ran
+        },
+        || {
+            let quit = exits.exit_requested(false);
+            steps.borrow_mut().push(format!("shut down (a quit: {quit:?})"));
+        },
+        || {
+            let quit = exits.exit_requested(false);
+            steps.borrow_mut().push(format!("restart (a quit: {quit:?})"));
+        },
+    );
+    (answer, steps.into_inner())
+}
+
+/// Task 301: on macOS and Linux the updater installs and answers, and the restart is MEW's to
+/// make. MEW claims the exit, runs its exit routine (the backup that waits, then the
+/// children), and only then asks for Tauri's restart, whose exit lets go of the one-MEW lock
+/// before the new process starts. A quit that lands after the claim, during the routine or at
+/// the restart, is held and starts nothing, so the exit ends in the restart. The restart's own
+/// request goes on.
+#[test]
+fn an_update_installed_outside_windows_shuts_mew_down_then_restarts_it() {
+    let exits = ExitFlags::default();
+    let (answer, steps) = install_steps(false, &exits, Ok(()), false);
+    assert_eq!(answer, Ok(()));
+    assert_eq!(steps, ["install", "shut down (a quit: Hold)", "restart (a quit: Hold)"]);
+    assert_eq!(exits.exit_requested(false), ExitStep::Hold, "a quit after the restart");
+    assert_eq!(exits.exit_requested(true), ExitStep::Go, "the restart itself");
+}
+
+/// A quit already on its way when the install answers keeps that exit: no second routine
+/// under its flush, and no restart. Once its routine has run, it goes on; the next start
+/// runs the new version.
+#[test]
+fn a_quit_already_on_its_way_keeps_its_exit_after_an_install() {
+    let exits = ExitFlags::default();
+    assert_eq!(exits.exit_requested(false), ExitStep::RunRoutine);
+    let (answer, steps) = install_steps(false, &exits, Ok(()), false);
+    assert_eq!(answer, Ok(()));
+    assert_eq!(steps, ["install"]);
+    exits.routine_ran();
+    assert_eq!(exits.exit_requested(false), ExitStep::Go);
+}
+
+/// An install that fails (a refused password, a package dpkg turns down) restarts nothing
+/// and claims no exit, so a later quit still takes the whole routine. The page gets the
+/// installer's own words, as before.
+#[test]
+fn an_install_error_restarts_nothing_and_keeps_its_words() {
+    for windows in [false, true] {
+        let exits = ExitFlags::default();
+        let (answer, steps) = install_steps(windows, &exits, Err("not authorized"), false);
+        assert_eq!(answer, Err("not authorized"), "windows: {windows}");
+        assert_eq!(steps, ["install", "hook ran?"], "windows: {windows}");
+        assert_eq!(exits.exit_requested(false), ExitStep::RunRoutine, "windows: {windows}");
+    }
+}
+
+/// Windows is unchanged: a started installer ends the process inside the install, after the
+/// hook's exit routine, so nothing follows an answer there; an installer that failed to start
+/// after the hook ran starts MEW again, whole. Neither claims the exit.
+#[test]
+fn on_windows_an_install_takes_the_steps_it_took() {
+    let exits = ExitFlags::default();
+    let (answer, steps) = install_steps(true, &exits, Ok(()), false);
+    assert_eq!(answer, Ok(()));
+    assert_eq!(steps, ["install"]);
+    let (answer, steps) = install_steps(true, &exits, Err("the installer did not start"), true);
+    assert_eq!(answer, Err("the installer did not start"));
+    assert_eq!(steps, ["install", "hook ran?", "restart (a quit: RunRoutine)"]);
+}
+
 /// Off Windows there is no job: MEW's own exit routes stop the children there.
 #[cfg(not(windows))]
 #[test]
@@ -661,7 +767,7 @@ const PLAN_AND_BOTH: [&str; 3] = [
     "MEW_TEST_PLAN_SIGN_IN",
 ];
 
-/// The manager's ruling on review round 2 (R1): nothing is set aside without the owner's tap.
+/// Review round 2 (R1): nothing is set aside without the owner's tap.
 /// By default the child keeps MEW's environment exactly as it is, in every case, and the probe
 /// reports what each answer says: the sign-in as it is, what is set, and the sign-in Claude
 /// Code reports with the two set aside, which the card offers only when it is a plan.

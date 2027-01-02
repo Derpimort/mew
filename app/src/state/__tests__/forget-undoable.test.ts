@@ -111,7 +111,7 @@ describe('#158 — forgetting a standing rule is undoable', () => {
   })
 
   it('a rule that lives only in the brain: undo takes the forget back, and the receipt is terse but whole', async () => {
-    /* THE CASE THE MANAGER ASKED ABOUT, and the answer changes a label on #176.
+    /* THE CASE A REVIEW ASKED ABOUT, and the answer changes a label on #176.
        With the brain on, forgetting a rule THIS DEVICE NEVER STORED takes the
        guard's other branch: nothing local to delete, so the undo restores no
        preference and the only thing it drops is the tombstone — which earns no
